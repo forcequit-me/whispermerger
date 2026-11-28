@@ -1,6 +1,7 @@
 """Measure how often region, line and word edges sit inside sound instead of silence (#40).
 
     python edge_clip_measure.py run OUT MEDIA [--tracks 0 1] [--language en]
+    python edge_clip_measure.py after RUN OUT
     python edge_clip_measure.py sim-truth SIMDIR
     python edge_clip_measure.py table RUN [RUN ...] [--json FILE] [--by-track]
     python edge_clip_measure.py table --transcript T.json --audio WAVS [--regions R.json] [--truth DIR]
@@ -9,16 +10,21 @@
 mono/16 kHz `track_N.wav` files as `extract_tracks` writes them): transcribe_track with the speech
 model chosen in the Models tab, no cache, then merge(), as a Transcribe & Merge run does; and
 detect_speech per track, as Label Track does. It writes OUT/transcript.json, OUT/regions.json and
-OUT/run.json (where the audio is). `sim-truth` renders each voice of bleed_sim.py's recordings
+OUT/run.json (where the audio is); its lines carry the app's safe cut times. `after` takes a run made
+before the safe cut times and Label Track's wider regions (#40 part 2) and gives it both, as the app
+now does, without transcribing again: the same lines, so the tight and the safe times compare one to
+one. `sim-truth` renders each voice of bleed_sim.py's recordings
 alone (no bleed, no noise) into SIMDIR/runs/<case>/truth/track_N.wav, the true answer for a `run`
 made into SIMDIR/runs/<case>. `table` measures every region, line and word edge against its own
 track's loudness and prints the tables; with truth tracks it also measures against them and says
-how often the two agree. Silent: audio is only read and written to files, never played.
+how often the two agree; with safe cut times it measures those too ("safe cut start / end") and says
+how far they moved and why an edge didn't. Silent: audio is only read and written to files, never played.
 
-How an edge is judged. Each track is cut into 10 ms frames and their level taken in dBFS. A frame
-is quiet when it is below the track's noise floor (10th percentile of the frames that are not
-digital silence) plus 6 dB, or more than 40 dB under the track's loud speech (95th percentile),
-whichever is higher. Silence is a run of quiet frames at least 50 ms long. A start's cut is the
+How an edge is judged. Silence is as the app defines it for the safe cut times (app/silence.py, the
+same code): each track is cut into 10 ms frames and their level taken in dBFS; a frame is quiet when
+it is below the track's noise floor (10th percentile of the frames that are not digital silence)
+plus 6 dB, or more than 40 dB under the track's loud speech (95th percentile), whichever is higher;
+silence is a run of quiet frames at least 50 ms long, and the track's start and end. A start's cut is the
 sound between the nearest silence before it and the start; an end's cut is the sound between the
 end and the nearest silence after it. An edge sits inside sound when its cut is at least 20 ms.
 Moving the edge out by its cut is what a "move to the nearest silence" fix would do, so the table
@@ -39,62 +45,17 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # make `app` importable
 
+from app.silence import (FLOOR_MARGIN_DB, FLOOR_PCT, HOP, MIN_SILENCE, RANGE_DB, SAFE_REACH,  # noqa: E402,F401
+                         TrackSilence, frame_db, quiet_threshold, silence_mask, wav_db)
+
 SR = 16000
-HOP = 0.01             # frame length, seconds
-FLOOR_PCT = 10         # noise floor: this percentile of the frames that aren't digital silence
-FLOOR_MARGIN_DB = 6.0  # quiet: under the floor plus this...
-RANGE_DB = 40.0        # ...or more than this under the track's loud speech (95th percentile)
-DIGITAL_SILENCE_DB = -100.0
-MIN_SILENCE = 0.05     # a silence is at least this long
 INSIDE_MS = 20         # an edge with at least this much sound outside it sits inside sound
 SEARCH = 2.0           # look this far for silence
 LIMITS = (0.1, 0.2, 0.3, 0.5)
 QUIET_DB = -10.0       # an edge is "quiet" when the 200 ms inside it is this far under the track's speech
 
 
-# --- loudness and silence (pure) ------------------------------------------------------
-
-def frame_db(x: np.ndarray, sr: int = SR, hop: float = HOP) -> np.ndarray:
-    """Level of each `hop`-second frame of mono samples, in dBFS (digital silence reads -120)."""
-    n = int(round(sr * hop))
-    m = len(x) // n
-    f = np.asarray(x[: m * n], dtype=np.float64).reshape(m, n)
-    return 10 * np.log10(np.maximum((f ** 2).mean(axis=1), 1e-12))
-
-
-def wav_db(path, hop: float = HOP) -> np.ndarray:
-    """frame_db of a mono wav, read in blocks so an hour-long track never lands whole in memory."""
-    import soundfile as sf
-    parts = []
-    with sf.SoundFile(str(path)) as f:
-        n = int(round(f.samplerate * hop))
-        for block in f.blocks(blocksize=n * 6000, dtype="float32", always_2d=False):
-            if block.ndim > 1:
-                block = block.mean(axis=1)
-            parts.append(frame_db(block[: len(block) // n * n], f.samplerate, hop))
-    return np.concatenate(parts) if parts else np.zeros(0)
-
-
-def quiet_threshold(db: np.ndarray) -> tuple[float, float, float]:
-    """(threshold, noise floor, loud speech) in dBFS for one track's frame levels."""
-    live = db[db > DIGITAL_SILENCE_DB]
-    if len(live) == 0:
-        return DIGITAL_SILENCE_DB, DIGITAL_SILENCE_DB, DIGITAL_SILENCE_DB
-    floor = float(np.percentile(live, FLOOR_PCT))
-    loud = float(np.percentile(live, 95))
-    return max(floor + FLOOR_MARGIN_DB, loud - RANGE_DB), floor, loud
-
-
-def silence_mask(quiet: np.ndarray, min_frames: int) -> np.ndarray:
-    """True for frames inside a run of at least `min_frames` quiet frames."""
-    q = np.asarray(quiet, dtype=bool)
-    out = np.zeros(len(q), dtype=bool)
-    edges = np.diff(np.concatenate([[0], q.astype(np.int8), [0]]))
-    for a, b in zip(np.flatnonzero(edges == 1), np.flatnonzero(edges == -1)):
-        if b - a >= min_frames:
-            out[a:b] = True
-    return out
-
+# --- loudness and silence (the arithmetic is the app's, in app/silence.py) ---------------
 
 def nearest_silence(sil: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """For each frame: index of the last silent frame at or before it (-1: none) and of the first
@@ -106,13 +67,13 @@ def nearest_silence(sil: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return prev, nxt
 
 
-class Track:
-    """One track's silence, ready for edge lookups."""
+class Track(TrackSilence):
+    """One track's silence, ready for edge lookups: the app's, plus what only the measuring needs."""
 
     def __init__(self, db: np.ndarray, sil: np.ndarray, speech_db: float, hop: float = HOP):
-        self.db, self.sil, self.hop, self.speech_db = db, sil, hop, speech_db
-        self.prev, self.next = nearest_silence(sil)
-        self.prev_sound, self.next_sound = nearest_silence(~sil)
+        super().__init__(sil, hop)
+        self.db, self.sil, self.speech_db = db, np.asarray(sil, dtype=bool), speech_db
+        self.prev_sound, self.next_sound = nearest_silence(~self.sil)
 
     @classmethod
     def from_db(cls, db: np.ndarray, threshold: float | None = None, hop: float = HOP) -> "Track":
@@ -124,24 +85,7 @@ class Track:
     def cut(self, t: float, side: str) -> float | None:
         """Seconds of sound between edge `t` and the nearest silence outward (before a start, after
         an end); 0 when the edge is in silence; None when there's no silence within SEARCH."""
-        n = len(self.sil)
-        i = int(round(t / self.hop))               # frames < i lie before t
-        if side == "start":
-            k = i - 1
-            if k < 0:
-                return 0.0                         # the very start of the track
-            k = min(k, n - 1)
-            j = self.prev[k]
-            d = (k - j) * self.hop
-        else:
-            k = max(0, i)
-            if k >= n:
-                return 0.0                         # the very end of the track
-            j = self.next[k]
-            if j >= n:
-                return None
-            d = (j - k) * self.hop
-        return None if j < 0 or d > SEARCH else round(d, 4)
+        return super().cut(t, side, SEARCH)
 
     def slack(self, t: float, side: str) -> float:
         """Seconds of silence between edge `t` and the first sound inward (0 when it's in sound)."""
@@ -201,6 +145,10 @@ def items_from(transcript: dict | None, regions: dict | None, speaker_track: dic
         out.append({"kind": "line", "track": tr, "speaker": seg["speaker"], "start": seg["start"],
                     "end": seg["end"], "text": seg.get("text", ""), "words": seg.get("words", []),
                     "bleed": bleed})
+        if seg.get("safe_start") is not None and seg.get("safe_end") is not None:
+            out.append({"kind": "safe cut", "track": tr, "speaker": seg["speaker"], "start": seg["safe_start"],
+                        "end": seg["safe_end"], "text": seg.get("text", ""), "words": seg.get("words", []),
+                        "bleed": bleed, "tight": (seg["start"], seg["end"])})
         words = [w for w in seg.get("words", []) if w.get("start") is not None and w.get("end") is not None]
         for k, w in enumerate(words):
             pos = ("only" if len(words) == 1 else "first" if k == 0 else
@@ -252,7 +200,7 @@ def measure(items: list[dict], tracks: dict[int, "Track"]) -> list[dict]:
                    "pos": it.get("pos"), "connected": c is None, "crosses_own": False, "into_other": False}
             if it["kind"] == "word":
                 row["sound"] = sound_class(it["text"], side)
-            elif it["kind"] == "line" and it.get("words"):
+            elif it["kind"] in ("line", "safe cut") and it.get("words"):
                 w = it["words"][0 if side == "start" else -1]
                 row["sound"] = sound_class(w.get("word", ""), side)
             if c:
@@ -308,7 +256,7 @@ def groups(rows: list[dict], by_track: bool = False) -> list[tuple[str, list[dic
     """The breakdowns the tables print."""
     g = []
     sel = lambda f: [r for r in rows if f(r)]
-    for kind in ("region", "line", "word"):
+    for kind in ("region", "line", "safe cut", "word"):
         for side in ("start", "end"):
             g.append((f"{kind} {side}", sel(lambda r: r["kind"] == kind and r["side"] == side)))
     for pos in ("first", "inner", "last"):
@@ -326,7 +274,7 @@ def groups(rows: list[dict], by_track: bool = False) -> list[tuple[str, list[dic
                           sel(lambda r: r["kind"] == kind and r["side"] == side and r.get("sound") == snd)))
     if by_track:
         for tr in sorted({r["track"] for r in rows}):
-            for kind in ("region", "line", "word"):
+            for kind in ("region", "line", "safe cut", "word"):
                 for side in ("start", "end"):
                     g.append((f"track {tr}: {kind} {side}",
                               sel(lambda r: r["track"] == tr and r["kind"] == kind and r["side"] == side)))
@@ -377,6 +325,101 @@ def agreement(a: list[dict], b: list[dict]) -> dict:
             "cut_diff_median": _pct(diffs, 50), "cut_diff_p90": _pct(diffs, 90)}
 
 
+def safe_report(transcript: dict, tracks: dict[int, "Track"]) -> dict:
+    """What the safe cut times did, per side: how far they moved (ms), the line edges with sound
+    outside them ("inside": a cut of INSIDE_MS or more, or no silence within SEARCH), how many of
+    those the safe cut time puts in silence, and why the rest stayed: no silence within SAFE_REACH,
+    the silence lies past the middle of the gap to the same speaker's neighbour, or the move would
+    run into another speaker's line. Also the pairs of one speaker's neighbouring lines whose safe
+    cut times touch or overlap, and moves that overlap another speaker's line."""
+    st = _speaker_tracks(transcript)
+    segs = sorted((s for s in transcript.get("segments", []) if s.get("safe_start") is not None),
+                  key=lambda s: (s["start"], s["end"]))
+    others = [s for s in segs if "bleed_suspected" not in s.get("flags", [])]
+    own = {}
+    for s in segs:
+        own.setdefault(s["speaker"], []).append(s)
+    out = {"lines": len(segs), "touch": 0, "overlap": 0, "tight_overlap": 0, "into_other": 0}
+    for side in ("start", "end"):
+        out[side] = {"moved": [], "inside": 0, "fixed": 0, "no silence within reach": 0,
+                     "own neighbour": 0, "other speaker": 0}
+    for spk, lines in own.items():
+        for a, b in zip(lines, lines[1:]):
+            if a["end"] > b["start"] + 1e-3:
+                out["tight_overlap"] += 1
+            elif a["safe_end"] > b["safe_start"] + 1e-3:
+                out["overlap"] += 1
+            elif abs(a["safe_end"] - b["safe_start"]) <= 1e-3:
+                out["touch"] += 1
+        tr = tracks[st[spk]]
+        for k, seg in enumerate(lines):
+            for side in ("start", "end"):
+                o = out[side]
+                tight, safe = seg[side], seg[f"safe_{side}"]
+                if abs(safe - tight) > 1e-6:
+                    o["moved"].append(1000 * abs(safe - tight))
+                    a, b = (safe, tight) if side == "start" else (tight, safe)
+                    if any(x["speaker"] != spk and x["start"] < b and x["end"] > a for x in others):
+                        out["into_other"] += 1
+                c = tr.cut(tight, side)
+                if c is not None and c * 1000 < INSIDE_MS - 1e-6:
+                    continue
+                o["inside"] += 1
+                sc = tr.cut(safe, side)
+                if sc is not None and sc * 1000 < INSIDE_MS - 1e-6:
+                    o["fixed"] += 1
+                    continue
+                target = tr.safe_time(tight, side)
+                if side == "start":
+                    limit = (lines[k - 1]["end"] + tight) / 2 if k else None
+                else:
+                    limit = (tight + lines[k + 1]["start"]) / 2 if k + 1 < len(lines) else None
+                if target is None or abs(target - tight) < 1e-6:
+                    o["no silence within reach"] += 1
+                elif limit is not None and (target < limit - 1e-9 if side == "start" else target > limit + 1e-9):
+                    o["own neighbour"] += 1
+                else:
+                    o["other speaker"] += 1
+    return out
+
+
+def _add_reports(reports: list[dict]) -> dict:
+    """Several runs' safe_report as one."""
+    out = {k: sum(r[k] for r in reports) for k in ("lines", "touch", "overlap", "tight_overlap", "into_other")}
+    for side in ("start", "end"):
+        out[side] = {k: (sum((r[side][k] for r in reports), []) if k == "moved" else sum(r[side][k] for r in reports))
+                     for k in reports[0][side]}
+    return out
+
+
+def region_report(regions: dict) -> dict:
+    """Per track: how many regions, their total length (s), and neighbouring regions that touch or overlap."""
+    out = {}
+    for tr, regs in (regions or {}).items():
+        spans = sorted((r["start"], r["end"]) if isinstance(r, dict) else tuple(r) for r in regs)
+        pairs = list(zip(spans, spans[1:]))
+        out[tr] = {"regions": len(spans), "length": round(sum(e - s for s, e in spans), 1),
+                   "touch": sum(1 for (_, e), (s, _) in pairs if abs(s - e) <= 1e-3),
+                   "overlap": sum(1 for (_, e), (s, _) in pairs if s < e - 1e-3)}
+    return out
+
+
+def print_safe_report(r: dict) -> None:
+    print(f"\n### Safe cut times\n\n{r['lines']} lines with safe cut times.\n")
+    print("| side | moved | widening median / 90% / max (ms) | tight edges inside sound | put in silence "
+          "| left: no silence within 0.2 s | left: own neighbour | left: other speaker |")
+    print("|---|---|---|---|---|---|---|---|")
+    for side in ("start", "end"):
+        o = r[side]
+        m = np.array(o["moved"])
+        print(f"| {side} | {len(m)} | {_f(_pct(m, 50))} / {_f(_pct(m, 90))} / {_f(m.max() if len(m) else float('nan'))} | "
+              f"{o['inside']} | {o['fixed']} | {o['no silence within reach']} | {o['own neighbour']} | "
+              f"{o['other speaker']} |")
+    print(f"\nNeighbouring lines of one speaker: safe cut times touching {r['touch']}, overlapping {r['overlap']} "
+          f"(tight times already overlapping: {r['tight_overlap']}); moves overlapping another speaker's line: "
+          f"{r['into_other']}.")
+
+
 # --- loading a run --------------------------------------------------------------------
 
 def _speaker_tracks(transcript: dict) -> dict[str, int]:
@@ -422,6 +465,10 @@ def load_run(transcript_path, regions_path, audio_dir, truth_dir=None):
         rows[2 * k]["bleed"] = rows[2 * k + 1]["bleed"] = bool(it.get("bleed"))
     info = {k: {"threshold_db": round(v[0], 1), "floor_db": round(v[1], 1), "loud_db": round(v[2], 1),
                 "silent_pct": round(100 * float(tracks[k].sil.mean()), 1)} for k, v in thr.items()}
+    if transcript and any(s.get("safe_start") is not None for s in transcript.get("segments", [])):
+        info["safe"] = safe_report(transcript, tracks)
+    if regions:
+        info["regions"] = region_report(regions)
     return rows, truth_rows, info
 
 
@@ -435,7 +482,7 @@ def run(out: Path, media: Path, tracks: list[int] | None, language: str | None) 
     from app.extract import extract_tracks, loudness_profile
     from app.merge import merge
     from app.models import InputSource, Track as TrackModel
-    from app.pipeline import _rms_from
+    from app.pipeline import _rms_from, _silence_from
     from app.transcribe import transcribe_track
 
     out.mkdir(parents=True, exist_ok=True)
@@ -452,22 +499,56 @@ def run(out: Path, media: Path, tracks: list[int] | None, language: str | None) 
         wavs = {k: v for k, v in wavs.items() if k in tracks}
     model = modelstore.active_whisper()
     print(f"speech model {model}, language {language or 'auto-detect'}, word timing on, no cache", flush=True)
-    outputs, labels, profiles, regions = [], [], [], {}
+    outputs, labels, profiles, silences, regions = [], [], [], [], {}
     duration = 0.0
     for k, wav in sorted(wavs.items()):
         duration = max(duration, sf.info(str(wav)).duration)
         outputs.append(transcribe_track(wav, language=language, cache=None))
         profiles.append(loudness_profile(wav))
+        silences.append(TrackSilence.from_wav(wav))
         labels.append(f"Track {k + 1}")
         regions[str(k)] = [[round(s, 3), round(e, 3)] for s, e in detect_speech(wav)]
         print(f"track {k}: {len(outputs[-1]['segments'])} lines, {len(regions[str(k)])} regions", flush=True)
     src = InputSource(filename=media.name, duration=duration,
                       tracks=[TrackModel(track_index=k, speaker=l) for k, l in zip(sorted(wavs), labels)])
-    merged = merge(outputs, labels, [0.0] * len(outputs), sources=[src], rms_fn=_rms_from(profiles))
+    merged = merge(outputs, labels, [0.0] * len(outputs), sources=[src], rms_fn=_rms_from(profiles),
+                   silence_fn=_silence_from(silences))
     (out / "transcript.json").write_text(merged.model_dump_json(indent=1), "utf-8")
     (out / "regions.json").write_text(json.dumps(regions), "utf-8")
     (out / "run.json").write_text(json.dumps({"audio": str(audio_dir), "model": model,
                                               "language": language}), "utf-8")
+
+
+def after(run_dir: Path, out: Path) -> None:
+    """A run made before #40 part 2, given what the app now does: the lines' safe cut times (from each
+    track's silence, as merge() gives them) and Label Track's regions with the detector's wider padding.
+    The lines themselves are the run's, so the tight and safe times compare one to one."""
+    import shutil
+    import time
+    from app.diarize import detect_speech
+    from app.merge import add_safe_cuts
+    from app.models import MergedOutput
+
+    meta = json.loads((run_dir / "run.json").read_text("utf-8"))
+    audio = Path(meta.get("audio") or run_dir / "wav")
+    merged = MergedOutput.model_validate_json((run_dir / "transcript.json").read_text("utf-8"))
+    st = _speaker_tracks(merged.model_dump())
+    wavs = _wavs_in(audio)
+    t0 = time.perf_counter()
+    sil = {k: TrackSilence.from_wav(wavs[k]) for k in sorted(set(st.values()))}
+    add_safe_cuts(merged.segments, lambda seg, side: sil[st[seg.speaker]].safe_time(
+        seg.start if side == "start" else seg.end, side))
+    secs = time.perf_counter() - t0
+    old = json.loads((run_dir / "regions.json").read_text("utf-8")) if (run_dir / "regions.json").exists() else {}
+    regions = {k: [[round(s, 3), round(e, 3)] for s, e in detect_speech(wavs[int(k)])] for k in old}
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "transcript.json").write_text(merged.model_dump_json(indent=1), "utf-8")
+    (out / "regions.json").write_text(json.dumps(regions), "utf-8")
+    (out / "run.json").write_text(json.dumps({**meta, "audio": str(audio), "safe_cut_seconds": round(secs, 2)}), "utf-8")
+    if (run_dir / "truth").is_dir() and not (out / "truth").exists():
+        shutil.copytree(run_dir / "truth", out / "truth")
+    print(f"{out.name}: {len(merged.segments)} lines, safe cut times for {len(sil)} tracks in {secs:.1f} s, "
+          f"{sum(len(v) for v in regions.values())} regions", flush=True)
 
 
 def sim_truth(d: Path) -> None:
@@ -492,7 +573,7 @@ def sim_truth(d: Path) -> None:
 
 def table(runs: list[Path], transcript, regions, audio, truth, json_out, by_track) -> None:
     all_rows, all_truth, have_truth = [], [], True
-    sets = []
+    sets, safe_reports = [], []
     for r in runs:
         meta = json.loads((r / "run.json").read_text("utf-8")) if (r / "run.json").exists() else {}
         sets.append((r.name, r / "transcript.json", r / "regions.json",
@@ -504,7 +585,12 @@ def table(runs: list[Path], transcript, regions, audio, truth, json_out, by_trac
                                      g if g and Path(g).exists() else None, a, tr)
         print(f"{name}: " + "; ".join(f"track {k}: quiet under {v['threshold_db']} dBFS (floor {v['floor_db']}, "
                                       f"loud speech {v['loud_db']}), {v['silent_pct']}% silence"
-                                      for k, v in info.items()))
+                                      for k, v in info.items() if isinstance(k, int)))
+        if "safe" in info:
+            safe_reports.append(info["safe"])
+        if "regions" in info:
+            print("regions: " + "; ".join(f"track {k}: {v['regions']} ({v['length']} s), {v['touch']} touching, "
+                                          f"{v['overlap']} overlapping" for k, v in info["regions"].items()))
         for x in rows:
             x["run"] = name
         all_rows += rows
@@ -515,6 +601,8 @@ def table(runs: list[Path], transcript, regions, audio, truth, json_out, by_trac
                 x["run"] = name
             all_truth += trows
     print_tables(all_rows, "Measured on the recorded tracks", by_track)
+    if safe_reports:
+        print_safe_report(_add_reports(safe_reports))
     if have_truth and all_truth:
         own = [x for x in all_rows if x["own"]]
         own_truth = [x for x in all_truth if x["own"]]
@@ -525,7 +613,7 @@ def table(runs: list[Path], transcript, regions, audio, truth, json_out, by_trac
         print("\nMeasured against the truth, own voice only:\n")
         print("| edges | n | agree | inside by both | measured only | truth only | cut difference median / 90% (ms) |")
         print("|---|---|---|---|---|---|---|")
-        for kind in ("region", "line", "word"):
+        for kind in ("region", "line", "safe cut", "word"):
             for side in ("start", "end"):
                 a = [x for x in own if x["kind"] == kind and x["side"] == side]
                 b = [x for x in own_truth if x["kind"] == kind and x["side"] == side]
@@ -545,6 +633,9 @@ def main() -> None:
     p.add_argument("media")
     p.add_argument("--tracks", type=int, nargs="+")
     p.add_argument("--language", default=None, help="e.g. en; default: auto-detect, as the app")
+    p = sub.add_parser("after")
+    p.add_argument("run")
+    p.add_argument("out")
     p = sub.add_parser("sim-truth")
     p.add_argument("dir")
     p = sub.add_parser("table")
@@ -558,6 +649,8 @@ def main() -> None:
     a = ap.parse_args()
     if a.step == "run":
         run(Path(a.out), Path(a.media), a.tracks, a.language)
+    elif a.step == "after":
+        after(Path(a.run), Path(a.out))
     elif a.step == "sim-truth":
         sim_truth(Path(a.dir))
     else:

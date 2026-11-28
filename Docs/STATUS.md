@@ -1869,6 +1869,127 @@ voices; English only; large-v3 only. The spelling-based sound classes are rough.
 be told apart. Not measured: other word-timing languages and models, a recording with music,
 Label Track's transcription of hand-labelled regions.
 
+## Safe cut times, and wider Label Track regions (2026-11-28, #40 part 2)
+
+Built from part 1's numbers. The owner cuts video from these transcripts (often an AI picks the start
+and end times from it), and a cut must not land inside a sound. Subtitles still want the tight times,
+so both pairs are kept.
+
+**Label Track regions.** `detect_speech` (`diarize.py`) now passes `speech_pad_ms=100` to silero-VAD
+(`SPEECH_PAD_MS`), up from the library's 30 ms. Nothing else in the detector changed (its regions are
+still rounded to 0.1 s). Two regions can't overlap: where the gap between two speech stretches is
+under twice the padding, the library gives each side half of it, so they meet. On the real recording
+64 pairs of neighbouring regions on track 0 (of 611 regions) now touch, 72 and 83 on tracks 1 and 2; none
+overlap.
+Touching regions behave as before in Label Track: same speaker, their audio is joined; different
+speakers, no overlap is flagged. The page's own **Region pad** still widens them further when set, and
+then neighbours closer than twice it overlap, as they did before.
+
+**Safe cut times.** Every transcribed line gets `safe_start` and `safe_end` beside `start` and `end`
+(`Segment` in `models.py`). The rules:
+- *Silence* is part 1's definition, now in the app (`app/silence.py`, `TrackSilence`): 10 ms frames of
+  the speaker's own track, quiet under the higher of the noise floor plus 6 dB and loud speech minus
+  40 dB, at least 50 ms of them; the track's own start and end count as silence. `edge_clip_measure.py`
+  imports it from there, so the two can't drift apart. The 50 ms `loudness_profile` is untouched.
+- A start moves back, and an end forward, to the edge of the nearest silence (the start of the first
+  sound frame, the end of the last), when that lies within 0.2 s. An edge already in silence stays.
+- *Same speaker:* an edge never passes the middle of the gap to the same speaker's previous or next
+  line (part 1's limit). The same rule at both ends means two lines of one speaker can meet in the
+  middle but never overlap.
+- *Other speakers:* the stretch a move adds may not overlap another speaker's line. A cut there would
+  land in that speaker's sound in the mixed recording, and pull a sliver of their words into the
+  clip. A line flagged `bleed_suspected` is the same voice on another microphone, so it doesn't count.
+- When a move breaks a rule, or no silence lies within reach (sentences run together, people talking
+  at once), that edge's safe cut time is the line's own time. Nothing marks those lines yet;
+  `TrackSilence.safe_time` returning None is where "no silence found" can be picked up later.
+- *Where:* Transcribe & Merge and Batch (both pipelines, `pipeline.py`: each track's silence is read
+  from its wav before the wav is deleted, as small runs of frames, and handed to `merge()` through a
+  new `silence_fn` hook, like `rms_fn`); Label Track's transcription (`transcribe_regions`: all its
+  speakers sit on the one track, so its silence serves them all). They come from the audio on every
+  run, not from the transcription cache, so a cached re-run gives the same times. Cost: about 0.4 s
+  per 81-minute track to read its silence; the rules take milliseconds.
+- *Edited lines:* a line whose start, end or speaker is changed by hand (Edit Transcript or
+  `edit-lines`), and an added line, loses its safe cut times (they were found for the old times on the
+  old speaker's track). Text edits, renaming a speaker everywhere, and deleting lines keep them.
+- *Older and imported transcripts* (JSON from before, SRT/TXT/CSV, Descript, Premiere, Resolve) have
+  none; they open and export exactly as before. The fields are left out of the JSON when unknown, not
+  written as null, so an older file's JSON export is unchanged.
+
+**Where they show up.**
+- In the transcript: `safe_start` / `safe_end` per line in the JSON export and in `get-transcript`
+  (rounded to 0.01 s, as `start` / `end`; only on lines that have them), and in `transcribe`'s
+  `full` result. Nothing renamed or removed.
+- **Safe cut times** export choice (Export panels on every tab, Batch settings; `export --safe-cut` /
+  `run-batch --safe-cut`, MCP `safe_cut`), off by default: every format (SRT, TXT, CSV, JSON) writes
+  each line's safe cut times in place of its own, as Pad does (the JSON keeps both pairs). Lines without
+  them keep their own times; the export summary says on how many lines it applies, and `export`'s
+  result carries a `note` with the count. Pad is added on top of the safe cut times; the SRT minimum
+  duration still lengthens short subtitles afterwards; SRT splits inside a line stay on word timing.
+- In the editor: the hover text of a line's Start and End gives its safe cut time ("Safe cut start:
+  00:01:02.35 (0.12 s earlier, in silence)"). No new column.
+
+**Before and after.** `edge_clip_measure.py after RUN OUT` gives a part 1 run the safe cut times and
+the new regions without transcribing again, so the lines are the same ones; `table` now measures
+`safe cut start / end` beside the tight edges and prints how far they moved and why an edge stayed.
+
+Real recording, track 0 (the one clean microphone), 381 lines, 611 regions. Share of edges inside
+sound, cut median / 90% / max in ms:
+
+| edges | before | after |
+|---|---|---|
+| region start | 40.3% · 40 / 100 / 720 | 7.4% · 70 / 474 / 750 |
+| region end | 9.8% · 50 / 240 / 820 | 5.1% · 70 / 380 / 830 |
+| line start (tight, unchanged) | 60.1% · 130 / 702 / 1,990 | safe cut start 32.3% · 330 / 1,014 / 1,990 |
+| line end (tight, unchanged) | 46.7% · 115 / 700 / 1,870 | safe cut end 24.1% · 285 / 877 / 1,870 |
+
+Region length on track 0: 1,138 s before, 1,224 s after (8% more). Tracks 1 and 2 (one shared room,
+where "sound" is often the other person; 810 lines, 1,623 regions): line starts 54.4% to 35.6%, ends
+59.5% to 41.9%; region starts 40.1% to 11.3%, ends 22.7% to 13.7%.
+
+Generated files (7 `bleed_sim.py` files), own voice, against the truth:
+
+| edges | before | after |
+|---|---|---|
+| region start | 18.4% · 20 / 50 / 70 | 0% |
+| region end | 0% | 0% |
+| line start | 80.3% · 70 / 120 / 140 | safe cut start 22.7% · 60 / 116 / 120 |
+| line end | 47.5% · 50 / 110 / 980 | safe cut end 10.6% · 80 / 960 / 980 |
+
+The measurement still agrees with the truth on 97% and 95.5% of the safe cut starts and ends.
+
+**What the safe cut times did** (track 0; "with sound outside" also counts edges with no silence
+within 2 s, which the table above leaves out as "no silence before neighbour"):
+
+| side | moved | widening median / 90% / max | with sound outside | put in silence | left: no silence within 0.2 s | left: own neighbour | left: another speaker's line |
+|---|---|---|---|---|---|---|---|
+| start | 119 lines | 64 / 150 / 195 ms | 262 | 106 | 115 | 19 | 22 |
+| end | 93 lines | 64 / 141 / 187 ms | 212 | 86 | 93 | 19 | 14 |
+
+All three tracks: 277 starts and 246 ends moved, at most 200 ms. No two lines of one speaker have
+touching or overlapping safe cut times, and no move overlaps another speaker's line (all files, real
+and generated). Edges still inside sound are mostly lines with no silence within 0.2 s: sentences run
+together and split into two lines, or a word that runs on; the rest would have crossed the middle of
+the gap to the same speaker's next line, or run into someone else talking. Those are the cases a mark
+would be for (not built). On the generated files the moves are smaller (median 60 ms at starts, 49 ms
+at ends), and of the own-voice edges in sound they put 72% of the starts and 78% of the ends in silence.
+
+**Live run.** A real server of its own (own port, cache and settings), driven through the CLI, on the
+whole real recording: `transcribe` (large-v3, Auto-detect, word timing on; 4 min 46 s for the three
+tracks), `get-transcript` (1,191 lines, every one with `safe_start` / `safe_end`; 277 starts and 246
+ends moved, the same as `after` gave from part 1's run), then `export` of SRT, TXT, CSV and JSON with
+and without `--safe-cut`, and the same SRT export from the page (Edit Transcript, the JSON opened,
+the choice off and on) in a headless, muted browser. The page's two SRT files are identical to the
+CLI's. Between the tight and the safe SRT the text and the cue count (1,539) are the same; 277 cues
+start earlier and 244 end later, each by at most 0.2 s, and only on a line's first or last cue.
+Where the SRT minimum duration lengthened a short subtitle, its end follows its now earlier start, so
+73 of those subtitles end up to 0.2 s sooner than in the tight SRT (still never before the line's
+own end). In the page, changing a line's End cleared its hover text and that line went back to its
+own start in the safe SRT; nothing else changed.
+
+**Not done here:** word times, a mark for lines without silence, lines that end early before a number
+such as "$4,000", any other speech detector setting. Caveats as part 1: one real recording, English,
+large-v3; on tracks 1 and 2 loudness can't tell the speaker from the other person.
+
 ## Partial / outstanding (v1 polish)
 
 - **FR-MG-4 bleed (P1):** detection flags `bleed_suspected`; the louder mic's line is marked

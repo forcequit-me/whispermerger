@@ -35,6 +35,24 @@ class ExportOptions:
     label_on_change: bool = False
     # TXT: start each line with "[start --> end]". Off, with show_speakers off too, leaves the text alone.
     txt_timestamps: bool = True
+    # Write each line's safe cut start and end (moved out to the nearest silence, #40) in place of its
+    # own times, in every format. A line without them (edited times, added, an older transcript) keeps
+    # its own. Padding is added on top; the SRT minimum duration still applies.
+    safe_cut: bool = False
+
+
+def safe_cut_times(merged: MergedOutput) -> MergedOutput:
+    """Return a copy of `merged` whose lines start and end at their safe cut times, where they have
+    them (render-time only, like pad_segments; words keep their real timing)."""
+    segs = [seg.model_copy(update={"start": seg.safe_start if seg.safe_start is not None else seg.start,
+                                   "end": seg.safe_end if seg.safe_end is not None else seg.end})
+            for seg in merged.segments]
+    return merged.model_copy(update={"segments": segs})
+
+
+def export_times(merged: MergedOutput, opts: "ExportOptions") -> MergedOutput:
+    """The line times every format writes: the safe cut times when chosen, then the padding."""
+    return pad_segments(safe_cut_times(merged) if opts.safe_cut else merged, opts.pad_seconds)
 
 
 def pad_segments(merged: MergedOutput, pad: float) -> MergedOutput:
@@ -150,11 +168,16 @@ def _segment_cues(seg: Segment, opts: ExportOptions, label: bool = True):
         for k, words_per_cue in enumerate(cues):
             flat = [w for line in words_per_cue for w in line]
             start, end = flat[0].start, flat[-1].end
-            # Words keep their real timing (pad_segments leaves them alone), so apply the padding
-            # here: only the segment's outer edges move; split points inside stay on word timing.
+            # Words keep their real timing (pad_segments leaves them alone), so apply the safe cut
+            # times and the padding here: only the segment's outer edges move; split points inside
+            # stay on word timing.
             if k == 0:
+                if opts.safe_cut and seg.safe_start is not None:
+                    start = seg.safe_start
                 start = max(0.0, start - opts.pad_seconds)
             if k == len(cues) - 1:
+                if opts.safe_cut and seg.safe_end is not None:
+                    end = seg.safe_end
                 end += opts.pad_seconds
             text = "\n".join(" ".join(w.word.strip() for w in line) for line in words_per_cue)
             yield start, _enforce_min(start, end, opts.min_duration), _prefix(tag(k), text)
