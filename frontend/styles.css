@@ -44,7 +44,6 @@ header .sub { color: var(--muted); font-size: 12px; }
 .icon-btn svg { flex: none; }
 .cache-label { display: inline-flex; flex-direction: column; line-height: 1.15; text-align: left; white-space: nowrap; }
 .cache-label small { font-size: 10px; color: var(--muted); font-family: var(--mono); }
-.cache-label small.err { color: var(--bleed); }
 .icon-only { display: inline-flex; align-items: center; justify-content: center; padding: 6px; line-height: 0; }
 .icon-only svg { flex: none; }
 #shutdown-btn { color: var(--muted); background: transparent; border-color: transparent; margin-left: 8px; }
@@ -162,19 +161,25 @@ dialog.export-summary h2 { margin: 0 0 12px; }
 dialog.export-summary dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; margin: 0 0 16px; font-size: 13px; }
 dialog.export-summary dt { color: var(--muted); }
 dialog.export-summary dd { margin: 0; }
+/* The in-page confirm box (Clear cache, Shutdown, Remove speaker, …), in the Export summary's style. */
+dialog.confirm-box { width: min(420px, calc(100vw - 32px)); }
+dialog.confirm-box .confirm-text { margin: 0 0 16px; white-space: pre-line; }
 .progress-wrap { display: none; }
 .progress-wrap.show { display: block; }
-/* Transcribe & Merge: one compact line under the run button; collapses to the message when done. */
-#progress-wrap { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
-#progress-wrap .progress-line { display: flex; align-items: center; gap: 12px; }
+/* Transcribe & Merge, Label Track and the Benchmark: one compact line under the run button;
+   collapses to the message when done. */
+.progress-compact { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
+.progress-compact .progress-line { display: flex; align-items: center; gap: 12px; }
 #progress-wrap .stage-steps { margin: 0; flex: none; gap: 12px; }
 #progress-wrap .stage-steps li { flex: none; }
 #progress-wrap .stage-steps li::after { display: none; }
-#progress-wrap .bar { flex: 1; height: 8px; min-width: 80px; }
-#progress-wrap .progress-pct { font-size: 15px; min-width: 3.5ch; text-align: right; }
-#progress-wrap .progress-msg { margin-top: 6px; }
-#progress-wrap.finished .progress-line { display: none; }
-#progress-wrap.finished .progress-msg { margin-top: 0; color: var(--ok); }
+.progress-compact .bar { flex: 1; height: 8px; min-width: 80px; }
+.progress-compact .progress-pct { font-size: 15px; min-width: 3.5ch; text-align: right; }
+.progress-compact .progress-msg { margin-top: 6px; }
+.progress-compact.finished .progress-line { display: none; }
+.progress-compact.finished .progress-msg { margin-top: 0; color: var(--ok); }
+#bench-progress { margin-top: 8px; padding-top: 0; border-top: none; }
+#bench-status.done { color: var(--ok); }
 .progress-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 12px; }
 .progress-head h2 { margin: 0; }
 .progress-pct { font-size: 26px; font-weight: 700; letter-spacing: .5px; color: var(--text);
@@ -192,6 +197,11 @@ dialog.export-summary dd { margin: 0; }
   box-shadow: 0 0 0 3px rgba(91,157,255,.2); }
 .stage-steps li.done { color: var(--ok); }
 .stage-steps li.done .dot { background: var(--ok); border-color: var(--ok); box-shadow: none; }
+/* Paused: the stage reached stays lit with a hollow dot. Ended (canceled, failed, lost): the stage
+   reached is only marked, and nothing is lit. */
+.stage-steps li.active.paused .dot { background: transparent; box-shadow: none; }
+.stage-steps li.reached { color: var(--text); }
+.stage-steps li.reached .dot { background: var(--muted); border-color: var(--muted); }
 
 .bar { height: 12px; background: var(--panel-2); border-radius: 6px; overflow: hidden; border: 1px solid var(--line); }
 .bar > div { height: 100%; width: 0; background: linear-gradient(90deg, var(--accent), #7db4ff);
@@ -311,6 +321,10 @@ table.editor tr.editing { background: var(--panel-2); }
 .spacer { flex: 1; }
 .hidden { display: none; }
 .err { color: var(--bleed); font-size: 12px; }
+/* Clear cache's refusal: just under the header's end, so the header itself keeps its one line. */
+header .err-beside { position: absolute; top: calc(100% + 6px); right: 22px; z-index: 5; max-width: 420px;
+  padding: 6px 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
+header .err-beside:empty { display: none; }
 .warn { color: var(--overlap); font-size: 12px; }
 /* A run's question for the user (a big download nobody chose): the text, then its answers. */
 .question { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--overlap); border-radius: 8px;
@@ -368,3 +382,5 @@ table.models td .mname { margin-right: 8px; }
 .models-grid .dl-live { flex-basis: 100%; }
 /* Row height is set by the action buttons, so keep them small in the model lists. */
 table.models td.act button, .models-grid .mg-item button { font-size: 12px; padding: 4px 10px; }
+/* A refused model button's sentence wraps beside the buttons instead of widening the row. */
+.models .dl .err { white-space: normal; text-align: right; max-width: 360px; }

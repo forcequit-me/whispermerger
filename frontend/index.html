@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>WhisperMerger</title>
   <link rel="icon" type="image/svg+xml" href="favicon.svg" />
-  <link rel="stylesheet" href="styles.css?v=35" />
+  <link rel="stylesheet" href="styles.css?v=36" />
 </head>
 <body>
   <header>
@@ -219,7 +219,7 @@
           <button id="run-btn" class="primary">Transcribe &amp; Merge</button>
         </div>
         <!-- Compact progress, right under the button so options and transcript stay together. -->
-        <div class="progress-wrap" id="progress-wrap">
+        <div class="progress-wrap progress-compact" id="progress-wrap">
           <div class="progress-line">
             <ol class="stage-steps" id="stage-steps">
               <li data-stage="extract"><span class="dot"></span>Extract</li>
@@ -319,17 +319,15 @@
             </select></label>
           <span id="label-status" class="muted field-note"></span>
         </div>
-        <div class="progress-wrap" id="label-progress" style="margin-top:12px">
-          <div class="progress-head">
-            <h2>Progress</h2>
-            <div class="spacer"></div>
+        <!-- Compact progress, as on Transcribe & Merge (no stages here). -->
+        <div class="progress-wrap progress-compact" id="label-progress">
+          <div class="progress-line">
+            <div class="bar" title="% = share of labeled speech transcribed · moves one speaker at a time; Pause/Cancel take effect between speakers"><div id="label-bar"></div></div>
+            <span class="progress-pct" id="label-pct">0%</span>
             <button id="label-pause" class="ghost" style="display:none">Pause</button>
             <button id="label-cancel" class="ghost" style="display:none">Cancel</button>
-            <span class="progress-pct" id="label-pct">0%</span>
           </div>
-          <div class="bar"><div id="label-bar"></div></div>
           <div class="progress-msg" id="label-progress-msg"></div>
-          <div class="progress-note">% = share of labeled speech transcribed · moves one speaker at a time; Pause/Cancel take effect between speakers</div>
         </div>
       </div>
 
@@ -389,7 +387,6 @@
         <button class="subtab active" data-sub="speech">Speech models <span class="meta" id="models-speech-count"></span></button>
         <button class="subtab" data-sub="align">Word-timing models <span class="meta" id="models-align-count"></span></button>
       </div>
-      <div id="models-err" class="err"></div>
       <div id="models-load" class="muted" style="display:none"></div>
       <div class="panel" id="models-speech">
         <h2>Speech models</h2>
@@ -400,6 +397,12 @@
           <button id="bench-run" class="ghost">Benchmark downloaded models</button>
           <button id="bench-cancel" class="ghost" style="display:none">Cancel</button>
           <span id="bench-status" class="muted">Times each downloaded model on this machine, on a sentence read by the Windows voice.</span>
+        </div>
+        <div class="progress-wrap progress-compact" id="bench-progress">
+          <div class="progress-line">
+            <div class="bar" title="% = share of the downloaded models timed"><div id="bench-bar"></div></div>
+            <span class="progress-pct" id="bench-pct">0%</span>
+          </div>
         </div>
         <table class="models" id="bench-results" style="display:none; margin-top:8px"></table>
         <div class="row" style="margin-top:12px">
@@ -430,7 +433,7 @@
     </section>
   </main>
 
-  <script src="app.js?v=55"></script>
-  <script type="module" src="labeltrack.js?v=16"></script>
+  <script src="app.js?v=56"></script>
+  <script type="module" src="labeltrack.js?v=17"></script>
 </body>
 </html>
