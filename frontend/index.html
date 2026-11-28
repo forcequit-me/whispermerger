@@ -129,6 +129,12 @@
         </div>
       </div>
 
+      <!-- While a batch runs, the Projects and Output panels fold into this one line. -->
+      <div class="panel batch-folded" id="batch-folded" style="display:none">
+        <span id="batch-folded-text"></span>
+        <button id="batch-unfold" class="ghost">Edit</button>
+      </div>
+
       <div class="panel" id="batch-status-panel" style="display:none">
         <div class="progress-head">
           <h2>Progress</h2>
@@ -139,6 +145,7 @@
           <button id="pause-batch" class="ghost" style="display:none">Pause</button>
           <button id="cancel-batch" class="ghost" style="display:none">Cancel batch</button>
           <button id="retry-batch" class="ghost" style="display:none">Retry failed</button>
+          <span id="batch-run-err" class="err"></span>
         </div>
         <div id="batch-status" style="margin-top:12px"></div>
       </div>

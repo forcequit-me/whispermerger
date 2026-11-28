@@ -1506,13 +1506,24 @@ function addProject() {
   $("#add-project-entry").onclick = addProject;
   $("#choose-folder").onclick = chooseFolder;
   $("#run-batch").onclick = runBatch;
+  $("#batch-unfold").onclick = () => foldBatchSetup(false);
 })();
+
+// While a batch runs, the Projects and Output panels fold into one line ("2 projects · D:\Out ·
+// Edit"); Edit opens them again, and so does the batch's end.
+let batchFolded = false, batchFoldText = "";
+function foldBatchSetup(fold) {
+  batchFolded = fold;
+  $("#batch-folded-text").textContent = batchFoldText;
+  $("#batch-folded").style.display = fold ? "" : "none";
+  renderProjects();
+}
 
 function renderProjects() {
   const has = projects.length > 0;                       // empty → show the entry hero, hide work panels
   $("#batch-entry").style.display = has ? "none" : "";
-  $("#batch-projects-panel").style.display = has ? "" : "none";
-  $("#batch-output-panel").style.display = has ? "" : "none";
+  $("#batch-projects-panel").style.display = has && !batchFolded ? "" : "none";
+  $("#batch-output-panel").style.display = has && !batchFolded ? "" : "none";
   const root = $("#projects");
   root.innerHTML = "";
   projects.forEach((proj, pi) => root.append(buildProjectCard(proj, pi)));
@@ -1627,35 +1638,46 @@ function addToProject(proj, btn) {
   const folderBtn = el("button", { className: "ghost", textContent: "Folder…" });
   const menu = el("span", { className: "addmenu", style: "display:inline-flex; gap:6px; margin-left:6px" },
     filesBtn, folderBtn);
-  filesBtn.onclick = () => { menu.remove(); pickFiles(proj); };
-  folderBtn.onclick = () => { menu.remove(); pickFolder(proj); };
+  showError(btn, "");
+  filesBtn.onclick = () => { menu.remove(); pickFiles(proj, btn); };
+  folderBtn.onclick = () => { menu.remove(); pickFolder(proj, btn); };
   btn.insertAdjacentElement("afterend", menu);
 }
 
-async function pickFiles(proj) {
-  $("#batch-err").textContent = "";
-  const res = await fetch("/api/browse", { method: "POST" });
-  if (!res.ok) { $("#batch-err").textContent = "Picker failed: " + (await errorText(res)); return; }
+// btn: the project's "Add files / folder" button, where a refusal is said.
+async function pickFiles(proj, btn) {
+  let res;
+  try { res = await fetch("/api/browse", { method: "POST" }); }
+  catch { showError(btn, failText("open the file picker", "the server didn't answer")); return; }
+  if (!res.ok) { showError(btn, failText("open the file picker", await errorText(res))); return; }
   proj.files.push(...(await res.json()));
   renderProjects();
 }
 
-async function pickFolder(proj) {
-  $("#batch-err").textContent = "Scanning folder for audio/video…";
+async function pickFolder(proj, btn) {
+  // The scan can take a while: the button says so meanwhile, as a picker button does.
+  const label = btn.textContent;
+  btn.disabled = true; btn.textContent = "Scanning folder for audio/video…";
   let res;
   try {
     res = await fetchTO("/api/add-folder", { method: "POST" }, 600000);
-  } catch (e) { $("#batch-err").textContent = "Folder scan timed out."; return; }
-  if (!res.ok) { $("#batch-err").textContent = "Folder scan failed: " + (await errorText(res)); return; }
+  } catch (e) { res = null; }
+  btn.disabled = false; btn.textContent = label;
+  if (!res) { showError(btn, failText("add the folder", "the scan didn't finish within 10 minutes")); return; }
+  if (!res.ok) { showError(btn, failText("add the folder", await errorText(res))); return; }
   const found = await res.json();
-  $("#batch-err").textContent = found.length ? "" : "No audio/video files found in that folder.";
+  if (!found.length) { showError(btn, failText("add the folder", "it has no audio or video files")); return; }
   proj.files.push(...found);
   renderProjects();
 }
 
 async function chooseFolder() {
-  const res = await fetch("/api/browse-folder", { method: "POST" });
-  if (!res.ok) return;
+  const btn = $("#choose-folder");
+  showError(btn, "");
+  let res;
+  try { res = await fetch("/api/browse-folder", { method: "POST" }); }
+  catch { showError(btn, failText("open the folder picker", "the server didn't answer")); return; }
+  if (!res.ok) { showError(btn, failText("open the folder picker", await errorText(res))); return; }
   const { path } = await res.json();
   if (path) { outputFolder = path; $("#out-folder-path").textContent = path; }
 }
@@ -1664,9 +1686,9 @@ function runBatch() {
   const err = $("#batch-err");
   err.textContent = "";
   const usable = projects.filter((p) => p.files.length);
-  if (!usable.length) { err.textContent = "Add at least one project with files."; return; }
+  if (!usable.length) { err.textContent = failText("start the batch", "no project has files yet"); return; }
   const mode = document.querySelector("input[name=outmode]:checked").value;
-  if (mode === "folder" && !outputFolder) { err.textContent = "Choose an output folder."; return; }
+  if (mode === "folder" && !outputFolder) { err.textContent = failText("start the batch", "choose an output folder first"); return; }
 
   // Resolve each project's output: its own settings if overriding, else the global defaults.
   const gFormats = globalFormats(), gPerFile = globalPerFile();
@@ -1675,7 +1697,7 @@ function runBatch() {
     perFile: p.override ? !!p.perFile : gPerFile,
     formats: p.override ? (p.formats || []) : gFormats,
   }));
-  if (resolved.some((r) => !r.formats.length)) { err.textContent = "Pick at least one output format."; return; }
+  if (resolved.some((r) => !r.formats.length)) { err.textContent = failText("start the batch", "pick at least one output format"); return; }
 
   // Long speaker names: warn once, and run only on a second click ("Run anyway"), so it isn't missed.
   const long = resolved.flatMap(({ p }) => longSpeakerNames(
@@ -1714,6 +1736,8 @@ function runBatch() {
       })),
     })),
   };
+  batchFoldText = `${usable.length} project${usable.length === 1 ? "" : "s"} · `
+    + (mode === "folder" ? outputFolder : "next to each project's source files");
   startBatch(body);
 }
 
@@ -1726,17 +1750,21 @@ async function startBatch(body) {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
     }, 30000);
   } catch (e) {
-    $("#batch-err").textContent = "couldn't reach the server to start the batch."; btn.disabled = false; return;
+    $("#batch-err").textContent = failText("start the batch", "the server didn't answer"); btn.disabled = false; return;
   }
-  if (!res.ok) { $("#batch-err").textContent = "Batch failed: " + (await errorText(res)); btn.disabled = false; return; }
+  if (!res.ok) { $("#batch-err").textContent = failText("start the batch", await errorText(res)); btn.disabled = false; return; }
   const { batch_id } = await res.json();
   $("#batch-status-panel").style.display = "";
   pollBatch(batch_id, btn, true);
 }
 
-// reveal: scroll to the Progress panel once it has content (it opens below the setup panels, often off screen).
+// reveal: scroll to the folded setup line and the Progress panel under it once it has content.
 function pollBatch(id, btn, reveal = false) {
   const cancelBtn = $("#cancel-batch"), retryBtn = $("#retry-batch"), pauseBtn = $("#pause-batch");
+  const runErr = $("#batch-run-err");                  // refusals of these buttons, and a lost batch
+  runErr.textContent = "";
+  $("#batch-status-panel").classList.remove("stale");
+  foldBatchSetup(true);
   cancelBtn.style.display = ""; cancelBtn.disabled = false; cancelBtn.textContent = "Cancel batch";
   retryBtn.style.display = "none";
   cancelBtn.onclick = async () => {
@@ -1748,27 +1776,29 @@ function pollBatch(id, btn, reveal = false) {
   pauseBtn.onclick = async () => {
     pauseBtn.disabled = true;
     const action = paused ? "resume" : "pause";        // toggle against the known state
-    pauseBtn.textContent = paused ? "Resuming…" : "Pausing… (current track finishes)";
+    pauseBtn.textContent = paused ? "Resuming…" : "Pausing…";
     try { await fetch(`/api/batch/${id}/${action}`, { method: "POST" }); } catch {}
   };
   const finish = () => {
     btn.disabled = false;
     cancelBtn.style.display = "none";
     pauseBtn.style.display = "none"; pauseBtn.textContent = "Pause"; pauseBtn.disabled = false;
+    foldBatchSetup(false);
   };
   const tick = async () => {
     let b;
     try {
       const r = await fetchTO(`/api/batch/${id}`);
       if (r.status >= 400 && r.status < 500) {         // refused for good (e.g. "unknown batch" after a server restart)
-        $("#batch-err").textContent = `The server no longer knows this batch (${await errorText(r)}), probably because it restarted. Press Run batch to run it again.`;
+        runErr.textContent = `The server no longer knows this batch (${await errorText(r)}), probably because it restarted. Press Run batch to run it again.`;
+        $("#batch-status-panel").classList.add("stale");   // its last progress, greyed: nothing there is live now
         finish(); return;
       }
       if (!r.ok) throw new Error(await errorText(r));
       b = await r.json();
     } catch (e) { setTimeout(tick, 1500); return; }   // transient — keep waiting, don't die
     renderBatchStatus(b, id, btn);
-    if (reveal) { reveal = false; $("#batch-status-panel").scrollIntoView({ block: "start" }); }
+    if (reveal) { reveal = false; $("#batch-folded").scrollIntoView({ block: "nearest" }); }
     showQuestion(pauseBtn.parentElement, b.question, `/api/batch/${id}/answer`);
     paused = !!b.paused;                                // sync the toggle to the server
     pauseBtn.disabled = false;
@@ -1785,13 +1815,14 @@ function pollBatch(id, btn, reveal = false) {
         retryBtn.textContent = `Retry ${failed} failed/canceled`;
         retryBtn.onclick = async () => {
           retryBtn.disabled = true;
+          runErr.textContent = "";
           try {
             const r = await fetchTO(`/api/batch/${id}/retry`,
               { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }, 30000);
-            if (!r.ok) { $("#batch-err").textContent = "Retry failed: " + (await errorText(r)); retryBtn.disabled = false; return; }
+            if (!r.ok) { runErr.textContent = failText("retry", await errorText(r)); retryBtn.disabled = false; return; }
             retryBtn.style.display = "none";
             pollBatch(id, btn);                        // resume polling the same batch
-          } catch (e) { $("#batch-err").textContent = "Couldn't reach server for retry."; retryBtn.disabled = false; }
+          } catch (e) { runErr.textContent = failText("retry", "the server didn't answer"); retryBtn.disabled = false; }
         };
       }
       return;
@@ -1809,6 +1840,10 @@ const BATCH_STATE = {
   error:    { label: "Failed",   cls: "error" },
   canceled: { label: "Canceled", cls: "canceled" },
 };
+// While a paused batch has released the GPU, what was running reads "Paused" (in the neutral chip).
+let batchParked = false;
+const batchMeta = (status) => batchParked && status === "running" ? { label: "Paused", cls: "queued" }
+  : BATCH_STATE[status] || { label: status, cls: "queued" };
 
 function renderBatchStatus(b, id, btn) {
   // Overall bar: weighted by each project's audio length × tracks, so a long project moves it more.
@@ -1816,10 +1851,14 @@ function renderBatchStatus(b, id, btn) {
   $("#batch-bar").style.width = pct + "%";
   $("#batch-pct").textContent = pct + "%";
 
-  const counts = { queued: 0, running: 0, done: 0, error: 0, canceled: 0 };
-  b.projects.forEach((p) => { counts[p.status] = (counts[p.status] || 0) + 1; });
-  const total = b.projects.length;
   const ended = b.status === "done" || b.status === "canceled";
+  batchParked = !!(b.paused && b.gpu_freed && !ended);
+  const counts = { queued: 0, running: 0, paused: 0, done: 0, error: 0, canceled: 0 };
+  b.projects.forEach((p) => {
+    const k = batchParked && p.status === "running" ? "paused" : p.status;
+    counts[k] = (counts[k] || 0) + 1;
+  });
+  const total = b.projects.length;
 
   // Audio totals make the % concrete: it's measured by audio length × tracks, so show how much of
   // that total has been transcribed vs the whole (e.g. "2h 44m / 7h 24m audio").
@@ -1829,12 +1868,12 @@ function renderBatchStatus(b, id, btn) {
     ? ` · ${fmtAudio(doneWeight)} / ${fmtAudio(totalWeight)} audio` : "";
 
   const pauseText = (b.paused && !ended)
-    ? (b.gpu_freed ? "  ·  Paused · GPU released" : "  ·  Pausing… (current track finishes)")
+    ? (b.gpu_freed ? "  ·  Paused · GPU released" : "  ·  Pausing… (finishing the current track)")
     : "";
   const summaryText = `${counts.done} of ${total} projects complete${pauseText}`;
   const overallText = ` · overall ${pct}%${audioText} · ${fmtElapsed(b.elapsed)} elapsed`;
   const parts = [];
-  for (const [k, label] of [["running", "running"], ["queued", "queued"], ["done", "done"],
+  for (const [k, label] of [["running", "running"], ["paused", "paused"], ["queued", "queued"], ["done", "done"],
                             ["error", "failed"], ["canceled", "canceled"]]) {
     if (counts[k]) parts.push(`${counts[k]} ${label}`);
   }
@@ -1902,7 +1941,7 @@ function projectActionBtn(p, i, id, btn, ended) {
       try {
         const r = await fetch(`/api/batch/${id}/project/${i}/cancel`, { method: "POST" });
         if (!r.ok) {
-          $("#batch-err").textContent = "Cancel failed: " + (await errorText(r));
+          rowError(cancel, failText("cancel", await errorText(r)));
           cancel.disabled = false; cancel.title = "Cancel this item";
         }
       } catch {}
@@ -1919,16 +1958,29 @@ function projectActionBtn(p, i, id, btn, ended) {
         { method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ projects: [i] }) }, 30000);
       if (!r.ok) {
-        $("#batch-err").textContent = "Restart failed: " + (await errorText(r));
+        rowError(restart, failText("restart", await errorText(r)));
         restart.disabled = false; restart.textContent = "Restart"; return;
       }
       if (ended) pollBatch(id, btn);                      // polling had stopped — resume it
     } catch (e) {
-      $("#batch-err").textContent = "Couldn't reach server to restart.";
+      rowError(restart, failText("restart", "the server didn't answer"));
       restart.disabled = false; restart.textContent = "Restart";
     }
   };
   return restart;
+}
+
+// A row button's refusal goes on a line of its own under the row's head (a batch row has no room
+// beside its buttons), and stays there while the row updates in place ("" empties it).
+function rowError(button, msg) {
+  const head = button.closest(".batch-item-head, .bf-head");
+  let n = head.parentElement.querySelector(":scope > .err-beside");
+  if (!n) {
+    if (!msg) return;
+    n = el("div", { className: "err err-beside" });
+    head.after(n);
+  }
+  n.textContent = msg;
 }
 
 function projectHead(p, i, id, btn, ended, meta) {
@@ -1953,7 +2005,7 @@ function openResultBtn(url) {
 
 async function openBatchResult(url, b) {
   b.disabled = true;
-  $("#batch-err").textContent = "";
+  rowError(b, "");
   try {
     const r = await fetchTO(url, {}, 30000);
     if (!r.ok) throw new Error((await errorText(r)) || r.statusText);
@@ -1973,7 +2025,7 @@ async function openBatchResult(url, b) {
     }
     document.querySelector('.tab-btn[data-tab="edit"]').click();
   } catch (e) {
-    $("#batch-err").textContent = "Couldn't open that transcript: " + e.message;
+    rowError(b, failText("open this transcript", e.name === "AbortError" || e.message === "Failed to fetch" ? "the server didn't answer" : e.message));
   }
   b.disabled = false;
 }
@@ -1982,17 +2034,17 @@ function projectDetail(p, meta, pct) {
   if (p.error) return el("div", { className: "bi-msg bi-err" }, icon("warn", 13), " " + p.error);
   if (p.status === "done") {
     return el("div", { className: "bi-msg muted",
-      textContent: `${p.message || "done"}${p.output_dir ? " · " + p.output_dir : ""}` });
+      textContent: `${capFirst(p.message || "done")}${p.output_dir ? " · " + p.output_dir : ""}` });
   }
   if (p.status === "running") {
     return el("div", { className: "bi-msg muted", textContent: `${pct}% · ${p.message || ""}` });
   }
-  return el("div", { className: "bi-msg muted", textContent: p.message || meta.label });
+  return el("div", { className: "bi-msg muted", textContent: capFirst(p.message || meta.label) });
 }
 
 // One project row: name + status chip + (cancel | restart), its own progress bar + detail.
 function buildBatchItem(p, i, id, btn, ended) {
-  const meta = BATCH_STATE[p.status] || { label: p.status, cls: "queued" };
+  const meta = batchMeta(p.status);
   const pct = Math.round((p.progress || 0) * 100);
   const card = el("div", { className: `batch-item state-${meta.cls}` });
   card.dataset.pidx = String(i);
@@ -2017,7 +2069,7 @@ function buildBatchItem(p, i, id, btn, ended) {
 // are rebuilt. The scrollable file list stays alive and its rows update in place too.
 function updateBatchItem(card, p, i, id, btn, ended) {
   if (!card) return;
-  const meta = BATCH_STATE[p.status] || { label: p.status, cls: "queued" };
+  const meta = batchMeta(p.status);
   const pct = Math.round((p.progress || 0) * 100);
   card.className = `batch-item state-${meta.cls}`;
 
@@ -2062,7 +2114,7 @@ function fileActionBtn(f, pidx, fidx, id, btn, ended) {
       try {
         const r = await fetch(`/api/batch/${id}/project/${pidx}/file/${fidx}/cancel`, { method: "POST" });
         if (!r.ok) {
-          $("#batch-err").textContent = "Cancel failed: " + (await errorText(r));
+          rowError(cancel, failText("cancel", await errorText(r)));
           cancel.disabled = false; cancel.title = "Cancel this file";
         }
       } catch {}
@@ -2077,12 +2129,12 @@ function fileActionBtn(f, pidx, fidx, id, btn, ended) {
     try {
       const r = await fetchTO(`/api/batch/${id}/project/${pidx}/file/${fidx}/restart`, { method: "POST" }, 30000);
       if (!r.ok) {
-        $("#batch-err").textContent = "Restart failed: " + (await errorText(r));
+        rowError(restart, failText("restart", await errorText(r)));
         restart.disabled = false; restart.textContent = "Restart"; return;
       }
       if (ended) pollBatch(id, btn);                      // polling had stopped — resume it
     } catch (e) {
-      $("#batch-err").textContent = "Couldn't reach server to restart.";
+      rowError(restart, failText("restart", "the server didn't answer"));
       restart.disabled = false; restart.textContent = "Restart";
     }
   };
@@ -2091,8 +2143,8 @@ function fileActionBtn(f, pidx, fidx, id, btn, ended) {
 
 function fileDetailText(f, meta, pct) {
   return f.error ? f.error
-    : (f.status === "done" ? (f.message || "done")
-       : (f.status === "running" ? `${pct}% · ${f.message || ""}` : (f.message || meta.label)));
+    : (f.status === "done" ? capFirst(f.message || "done")
+       : (f.status === "running" ? `${pct}% · ${f.message || ""}` : capFirst(f.message || meta.label)));
 }
 
 // Per-file read-vs-GPU split, shown once extraction has been measured (running or done): the real
@@ -2105,7 +2157,7 @@ function fileTiming(f) {
 
 // One file row inside a per-file project: name + status chip + cancel/restart + its own bar.
 function buildBatchFile(f, pidx, fidx, id, btn, ended) {
-  const meta = BATCH_STATE[f.status] || { label: f.status, cls: "queued" };
+  const meta = batchMeta(f.status);
   const pct = Math.round((f.progress || 0) * 100);
   const row = el("div", { className: `batch-file state-${meta.cls}` });
   row.dataset.fidx = String(fidx);
@@ -2139,7 +2191,7 @@ function buildBatchFile(f, pidx, fidx, id, btn, ended) {
 // position and momentum survive every poll.
 function updateBatchFile(row, f, pidx, fidx, id, btn, ended) {
   if (!row) return;
-  const meta = BATCH_STATE[f.status] || { label: f.status, cls: "queued" };
+  const meta = batchMeta(f.status);
   const pct = Math.round((f.progress || 0) * 100);
   row.className = `batch-file state-${meta.cls}`;
   const head = row.querySelector(".bf-head");
