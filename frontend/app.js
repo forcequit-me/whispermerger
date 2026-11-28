@@ -137,6 +137,50 @@ async function errorText(r) {
 }
 window.errorText = errorText;   // labeltrack.js (module) reuses it
 
+// Every refusal and failure reads as one sentence, "Couldn't <do what>: <reason>.", in the error
+// red beside the control that was pressed, never in a browser pop-up.
+function failText(what, reason) {
+  reason = String(reason || "").trim().replace(/[.\s]+$/, "");
+  return reason ? `Couldn't ${what}: ${reason}.` : `Couldn't ${what}.`;
+}
+window.failText = failText;
+// Puts that sentence in the error line right after `node` (made the first time; a "div" goes on a
+// line of its own), or empties it with "".
+function showError(node, msg, tag = "span") {
+  let n = node.nextElementSibling;
+  if (!n || !n.classList.contains("err-beside")) {
+    if (!msg) return;
+    n = el(tag, { className: "err err-beside" });
+    node.after(n);
+  }
+  n.textContent = msg;
+}
+window.showError = showError;
+// A server message as a sentence start ("canceled · …" reads "Canceled · …"), the same on every tab.
+const capFirst = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
+window.capFirst = capFirst;
+
+// The in-page confirm box, in the Export summary's style. Resolves true on `ok`, false on Cancel or
+// Escape. Enter confirms (the box opens with `ok` focused) and focus goes back where it was.
+function confirmBox(text, ok) {
+  const back = document.activeElement;
+  const dlg = el("dialog", { className: "export-summary confirm-box" },
+    el("p", { className: "confirm-text", textContent: text }),
+    el("form", { method: "dialog", className: "row" }, el("div", { className: "spacer" }),
+      el("button", { className: "ghost", value: "cancel", textContent: "Cancel" }),
+      el("button", { className: "primary", value: "ok", textContent: ok, autofocus: true })));
+  document.body.append(dlg);
+  return new Promise((resolve) => {
+    dlg.onclose = () => {
+      dlg.remove();
+      if (back && back.isConnected) back.focus();
+      resolve(dlg.returnValue === "ok");
+    };
+    dlg.showModal();
+  });
+}
+window.confirmBox = confirmBox;
+
 // A run stopped to ask before a big word-timing download (Auto-detect chose a language outside
 // "Languages I use"): show the question after `anchor`, with its three answers posted to `url`.
 // `q` null takes it away. Built once per question, so a poll never swaps a button out mid-click.
@@ -178,7 +222,7 @@ window.showQuestion = showQuestion;   // labeltrack.js (module) reuses it
 
 // --- shutdown --------------------------------------------------------------------------
 $("#shutdown-btn").onclick = async () => {
-  if (!confirm("Stop the WhisperMerger server?")) return;
+  if (!(await confirmBox("Stop the WhisperMerger server?", "Stop the server"))) return;
   try { await fetch("/api/shutdown", { method: "POST" }); } catch (_) { /* server is going down */ }
   document.body.innerHTML =
     '<div style="display:flex;height:100vh;align-items:center;justify-content:center;color:#8a93a3;font:15px sans-serif">' +
@@ -191,7 +235,6 @@ $("#shutdown-btn").onclick = async () => {
 // The button shows what's cached ("42 · 1.2 GB") and greys out when there's nothing to clear.
 async function refreshCacheStats() {
   const btn = $("#clear-cache-btn"), stat = $("#cache-stat");
-  stat.classList.remove("err");
   try {
     const s = await (await fetch("/api/cache/stats")).json();
     const size = s.bytes >= 1e9 ? `${(s.bytes / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(s.bytes / 1e6))} MB`;
@@ -205,7 +248,8 @@ refreshCacheStats();
 
 $("#clear-cache-btn").onclick = async (e) => {
   const btn = e.currentTarget;
-  if (!confirm("Delete all cached transcriptions? The next run will transcribe from scratch.")) return;
+  showError(btn, "");
+  if (!(await confirmBox("Delete all cached transcriptions? The next run will transcribe from scratch.", "Clear cache"))) return;
   const stat = $("#cache-stat");
   btn.disabled = true; stat.textContent = "clearing…";
   let reason = "";
@@ -213,15 +257,11 @@ $("#clear-cache-btn").onclick = async (e) => {
     const r = await fetch("/api/cache/clear", { method: "POST" });
     if (!r.ok) reason = await errorText(r);
   } catch (_) { reason = "the server didn't answer"; }
-  if (reason) {
-    // Stays until the next refresh (a tab switch or another try); the reason is on the hover text.
-    stat.textContent = "failed"; stat.classList.add("err");
-    btn.disabled = false;
-    btn.title = `Couldn't clear the cache: ${reason}. Press to try again.`;
-    return;
-  }
+  // A refusal stays beside the button until the next try or a tab switch.
+  if (reason) showError(btn, failText("clear the cache", reason));
   refreshCacheStats();
 };
+document.querySelectorAll(".tab-btn").forEach((b) => b.addEventListener("click", () => showError($("#clear-cache-btn"), "")));
 
 // --- tab switching ---------------------------------------------------------------------
 document.querySelectorAll(".tab-btn").forEach((btn) => {
@@ -403,11 +443,11 @@ function buildToolbar(container, merged) {
   };
 
   const removeBtn = el("button", { className: "ghost", textContent: "Remove speaker" });
-  removeBtn.onclick = () => {
+  removeBtn.onclick = async () => {
     const spk = from.value;
     const count = merged.segments.filter((s) => s.speaker === spk).length;
     if (!count) return;
-    if (!confirm(`Remove speaker "${spk}" and all ${count} of their line(s)? This can't be undone.`)) return;
+    if (!(await confirmBox(`Remove speaker "${spk}" and all ${count} of their line(s)? This can't be undone.`, "Remove speaker"))) return;
     merged.segments = merged.segments.filter((s) => s.speaker !== spk);
     renderEditor(container, merged);
   };
@@ -679,18 +719,22 @@ function buildExportPanel(container, merged) {
     txt_timestamps: txtTimes.checked,
   });
   const btn = el("button", { className: "primary", textContent: "Export" });
+  // Export's refusals, on a line under the row, at the button's end of it.
+  const fail = el("div", { className: "err", style: "flex-basis:100%; text-align:right" });
   btn.onclick = async () => {
+    fail.textContent = "";
     const options = exportOptions();
     const fmts = formats();
-    if (!fmts.length) { alert("Tick at least one format."); return; }
+    if (!fmts.length) { fail.textContent = failText("export", "no format is ticked"); return; }
     // Drop toggled-off speakers (all formats) — the backend just renders what we send.
     const segs = merged.segments.filter((s) => !container._disabled.has(s.speaker));
-    if (!segs.length) { alert("All speakers are toggled off — nothing to export."); return; }
+    if (!segs.length) { fail.textContent = failText("export", "every speaker is toggled off, so there is nothing to export"); return; }
     const hidden = distinctSpeakers(merged).filter((s) => container._disabled.has(s));
     const edited = segs.filter((s) => (s.flags || []).includes("edited")).length;
     const untimed = segs.filter((s) => (s.flags || []).includes("no_timing")).length;
     if (!(await confirmExport({ fmts, options, hidden, edited, untimed, lines: segs.length }))) return;
-    await downloadExport({ ...merged, segments: segs }, fmts.join(","), filename.value || "transcript", options);
+    try { await downloadExport({ ...merged, segments: segs }, fmts.join(","), filename.value || "transcript", options); }
+    catch (e) { fail.textContent = failText("export", e.message); }
   };
 
   const field = (label, node) => el("label", { className: "field" }, el("span", { textContent: label }), node);
@@ -706,7 +750,7 @@ function buildExportPanel(container, merged) {
     el("label", { className: "opt" }, showSpk, "Show speakers"),
     el("label", { className: "opt" }, onChange, "Name only on speaker change"),
     el("label", { className: "opt" }, txtTimes, "Timestamps in TXT"),
-    el("div", { className: "spacer" }), btn, warn);
+    el("div", { className: "spacer" }), btn, fail, warn);
   panel.addEventListener("change", () => {
     (SAVED.export ||= {})[tabId] = { formats: formats(), ...exportOptions() };
     saveSettings();
@@ -759,13 +803,17 @@ function confirmExport({ fmts, options: o, hidden, edited, untimed, lines }) {
   });
 }
 
-// `format` is one format or several, comma-separated (the server zips several).
+// `format` is one format or several, comma-separated (the server zips several). Throws the reason
+// when the server refuses or doesn't answer.
 async function downloadExport(merged, format, filename, options) {
-  const res = await fetch(`/api/export?format=${format}`, {
-    method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ merged, options, filename }),
-  });
-  if (!res.ok) { alert("Export failed: " + (await errorText(res))); return; }
+  let res;
+  try {
+    res = await fetch(`/api/export?format=${format}`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ merged, options, filename }),
+    });
+  } catch { throw new Error("the server didn't answer"); }
+  if (!res.ok) throw new Error(await errorText(res));
   const blob = await res.blob();
   const a = el("a", { href: URL.createObjectURL(blob), download: `${filename}.${format.includes(",") ? "zip" : format}` });
   document.body.append(a); a.click(); a.remove();
@@ -807,10 +855,11 @@ async function browseFiles(btn) {
   btn.textContent = "Opening file picker…";
   try {
     const res = await fetch("/api/browse", { method: "POST" });
-    if (!res.ok) { err.textContent = "Could not open picker: " + (await errorText(res)); return; }
+    if (!res.ok) { err.textContent = failText("open the file picker", await errorText(res)); return; }
     const items = await res.json();
     if (items.length) registerItems(items);
-  } finally {
+  } catch { err.textContent = failText("open the file picker", "the server didn't answer"); }
+  finally {
     btn.disabled = false;
     btn.textContent = label;
   }
@@ -935,6 +984,7 @@ async function runPipeline() {
   $("#progress-wrap").classList.add("show");
   $("#progress-wrap").classList.remove("finished");
   $("#result-panel").style.display = "none";          // the last run's transcript isn't this run's result
+  stageReached = -1;
   setProgress(0, "starting…");
 
   let res;
@@ -945,10 +995,10 @@ async function runPipeline() {
                              word_timing: $("#opt-word-timing").checked }),
     }, 30000);
   } catch (e) {
-    setProgress(0, "couldn't reach the server to start — is it still running?", true);
+    setProgress(0, failText("start the run", "the server didn't answer"), true, "ended");
     runBtn.disabled = false; return;
   }
-  if (!res.ok) { setProgress(0, "error: " + (await errorText(res)), true); runBtn.disabled = false; return; }
+  if (!res.ok) { setProgress(0, failText("start the run", await errorText(res)), true, "ended"); runBtn.disabled = false; return; }
   const { job_id } = await res.json();
   pollJob(job_id, runBtn);
 }
@@ -980,8 +1030,7 @@ function pollJob(jobId, runBtn) {
     try {
       const r = await fetchTO(`/api/progress/${jobId}`);
       if (r.status >= 400 && r.status < 500) {         // refused for good (e.g. "unknown job" after a server restart)
-        $("#progress-msg").textContent = `the server no longer knows this run (${await errorText(r)}), probably because it restarted · press Transcribe & Merge to run it again`;
-        $("#progress-msg").classList.add("err");
+        setProgress(null, `The server no longer knows this run (${await errorText(r)}), probably because it restarted. Press Transcribe & Merge to run it again.`, true, "ended");
         finish(); return;
       }
       if (!r.ok) throw new Error(await errorText(r));
@@ -1000,15 +1049,17 @@ function pollJob(jobId, runBtn) {
     pauseBtn.textContent = p.paused ? "Resume" : "Pause";
     // Two-stage feedback: pause is requested but the current stage hasn't finished (GPU still busy)
     // vs fully parked (GPU released). The backend sends "paused · GPU released" once freed.
-    const msg = (p.paused && !p.gpu_freed) ? "pausing… (finishing current track)" : (p.message || p.status);
-    setProgress(p.progress, `${msg}${p.elapsed ? " · " + fmtElapsed(p.elapsed) : ""}`);
+    const msg = (p.paused && !p.gpu_freed) ? "Pausing… (finishing the current track)" : capFirst(p.message || p.status);
+    const ended = p.status === "done" || p.status === "canceled" || p.status === "error";
+    setProgress(p.progress, `${msg}${p.elapsed ? " · " + fmtElapsed(p.elapsed) : ""}`, false,
+      ended ? "ended" : p.paused && p.gpu_freed ? "paused" : "run");
     showQuestion($("#progress-msg"), p.question, `/api/answer/${jobId}`);
     if (p.status === "done") {
       refreshCacheStats();
       try {
         const rr = await fetchTO(`/api/result/${jobId}`);
         if (!rr.ok) {                                  // e.g. the server restarted and lost the job: say so, keep the panel closed
-          setProgress(1, `The run is done, but the server no longer has its transcript (${await errorText(rr)}). Press Transcribe & Merge to run it again.`, true);
+          setProgress(1, `The run is done, but the server no longer has its transcript (${await errorText(rr)}). Press Transcribe & Merge to run it again.`, true, "done");
           finish(); return;
         }
         const merged = await rr.json();
@@ -1024,14 +1075,14 @@ function pollJob(jobId, runBtn) {
         const tracks = uploaded.reduce((n, it) => n + it.source.tracks.filter((t) => t.selected !== false).length, 0);
         // Every track came from the cache: say so, where "Done in 0s" would read as if nothing ran.
         // p.language: what Auto-detect chose and how sure it was, e.g. "English 97%".
-        setProgress(1, `${p.reused ? "Reused saved result" : `Done in ${fmtElapsed(p.elapsed)}`} · ${tracks} track${tracks === 1 ? "" : "s"}${p.language ? " · " + p.language : ""}`);
+        setProgress(1, `${p.reused ? "Reused saved result" : `Done in ${fmtElapsed(p.elapsed)}`} · ${tracks} track${tracks === 1 ? "" : "s"}${p.language ? " · " + p.language : ""}`, false, "done");
         $("#progress-wrap").classList.add("finished");
-      } catch (e) { $("#result-panel").style.display = "none"; setProgress(1, "done — but couldn't load the result: " + e.message, true); }
+      } catch (e) { $("#result-panel").style.display = "none"; setProgress(1, failText("show the result", e.message), true, "done"); }
       finish();
       return;
     }
-    if (p.status === "canceled") { setProgress(p.progress, p.message || "canceled"); finish(); return; }
-    if (p.status === "error") { setProgress(p.progress, "error: " + p.error, true); finish(); return; }
+    if (p.status === "canceled") { setProgress(p.progress, capFirst(p.message || "canceled"), false, "ended"); finish(); return; }
+    if (p.status === "error") { setProgress(p.progress, failText("finish the run", p.error), true, "ended"); finish(); return; }
     setTimeout(tick, 500);
   };
   tick();
@@ -1047,20 +1098,32 @@ function stageOf(msg) {
 }
 const STAGE_ORDER = ["extract", "transcribe", "merge"];
 
-// failed: the run failed or was refused, so the sentence shows in the error red.
-function setProgress(frac, msg, failed = false) {
-  const pct = Math.round((frac || 0) * 100);
-  $("#progress-bar").style.width = `${pct}%`;
-  $("#progress-pct").textContent = `${pct}%`;
+// The stage the run has reached (an index in STAGE_ORDER), kept while a message names no stage.
+let stageReached = -1;
+
+// failed: the run failed or was refused, so the sentence shows in the error red. frac null leaves
+// the bar as it is. look: "run" lights the stage the message names; "paused" keeps the stage
+// reached lit with a hollow dot; "ended" (canceled, failed, lost) only marks the stage reached and
+// lights none; "done" marks every stage done.
+function setProgress(frac, msg, failed = false, look = "run") {
+  if (frac != null) {
+    const pct = Math.round((frac || 0) * 100);
+    $("#progress-bar").style.width = `${pct}%`;
+    $("#progress-pct").textContent = `${pct}%`;
+  }
   $("#progress-msg").textContent = msg || "";
   $("#progress-msg").classList.toggle("err", failed);
 
-  const done = /\bdone\b/i.test(msg || "");
-  const stage = done ? "merge" : stageOf(msg);
-  const active = STAGE_ORDER.indexOf(stage);
+  if (look === "run") {
+    const named = STAGE_ORDER.indexOf(stageOf(msg));
+    if (named >= 0) stageReached = named;
+  }
+  const at = look === "done" ? STAGE_ORDER.length : stageReached;
   $("#stage-steps").querySelectorAll("li").forEach((li, i) => {
-    li.classList.toggle("active", !done && i === active);
-    li.classList.toggle("done", done || (active >= 0 && i < active));
+    li.classList.toggle("active", (look === "run" || look === "paused") && i === at);
+    li.classList.toggle("paused", look === "paused" && i === at);
+    li.classList.toggle("reached", look === "ended" && i === at);
+    li.classList.toggle("done", i < at);
   });
 }
 
@@ -1105,8 +1168,12 @@ function resetEdit() {
 
 async function attachEditAudio() {
   if (!editMerged) return;
-  const res = await fetch("/api/browse", { method: "POST" });
-  if (!res.ok) return;
+  const btn = $("#edit-attach");
+  showError(btn, "");
+  let res;
+  try { res = await fetch("/api/browse", { method: "POST" }); }
+  catch { showError(btn, failText("open the file picker", "the server didn't answer")); return; }
+  if (!res.ok) { showError(btn, failText("open the file picker", await errorText(res))); return; }
   const items = await res.json();
   if (!items.length) return;
   const it = items[0];
@@ -1118,7 +1185,7 @@ async function attachEditAudio() {
 function readTranscriptFile(file) {
   const r = new FileReader();
   r.onload = () => loadEdit(r.result, file.name);
-  r.onerror = () => { $("#edit-file-err").textContent = "This file couldn't be opened."; };
+  r.onerror = () => { $("#edit-file-err").textContent = failText("open this file", "the browser couldn't read it"); };
   r.readAsText(file);
 }
 
@@ -1130,9 +1197,10 @@ function loadEdit(text, name) {
   let merged;
   try { merged = parseTranscript(text, name); }
   catch (e) {
-    const why = e.message || "Couldn't read this file";
-    if (name == null) errSpan.textContent = why;
-    else fileErr.textContent = `This file isn't a transcript WhisperMerger can read: ${why[0].toLowerCase() + why.slice(1)}.`;
+    const why = e.message || "it isn't a transcript WhisperMerger can read";
+    const reason = why[0].toLowerCase() + why.slice(1);
+    if (name == null) errSpan.textContent = failText("load the pasted transcript", reason);
+    else fileErr.textContent = failText("open this transcript", reason);
     return;
   }
   merged.version = merged.version || "1.0";
@@ -1140,6 +1208,7 @@ function loadEdit(text, name) {
   merged.segments.forEach((s) => { s.words = s.words || []; s.flags = s.flags || []; });
   editMerged = merged; editPreview = null;
   $("#edit-attach-name").textContent = "attach the source file to scrub the waveform & play lines";
+  showError($("#edit-attach"), "");
   // The frame rate setting, for a file whose times carry frames (Premiere, Resolve); each file starts at FRAME_RATE.
   $("#edit-fps-wrap").style.display = merged.segments.some((s) => segTimecode.has(s)) ? "" : "none";
   $("#edit-fps").value = FRAME_RATE; $("#edit-fps-custom").style.display = "none"; $("#edit-fps-err").textContent = "";
@@ -2164,41 +2233,48 @@ async function refreshModels() {
   if (data.models.some(isDownloading)) modelsPoll = setTimeout(refreshModels, 1000);   // live progress
 }
 
-function modelAction(m, active) {
-  const call = async (path, method = "POST") => {
-    $("#models-err").textContent = "";
+// A refused model button's sentence, by model id. The lists are rebuilt on every refresh, so the
+// row shows it from here until that model's next action or a tab switch.
+const modelErr = {};
+async function modelRequest(m, path, method, what) {
+  delete modelErr[m.id];
+  try {
     const r = await fetch(`/api/models/${encodeURIComponent(m.id)}${path}`, { method });
-    if (!r.ok) $("#models-err").textContent = (await errorText(r)) || "request failed";
-    refreshModels();
-  };
+    if (!r.ok) modelErr[m.id] = failText(what, await errorText(r));
+  } catch { modelErr[m.id] = failText(what, "the server didn't answer"); }
+}
+
+function modelAction(m, active) {
+  const call = async (path, method, what) => { await modelRequest(m, path, method, what); refreshModels(); };
+  const refused = modelErr[m.id] ? el("span", { className: "err", textContent: modelErr[m.id] }) : "";
   const d = m.download;
   if (isDownloading(m)) {
     const pct = d.total ? (100 * d.done) / d.total : 0;
     const cancel = el("button", { className: "ghost", textContent: "Cancel" });
-    cancel.onclick = () => call("/cancel");
+    cancel.onclick = () => call("/cancel", "POST", "cancel the download");
     return el("span", { className: "dl dl-live" }, el("div", { className: "bar" }, el("div", { style: `width:${pct}%` })),
-      el("span", { className: "meta", textContent: d.text }), cancel);
+      el("span", { className: "meta", textContent: d.text }), refused, cancel);
   }
   if (m.installed) {
     const inUse = m.id === active;
     const rm = el("button", { className: "ghost", textContent: "Remove", disabled: inUse,
       title: inUse ? "in use — choose another speech model first" : "delete from disk" });
-    rm.onclick = () => call("", "DELETE");
+    rm.onclick = () => call("", "DELETE", "remove this model");
     // A one-language model (CAMÕES) is used automatically for its language, not chosen app-wide.
     const use = m.info.for_language ? el("span", { className: "meta", textContent: `used for ${m.info.languages}` })
       : m.kind === "whisper" && !inUse ? el("button", { className: "ghost", textContent: "Use", title: "make this the speech model every run uses" }) : "";
-    if (use.tagName === "BUTTON") use.onclick = () => call("/use");
-    return el("span", { className: "dl" }, el("span", { className: "ok", textContent: inUse ? "In use" : "Downloaded" }), use, rm);
+    if (use.tagName === "BUTTON") use.onclick = () => call("/use", "POST", "use this model");
+    return el("span", { className: "dl" }, refused, el("span", { className: "ok", textContent: inUse ? "In use" : "Downloaded" }), use, rm);
   }
   // A download that stopped part-way leaves its files on disk: Resume continues it, Remove deletes them.
   const get = el("button", { className: "ghost", textContent: m.partial ? "Resume" : "Download",
     title: m.partial ? "continue the download where it stopped" : "" });
-  get.onclick = () => call("/download");
+  get.onclick = () => call("/download", "POST", m.partial ? "resume the download" : "download this model");
   const rm = m.partial ? el("button", { className: "ghost", textContent: "Remove", title: "delete the partial download from disk" }) : "";
-  if (rm) rm.onclick = () => call("", "DELETE");
+  if (rm) rm.onclick = () => call("", "DELETE", "remove the partial download");
   const note = d && d.status === "error" ? el("span", { className: "err", textContent: d.error })
     : d && d.status === "canceled" ? el("span", { className: "meta", textContent: "canceled" }) : "";
-  return el("span", { className: "dl" }, note, get, rm);
+  return el("span", { className: "dl" }, refused || note, get, rm);
 }
 
 // One row per section: Download all (what isn't on disk), Cancel all, and progress across the queue.
@@ -2209,24 +2285,23 @@ function renderGroup(kind, models, free) {
   const group = models.filter((m) => m.kind === kind);
   const missing = group.filter((m) => !m.installed && !isDownloading(m));
   const active = group.filter(isDownloading);
-  const post = (ms, path) => Promise.all(ms.map((m) =>
-    fetch(`/api/models/${encodeURIComponent(m.id)}${path}`, { method: "POST" }))).then(refreshModels);
+  const post = (ms, path, what) => Promise.all(ms.map((m) => modelRequest(m, path, "POST", what))).then(refreshModels);
   if (!box.firstChild) {
     box.all = el("button", { className: "ghost" });
     box.cancel = el("button", { className: "ghost", textContent: "Cancel all" });
     box.meta = el("span", { className: "meta" });
-    box.all.onclick = () => {
+    box.all.onclick = async () => {
       const { missing, free } = box.state, mb = missing.reduce((s, m) => s + m.size_mb, 0);
       const freeTxt = fmtSize(Math.round(free / 1e6));
-      $("#models-err").textContent = "";
+      showError(box.all, "");
       if (mb * 1e6 > free) {
-        $("#models-err").textContent = `Not enough disk space: these need ${fmtSize(mb)}, ${freeTxt} free.`;
+        showError(box.all, failText("download them all", `they need ${fmtSize(mb)} and ${freeTxt} is free on disk`));
         return;
       }
-      if (confirm(`Download ${missing.length} models, ${fmtSize(mb)} in total?\n${freeTxt} free on disk. They download two at a time; the rest wait in a queue.`))
-        post(missing, "/download");
+      if (await confirmBox(`Download ${missing.length} models, ${fmtSize(mb)} in total?\n${freeTxt} free on disk. They download two at a time; the rest wait in a queue.`, "Download all"))
+        post(missing, "/download", "download this model");
     };
-    box.cancel.onclick = () => post(box.state.active, "/cancel");
+    box.cancel.onclick = () => post(box.state.active, "/cancel", "cancel the download");
     box.append(box.all, box.cancel, box.meta);
   }
   box.state = { missing, active, free };
@@ -2343,8 +2418,8 @@ async function saveSetting(url, value, err) {
   try {
     const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ value }) });
-    if (!r.ok) err.textContent = "Couldn't save this setting: " + (await errorText(r));
-  } catch { err.textContent = "Couldn't save this setting: the server didn't answer."; }
+    if (!r.ok) err.textContent = failText("save this setting", await errorText(r));
+  } catch { err.textContent = failText("save this setting", "the server didn't answer"); }
 }
 
 $("#auto-portuguese").onchange = async (e) => {
@@ -2357,6 +2432,9 @@ $("#pt-punctuation").onchange = async (e) => {
   refreshModels();   // pt-PT download size now includes large-v3
 };
 
+document.querySelectorAll(".tab-btn").forEach((b) => b.addEventListener("click", () => {
+  for (const id in modelErr) delete modelErr[id];   // a refusal is said until the user moves on
+}));
 document.querySelectorAll(".tab-btn").forEach((b) => b.addEventListener("click", refreshModels));
 document.querySelectorAll(".tab-btn").forEach((b) => b.addEventListener("click", refreshCacheStats));
 refreshModels();
@@ -2364,15 +2442,24 @@ refreshModels();
 // Benchmark: every downloaded speech model, cold load + transcription of a spoken test sentence.
 $("#bench-run").onclick = async () => {
   const run = $("#bench-run"), cancel = $("#bench-cancel"), status = $("#bench-status");
+  const line = $("#bench-progress");
   // A failed or refused run's sentence shows in the error red; anything else in the usual grey.
   const fail = (msg) => { status.textContent = msg; status.classList.add("err"); };
-  status.classList.remove("err");
+  // The bar and percent under the buttons, as on Transcribe & Merge; the clock is in the status line.
+  const setBar = (frac) => {
+    const pct = Math.round((frac || 0) * 100);
+    $("#bench-bar").style.width = `${pct}%`;
+    $("#bench-pct").textContent = `${pct}%`;
+  };
+  status.classList.remove("err", "done");
+  line.classList.remove("show");
   let r;
   try { r = await fetch("/api/benchmark", { method: "POST" }); }
-  catch { fail("couldn't reach the server to start — is it still running?"); return; }
-  if (!r.ok) { fail((await errorText(r)) || "couldn't start"); return; }
+  catch { fail(failText("start the Benchmark", "the server didn't answer")); return; }
+  if (!r.ok) { fail(failText("start the Benchmark", await errorText(r))); return; }
   const { job_id } = await r.json();
   run.disabled = true; cancel.style.display = ""; cancel.disabled = false;
+  setBar(0); line.classList.add("show");
   cancel.onclick = async () => {
     cancel.disabled = true;
     try { await fetch(`/api/cancel/${job_id}`, { method: "POST" }); } catch {}
@@ -2384,7 +2471,7 @@ $("#bench-run").onclick = async () => {
       try {
         const r = await fetchTO(url);
         if (r.status >= 400 && r.status < 500) {
-          fail(`the server no longer knows this benchmark (${await errorText(r)}), probably because it restarted · run it again`);
+          fail(`The server no longer knows this Benchmark (${await errorText(r)}), probably because it restarted. Press Benchmark downloaded models to run it again.`);
           return null;
         }
         if (!r.ok) throw new Error(await errorText(r));
@@ -2406,16 +2493,23 @@ $("#bench-run").onclick = async () => {
       await new Promise((res) => setTimeout(res, 700));
       p = await ask(`/api/progress/${job_id}`);
       if (!p) return;
-      status.textContent = p.message || p.status;
+      setBar(p.progress);
+      status.textContent = capFirst(p.message || p.status) + (p.elapsed ? " · " + fmtElapsed(p.elapsed) : "");
     } while (p.status === "queued" || p.status === "running");
     cancel.style.display = "none";
     // A canceled or failed run still shows the models it timed before it stopped.
     const out = await ask(`/api/benchmark/${job_id}`);
     if (!out) return;
     const { expected, results } = out;
-    const stopped = p.status === "error" ? "error: " + p.error : p.status === "canceled" ? "canceled" : "";
+    const stopped = p.status === "error" ? failText("finish the Benchmark", p.error)
+      : p.status === "canceled" ? capFirst(p.message || "canceled") : "";
     if (stopped && !results.length) { p.status === "error" ? fail(stopped) : (status.textContent = stopped); return; }
-    status.textContent = stopped && `${stopped} · the models timed before that:`;
+    const timed = new Set(results.map((x) => x.model)).size;
+    // Done: one line, as on the other tabs ("Done in 1m 35s · 17 models timed"), and the bar goes.
+    if (!stopped) line.classList.remove("show");
+    status.textContent = stopped ? stopped + (p.status === "error" ? " The models timed before that:" : " · the models timed before that:")
+      : `Done in ${fmtElapsed(p.elapsed)} · ${timed} model${timed === 1 ? "" : "s"} timed`;
+    status.classList.toggle("done", !stopped);
     if (p.status === "error") status.classList.add("err");
     const t = $("#bench-results");
     t.style.display = "";
