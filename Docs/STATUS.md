@@ -1440,6 +1440,44 @@ recording with bleed before it becomes the default. Not tested: two people sayin
 at the same time (that would read as bleed), unequal mic gains, other speech models, Auto-detect.
 To repeat: see "Tests" in the README.
 
+## UI review, first batch: messages that were hidden, grey or fleeting (2026-11-28)
+
+Seventeen small fixes from the 28 November UI review ("Batch 1: safe quick wins"), all in the page
+(`frontend/`), no server change. Refusals use the existing `errorText` and the existing red `.err`
+style; the shared rule for every sentence comes in a later batch.
+
+- **Edit Transcript:** a dropped or chosen file it cannot read now says so in red right under the
+  drop area, in plain words ("This file isn't a transcript WhisperMerger can read: the JSON is cut
+  off or not valid."). Before, the sentence went into the folded paste section and nothing seemed
+  to happen. Pasted text still reports in the paste section. The start screen reads "Open a
+  transcript" and names WhisperMerger, Descript, Premiere Pro and DaVinci Resolve. The
+  `bleed_suspected` chip reads "possible bleed", and chips no longer wrap.
+- **Transcribe & Merge and Label Track:** a refused file picker after the first file now shows in
+  the Input or Files panel (it went to the hidden start screen). A finished run whose transcript the
+  server no longer has says "The run is done, but the server no longer has its transcript (unknown
+  job). Press … to run it again." and keeps the Transcript panel closed, instead of a script error.
+  A failed or refused run's sentence is red, as is "the server no longer knows this run"; Label
+  Track shows the reason under the bar too, not just "error". A good result looks as before.
+- **Label Track:** assigning regions updates the status to "2 of 5 regions assigned"; the "file 2"
+  marker on a joined waveform stays on one line; on a wide window the tab now uses the full width
+  (the cap sat on the page container, not the tab).
+- **Batch:** Run batch scrolls to the Progress panel once it has content. The pause line and the
+  editor's line-play menu use words instead of ▶ and ⏸ ("Paused · GPU released", "Line play: this
+  speaker"). An empty project says "click Add files / folder", as the button is named.
+- **Models:** "Loading models…" while the list loads, and "Couldn't load the model list: … Try
+  again" (with a button) when it cannot. The three settings saves check the answer: a refusal says
+  "Couldn't save this setting: …" beside the control and the controls show the value in force.
+  Benchmark refusals and failures are red. A downloading word-timing row puts its bar on a line of
+  its own, so the language name stays whole (the rows beside it in the grid grow with it).
+  CAMÕES rows no longer read "no punctuation accuracy".
+- **Clear cache:** a refusal leaves "failed" in red on the button until the next refresh, with the
+  reason on its hover text; before, a grey "failed" vanished after 2 seconds.
+
+Checked: 262 tests pass; `app.js` and `labeltrack.js` pass `node --check`. In Edge, headless and
+muted, against a server on its own port and folders, with every refusal, run, result and download
+faked in the browser: each state above, plus the good result, the paste section and the loaded
+model list next to them. Not checked: real runs and downloads, the speakers, narrow windows.
+
 ## Partial / outstanding (v1 polish)
 
 - **FR-MG-4 bleed (P1):** detection flags `bleed_suspected`; the louder mic's line is marked
