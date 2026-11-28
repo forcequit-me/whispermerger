@@ -51,6 +51,7 @@ const ICONS = {
   up:    { d: "M6 14l6-6 6 6" },
   down:  { d: "M6 10l6 6 6-6" },
   warn:  { d: "M12 4l9 16H3zM12 10v4M12 17h.01" },
+  plus:  { d: "M12 5v14M5 12h14" },
 };
 function icon(name, size = 15) {
   const ns = "http://www.w3.org/2000/svg";
@@ -408,16 +409,35 @@ function buildToolbar(container, merged) {
 
   const addBtn = el("button", { className: "ghost", textContent: "+ Add line" });
   addBtn.onclick = () => {
-    const last = merged.segments[merged.segments.length - 1];
-    const start = last ? last.end : 0;
-    merged.segments.push({ speaker: from.value || "Speaker", start, end: start + 1,
-      text: "", words: [], flags: [] });
+    addLineAfter(merged, merged.segments.length - 1, from.value || "Speaker");
     renderEditor(container, merged);
   };
 
   return el("div", { className: "row", style: "margin-bottom:12px" },
     el("span", { className: "muted", textContent: "Speaker:" }), from, to, renameBtn, removeBtn,
     el("div", { className: "spacer" }), addBtn);
+}
+
+const NEW_LINE_SECONDS = 2;  // how long an added line is, at most (as NEW_LINE_SECONDS in actions.py)
+
+// Where a line added at `start` ends (as _new_line_end in actions.py): NEW_LINE_SECONDS later, or
+// sooner to end where the next line begins. The next line is the first of any speaker to start at
+// or after start; a line already under way at start doesn't count, as speakers overlap.
+function newLineEnd(segments, start) {
+  const later = segments.map((s) => s.start).filter((t) => t >= start);
+  const next = later.length ? Math.min(...later) : null;
+  if (next === null || next - start >= NEW_LINE_SECONDS) return start + NEW_LINE_SECONDS;
+  return next > start ? next : start + NEW_LINE_SECONDS;   // no room: the full length, overlapping it
+}
+
+// Add an empty line after line i (as edit_lines with add_after): it starts where line i ends,
+// or has no timing when line i has none.
+function addLineAfter(merged, i, speaker) {
+  const after = merged.segments[i];
+  const untimed = (after?.flags || []).includes("no_timing");
+  const start = untimed || !after ? 0 : after.end;
+  merged.segments.splice(i + 1, 0, { speaker, start, end: untimed ? 0 : newLineEnd(merged.segments, start),
+    text: "", words: [], flags: untimed ? ["no_timing"] : [] });
 }
 
 // Per-speaker include/exclude toggle. A disabled speaker is dropped from every export (all
@@ -523,7 +543,9 @@ function buildRow(container, merged, seg, i, preview) {
       lineAllTracks() ? null : track);
     rowActions.append(jump);
   }
-  rowActions.append(del);
+  const add = el("button", { className: "ghost icon-only", title: "Add a line after this one" }, icon("plus"));
+  add.onclick = () => { addLineAfter(merged, i, seg.speaker); renderEditor(container, merged); };
+  rowActions.append(add, del);
   const actions = el("td", { className: "act-col" }, rowActions);
 
   tr.append(
