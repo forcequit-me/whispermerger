@@ -29,7 +29,9 @@ function setPlayIcon(name) {
   if (b && window.uiIcon) b.replaceChildren(window.uiIcon(name));
 }
 
-const PALETTE = ["#5b9dff", "#57b894", "#d9a441", "#e0625e", "#b07cff", "#46c6c6", "#e08a3c", "#9ac85b"];
+// Speaker colours: blue, then muted hues kept away from the done-green, overlap-amber and error-red
+// (DESIGN.md, "The Speaker Hues exception").
+const PALETTE = ["#5b9dff", "#f0bed2", "#38c6ea", "#aa78b4", "#2a98b8", "#aaa0fa", "#aad2fa", "#f0aafa"];
 const UNASSIGNED = "rgba(150,160,175,0.25)";
 const BOUNDARY = "rgba(230,233,239,0.9)";
 const alpha = (hex) => hex + "66";
@@ -140,7 +142,7 @@ function renderFiles() {
     up.onclick = () => { if (i > 0) swap(i, i - 1); };
     const down = el("button", { className: "ghost icon-only", title: "Move later" }, window.uiIcon("down"));
     down.onclick = () => { if (i < files.length - 1) swap(i, i + 1); };
-    const rm = el("button", { className: "ghost icon-only", title: "Remove" }, window.uiIcon("close"));
+    const rm = el("button", { className: "ghost icon-only danger", title: "Remove" }, window.uiIcon("close"));
     rm.onclick = () => { release(f.file_id); files.splice(i, 1); renderFiles(); rebuild(); };
 
     const row = el("div", { className: "track-row" },
