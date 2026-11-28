@@ -8,8 +8,8 @@
       "conflict-amber": { "role": "secondary", "displayName": "Conflict Amber", "canonical": "#d9a441", "tonalRamp": ["#2e2410", "#48380f", "#6b521a", "#977226", "#c08f33", "#d9a441", "#e6bd6f", "#f0d49e", "#f8e9cb"] },
       "conflict-red": { "role": "secondary", "displayName": "Conflict Red", "canonical": "#e0625e", "tonalRamp": ["#33110f", "#4d1816", "#6f231f", "#9a312c", "#c2433d", "#e0625e", "#ea8a86", "#f2b2af", "#f9d9d7" ] },
       "status-green": { "role": "secondary", "displayName": "Status Green", "canonical": "#57b894", "tonalRamp": ["#0e2a20", "#143d2e", "#1d5944", "#2a7a5e", "#3d9a78", "#57b894", "#82ccb1", "#aedece", "#d6efe6"] },
-      "surface-base": { "role": "neutral", "displayName": "Workbench Base", "canonical": "#14161a", "tonalRamp": ["#0d0f12", "#14161a", "#1c1f26", "#232732", "#2e3340", "#3a4150", "#525a6b", "#9aa3b2", "#e6e9ef"] },
-      "text-primary": { "role": "neutral", "displayName": "Text Primary", "canonical": "#e6e9ef", "tonalRamp": ["#14161a", "#232732", "#2e3340", "#525a6b", "#9aa3b2", "#c2c8d3", "#e6e9ef", "#f1f3f7", "#fafbfc"] }
+      "surface-base": { "role": "neutral", "displayName": "Workbench Base", "canonical": "#0e1014", "tonalRamp": ["#0b0d10", "#0e1014", "#1c1f26", "#232732", "#2e3340", "#3a4150", "#525a6b", "#9aa3b2", "#e6e9ef"] },
+      "text-primary": { "role": "neutral", "displayName": "Text Primary", "canonical": "#e6e9ef", "tonalRamp": ["#0e1014", "#232732", "#2e3340", "#525a6b", "#9aa3b2", "#c2c8d3", "#e6e9ef", "#f1f3f7", "#fafbfc"] }
     },
     "typographyMeta": {
       "headline": { "displayName": "Headline", "purpose": "App title only; deliberately small (17px)." },
@@ -67,7 +67,7 @@
       "refersTo": "input",
       "description": "Caption sits above; numeric inputs use mono.",
       "html": "<label class=\"ds-field\"><span>Overlap min (s)</span><input class=\"ds-input ds-mono\" value=\"2\"></label>",
-      "css": ".ds-field { display: flex; flex-direction: column; gap: 4px; } .ds-field span { font-size: 11px; color: #9aa3b2; } .ds-input { background: #232732; color: #e6e9ef; border: 1px solid #2e3340; border-radius: 6px; padding: 6px 9px; font: inherit; } .ds-input.ds-mono { font-family: ui-monospace, \"JetBrains Mono\", Menlo, Consolas, monospace; } .ds-input:focus-visible { outline: 2px solid #5b9dff; outline-offset: 1px; border-color: #5b9dff; }"
+      "css": ".ds-field { display: flex; flex-direction: column; gap: 4px; } .ds-field span { font-size: 12px; color: #9aa3b2; } .ds-input { background: #232732; color: #e6e9ef; border: 1px solid #2e3340; border-radius: 6px; padding: 6px 9px; font: inherit; } .ds-input.ds-mono { font-family: ui-monospace, \"JetBrains Mono\", Menlo, Consolas, monospace; } .ds-input:focus-visible { outline: 2px solid #5b9dff; outline-offset: 1px; border-color: #5b9dff; }"
     },
     {
       "name": "Conflict Chip",
@@ -85,18 +85,19 @@
       "Dark tinted-charcoal workbench; three tonal surfaces carry all depth (flat, no shadows).",
       "Width belongs to the waveform — timeline surfaces run wide, not capped like a marketing page.",
       "Monospace numerics everywhere a number is a readout.",
-      "One accent (signal blue) plus a fixed conflict palette (amber / red / green); nothing else colored.",
+      "One accent (signal blue) plus a fixed conflict palette (amber / red / green); nothing else colored, except the Label Track speaker hues.",
       "Crisp inline-SVG icons, never emoji."
     ],
     "rules": [
-      { "name": "The Meaning-Only Color Rule", "body": "Hue is reserved for the accent and the three conflict states. Amber=overlap, red=bleed/error, green=done/preferred. A neutral that needs to stand out gets a tonal step, not a tint.", "section": "colors" },
+      { "name": "The Meaning-Only Color Rule", "body": "Hue is reserved for the accent and the three conflict states. Amber=overlap or needs your attention, red=bleed/error/delete, green=done/preferred. A neutral that needs to stand out gets a tonal step, not a tint.", "section": "colors" },
+      { "name": "The Speaker Hues Exception", "body": "The one allowed exception: the Label Track speaker hues (speaker 1 signal blue, then rose, sky, plum, deep cyan, lavender, ice, orchid), never green, amber or red, used only for speakers, each swatch carrying the speaker's name and region count.", "section": "colors" },
       { "name": "The No-Pure-Black Rule", "body": "#000 and #fff are prohibited. Every neutral is tinted toward the blue hue.", "section": "colors" },
       { "name": "The Readout Rule", "body": "Any measurement — time, duration, percent, count — is set in mono with tabular numerics, column-aligned. Never in the proportional body face.", "section": "typography" },
-      { "name": "The Quiet Title Rule", "body": "No oversized H1. Largest type is 17px. Hierarchy from weight, color, and tonal surface.", "section": "typography" },
+      { "name": "The Quiet Title Rule", "body": "No oversized H1. The app title is 17px and nothing is larger except the start-screen titles (20px) and the progress percent readout (26px, mono). Hierarchy from weight, color, and tonal surface.", "section": "typography" },
       { "name": "The Flat-Bench Rule", "body": "Surfaces are flat. To stand out, raise a tonal step or add a hairline — never a shadow.", "section": "elevation" }
     ],
     "dos": [
-      "Do keep color meaningful: signal blue for action/live, amber=overlap, red=bleed/error, green=done.",
+      "Do keep color meaningful: signal blue for action/live, amber=overlap or needs your attention, red=bleed/error/delete, green=done, grey=canceled or no verdict. The Label Track speaker hues are the one exception.",
       "Do set every measurement in the mono stack with tabular numerics, column-aligned.",
       "Do convey depth with tonal steps (base → panel → raised) and 1px hairlines. Flat by default.",
       "Do give width to waveforms, lanes, and the transcript table.",
