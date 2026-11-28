@@ -1058,3 +1058,79 @@ def test_a_retry_while_a_canceled_batch_is_stopping_is_refused(api, two_stream_f
     actions.retry_batch(bid)                       # once it has stopped: the canceled project runs
     _until(lambda: actions.get_batch(bid)["status"] == "done")
     assert rows(bid) == [(1, 1, "done"), (2, None, "done")] and len(calls) == 3
+
+
+def test_edit_lines_adds_a_line_after_another(api, tmp_path, capsys):
+    """add_after places a new line where the line before it ends, 2 s long or up to the next line."""
+    from mcp.server.mcpserver.exceptions import ToolError
+    src = tmp_path / "talk.json"
+    src.write_text(json.dumps({"segments": [
+        {"speaker": "Ana", "start": 0.0, "end": 5.0, "text": "a", "words": [], "flags": []},
+        {"speaker": "Bo", "start": 4.0, "end": 9.0, "text": "b", "words": [], "flags": []},    # overlaps Ana
+        {"speaker": "Ana", "start": 10.0, "end": 12.0, "text": "c", "words": [], "flags": []},
+        {"speaker": "Bo", "start": 12.5, "end": 14.0, "text": "d", "words": [], "flags": []},
+        {"speaker": "Ana", "start": 14.0, "end": 15.0, "text": "e", "words": [], "flags": []}]}), "utf-8")
+    copy = tmp_path / "e.json"
+    lines = lambda: actions.get_transcript(str(copy))["lines"]
+    times = lambda n: (lines()[n]["start"], lines()[n]["end"])
+
+    # a large gap: 2 s, not the whole gap. Bo's line, under way at 5 s, doesn't hold it back.
+    r = actions.edit_lines(str(src), add_after=0, out=str(copy))
+    assert r == {"changed_lines": 1, "lines": 6, "added_line": 1, "file": str(copy.resolve())}
+    assert lines()[1] == {"line": 1, "start": 5.0, "end": 7.0, "speaker": "Ana", "text": "", "flags": []}
+    assert lines()[2]["text"] == "b"                                        # later lines move down one
+    # a small gap fills exactly: Ana's 10-12 is now line 3, Bo starts at 12.5
+    actions.edit_lines(str(copy), add_after=3, text="hm", speaker="Bo")
+    assert times(4) == (12.0, 12.5) and lines()[4]["speaker"] == "Bo" and lines()[4]["text"] == "hm"
+    # no room: Bo's line ends at 14, Ana starts at 14: still 2 s, overlapping her
+    actions.edit_lines(str(copy), add_after=5)
+    assert times(6) == (14.0, 16.0) and lines()[6]["speaker"] == "Bo"
+    # after the last line: 2 s
+    r = actions.edit_lines(str(copy), add_after=7)
+    assert r["added_line"] == 8 and times(8) == (15.0, 17.0)
+    # explicit start and end win; a start alone is placed by the same rule from there
+    actions.edit_lines(str(copy), add_after=0, start=1.0, end=1.5)
+    assert times(1) == (1.0, 1.5)
+    actions.edit_lines(str(copy), add_after=0, start=3.0)
+    assert times(1) == (3.0, 4.0)                                           # Bo starts at 4
+    # before the first line
+    r = actions.edit_lines(str(copy), add_after=-1, text="intro")
+    assert r["added_line"] == 0 and lines()[0]["text"] == "intro" and times(0) == (0.0, 2.0)
+    assert lines()[0]["speaker"] == "Ana" and len(lines()) == 12
+
+    # refusals
+    for kw, msg in (({"line": 0}, "give line .* or add_after .*, not both"),
+                    ({"delete": True}, "not both"),
+                    ({"add_after": 99}, "^no line 99: add_after is a line number from 0 to 11, or -1"),
+                    ({"add_after": -2}, "no line -2"),
+                    ({"start": 5.0, "end": 4.0}, r"the new line's end \(4.0\) must come after its start \(5.0\)")):
+        with pytest.raises(actions.ActionError, match=msg):
+            actions.edit_lines(str(copy), **{"add_after": 0, **kw})
+    assert len(lines()) == 12
+
+    # no timing: the new line has none either, until times are given
+    untimed = tmp_path / "plain.txt"
+    untimed.write_text("Ana: hello\nBo: hi", "utf-8")
+    plain = tmp_path / "plain.json"
+    actions.edit_lines(str(untimed), add_after=0, out=str(plain))
+    t = actions.get_transcript(str(plain))["lines"]
+    assert t[1] == {"line": 1, "start": 0.0, "end": 0.0, "speaker": "Ana", "text": "", "flags": ["no_timing"]}
+    actions.edit_lines(str(plain), add_after=2, start=4.0)
+    assert actions.get_transcript(str(plain))["lines"][3]["flags"] == [] and \
+        actions.get_transcript(str(plain))["lines"][3]["end"] == 6.0
+
+    # an empty transcript gets a first line at 0
+    assert actions._new_line_end([], 0.0) == 2.0 and actions.NEW_LINE_SECONDS == 2.0
+
+    # the CLI and the MCP server
+    assert cli.main(["--json", "edit-lines", str(copy), "--add-after", "-1", "--text", "cli", "--speaker", "Cy"]) == 0
+    assert json.loads(capsys.readouterr().out)["added_line"] == 0
+    assert lines()[0]["text"] == "cli" and lines()[0]["speaker"] == "Cy"
+    a = cli.build_parser().parse_args(["edit-lines", "x", "--add-after", "3", "--start", "1.5", "--end", "2"])
+    assert (a.add_after, a.start, a.end) == (3, 1.5, 2.0)
+    _mcp("edit_lines", {"source": str(copy), "add_after": 12, "text": "mcp"})
+    assert lines()[13]["text"] == "mcp" and times(13) == (17.0, 19.0)
+    with pytest.raises(ToolError, match="not both"):
+        _mcp("edit_lines", {"source": str(copy), "add_after": 0, "line": 1})
+    assert cli.main(["edit-lines", str(copy), "--add-after", "0", "--delete"]) == 1
+    assert "not both" in capsys.readouterr().err
