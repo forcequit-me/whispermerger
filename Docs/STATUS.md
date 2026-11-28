@@ -1547,6 +1547,42 @@ model, two at once, the CLI and MCP; the two races on the fake speech model). No
 "just started" refusal live (the window is a few milliseconds; covered by a test), a word-timing
 model other than English, a batch or Benchmark live, other cards and drivers.
 
+## UI review, the look: colours, type, help lines and delete buttons (2026-11-28)
+
+The owner's answers to the 28 November UI review's questions on the look (B3, C4, and the parts
+of the older Transcript Merger worth bringing over), all in the page (`frontend/`) and `DESIGN.md`,
+no server change. Code and `DESIGN.md` now agree on each point.
+
+- **Label Track speaker colours:** speaker 1 stays blue; speakers 2 to 8 are rose, sky, plum, deep
+  cyan, lavender, ice and orchid, chosen to stay clear of the done-green, overlap-amber and
+  error-red and of the unassigned grey (the closest two speakers are further apart than the closest
+  two of the old list). `DESIGN.md` records them as the one exception to the meaning-only colour
+  rule.
+- **Grey, not amber:** the CANCELED chip in Batch and the "no timing" chip in the editors are muted
+  grey. Transcribe & Merge and Label Track already wrote "canceled" in grey. Amber stays for overlap
+  and, recorded in `DESIGN.md` as "needs your attention", for the question box before a large
+  download and the warning lines before Run batch or Export.
+- **Type:** the 20 px start-screen titles and the 26 px progress percent stay, and `DESIGN.md`
+  allows exactly those two. The Export summary's heading is now the small grey capitals of every
+  other heading. Field captions went from 11 to 12 px, still grey.
+- **Help lines:** one short grey line under each merge threshold (Transcribe & Merge and Batch) and
+  each Export limit (Chars/line, Max lines, Min dur, Pad), for example "Shorter subtitles stay up
+  this long". Hover text is unchanged. Rows with help lines line their boxes, buttons and checkboxes
+  up by the caption.
+- **Delete buttons:** Clear cache, Remove speaker, Remove line, Remove project, Remove file (Batch,
+  Transcribe & Merge, Label Track) and Remove model share one look: a faint red tint at rest,
+  red border and text on hover.
+- **Background and gradients:** `DESIGN.md` now gives the real background, #0e1014. The progress
+  bars are flat blue and the header ends on the plain hairline, as `DESIGN.md` bans decorative
+  gradients.
+
+Checked: 305 tests pass; `app.js` and `labeltrack.js` pass `node --check`. In Edge, headless and
+muted, against servers on their own ports and folders (the page before and after), at 1440 and
+800 px: Label Track with eight speakers on a recording made with a Windows voice (speech detection
+ran for real), and faked canceled, question, Export summary and Batch states, the help lines, and
+each delete button at rest and on hover. Screenshots are in `ui-review\2026-11-28\after-look\`. Not
+checked: real runs, light or high-contrast Windows themes, colour-blind simulation.
+
 ## UI review, second batch: one way to report state (2026-11-28)
 
 The 28 November UI review's "Batch 2" (B1, B7, A2, A7, A10, A13, B2, C9), all in the page
@@ -1603,6 +1639,11 @@ retry, the download question on Transcribe & Merge and Batch, and the good runs 
 checked: real runs, windows narrower than 1440 px, a screen reader. Label Track's server message
 for a canceled run is "canceled" alone: the page shows how far it got when the server says so,
 which needs a server change.
+
+Merged with the look changes and the Label Track lanes and ruler: a confirm box whose action deletes
+or throws work away (Clear cache, Shutdown, Remove speaker, Detect again, a Label Track rebuild) has
+the red-tinted danger button as its action instead of the blue one, and `DESIGN.md` now describes
+the confirm box and the error sentence rule as components.
 
 ## Partial / outstanding (v1 polish)
 
@@ -1766,6 +1807,50 @@ For recordings with no stems (one mixed track, multiple speakers). All phases do
   so they match. One window request at a time; when it lands, the next one follows the view.
 - **Language dropdowns fit their longest name (2026-11-09).** They were 120 px like every field and
   cut "Portuguese (Brazil)" to "Portuguese (I"; the three Language selects now size to their options.
+
+## Label Track lanes line up with the waveform, and a time ruler (2026-11-28)
+
+From the 28 November UI review: A8 with the 10 November findings 5 (split lanes don't line up) and
+6 (no time ruler). Page only (`frontend/`), no server change.
+
+- **Why the lanes didn't line up.** The lanes were a separate strip with their own scroll position,
+  which never followed the waveform, and their own scale: (panel width minus a 122 px name column)
+  times the zoom, where the waveform uses its full width times the zoom. Zoomed in, each block was
+  also a canvas placed with only a top and a bottom, so the browser gave it a canvas's built-in 2:1
+  shape: wide blocks grew taller than the lane and spilled into the one below.
+- **Now** each lane spans exactly the waveform's view and shows the same stretch of time. Block
+  positions are read from the waveform itself (the page position and width of its scrolling
+  content, and its decoded duration), so they hold at any zoom, scroll position, padding or screen
+  scaling, with one file or joined files. Blocks follow every scroll and zoom (once per frame), are
+  cut at the view's edges, and keep the lane's height. The lane's name, swatch and count sit on its
+  left end instead of in a column of their own, as in "All tracks". The mini waveforms are drawn at
+  the screen's pixel density and only for their visible part.
+- **Time ruler** (`drawTimeRuler` in `app.js`, shared): ticks and labels in the mono stack, a
+  labelled tick at least 64 px apart, from 0.01 s up to an hour, with quieter minor ticks between;
+  `m:ss`, `m:ss.d` or `m:ss.dd` zoomed in, `h:mm:ss` for files of an hour or more. Colours come
+  from `--line` and `--muted`. It sits above the Label Track waveform, above the lanes (replacing
+  their old ruler), and above the transcript waveform in Transcribe & Merge, Label Track's result
+  and Edit Transcript, where it scrolls with that waveform.
+
+**Measured** in Edge, headless and muted, own server on port 8791, a 2 min 11 s two-track test
+recording from `bleed_sim.py`, alone and joined to a second one (4 min 22 s): the page position of
+every region edge visible on the waveform against the same edge in its lane, at zoom 1, 4, 20 and
+100, scrolled to the start, middle and end, with 2 and with 5 speakers (40 views; zoom 1 has no scrolling).
+
+| | largest difference | blocks outside their lane |
+|---|---|---|
+| before | 52 to 118,671 px (126 px at zoom 1) | up to 5 per view |
+| after | 0.5 px (0.03 px or less in 37 of 40 views) | none |
+
+Every block was in its own speaker's lane in both. Also 0.03 px at 150% screen scaling and at a
+912 px window. Screenshots in `ui-review/2026-11-28/after-lanes/` (not in git). The old lane ruler
+styles (`.lane-ruler`, `.lane-axis`) are no longer used.
+
+Checked: 305 tests pass; `app.js` and `labeltrack.js` pass `node --check`. Not checked: dragging
+or resizing a region while zoomed (the lanes redraw on each change as before), very long files
+(over an hour), touch scrolling, a real transcript in Transcribe & Merge (checked in Edit
+Transcript with a pasted transcript and its source attached, the same component).
+
 
 ## Not started / deferred
 

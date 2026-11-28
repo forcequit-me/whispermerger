@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>WhisperMerger</title>
   <link rel="icon" type="image/svg+xml" href="favicon.svg" />
-  <link rel="stylesheet" href="styles.css?v=36" />
+  <link rel="stylesheet" href="styles.css?v=37" />
 </head>
 <body>
   <header>
@@ -30,7 +30,7 @@
       <button class="tab-btn" data-tab="edit">Edit Transcript</button>
       <button class="tab-btn" data-tab="models">Models</button>
     </nav>
-    <button id="clear-cache-btn" class="ghost icon-btn"
+    <button id="clear-cache-btn" class="ghost icon-btn danger"
             title="Delete cached transcriptions so the next run transcribes cold (for benchmarking)">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
            stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -213,15 +213,20 @@
             </select>
           </label>
           <label class="field"><span>Backchannel max words</span>
-            <input id="opt-bc-words" type="number" value="4" min="1" /></label>
+            <input id="opt-bc-words" type="number" value="4" min="1" />
+            <small class="field-help">Replies under this many words</small></label>
           <label class="field"><span>Overlap min (s)</span>
-            <input id="opt-overlap" type="number" value="2" step="0.5" /></label>
+            <input id="opt-overlap" type="number" value="2" step="0.5" />
+            <small class="field-help">Talking at once this long</small></label>
           <label class="field"><span>Bleed window (s)</span>
-            <input id="opt-bleed-win" type="number" value="1" step="0.5" /></label>
+            <input id="opt-bleed-win" type="number" value="1" step="0.5" />
+            <small class="field-help">Max time apart for bleed</small></label>
           <label class="field"><span>Bleed similarity</span>
-            <input id="opt-bleed-sim" type="number" value="0.7" step="0.05" min="0" max="1" /></label>
+            <input id="opt-bleed-sim" type="number" value="0.7" step="0.05" min="0" max="1" />
+            <small class="field-help">How alike, 0 to 1</small></label>
           <label class="field" title="On a suspected bleed, mark the louder mic's line 'preferred' only if it is at least this many times louder. Closer than that, neither is marked."><span>Bleed loudness ratio</span>
-            <input id="opt-bleed-ratio" type="number" value="2" step="0.5" min="1" /></label>
+            <input id="opt-bleed-ratio" type="number" value="2" step="0.5" min="1" />
+            <small class="field-help">Times louder to mark preferred</small></label>
           <div class="spacer"></div>
           <button id="run-btn" class="primary">Transcribe &amp; Merge</button>
         </div>
@@ -302,9 +307,10 @@
         </div>
         <!-- What Label Track is busy with: reading the track, loading the waveform, detecting speech. -->
         <div id="label-busy" class="busy" style="display:none"><div class="bar"><div></div></div><span class="muted"></span></div>
+        <canvas id="label-ruler" style="display:block; width:calc(100% - 2px); height:18px; margin:0 1px 2px"></canvas>
         <div id="waveform" style="background:var(--panel-2); border:1px solid var(--line); border-radius:8px"></div>
         <div id="label-stack" style="display:none"></div>
-        <div id="label-lanes" style="display:none; margin-top:10px"></div>
+        <div id="label-lanes" style="display:none; margin-top:10px; padding:8px 0 10px; overflow:hidden"></div>
         <div class="row" style="margin-top:12px">
           <button id="label-run" class="primary">Transcribe labeled regions</button>
           <label class="field"><span>Language</span>
@@ -440,7 +446,7 @@
     </section>
   </main>
 
-  <script src="app.js?v=56"></script>
-  <script type="module" src="labeltrack.js?v=17"></script>
+  <script src="app.js?v=57"></script>
+  <script type="module" src="labeltrack.js?v=18"></script>
 </body>
 </html>
