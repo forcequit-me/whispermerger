@@ -403,3 +403,10 @@ cd backend; python -m pytest -q
 The suite is GPU-independent — it stubs transcription and exercises the merge conflict
 hierarchy, probe/extract, cache, export (incl. word-level SRT), pipeline, batch, and the API.
 The GPU path is verified separately with `python backend/smoke_test.py`.
+
+To test the bleed settings on simulated recordings, from `backend/`:
+`..\.venv\Scripts\python.exe bleed_sim.py --out DIR` writes two-track files (two Windows voices,
+each mic also picking up the other voice at 3–50%, plus a no-bleed and a talking-at-once control)
+to files only, nothing is played; then `..\.venv\Scripts\python.exe bleed_study.py transcribe DIR`
+(GPU, once) and `..\.venv\Scripts\python.exe bleed_study.py table DIR` re-run only the merge at
+several *Bleed loudness ratio* values and print what was flagged and preferred.
