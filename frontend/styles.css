@@ -181,6 +181,7 @@ dialog.confirm-box .confirm-text { margin: 0 0 16px; white-space: pre-line; }
 .progress-compact .bar { flex: 1; height: 8px; min-width: 80px; }
 .progress-compact .progress-pct { font-size: 15px; min-width: 3.5ch; text-align: right; }
 .progress-compact .progress-msg { margin-top: 6px; }
+.progress-compact .progress-line + .err-beside { margin-top: 6px; }   /* a refused Pause or Cancel */
 .progress-compact.finished .progress-line { display: none; }
 .progress-compact.finished .progress-msg { margin-top: 0; color: var(--ok); }
 #bench-progress { margin-top: 8px; padding-top: 0; border-top: none; }
