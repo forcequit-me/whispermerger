@@ -231,13 +231,17 @@ The same structure drives both. The UI renders the track selector only when an i
         { "word": "And", "start": 12.34, "end": 12.45 },
         { "word": "then", "start": 12.46, "end": 12.62 }
       ],
-      "flags": []
+      "flags": [],
+      "safe_start": 12.27,
+      "safe_end": 15.81
     }
   ]
 }
 ```
 
 `flags` holds conflict markers, for example `["overlap"]`, `["bleed_suspected", "preferred"]`, or `["backchannel"]`. The editor UI reads these for highlighting and filtering.
+
+`safe_start` / `safe_end` (added in #40) are the line's "safe cut" times, for cutting video: `start` moved back and `end` moved forward to the nearest silence in the speaker's own track, by at most 0.2 s, never past the middle of the gap to the same speaker's neighbouring line and never into another speaker's line; equal to `start` / `end` where no such silence lies within reach. `start` and `end` stay the tight word-timing times, for subtitles. They are left out for a line whose start, end or speaker was changed by hand, for an added line, and in transcripts made before them or imported from another format; export's **Safe cut times** choice then writes that line at its own times.
 
 ---
 

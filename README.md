@@ -85,7 +85,9 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   ("Pausing… (current track finishes)" → "Paused · GPU released"). The trade for freeing the card is
   a one-time model reload (a few seconds up to ~30 s) on resume.
 - **Single-track labeling (v2)** — for one mixed track with multiple speakers (interview,
-  podcast, collab): silero-VAD auto-detects speech on a WaveSurfer waveform, you assign regions
+  podcast, collab): silero-VAD auto-detects speech on a WaveSurfer waveform (each region padded by
+  100 ms so the quiet start and tail of a word stay inside it; regions closer than that meet in the
+  middle of the gap, never overlap), you assign regions
   to speakers (click / shift-click a run / ctrl-click; number keys; bulk-assign; duplicate a
   region onto another speaker for talk-over), then transcribe per speaker. Add several files to
   sequence them into one combined waveform. Single-track and split-lane (one row per speaker)
@@ -130,6 +132,17 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   lines marked *no timing* are about to be written into a format that carries times. SRT splits lines on real
   word timestamps (toggleable subtitle limits). **Pad (s)** extends each segment's start/end by N
   seconds (render-time only — source stays clean) so cut points aren't abrupt in a video editor.
+  **Safe cut times** writes each line's *safe cut* start and end in place of its own, in every format:
+  the start moved back and the end moved forward to the nearest silence in that speaker's own track
+  (at most 0.2 s, never past the middle of the gap to the same speaker's neighbouring line, never into
+  another speaker's line), so a cut made from the transcript lands in silence, not inside a sound.
+  Off (the default) writes the tight word-timing times, which subtitles want. Pad and the minimum
+  duration come on top of it; SRT splits inside a line stay on word timing. Every transcribed line
+  carries both pairs (`start`/`end` and `safe_start`/`safe_end` in the JSON); where no silence lies
+  within reach (sentences run together, people talking at once) the safe cut time is the line's own.
+  A line whose start, end or speaker you change, an added line, and older or imported transcripts
+  have no safe cut times and export at their own times (the summary says how many). The editor shows
+  a line's safe cut times in the hover text of its Start and End.
   With *Show speakers* on, the `Name: ` label counts toward *Chars/line* on each subtitle's first
   line. Known limit: a label (or a single word) longer than *Chars/line* still runs past it,
   since every subtitle line holds at least one word. Export and Batch warn before writing when a
@@ -257,6 +270,7 @@ whispermerger edit-lines <job id> --add-after 12 --text "..." --speaker Ana   ::
 whispermerger export <job id or transcript.json> --format srt --max-chars 42
 whispermerger export <job id or transcript.json> --format txt --no-txt-timestamps --no-show-speakers   :: the text alone
 whispermerger export <job id or transcript.json> --min-duration 1.5 --edited-timing whole   :: edited lines: align | even | whole
+whispermerger export <job id or transcript.json> --formats srt,csv --safe-cut   :: cut points in silence, for video editing
 whispermerger transcript talk.srt                       :: an .srt, .txt or .csv opens too; so does export talk.srt --formats csv
 whispermerger transcript cut.txt --frame-rate 23.976    :: a Premiere Pro / DaVinci Resolve .txt: frames at that rate (default 30)
 whispermerger transcribe ep1.mov --no-word-timing       :: about twice as fast, same words, no word-level times; run-batch takes it too

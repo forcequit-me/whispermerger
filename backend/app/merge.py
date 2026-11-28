@@ -20,6 +20,7 @@ masquerades as simultaneous speech and must not be mistaken for it.
 from __future__ import annotations
 
 import difflib
+from bisect import bisect_left
 from dataclasses import dataclass
 from enum import Enum
 from typing import Callable, Optional, Sequence
@@ -31,6 +32,12 @@ from .models import InputSource, MergedOutput, Segment, TrackLanguage, Word
 # `preferred` side of a suspected bleed (FR-MG-4). Keyed by track, not speaker, since two tracks
 # may share a label.
 RmsFn = Callable[[int, float, float], float]
+
+# Optional hook for the safe cut times (#40): given (track index into `outputs`, a line edge in the
+# track's own time, "start" or "end") return where a cut there lands in the track's own silence
+# (`TrackSilence.safe_time`): the edge itself, the nearest silence outward within reach, or None when
+# there is none within reach.
+SilenceFn = Callable[[int, float, str], Optional[float]]
 
 
 class BackchannelRender(str, Enum):
@@ -149,6 +156,51 @@ def _apply_backchannel_render(segments: list[Segment], render: BackchannelRender
     return out
 
 
+def add_safe_cuts(segments: Sequence[Segment], safe_fn: Callable[[Segment, str], Optional[float]]) -> None:
+    """Give every line its safe cut start and end (#40), in place. `safe_fn(line, "start" | "end")`
+    is where a cut at that edge lands in the line's own track's silence (None: no silence in reach).
+
+    An edge moves out to that silence only when the move stays clear of every neighbour: it never
+    passes the middle of the gap to the same speaker's previous (or next) line, so two lines of one
+    speaker never get overlapping safe cut times (they may meet in the middle); and the stretch it
+    adds never overlaps another speaker's line, since a cut there would land in that speaker's sound
+    (a line flagged as bleed is the same voice on another microphone, so it doesn't count). Otherwise,
+    and when there's no silence in reach, the safe cut time is the line's own time."""
+    def mid(a: float, b: float) -> float:
+        return (a + b) / 2
+
+    # Other speakers' lines, sorted by start, with the latest end so far: "does any of them overlap
+    # (a, b)" is then a binary search.
+    others = [s for s in segments if "bleed_suspected" not in s.flags]
+    reach_of = {}
+    for spk in {s.speaker for s in segments}:
+        spans = sorted((s.start, s.end) for s in others if s.speaker != spk)
+        ends, latest = [], float("-inf")
+        for _, e in spans:
+            latest = max(latest, e)
+            ends.append(latest)
+        reach_of[spk] = ([a for a, _ in spans], ends)
+
+    def clear(spk: str, a: float, b: float) -> bool:
+        starts, ends = reach_of[spk]
+        k = bisect_left(starts, b)               # the other lines that start before b
+        return k == 0 or ends[k - 1] <= a
+
+    own: dict[str, list[Segment]] = {}
+    for s in sorted(segments, key=lambda s: (s.start, s.end)):
+        own.setdefault(s.speaker, []).append(s)
+    for spk, lines in own.items():
+        for k, seg in enumerate(lines):
+            lo = mid(lines[k - 1].end, seg.start) if k else float("-inf")
+            hi = mid(seg.end, lines[k + 1].start) if k + 1 < len(lines) else float("inf")
+            a, b = safe_fn(seg, "start"), safe_fn(seg, "end")
+            if a is None or a >= seg.start or a < lo - 1e-9 or not clear(spk, a, seg.start):
+                a = seg.start
+            if b is None or b <= seg.end or b > hi + 1e-9 or not clear(spk, seg.end, b):
+                b = seg.end
+            seg.safe_start, seg.safe_end = round(a, 3), round(b, 3)
+
+
 def merge(
     outputs: Sequence[dict],
     labels: Sequence[str],
@@ -157,6 +209,7 @@ def merge(
     options: Optional[MergeOptions] = None,
     sources: Optional[Sequence[InputSource]] = None,
     rms_fn: Optional[RmsFn] = None,
+    silence_fn: Optional[SilenceFn] = None,
 ) -> MergedOutput:
     """Merge per-track WhisperX outputs into one conflict-flagged transcript.
 
@@ -169,6 +222,9 @@ def merge(
     sources  : optional InputSource list embedded in the result's `sources`.
     rms_fn   : optional loudness hook (track index, local start, local end) -> RMS, used only to
                pick the `preferred` side of a bleed.
+    silence_fn: optional hook (track index, local edge time, "start" | "end") -> where a cut there
+               lands in that track's silence; with it every line gets its safe cut times
+               (add_safe_cuts). Without it they stay unset.
     """
     if len(outputs) != len(labels):
         raise ValueError("outputs and labels must be the same length")
@@ -206,6 +262,12 @@ def merge(
     segments = _apply_backchannel_render(segments, opts.backchannel_render)
     # FR-MG-1: interleave by start time (stable on end for deterministic ties).
     segments.sort(key=lambda s: (s.start, s.end))
+    if silence_fn is not None:
+        def safe_fn(seg: Segment, side: str) -> Optional[float]:
+            i = track_of[id(seg)]
+            t = silence_fn(i, (seg.start if side == "start" else seg.end) - offs[i], side)
+            return None if t is None else t + offs[i]
+        add_safe_cuts(segments, safe_fn)
 
     return MergedOutput(
         version="1.0",
