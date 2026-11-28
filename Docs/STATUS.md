@@ -1353,12 +1353,101 @@ Transcript reads files in the page): after 0 to 5 s with a line under way, 5 to 
 gap, 12 to 12.5 s; where the next line starts at once, 12.5 to 14.5 s; after the last line, 15 to
 17 s; in a TXT without timing, 0 to 0 with *no timing*.
 
+## Bleed loudness ratio on simulated bleed (2026-11-28)
+
+A measuring job, nothing changed in the app: the defaults (`bleed_window_seconds` 1.0,
+`bleed_similarity` 0.7, `bleed_prefer_ratio` 2.0) and the merge rules are as they were. Two dev
+scripts were added in `backend/`: `bleed_sim.py` writes the test recordings and `bleed_study.py`
+transcribes each file once and re-runs only `merge()` over the saved results for each ratio.
+
+**How loudness is compared today.** While a run still has a track's temp wav (mono, 16 kHz), it
+keeps the mean square of the samples per 50 ms (`loudness_profile`). For two lines flagged
+`bleed_suspected` (different tracks, starts within 1 s, `difflib` text ratio at least 0.7), each
+track's RMS is taken over the stretch where the two lines overlap in time (`span_rms`), and the
+louder line gets `preferred` only when it is at least `bleed_prefer_ratio` times the quieter one.
+It is plain sample level: no allowance for one microphone's gain being set higher than the other's.
+
+**Method.** A 28-line dialogue (14 lines per voice), spoken by the two installed Windows voices
+straight into wav files, one voice per track, 2 min 11 s per file (1 min 45 s with the overlaps),
+turns 0.5 to 1.0 s apart, both
+voices set to the same loudness, a −70 dBFS noise floor on each track. Each track also gets the
+other voice as bleed. Grid: 4 filters (4th-order low-pass at 6 kHz; at 3 kHz; at 3 kHz with a small
+room, two early reflections and a 0.3 s tail; at 1.5 kHz with a 0.5 s room) × 6 levels (3, 6, 12, 25,
+35 and 50% of the direct voice's amplitude, the direct path of the room kept at that level) = 24
+files, the delay cycling through 1, 4, 8 and 15 ms. Controls: no bleed; the same lines with seven
+true overlaps (the next voice starting 0.3 to 2.5 s after the other starts, different words); and
+that overlap file with 12% and 25% bleed (3 kHz with room, 8 ms). Transcription as a run does it
+(`extract_tracks`, `transcribe_track`, `loudness_profile`), large-v3, English, word timing on, no
+cache. Each transcribed line was matched to the script by its words. One file (3 kHz with room,
+35%) was also run through the CLI on its own server, port and cache: 27 lines preferred at 2.0 and
+11 at 2.5, the same as the study script.
+
+**Bleed flagged, and the measured ratio.** Each cell: pairs flagged / bleed copies transcribed (of
+28 lines) · median measured ratio, direct line over bleed copy.
+
+| filter | 3% | 6% | 12% | 25% | 35% | 50% |
+|---|---|---|---|---|---|---|
+| 6 kHz | 20/28 · 33 | 28/28 · 16.7 | 28/28 · 8.3 | 28/28 · 4.0 | 28/28 · 2.9 | 23/28 · 2.0 |
+| 3 kHz | 22/26 · 33.5 | 26/28 · 16.9 | 28/28 · 8.4 | 27/28 · 4.0 | 23/28 · 2.9 | 21/28 · 2.0 |
+| 3 kHz + room | 24/27 · 27.7 | 19/27 · 13.9 | 26/28 · 7.1 | 26/28 · 3.5 | 27/28 · 2.5 | 27/28 · 1.7 (1.6–1.9) |
+| 1.5 kHz + room | 3/23 · 27.8 | 18/25 · 13.5 | 24/28 · 6.9 | 26/28 · 3.3 | 23/28 · 2.4 | 25/28 · 1.6 (1.4–1.8) |
+
+**Direct line marked preferred**, of the flagged pairs, all four filters together:
+
+| ratio | 3% | 6% | 12% | 25% | 35% | 50% |
+|---|---|---|---|---|---|---|
+| 1.2 | 69/69 | 91/91 | 106/106 | 107/107 | 101/101 | 96/96 |
+| 1.5 | 69/69 | 91/91 | 106/106 | 107/107 | 101/101 | 84/96 |
+| 2.0 | 69/69 | 91/91 | 106/106 | 107/107 | 101/101 | 43/96 |
+| 2.5 | 69/69 | 91/91 | 106/106 | 107/107 | 65/101 | 0/96 |
+| 3.0 | 69/69 | 91/91 | 106/106 | 107/107 | 0/101 | 0/96 |
+| 4.0 | 69/69 | 91/91 | 106/106 | 47/107 | 0/101 | 0/96 |
+
+The bleed copy was never marked preferred, at any ratio. Controls: nothing flagged as bleed in the
+no-bleed file or in the true-overlap file (their line pairs read 0.23 to 0.38 alike, far under
+0.7). In the overlap files with bleed, the bleed under the other person's own speech was not
+transcribed at all (14 of 28 lines), so it caused no duplicate and no wrong pick; the other lines
+behaved like the 3 kHz-with-room files.
+
+**What the numbers say.** The measured ratio is close to 1 divided by the bleed level (25% gives
+4.0, 50% gives 2.0); room echo lowers it by about a fifth (up to 30%), and the low-pass and the
+delay change it very little. So the ratio is in effect a cap on bleed level: at 2.0 a pick is made
+up to about 50% bleed without echo and about 40% with it, at 1.5 up to about 65% and 55%. Here 1.5 picks 84 of the 96 loudest-bleed pairs where 2.0
+picks 43, with no wrong pick at either. What a lower value risks is not seen here, because both
+microphones had the same gain: a microphone set louder raises the bleed it picks up by the same
+factor, and the bleed copy is marked preferred whenever it comes out at least the ratio times
+louder than the original, so a lower ratio needs less gain mismatch for that.
+
+**Other things found.**
+
+- Even 3% bleed is usually transcribed as a full, correct line. Only the muffled 3% file (1.5 kHz
+  with room) lost a few (23 of 28 transcribed).
+- The 1-second window misses most of the unflagged pairs: of 84 bleed copies transcribed but not
+  flagged, 65 failed only on the window (same words, line starts 1.0 to 4.4 s apart, because the
+  faint copy is timed differently), 14 failed on both window and similarity, 5 on similarity only.
+  The muffled 3% file had 3 of 23 flagged. Re-running the merge with a wider window on the same
+  results: 591 of 688 transcribed bleed copies flagged at 1 s, 632 at 2 s, 646 at 3 s, 656 at 5 s,
+  still nothing flagged in either control and no wrong pick.
+- Whisper sometimes wrote 20 to 25 seconds of one track as a single unpunctuated line, the no-bleed
+  control included (there it joined one speaker's lines across the other's turn). In 5 bleed files
+  (6 kHz at 3% and 50%, 3 kHz at 35% and 50%, 3 kHz with room at 6%) that line also holds the other
+  voice's bleed words, which are then not flagged.
+
+**Caveats.** A simulation is not a room: two synthetic voices at equal loudness, equal mic gains,
+a simple filter and room, no background noise beyond a floor, one dialogue, one model. Real bleed
+also changes as people move and turn. Any new value should be confirmed on a real two-microphone
+recording with bleed before it becomes the default. Not tested: two people saying the same words
+at the same time (that would read as bleed), unequal mic gains, other speech models, Auto-detect.
+To repeat: see "Tests" in the README.
+
 ## Partial / outstanding (v1 polish)
 
 - **FR-MG-4 bleed (P1):** detection flags `bleed_suspected`; the louder mic's line is marked
   `preferred` from per-track loudness measured before each temp wav is deleted, only when it is at
   least *Bleed loudness ratio* (default 2×) louder. Verified on a synthetic 15% cross-bleed
-  recording; the default is still untuned on real bleed footage (OQ-3).
+  recording; the default is still untuned on real bleed footage (OQ-3). Measured on simulated
+  bleed at 3 to 50% (2026-11-28, "Bleed loudness ratio on simulated bleed" above): no wrong pick at
+  any ratio from 1.2 to 4; the 1-second window misses more pairs than the ratio does.
 - **Portuguese (Portugal) + large-v3 punctuation merge (#23), experimental:** built and off by
   default. Verified only on one 14 s synthetic European Portuguese clip (Windows Helia voice):
   CAMÕES 0% word errors / 1 punctuation mark, large-v3 2.9% (Brazilian *econômico*) / 5, merge
