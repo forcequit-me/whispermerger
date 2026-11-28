@@ -1547,6 +1547,63 @@ model, two at once, the CLI and MCP; the two races on the fake speech model). No
 "just started" refusal live (the window is a few milliseconds; covered by a test), a word-timing
 model other than English, a batch or Benchmark live, other cards and drivers.
 
+## UI review, second batch: one way to report state (2026-11-28)
+
+The 28 November UI review's "Batch 2" (B1, B7, A2, A7, A10, A13, B2, C9), all in the page
+(`frontend/`), no server change.
+
+- **One sentence for every refusal and failure (B1).** `failText` in `app.js` builds "Couldn't <do
+  what>: <reason>." (a capital, a full stop), shown in the red `.err` style beside the control that
+  was pressed; `showError` puts it in a line right after a control. About 50 places use it: the
+  pickers and the folder scan, starting a run or a batch, a failed run, Export, Retry and each batch
+  row's Restart, Cancel and Open in editor, the Models buttons and Download all, the Benchmark, Clear
+  cache, the settings saves, Attach audio, Choose folder, speech detection, Duplicate, and a
+  transcript that can't be read. Places that said nothing (Attach audio, Choose folder, a picker the
+  server doesn't answer, Export when the server doesn't answer) now say so. "The server no longer
+  knows this run (…), probably because it restarted. Press … to run it again." reads the same on
+  every tab. Progress notes stay grey: Batch's "Scanning folder for audio/video…" is now the Add
+  files / folder button's label while it scans.
+- **No browser pop-ups (B7).** `confirmBox` is an in-page box in the Export summary's style, used by
+  Clear cache, Shutdown, Remove speaker, Detect again, Download all and, on Label Track, any change
+  to the files that rebuilds the waveform. It opens with the confirm button focused, so Enter
+  confirms and Escape cancels, and focus goes back to the pressed button. "+ Add speaker" opens a
+  name box in its place (Enter or Add adds, Escape or Cancel closes; digits typed there are not
+  speaker keys). Export's three problems are sentences under its row. No `alert`, `confirm` or
+  `prompt` is left in `frontend/`.
+- **Batch while it runs (A6, A7).** The Projects and Output panels fold into one line, for example
+  "2 projects · D:\Transcripts" with an Edit button, which opens them again, as does the batch's
+  end. Retry's refusal and the "no longer knows this batch" sentence sit in the Progress panel's
+  button row; a row's Restart, Cancel or Open in editor refusal goes on a line under that row and
+  stays while the row updates. The Run batch line keeps the setup refusals and a refused start.
+- **Nothing looks live after a run (A10).** Transcribe & Merge's stage dots: canceled, failed or lost
+  marks the stage reached (grey dot) and lights none; while paused that stage stays lit with a
+  hollow dot (pausing keeps it lit); done marks all three done, as before. Batch: once a paused
+  batch has released the GPU, what was running reads "Paused" (neutral chip) and the counts say
+  "1 paused"; a batch the server lost greys its last progress and its rows can't be pressed.
+- **The same progress line everywhere (B2).** Label Track has Transcribe & Merge's compact line (bar,
+  percent, Pause, Cancel, the message under it; what the percent counts is on the bar's hover text),
+  without the PROGRESS heading, the 26 px percent or the copy beside the button. The Benchmark gets a
+  bar and percent under its buttons and the elapsed time in its line. Done reads "Done in 8s ·
+  2 tracks · English 97%", "Done in 8s · 2 speakers · English 97%" and "Done in 1m 35s · 17 models
+  timed", each in green; canceled shows the server's message with a capital ("Canceled · 1 of 2
+  tracks transcribed, kept for a retry"), and Batch rows' messages start with a capital too.
+- **Label Track files (A2, A13).** A refused join puts the file list back to the files on the
+  waveform and says which file couldn't be added, in the Files panel. Adding, moving or removing a
+  file, or choosing another track, asks first when regions have speaker labels. A new waveform hides
+  an earlier run's line (done, canceled or a red failure) unless a run is still going.
+- **Pause wording (C9).** "Pausing… (finishing the current track)" on Transcribe & Merge and Batch
+  (Batch's button now reads just "Pausing…", like the others), "Pausing… (finishing the current
+  speaker)" on Label Track, and "Paused · GPU released" on all three.
+
+Checked: 305 tests pass; `app.js` and `labeltrack.js` pass `node --check`. In Edge, headless and
+muted, against a server on its own port and folders, with every run, refusal, download, Benchmark
+and join faked in the browser (Label Track's waveform from a generated tone): each state above, the
+confirm box at each place with the mouse, Escape and Enter, the name box, pause, resume, cancel,
+retry, the download question on Transcribe & Merge and Batch, and the good runs next to them. Not
+checked: real runs, windows narrower than 1440 px, a screen reader. Label Track's server message
+for a canceled run is "canceled" alone: the page shows how far it got when the server says so,
+which needs a server change.
+
 ## Partial / outstanding (v1 polish)
 
 - **FR-MG-4 bleed (P1):** detection flags `bleed_suspected`; the louder mic's line is marked
