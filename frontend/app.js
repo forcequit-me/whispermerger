@@ -191,6 +191,7 @@ $("#shutdown-btn").onclick = async () => {
 // The button shows what's cached ("42 · 1.2 GB") and greys out when there's nothing to clear.
 async function refreshCacheStats() {
   const btn = $("#clear-cache-btn"), stat = $("#cache-stat");
+  stat.classList.remove("err");
   try {
     const s = await (await fetch("/api/cache/stats")).json();
     const size = s.bytes >= 1e9 ? `${(s.bytes / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(s.bytes / 1e6))} MB`;
@@ -207,12 +208,16 @@ $("#clear-cache-btn").onclick = async (e) => {
   if (!confirm("Delete all cached transcriptions? The next run will transcribe from scratch.")) return;
   const stat = $("#cache-stat");
   btn.disabled = true; stat.textContent = "clearing…";
+  let reason = "";
   try {
     const r = await fetch("/api/cache/clear", { method: "POST" });
-    if (!r.ok) throw new Error();
-  } catch (_) {
-    stat.textContent = "failed";
-    setTimeout(refreshCacheStats, 2000);
+    if (!r.ok) reason = await errorText(r);
+  } catch (_) { reason = "the server didn't answer"; }
+  if (reason) {
+    // Stays until the next refresh (a tab switch or another try); the reason is on the hover text.
+    stat.textContent = "failed"; stat.classList.add("err");
+    btn.disabled = false;
+    btn.title = `Couldn't clear the cache: ${reason}. Press to try again.`;
     return;
   }
   refreshCacheStats();
@@ -348,9 +353,9 @@ function buildWaveform(preview) {
   const tracks = new Set(Object.values(preview.trackOf || {}).filter((t) => t != null));
   let lineMode = "";
   if (tracks.size > 1) {
-    lineMode = el("select", { title: "What a line's ▶ plays" },
-      el("option", { value: "", textContent: "▶ plays this speaker" }),
-      el("option", { value: "all", textContent: "▶ plays all tracks" }));
+    lineMode = el("select", { title: "What a line's play button plays" },
+      el("option", { value: "", textContent: "Line play: this speaker" }),
+      el("option", { value: "all", textContent: "Line play: all tracks" }));
     lineMode.value = lineAllTracks() ? "all" : "";
     lineMode.onchange = () => {
       try { sessionStorage.setItem("wm-line-all", lineMode.value); } catch {}
@@ -374,7 +379,7 @@ function buildPreviewBar(preview) {
   slider.onchange = () => playClip(preview.file_id, +slider.value, 5);
   return el("div", { className: "row", style: "margin:10px 0" },
     el("span", { className: "muted", textContent: "Preview" }), slider, label,
-    el("span", { className: "muted", textContent: "drag to jump · or ▶ a line" }));
+    el("span", { className: "muted", textContent: "drag to jump · or play a line" }));
 }
 
 function distinctSpeakers(merged) {
@@ -563,7 +568,7 @@ function buildRow(container, merged, seg, i, preview) {
 function renderFlags(cell, seg) {
   cell.innerHTML = "";
   for (const f of seg.flags || [])
-    cell.append(el("span", { className: `chip ${f}`, textContent: f === "no_timing" ? "no timing" : f }));
+    cell.append(el("span", { className: `chip ${f}`, textContent: f === "no_timing" ? "no timing" : f === "bleed_suspected" ? "possible bleed" : f }));
 }
 
 // Move focus to the adjacent rendered row's text (skips hidden/filtered rows automatically), caret
@@ -794,8 +799,9 @@ function registerItems(items) {
 
 async function browseFiles(btn) {
   btn = btn || $("#choose-btn");
-  const err = $("#path-err");
-  err.textContent = "";
+  // The start screen is hidden once a file is in, so a later picker's message goes in the Input panel.
+  const err = btn.id === "choose-more" ? $("#input-err") : $("#path-err");
+  $("#path-err").textContent = $("#input-err").textContent = "";
   btn.disabled = true;
   const label = btn.textContent;
   btn.textContent = "Opening file picker…";
@@ -939,10 +945,10 @@ async function runPipeline() {
                              word_timing: $("#opt-word-timing").checked }),
     }, 30000);
   } catch (e) {
-    setProgress(0, "couldn't reach the server to start — is it still running?");
+    setProgress(0, "couldn't reach the server to start — is it still running?", true);
     runBtn.disabled = false; return;
   }
-  if (!res.ok) { setProgress(0, "error: " + (await errorText(res))); runBtn.disabled = false; return; }
+  if (!res.ok) { setProgress(0, "error: " + (await errorText(res)), true); runBtn.disabled = false; return; }
   const { job_id } = await res.json();
   pollJob(job_id, runBtn);
 }
@@ -975,6 +981,7 @@ function pollJob(jobId, runBtn) {
       const r = await fetchTO(`/api/progress/${jobId}`);
       if (r.status >= 400 && r.status < 500) {         // refused for good (e.g. "unknown job" after a server restart)
         $("#progress-msg").textContent = `the server no longer knows this run (${await errorText(r)}), probably because it restarted · press Transcribe & Merge to run it again`;
+        $("#progress-msg").classList.add("err");
         finish(); return;
       }
       if (!r.ok) throw new Error(await errorText(r));
@@ -999,7 +1006,12 @@ function pollJob(jobId, runBtn) {
     if (p.status === "done") {
       refreshCacheStats();
       try {
-        const merged = await (await fetchTO(`/api/result/${jobId}`)).json();
+        const rr = await fetchTO(`/api/result/${jobId}`);
+        if (!rr.ok) {                                  // e.g. the server restarted and lost the job: say so, keep the panel closed
+          setProgress(1, `The run is done, but the server no longer has its transcript (${await errorText(rr)}). Press Transcribe & Merge to run it again.`, true);
+          finish(); return;
+        }
+        const merged = await rr.json();
         $("#result-panel").style.display = "";
         // preview audio only when one source (merged timeline == that file's timeline).
         // trackOf maps speaker → audio-stream index so a per-line preview plays just that mic.
@@ -1014,12 +1026,12 @@ function pollJob(jobId, runBtn) {
         // p.language: what Auto-detect chose and how sure it was, e.g. "English 97%".
         setProgress(1, `${p.reused ? "Reused saved result" : `Done in ${fmtElapsed(p.elapsed)}`} · ${tracks} track${tracks === 1 ? "" : "s"}${p.language ? " · " + p.language : ""}`);
         $("#progress-wrap").classList.add("finished");
-      } catch (e) { setProgress(1, "done — but couldn't load the result: " + e.message); }
+      } catch (e) { $("#result-panel").style.display = "none"; setProgress(1, "done — but couldn't load the result: " + e.message, true); }
       finish();
       return;
     }
     if (p.status === "canceled") { setProgress(p.progress, p.message || "canceled"); finish(); return; }
-    if (p.status === "error") { setProgress(p.progress, "error: " + p.error); finish(); return; }
+    if (p.status === "error") { setProgress(p.progress, "error: " + p.error, true); finish(); return; }
     setTimeout(tick, 500);
   };
   tick();
@@ -1035,11 +1047,13 @@ function stageOf(msg) {
 }
 const STAGE_ORDER = ["extract", "transcribe", "merge"];
 
-function setProgress(frac, msg) {
+// failed: the run failed or was refused, so the sentence shows in the error red.
+function setProgress(frac, msg, failed = false) {
   const pct = Math.round((frac || 0) * 100);
   $("#progress-bar").style.width = `${pct}%`;
   $("#progress-pct").textContent = `${pct}%`;
   $("#progress-msg").textContent = msg || "";
+  $("#progress-msg").classList.toggle("err", failed);
 
   const done = /\bdone\b/i.test(msg || "");
   const stage = done ? "merge" : stageOf(msg);
@@ -1083,7 +1097,7 @@ const FRAME_RATES = [23.976, 24, 25, 29.97, 30, 50, 59.94, 60];
 function resetEdit() {
   editMerged = null; editPreview = null;
   $("#editor-edit").innerHTML = "";
-  $("#json-err").textContent = "";
+  $("#json-err").textContent = $("#edit-file-err").textContent = "";
   $("#edit-panel").style.display = "none";
   $("#dropzone-edit").style.display = "";
   $("#paste-details").style.display = "";
@@ -1104,15 +1118,23 @@ async function attachEditAudio() {
 function readTranscriptFile(file) {
   const r = new FileReader();
   r.onload = () => loadEdit(r.result, file.name);
+  r.onerror = () => { $("#edit-file-err").textContent = "This file couldn't be opened."; };
   r.readAsText(file);
 }
 
+// name is the file's name for a dropped or chosen file, and missing for pasted text. A file's
+// refusal goes right under the drop area; pasted text's stays in the paste section.
 function loadEdit(text, name) {
-  const errSpan = $("#json-err");
-  errSpan.textContent = "";
+  const errSpan = $("#json-err"), fileErr = $("#edit-file-err");
+  errSpan.textContent = fileErr.textContent = "";
   let merged;
   try { merged = parseTranscript(text, name); }
-  catch (e) { errSpan.textContent = e.message || "Couldn't read this file"; return; }
+  catch (e) {
+    const why = e.message || "Couldn't read this file";
+    if (name == null) errSpan.textContent = why;
+    else fileErr.textContent = `This file isn't a transcript WhisperMerger can read: ${why[0].toLowerCase() + why.slice(1)}.`;
+    return;
+  }
   merged.version = merged.version || "1.0";
   merged.sources = merged.sources || [];
   merged.segments.forEach((s) => { s.words = s.words || []; s.flags = s.flags || []; });
@@ -1154,8 +1176,8 @@ function sniffFormat(text) {
 
 function parseJsonTranscript(text) {
   let merged;
-  try { merged = JSON.parse(text); } catch (e) { throw new Error("Invalid JSON"); }
-  if (!merged || !Array.isArray(merged.segments)) throw new Error("Missing segments[]");
+  try { merged = JSON.parse(text); } catch (e) { throw new Error("The JSON is cut off or not valid"); }
+  if (!merged || !Array.isArray(merged.segments)) throw new Error("The JSON has no list of transcript lines");
   return merged;
 }
 
@@ -1489,7 +1511,7 @@ function buildProjectCard(proj, pi) {
   box.append(buildProjectOutput(proj), buildProjectSettings(proj));
 
   proj.files.forEach((_, fi) => box.append(buildFileRow(proj, fi)));
-  if (!proj.files.length) box.append(el("div", { className: "muted", textContent: "no files yet — click Add files" }));
+  if (!proj.files.length) box.append(el("div", { className: "muted", textContent: "no files yet — click Add files / folder" }));
   return box;
 }
 
@@ -1640,10 +1662,11 @@ async function startBatch(body) {
   if (!res.ok) { $("#batch-err").textContent = "Batch failed: " + (await errorText(res)); btn.disabled = false; return; }
   const { batch_id } = await res.json();
   $("#batch-status-panel").style.display = "";
-  pollBatch(batch_id, btn);
+  pollBatch(batch_id, btn, true);
 }
 
-function pollBatch(id, btn) {
+// reveal: scroll to the Progress panel once it has content (it opens below the setup panels, often off screen).
+function pollBatch(id, btn, reveal = false) {
   const cancelBtn = $("#cancel-batch"), retryBtn = $("#retry-batch"), pauseBtn = $("#pause-batch");
   cancelBtn.style.display = ""; cancelBtn.disabled = false; cancelBtn.textContent = "Cancel batch";
   retryBtn.style.display = "none";
@@ -1676,6 +1699,7 @@ function pollBatch(id, btn) {
       b = await r.json();
     } catch (e) { setTimeout(tick, 1500); return; }   // transient — keep waiting, don't die
     renderBatchStatus(b, id, btn);
+    if (reveal) { reveal = false; $("#batch-status-panel").scrollIntoView({ block: "start" }); }
     showQuestion(pauseBtn.parentElement, b.question, `/api/batch/${id}/answer`);
     paused = !!b.paused;                                // sync the toggle to the server
     pauseBtn.disabled = false;
@@ -1736,7 +1760,7 @@ function renderBatchStatus(b, id, btn) {
     ? ` · ${fmtAudio(doneWeight)} / ${fmtAudio(totalWeight)} audio` : "";
 
   const pauseText = (b.paused && !ended)
-    ? (b.gpu_freed ? "  ·  ⏸ Paused · GPU released" : "  ·  ⏸ Pausing… (current track finishes)")
+    ? (b.gpu_freed ? "  ·  Paused · GPU released" : "  ·  Pausing… (current track finishes)")
     : "";
   const summaryText = `${counts.done} of ${total} projects complete${pauseText}`;
   const overallText = ` · overall ${pct}%${audioText} · ${fmtElapsed(b.elapsed)} elapsed`;
@@ -2112,8 +2136,23 @@ const isDownloading = (m) => !!(m.download && m.download.active);   // queued, c
 
 async function refreshModels() {
   let data;
+  const load = $("#models-load");
+  // Until the list has loaded once, say so: the first call takes about 10 s.
+  if (!$("#models-whisper").rows.length) { load.className = "muted"; load.replaceChildren("Loading models…"); load.style.display = ""; }
   // first call loads the speech library on the server (~10 s), hence the long timeout
-  try { data = await (await fetchTO("/api/models", {}, 60000)).json(); } catch { return; }
+  let why = "";
+  try {
+    const r = await fetchTO("/api/models", {}, 60000);
+    if (r.ok) data = await r.json(); else why = await errorText(r);
+  } catch { why = "the server didn't answer"; }
+  if (!data) {
+    const again = el("button", { className: "ghost", textContent: "Try again" });
+    again.onclick = refreshModels;
+    load.className = "err"; load.replaceChildren(`Couldn't load the model list: ${why}. `, again);
+    load.style.display = "";
+    return;
+  }
+  load.style.display = "none";
   renderModels(data);
   renderGroup("whisper", data.models, data.disk_free);
   renderGroup("align", data.models, data.disk_free);
@@ -2137,7 +2176,7 @@ function modelAction(m, active) {
     const pct = d.total ? (100 * d.done) / d.total : 0;
     const cancel = el("button", { className: "ghost", textContent: "Cancel" });
     cancel.onclick = () => call("/cancel");
-    return el("span", { className: "dl" }, el("div", { className: "bar" }, el("div", { style: `width:${pct}%` })),
+    return el("span", { className: "dl dl-live" }, el("div", { className: "bar" }, el("div", { style: `width:${pct}%` })),
       el("span", { className: "meta", textContent: d.text }), cancel);
   }
   if (m.installed) {
@@ -2226,7 +2265,9 @@ function renderModels(data) {
         w.append(el("tr", { className: "grp" }, el("td", { colSpan: 3, textContent: group })));
       }
       // One line: name, then accuracy · speed (and the language, for a one-language model).
-      const meta = `${m.info.accuracy} accuracy · ${m.info.speed}` + (m.info.for_language ? ` · ${m.info.languages}` : "");
+      // "accuracy" follows a rating ("good accuracy"), not a phrase with a comma ("near CAMÕES, no punctuation").
+      const acc = m.info.accuracy.includes(",") ? m.info.accuracy : `${m.info.accuracy} accuracy`;
+      const meta = `${acc} · ${m.info.speed}` + (m.info.for_language ? ` · ${m.info.languages}` : "");
       w.append(el("tr", {}, el("td", {}, el("span", { className: "mname", textContent: m.name }),
         el("span", { className: "meta", textContent: meta })),
         el("td", { className: "size", textContent: fmtSize(m.size_mb) }),
@@ -2281,8 +2322,8 @@ function renderMyLanguages(data) {
   const names = Object.fromEntries(data.models.filter((m) => m.kind === "align")
     .map((m) => [m.info.language, m.name.replace(/ word timing$/, "")]));
   const save = async (value) => {
-    await fetch("/api/settings/my-languages", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ value }) });
+    await saveSetting("/api/settings/my-languages", value, $("#my-languages-err"));
+    add.value = "";   // back to "Add a language…" whether or not the list changes
     refreshModels();
   };
   box.innerHTML = add.innerHTML = "";
@@ -2296,14 +2337,23 @@ function renderMyLanguages(data) {
   add.onchange = () => { if (add.value) save([...mine, add.value]); };
 }
 
+// Saves one setting; a refusal is said beside its control (the refresh after it shows the value in force).
+async function saveSetting(url, value, err) {
+  err.textContent = "";
+  try {
+    const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ value }) });
+    if (!r.ok) err.textContent = "Couldn't save this setting: " + (await errorText(r));
+  } catch { err.textContent = "Couldn't save this setting: the server didn't answer."; }
+}
+
 $("#auto-portuguese").onchange = async (e) => {
-  await fetch("/api/settings/auto-portuguese", { method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ value: e.target.value || null }) });
+  await saveSetting("/api/settings/auto-portuguese", e.target.value || null, $("#pt-settings-err"));
+  refreshModels();   // shows the choice in force, if the save was refused
 };
 
 $("#pt-punctuation").onchange = async (e) => {
-  await fetch("/api/settings/pt-punctuation", { method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ value: e.target.checked }) });
+  await saveSetting("/api/settings/pt-punctuation", e.target.checked, $("#pt-settings-err"));
   refreshModels();   // pt-PT download size now includes large-v3
 };
 
@@ -2314,10 +2364,13 @@ refreshModels();
 // Benchmark: every downloaded speech model, cold load + transcription of a spoken test sentence.
 $("#bench-run").onclick = async () => {
   const run = $("#bench-run"), cancel = $("#bench-cancel"), status = $("#bench-status");
+  // A failed or refused run's sentence shows in the error red; anything else in the usual grey.
+  const fail = (msg) => { status.textContent = msg; status.classList.add("err"); };
+  status.classList.remove("err");
   let r;
   try { r = await fetch("/api/benchmark", { method: "POST" }); }
-  catch { status.textContent = "couldn't reach the server to start — is it still running?"; return; }
-  if (!r.ok) { status.textContent = (await errorText(r)) || "couldn't start"; return; }
+  catch { fail("couldn't reach the server to start — is it still running?"); return; }
+  if (!r.ok) { fail((await errorText(r)) || "couldn't start"); return; }
   const { job_id } = await r.json();
   run.disabled = true; cancel.style.display = ""; cancel.disabled = false;
   cancel.onclick = async () => {
@@ -2331,7 +2384,7 @@ $("#bench-run").onclick = async () => {
       try {
         const r = await fetchTO(url);
         if (r.status >= 400 && r.status < 500) {
-          status.textContent = `the server no longer knows this benchmark (${await errorText(r)}), probably because it restarted · run it again`;
+          fail(`the server no longer knows this benchmark (${await errorText(r)}), probably because it restarted · run it again`);
           return null;
         }
         if (!r.ok) throw new Error(await errorText(r));
@@ -2361,8 +2414,9 @@ $("#bench-run").onclick = async () => {
     if (!out) return;
     const { expected, results } = out;
     const stopped = p.status === "error" ? "error: " + p.error : p.status === "canceled" ? "canceled" : "";
-    if (stopped && !results.length) { status.textContent = stopped; return; }
+    if (stopped && !results.length) { p.status === "error" ? fail(stopped) : (status.textContent = stopped); return; }
     status.textContent = stopped && `${stopped} · the models timed before that:`;
+    if (p.status === "error") status.classList.add("err");
     const t = $("#bench-results");
     t.style.display = "";
     t.innerHTML = "";
