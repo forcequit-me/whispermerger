@@ -99,7 +99,9 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   stay fully visible instead of running off the edge), global speaker rename, **per-speaker
   show/hide toggle** (hides a speaker's lines from the table _and_ from every export, non-
   destructively — toggle them back anytime) alongside the destructive **remove a speaker and all
-  their lines**, add/remove lines, keyboard shortcuts, conflict highlighting (review tags in an
+  their lines**, add/remove lines (a row's **+** adds a line after it, starting where it ends and
+  2 seconds long, or shorter to end where the next line starts; *+ Add line* adds one after the
+  last line), keyboard shortcuts, conflict highlighting (review tags in an
   auto-hiding **Notes** column — present only when a line is flagged), per-line audio
   preview with a **▶/⏸ toggle** (play a line, click again to pause/resume — one clip at a time)
   or drag a jump bar; instant input-seek clips, works on huge files.
@@ -251,6 +253,7 @@ whispermerger transcribe "D:\rec\ep1.mov" --names "Host,Guest" --language en --o
 whispermerger transcript <job id>                       :: numbered lines with speakers and times
 whispermerger edit-lines <job id> --rename-from Guest --rename-to Ana   :: or --line 12 --text "..." / --delete
 whispermerger edit-lines talk.srt --line 3 --text "..." --out talk-edited.json   :: a file: the edited copy is a .json
+whispermerger edit-lines <job id> --add-after 12 --text "..." --speaker Ana   :: a new line 13; --add-after -1 adds before the first
 whispermerger export <job id or transcript.json> --format srt --max-chars 42
 whispermerger export <job id or transcript.json> --format txt --no-txt-timestamps --no-show-speakers   :: the text alone
 whispermerger export <job id or transcript.json> --min-duration 1.5 --edited-timing whole   :: edited lines: align | even | whole
@@ -308,6 +311,16 @@ TXT or CSV. No `--out`, `--out` set to the file itself, or an `--out` that isn't
 says so and writes nothing; an existing file at `--out` is overwritten, as `export` does. A
 `.json` that `edit-lines` wrote carries `"edit_lines_copy": true`, and that one is edited in
 place, so edits in a row go `--out talk-edited.json` once, then `edit-lines talk-edited.json ...`.
+
+`--add-after N` (`add_after` for MCP) adds a line after line N, placed as Edit Transcript places
+it: it starts where line N ends and lasts 2 seconds, or less to end where the next line starts
+(the first line of any speaker starting at or after that point; a line already under way doesn't
+count). When a line starts exactly there, it still gets 2 seconds and overlaps it. After a line
+with no timing, the new line has none either. `--text` and `--speaker` (default: line N's
+speaker) fill it in; `--start` and `--end` set its times instead (a `--start` alone is placed by
+the same rule from there). `--add-after -1` adds it before the first line, starting at 0. The
+result's `added_line` is the new line's number; every later line moves down one. `--add-after`
+with `--line` or `--delete` is refused: one command adds a line or changes one, not both.
 
 **Batches.** `run-batch` makes one project from the paths you give, with `--names`, `--tracks`,
 `--per-file` (on by default; `--no-per-file` joins the files into one transcript), the export
