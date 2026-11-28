@@ -1228,6 +1228,7 @@ let editMerged = null, editPreview = null;
 const openedName = new WeakMap();   // transcript -> the name of the file it was opened from
 // Frame rate for a Premiere / Resolve file's times (see parseLayout) until one is picked, and the menu's rates.
 const FRAME_RATE = 30;
+let editFrameRate = FRAME_RATE;   // the rate the loaded file's times are read at now
 const FRAME_RATES = [23.976, 24, 25, 29.97, 30, 50, 59.94, 60];
 (function initEditTab() {
   const dz = $("#dropzone-edit"), input = $("#file-input-edit");
@@ -1307,6 +1308,7 @@ function loadEdit(text, name) {
   showError($("#edit-attach"), "");
   // The frame rate setting, for a file whose times carry frames (Premiere, Resolve); each file starts at FRAME_RATE.
   $("#edit-fps-wrap").style.display = merged.segments.some((s) => segTimecode.has(s)) ? "" : "none";
+  editFrameRate = FRAME_RATE;
   $("#edit-fps").value = FRAME_RATE; $("#edit-fps-custom").style.display = "none"; $("#edit-fps-err").textContent = "";
   $("#dropzone-edit").style.display = "none";
   $("#paste-details").style.display = "none";
@@ -1506,10 +1508,13 @@ function parseLayout(text, layout, rate = FRAME_RATE) {
 }
 
 // A new frame rate for the loaded Premiere / Resolve file: each line's times are read again from
-// its frame counts. A time changed by hand since is kept.
+// its frame counts. A time changed by hand since is kept. A refused rate says which rate is still in use.
 function setEditFrameRate(rate) {
-  $("#edit-fps-err").textContent = rate > 0 && isFinite(rate) ? "" : "The frame rate must be a number above 0, such as 24, 25 or 29.97.";
-  if (!(rate > 0 && isFinite(rate)) || !editMerged) return;
+  const ok = rate > 0 && isFinite(rate);
+  $("#edit-fps-err").textContent = ok ? "" : failText("change the frame rate",
+    "it must be a number above 0, such as 24, 25 or 29.97") + ` The times are still read at ${editFrameRate} fps.`;
+  if (!ok || !editMerged) return;
+  editFrameRate = rate;
   for (const s of editMerged.segments) {
     const tc = segTimecode.get(s);
     if (!tc) continue;

@@ -1717,10 +1717,17 @@ custom frame rate), and Label Track with Split lanes on a generated two-voice re
 regions faked so one starts at 0.02 s. Not checked: windows narrower than 700 px or lower than
 900 px, zoomed lanes, a screen reader, real runs.
 
+Merged with the failed-files and refused-control changes above. A refused custom frame rate now
+reads "Couldn't change the frame rate: it must be a number above 0, such as 24, 25 or 29.97. The
+times are still read at 25 fps.", naming the rate in use; the refused number stays in the box to
+be corrected, and the line empties once a rate is taken. Checked together in Edge, headless and
+muted, at 1440, 1100, 900 and 700 px: the refusal lines under the progress bar (Transcribe & Merge,
+Label Track with Split lanes) and beside the buttons (Batch, the Benchmark), Batch with a "1 of 3
+done" project and "Retry 2 files", Label Track's canceled line, and Edit Transcript; none pushes a
+control off the side or overlaps another, and no tab scrolls sideways. 307 tests pass.
+
 ## Partial / outstanding (v1 polish)
 
-- **Frame rate refusal (B5, rest):** a refused custom frame rate still leaves the refused number in
-  the box, and the sentence doesn't say the times are still read at the earlier rate.
 - **FR-MG-4 bleed (P1):** detection flags `bleed_suspected`; the louder mic's line is marked
   `preferred` from per-track loudness measured before each temp wav is deleted, only when it is at
   least *Bleed loudness ratio* (default 2×) louder. Verified on a synthetic 15% cross-bleed
