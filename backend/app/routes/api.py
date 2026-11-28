@@ -27,12 +27,12 @@ from ..batch import STOPPING, ProjectInput, Status, _RunSpec, run_batch, stoppin
 from ..diarize import detect_speech, transcribe_regions
 from ..export import ExportOptions, pad_segments, to_csv, to_json, to_srt, to_txt
 from ..extract import compute_peaks, concat_wavs, extract_clip, extract_sample, extract_track
-from ..jobs import JobCancelled, JobStatus, canceled_message
+from ..jobs import WAITING_ANSWER, JobCancelled, JobStatus, canceled_message
 from ..merge import BackchannelRender, MergeOptions
 from ..models import InputSource, MergedOutput, Track
 from ..pipeline import PreparedSource, run_merge_pipeline
 from ..probe import probe
-from ..transcribe import transcribe_track, unload_models
+from ..transcribe import gpu_memory_mb, models_on_gpu, release_models, transcribe_track, unload_models
 
 router = APIRouter()
 
@@ -61,6 +61,58 @@ def clear_cache(request: Request) -> dict:
     """Wipe the WhisperX-output cache so the next run transcribes cold (e.g. to benchmark real
     GPU time). Returns how many cached entries were removed."""
     return {"cleared": request.app.state.cache.clear()}
+
+
+# --- the GPU, for another program that wants it (CLI / MCP status and release-gpu) -------
+
+def _gpu_runs(state) -> list[dict]:
+    """Every run using the GPU or holding a place for it: a transcription (Transcribe, Label Track),
+    a Benchmark or a batch that is queued, running, pausing, paused or waiting for an answer, that
+    is, not yet done, failed or canceled. A model download alone doesn't count: it uses no GPU."""
+    def state_of(run, queued: bool) -> str:
+        if run.question:
+            return WAITING_ANSWER
+        if run.paused:
+            return "paused" if run.gpu_freed else "pausing"
+        return "queued" if queued else "running"
+
+    runs = [{"kind": "benchmark" if j.id in state.benchmarks else "transcription", "id": j.id,
+             "state": state_of(j, j.status is JobStatus.PENDING)}
+            for j in state.jobs.all() if j.status in (JobStatus.PENDING, JobStatus.RUNNING)]
+    return runs + [{"kind": "batch", "id": b.id, "state": state_of(b, b.status is Status.QUEUED)}
+                   for b in state.batches.all() if b.status in (Status.QUEUED, Status.RUNNING)]
+
+
+@router.get("/gpu")
+def gpu(request: Request) -> dict:
+    """Whether the GPU is in use (any run in _gpu_runs), the models on it, and the GPU memory this
+    server process holds (MB, None if unknown). Answers at once: it waits for nothing."""
+    runs = _gpu_runs(request.app.state)
+    return {"gpu_busy": bool(runs), "busy_with": runs, "models_on_gpu": models_on_gpu(),
+            "gpu_memory_mb": gpu_memory_mb()}
+
+
+@router.post("/gpu/release")
+def release_gpu(request: Request) -> dict:
+    """Unload the models and hand their GPU memory back, while no run is in progress. The server
+    stays up; the models load again at the next run."""
+    runs = _gpu_runs(request.app.state)
+    if runs:
+        what = [f"a {r['kind']} is {r['state']}" for r in runs]
+        listed = what[0] if len(what) == 1 else f"{', '.join(what[:-1])} and {what[-1]}"
+        it = "it" if len(runs) == 1 else "them"
+        raise HTTPException(409, f"{listed}; nothing was released: cancel {it} or let {it} finish first")
+    before = gpu_memory_mb()
+    loaded = release_models()
+    if loaded is None:                       # a run took its GPU turn since the check above
+        raise HTTPException(409, "a run has just started on the GPU; nothing was released")
+    unloaded = [k for k, on in loaded.items() if on]
+    names = " and ".join(k.replace("_", "-") for k in unloaded)
+    return {"released": bool(unloaded), "unloaded": unloaded,
+            "gpu_memory_mb_before": before, "gpu_memory_mb_after": gpu_memory_mb(),
+            "message": f"unloaded the {names} model{'s' if len(unloaded) > 1 else ''}; "
+                       f"{'they load' if len(unloaded) > 1 else 'it loads'} again at the next run"
+                       if unloaded else "no model was loaded; nothing to release"}
 
 
 # --- request/response schemas ----------------------------------------------------------
