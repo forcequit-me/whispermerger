@@ -96,12 +96,12 @@ function duplicateSelection() {
     if (!selection.has(r.id) || boundaryIds.has(r.id)) continue;
     dups.push(regions.addRegion({ start: r.start, end: r.end, color: UNASSIGNED, drag: true, resize: true }));
   }
-  if (!dups.length) { $("#label-status").textContent = "Select a region first, then Duplicate."; return; }
+  if (!dups.length) { setStatus("Select a region first, then Duplicate."); return; }
   selection.clear();
   dups.forEach((d) => selection.add(d.id));
   anchorId = dups[dups.length - 1].id;
   highlight();   // re-renders lanes too
-  $("#label-status").textContent = "duplicated — now pick the other speaker";
+  setStatus("duplicated — now pick the other speaker");
 }
 
 document.addEventListener("keydown", (e) => {
@@ -115,9 +115,11 @@ document.addEventListener("keydown", (e) => {
 // --- file list -------------------------------------------------------------------------
 
 async function addFiles() {
-  $("#label-err").textContent = "";
+  // The start screen is hidden once a file is in, so a later picker's message goes in the Files panel.
+  const err = files.length ? $("#label-files-err") : $("#label-err");
+  $("#label-err").textContent = $("#label-files-err").textContent = "";
   const res = await fetch("/api/browse", { method: "POST" });
-  if (!res.ok) { $("#label-err").textContent = "Picker failed: " + (await window.errorText(res)); return; }
+  if (!res.ok) { err.textContent = "Picker failed: " + (await window.errorText(res)); return; }
   for (const it of await res.json()) {
     files.push({ file_id: it.file_id, track_index: 0, filename: it.source.filename,
                  duration: it.source.duration, tracks: it.source.tracks });
@@ -181,7 +183,7 @@ async function rebuild() {
     ({ file_id: fid, track_index: track, duration: dur } = files[0]);
     bounds = [0];
   } else {
-    $("#label-status").textContent = "";
+    setStatus("");
     busy("Combining files");
     const res = await fetch("/api/combine", {
       method: "POST", headers: { "Content-Type": "application/json" },
@@ -191,7 +193,7 @@ async function rebuild() {
     const r = await res.json();
     if (token !== buildToken) return;  // a newer change superseded this build
     fid = r.file_id; track = 0; dur = r.duration; bounds = r.boundaries;
-    $("#label-status").textContent = "";
+    setStatus("");
   }
   if (token !== buildToken) return;
   if (ws) { ws.destroy(); ws = null; }   // stop streaming the old audio before it's released
@@ -263,8 +265,8 @@ function selectRange(aId, bId) {
 
 function drawBoundaries() {
   boundaries.slice(1).forEach((b, i) => {
-    const m = regions.addRegion({ start: b, end: b, color: BOUNDARY, drag: false, resize: false,
-                                  content: `file ${i + 2}` });
+    const m = regions.addRegion({ start: b, end: b, color: BOUNDARY, drag: false, resize: false,   // one line: a marker has no width
+                                  content: el("div", { textContent: `file ${i + 2}`, style: "padding:0.2em; white-space:nowrap" }) });
     boundaryIds.add(m.id);
   });
 }
@@ -496,28 +498,40 @@ function assignSelectedTo(sp) {
     r.setOptions({ color: alpha(sp.color) });
   }
   renderLanes();
+  if (!$("#label-run").disabled) {                    // a run's progress keeps the line while it runs
+    const list = speechRegions();
+    setStatus(`${list.filter((r) => assign.has(r.id)).length} of ${list.length} regions assigned`);
+  }
 }
 
 // --- VAD + transcribe ------------------------------------------------------------------
 
-function setLabelBar(frac, msg) {
+// The status line beside Transcribe labeled regions; failed shows it in the error red.
+function setStatus(msg, failed = false) {
+  $("#label-status").textContent = msg;
+  $("#label-status").classList.toggle("err", failed);
+}
+
+// failed: the run failed or was refused, so the sentence shows in the error red.
+function setLabelBar(frac, msg, failed = false) {
   const pct = Math.round((frac || 0) * 100);
   $("#label-bar").style.width = pct + "%";
   $("#label-pct").textContent = pct + "%";
   $("#label-progress-msg").textContent = msg || "";
+  $("#label-progress-msg").classList.toggle("err", failed);
 }
 
 async function runVad() {
-  $("#label-status").textContent = "";
+  setStatus("");
   busy("Detecting speech");
   const fid = activeFileId, track = activeTrack;
   let res;
   try { res = await fetch(`/api/vad/${fid}/${track}`, { method: "POST" }); }
-  catch (e) { busy(null); $("#label-status").textContent = "couldn't reach the server."; return; }
+  catch (e) { busy(null); setStatus("couldn't reach the server.", true); return; }
   if (fid !== activeFileId || track !== activeTrack) return;   // user moved to another track meanwhile
   busy(null);
   if (!res.ok) {
-    $("#label-status").textContent = "Speech detection failed: " + (await window.errorText(res)) + " · Detect again to retry";
+    setStatus("Speech detection failed: " + (await window.errorText(res)) + " · Detect again to retry", true);
     return;
   }
   const spans = await res.json();
@@ -538,7 +552,7 @@ function applySpans(spans) {
     color: UNASSIGNED, drag: true, resize: true }));
   drawBoundaries();
   renderLanes();
-  $("#label-status").textContent = `${spans.length} speech regions — assign each to a speaker`;
+  setStatus(`${spans.length} speech regions — assign each to a speaker`);
 }
 
 function collectSpeakerRegions() {
@@ -554,10 +568,10 @@ function collectSpeakerRegions() {
 
 async function runTranscribe() {
   const map = collectSpeakerRegions();
-  if (!Object.keys(map).length) { $("#label-status").textContent = "Assign at least one region to a speaker first."; return; }
+  if (!Object.keys(map).length) { setStatus("Assign at least one region to a speaker first."); return; }
   const btn = $("#label-run");
   btn.disabled = true;
-  $("#label-status").textContent = "starting…";
+  setStatus("starting…");
   $("#label-progress").classList.add("show");
   $("#label-result-panel").style.display = "none";    // the last run's transcript isn't this run's result
   setLabelBar(0, "starting…");
@@ -568,8 +582,8 @@ async function runTranscribe() {
       body: JSON.stringify({ file_id: activeFileId, track_index: activeTrack, speakers: map, options: { detect_conflicts: true },
                              language: $("#label-language").value || null }),
     }, 30000);
-  } catch (e) { $("#label-status").textContent = "couldn't reach the server to start."; btn.disabled = false; return; }
-  if (!res.ok) { $("#label-status").textContent = "Failed: " + (await window.errorText(res)); btn.disabled = false; return; }
+  } catch (e) { setStatus("couldn't reach the server to start.", true); btn.disabled = false; return; }
+  if (!res.ok) { setStatus("Failed: " + (await window.errorText(res)), true); btn.disabled = false; return; }
   const { job_id } = await res.json();
   poll(job_id, btn);
 }
@@ -601,7 +615,7 @@ function poll(jobId, btn) {
       const r = await window.fetchTO(`/api/progress/${jobId}`);
       if (r.status >= 400 && r.status < 500) {         // refused for good (e.g. "unknown job" after a server restart)
         const gone = `the server no longer knows this run (${await window.errorText(r)}), probably because it restarted · press Transcribe labeled regions to run it again`;
-        $("#label-progress-msg").textContent = $("#label-status").textContent = gone;
+        $("#label-progress-msg").textContent = gone; $("#label-progress-msg").classList.add("err"); setStatus(gone, true);
         finish(); return;
       }
       if (!r.ok) throw new Error(await window.errorText(r));
@@ -620,11 +634,17 @@ function poll(jobId, btn) {
     const msg = (p.paused && !p.gpu_freed) ? "pausing… (finishing current speaker)" : (p.message || p.status);
     const line = msg + (p.elapsed ? " · " + window.fmtElapsed(p.elapsed) : "");
     setLabelBar(p.progress, line);
-    $("#label-status").textContent = line;
+    setStatus(line);
     window.showQuestion($("#label-progress-msg"), p.question, `/api/answer/${jobId}`);
     if (p.status === "done") {
       try {
-        const merged = await (await window.fetchTO(`/api/result/${jobId}`)).json();
+        const rr = await window.fetchTO(`/api/result/${jobId}`);
+        if (!rr.ok) {                                  // e.g. the server restarted and lost the job: say so, keep the panel closed
+          const gone = `The run is done, but the server no longer has its transcript (${await window.errorText(rr)}). Press Transcribe labeled regions to run it again.`;
+          setLabelBar(1, gone, true); setStatus(gone, true);
+          finish(); return;
+        }
+        const merged = await rr.json();
         $("#label-result-panel").style.display = "";
         // Every speaker here was labeled on the one active track, so per-line playback plays that
         // stream (not a downmix). Proxy answers any name, so a global rename can't break the lookup.
@@ -633,13 +653,13 @@ function poll(jobId, btn) {
           { file_id: activeFileId, duration: activeDuration, trackOf: new Proxy({}, { get: () => t }) });
         const done = "done" + (p.language ? " · " + p.language : "");   // what Auto-detect chose, e.g. "English 97%"
         setLabelBar(1, done);
-        $("#label-status").textContent = done;
-      } catch (e) { $("#label-status").textContent = "done — but couldn't load the result"; }
+        setStatus(done);
+      } catch (e) { $("#label-result-panel").style.display = "none"; setStatus("done — but couldn't load the result", true); }
       finish();
       return;
     }
-    if (p.status === "canceled") { setLabelBar(p.progress, "canceled"); $("#label-status").textContent = "canceled"; finish(); return; }
-    if (p.status === "error") { setLabelBar(p.progress, "error"); $("#label-status").textContent = "error: " + p.error; finish(); return; }
+    if (p.status === "canceled") { setLabelBar(p.progress, "canceled"); setStatus("canceled"); finish(); return; }
+    if (p.status === "error") { setLabelBar(p.progress, "error: " + p.error, true); setStatus("error: " + p.error, true); finish(); return; }
     setTimeout(tick, 600);
   };
   tick();

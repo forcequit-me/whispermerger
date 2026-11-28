@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>WhisperMerger</title>
   <link rel="icon" type="image/svg+xml" href="favicon.svg" />
-  <link rel="stylesheet" href="styles.css?v=34" />
+  <link rel="stylesheet" href="styles.css?v=35" />
 </head>
 <body>
   <header>
@@ -168,6 +168,7 @@
       <div class="panel" id="input-panel" style="display:none">
         <h2>Input</h2>
         <button id="choose-more" class="ghost">+ Add recordings…</button>
+        <div id="input-err" class="err"></div>
         <div id="sources"></div>
       </div>
 
@@ -264,6 +265,7 @@
       <div class="panel" id="label-input-panel" style="display:none">
         <h2>Files</h2>
         <button id="label-choose-more" class="ghost">+ Add files</button>
+        <div id="label-files-err" class="err"></div>
         <div id="label-files" style="margin-top:10px"></div>
       </div>
 
@@ -350,13 +352,14 @@
             <rect x="50" y="14" width="3" height="12" rx="1.5"/><rect x="56" y="9" width="3" height="22" rx="1.5" class="accent2"/>
           </g>
         </svg>
-        <h2 class="entry-title">Load a WhisperMerger transcript</h2>
+        <h2 class="entry-title">Open a transcript</h2>
         <ol class="entry-steps">
           <li><b>1</b> Drop or choose</li><li><b>2</b> Edit</li><li><b>3</b> Export</li>
         </ol>
-        <p class="entry-note muted">drop a .json / .srt / .txt / .csv here, or click to choose</p>
+        <p class="entry-note muted">WhisperMerger, Descript, Premiere Pro or DaVinci Resolve · .json .srt .txt .csv</p>
         <input id="file-input-edit" type="file" accept=".json,.srt,.txt,.csv" class="hidden" />
       </div>
+      <div id="edit-file-err" class="err" style="margin-top:8px"></div>
       <details class="paste-details" id="paste-details" style="margin-top:12px">
         <summary class="muted">or paste JSON / SRT / TXT / CSV</summary>
         <textarea id="json-in" class="json-in" placeholder="Paste a transcript here: JSON, SRT, TXT, CSV or plain text"></textarea>
@@ -387,6 +390,7 @@
         <button class="subtab" data-sub="align">Word-timing models <span class="meta" id="models-align-count"></span></button>
       </div>
       <div id="models-err" class="err"></div>
+      <div id="models-load" class="muted" style="display:none"></div>
       <div class="panel" id="models-speech">
         <h2>Speech models</h2>
         <div class="muted" style="margin-bottom:10px">Turns audio into text. Download ahead of time, or a run downloads what it needs (with progress you can cancel). A canceled or dropped download resumes where it stopped.</div>
@@ -407,11 +411,13 @@
             </select></label>
           <label class="opt" title="CAMÕES writes lowercase with almost no punctuation. This also runs large-v3 and copies its capitals and punctuation onto CAMÕES's words. About 2× slower for Portugal runs.">
             <input type="checkbox" id="pt-punctuation"> Portugal: add punctuation from large-v3 (about 2× slower)</label>
+          <span id="pt-settings-err" class="err"></span>
         </div>
         <div class="row" style="margin-top:12px">
           <label class="field" title="The languages your recordings are in. Leave empty for no preference."><span>Languages I use</span>
             <select id="my-languages-add" style="min-width:170px"></select></label>
           <div id="my-languages" class="my-langs"></div>
+          <span id="my-languages-err" class="err"></span>
         </div>
         <div class="muted" style="margin-top:6px">Auto-detect listens to speech from across the file. With languages chosen here, a guess outside them has to be a confident one, or the closest of yours is used. For a language outside them, a run asks before a word-timing download over 1.5 GB (most are about 1.3 GB and download without asking).</div>
       </div>
@@ -424,7 +430,7 @@
     </section>
   </main>
 
-  <script src="app.js?v=54"></script>
-  <script type="module" src="labeltrack.js?v=15"></script>
+  <script src="app.js?v=55"></script>
+  <script type="module" src="labeltrack.js?v=16"></script>
 </body>
 </html>

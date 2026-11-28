@@ -44,6 +44,7 @@ header .sub { color: var(--muted); font-size: 12px; }
 .icon-btn svg { flex: none; }
 .cache-label { display: inline-flex; flex-direction: column; line-height: 1.15; text-align: left; white-space: nowrap; }
 .cache-label small { font-size: 10px; color: var(--muted); font-family: var(--mono); }
+.cache-label small.err { color: var(--bleed); }
 .icon-only { display: inline-flex; align-items: center; justify-content: center; padding: 6px; line-height: 0; }
 .icon-only svg { flex: none; }
 #shutdown-btn { color: var(--muted); background: transparent; border-color: transparent; margin-left: 8px; }
@@ -64,7 +65,7 @@ main { padding: 22px; max-width: 1400px; margin: 0 auto; }
 .tab { display: none; }
 .tab.active { display: block; }
 /* Label Track works on waveforms — give it the full width to read time detail. */
-#tab-label.active { max-width: none; }
+main:has(#tab-label.active) { max-width: none; }
 
 .panel {
   background: var(--panel); border: 1px solid var(--line);
@@ -222,7 +223,7 @@ table.editor .row-actions { display: flex; align-items: center; gap: 16px; justi
 /* "Notes" column hides entirely until a line is actually flagged */
 table.editor:not(.has-notes) .notes-col { display: none; }
 table.editor tr.editing { background: var(--panel-2); }
-.chip { display: inline-block; font-size: 10px; padding: 1px 6px; border-radius: 10px; margin-right: 4px; }
+.chip { display: inline-block; font-size: 10px; padding: 1px 6px; border-radius: 10px; margin-right: 4px; white-space: nowrap; }
 .chip.overlap { background: rgba(217,164,65,.2); color: var(--overlap); }
 .chip.backchannel { background: rgba(91,157,255,.2); color: var(--backchannel); }
 .chip.bleed_suspected { background: rgba(224,98,94,.2); color: var(--bleed); }
@@ -362,5 +363,8 @@ table.models td .mname { margin-right: 8px; }
 .models-grid .mg-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .models-grid .size { color: var(--muted); font-family: var(--mono); font-size: 12px; white-space: nowrap; }
 .models-grid .dl .bar { width: 70px; }
+/* A downloading row puts its bar and text on a line of their own, so the language name stays whole. */
+.models-grid .mg-item { flex-wrap: wrap; }
+.models-grid .dl-live { flex-basis: 100%; }
 /* Row height is set by the action buttons, so keep them small in the model lists. */
 table.models td.act button, .models-grid .mg-item button { font-size: 12px; padding: 4px 10px; }
