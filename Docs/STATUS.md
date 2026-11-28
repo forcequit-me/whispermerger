@@ -1676,8 +1676,51 @@ muted, against a server on its own port and folders, with runs, batches and the 
 the browser and Pause and Cancel sent to the real server (which refuses the made-up runs), or left
 unanswered, or answered: each state above. Not checked: real runs, a narrow window.
 
+## UI review, Edit Transcript rows, narrow windows and Label Track lane names (2026-11-28)
+
+The 28 November UI review's B5, B6 and C1, a Label Track lane fix and a clean-up, all in the page
+(`frontend/`) and `DESIGN.json`, no server change.
+
+- **Frame rate (B5).** For a Premiere or Resolve file the Frame rate menu is a field of its own on
+  the line under Load another and Attach audio, with the caption "Frame rate (fps)" above the box
+  like every other field; the Custom box sits beside the menu and a refusal beside them.
+- **Export name (B5).** A transcript opened from a file with no source recording in it (a Descript,
+  Premiere or Resolve file, or an SRT, TXT or CSV) exports as "<opened file's name> Transcript
+  (…)", for example "Interview cut 3 Transcript (…)", instead of "transcript Transcript (…)". An
+  earlier " Transcript (…)" in the name is dropped, as for WhisperMerger's own files.
+- **Row buttons (B6).** Each row's delete button shows a bin instead of an "×", so it no longer
+  looks like the "+" turned 45 degrees, and it stands after a wider gap (20 px) than the one
+  between play and "+" (6 px). It keeps its faint red tint.
+- **Typing after adding (B6).** After a row's "+" or the toolbar's button the typing cursor is in
+  the new line's text box, and the new line is scrolled into view.
+- **The toolbar's add button (B6).** It reads "+ Add line at end" and, like a row's "+", gives the
+  new line the speaker of the line it follows (the last line), no longer the Speaker menu's choice,
+  which belongs to Rename globally and Remove speaker. Its hover text says so.
+- **Narrow windows (C1).** Tab names stay on one line. Below 1240 px the subtitle "word-level
+  transcripts, local GPU" is left out; below 1060 px the tabs move to a second header row. The page
+  no longer scrolls sideways at 900 or 700 px (it measured 912 px before). Batch's project buttons
+  (Add files / folder, Remove project) stay on one line, its name box giving way. Below 900 px the
+  editor's time boxes are 100 px with 12 px figures, so the Text column keeps more room.
+- **Label Track lane names.** In Split lanes a lane's name tab (swatch, name, count) sits on a
+  line of its own above its well instead of over the well's left end, so a region that starts near
+  0:00 can be seen and clicked from its very start. Each lane is 18 px taller.
+- **Clean-up.** The unused `.lane-ruler` and `.lane-axis` style rules are gone (the lanes' ruler is
+  a canvas). `DESIGN.json` now gives the real background, #0e1014, 12 px field captions, the
+  speaker hues exception, amber's "needs your attention" and the two type sizes allowed above
+  17 px, as `DESIGN.md` does.
+
+Checked: 305 tests pass; `app.js` and `labeltrack.js` pass `node --check`. In Edge, headless and
+muted, against a server on its own port and folders, at 1440, 1100, 900 and 700 px: every tab
+empty, Transcribe & Merge and Batch with a file added, Edit Transcript with made-up Premiere,
+Resolve and Descript files (the export names, the "+" and "+ Add line at end" cursor, a refused
+custom frame rate), and Label Track with Split lanes on a generated two-voice recording, speech
+regions faked so one starts at 0.02 s. Not checked: windows narrower than 700 px or lower than
+900 px, zoomed lanes, a screen reader, real runs.
+
 ## Partial / outstanding (v1 polish)
 
+- **Frame rate refusal (B5, rest):** a refused custom frame rate still leaves the refused number in
+  the box, and the sentence doesn't say the times are still read at the earlier rate.
 - **FR-MG-4 bleed (P1):** detection flags `bleed_suspected`; the louder mic's line is marked
   `preferred` from per-track loudness measured before each temp wav is deleted, only when it is at
   least *Bleed loudness ratio* (default 2×) louder. Verified on a synthetic 15% cross-bleed

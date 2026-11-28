@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>WhisperMerger</title>
   <link rel="icon" type="image/svg+xml" href="favicon.svg" />
-  <link rel="stylesheet" href="styles.css?v=38" />
+  <link rel="stylesheet" href="styles.css?v=39" />
 </head>
 <body>
   <header>
@@ -383,12 +383,16 @@
           <button id="edit-load-another" class="ghost">Load another…</button>
           <button id="edit-attach" class="ghost">Attach audio…</button>
           <span id="edit-attach-name" class="muted">attach the source file to scrub the waveform &amp; play lines</span>
-          <label id="edit-fps-wrap" class="muted" style="display:none"
-                 title="Frames per second of this file's times (HH:MM:SS:FF). Changing it re-reads every time from its frames.">Frame rate
-            <select id="edit-fps"></select>
-            <input id="edit-fps-custom" type="number" min="0" step="any" placeholder="fps"
-                   style="display:none; width:90px" /></label>
-          <span id="edit-fps-err" class="err"></span>
+        </div>
+        <div id="edit-fps-wrap" class="row" style="display:none; margin-bottom:10px">
+          <label class="field" title="Frames per second of this file's times (HH:MM:SS:FF). Changing it re-reads every time from its frames.">
+            <span>Frame rate (fps)</span>
+            <div style="display:flex; gap:8px">
+              <select id="edit-fps"></select>
+              <input id="edit-fps-custom" type="number" min="0" step="any" placeholder="fps"
+                     style="display:none; width:90px" />
+            </div></label>
+          <span id="edit-fps-err" class="err field-note"></span>
         </div>
         <div id="editor-edit"></div>
       </div>
@@ -446,7 +450,7 @@
     </section>
   </main>
 
-  <script src="app.js?v=58"></script>
-  <script type="module" src="labeltrack.js?v=19"></script>
+  <script src="app.js?v=59"></script>
+  <script type="module" src="labeltrack.js?v=20"></script>
 </body>
 </html>
