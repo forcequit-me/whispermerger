@@ -442,3 +442,10 @@ each mic also picking up the other voice at 3–50%, plus a no-bleed and a talki
 to files only, nothing is played; then `..\.venv\Scripts\python.exe bleed_study.py transcribe DIR`
 (GPU, once) and `..\.venv\Scripts\python.exe bleed_study.py table DIR` re-run only the merge at
 several *Bleed loudness ratio* values and print what was flagged and preferred.
+
+To measure how often region, line and word edges cut into sound (#40), from `backend/`:
+`..\.venv\Scripts\python.exe edge_clip_measure.py run OUT MEDIA` (GPU) transcribes and merges
+each track as a run does and detects speech regions as Label Track does, then
+`..\.venv\Scripts\python.exe edge_clip_measure.py table OUT` prints the tables. For `bleed_sim.py`'s
+files, `edge_clip_measure.py sim-truth DIR` first renders each voice alone as the true answer, and
+a run into `DIR\runs\<case>` is then also measured against it. Files only, nothing is played.
