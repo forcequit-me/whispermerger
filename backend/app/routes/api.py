@@ -23,7 +23,7 @@ from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
 from .. import benchmark, modelstore
-from ..batch import STOPPING, ProjectInput, Status, _RunSpec, run_batch, stopping
+from ..batch import STOPPING, ProjectInput, Status, _RunSpec, run_batch, source_counts, stopping
 from ..diarize import detect_speech, transcribe_regions
 from ..export import ExportOptions, pad_segments, to_csv, to_json, to_srt, to_txt
 from ..extract import compute_peaks, concat_wavs, extract_clip, extract_sample, extract_track
@@ -260,6 +260,9 @@ class ProjectStatusOut(BaseModel):
     message: str
     weight: float = 0.0                       # total audio-seconds × tracks (what the % is measured against)
     sources: int = 0                          # how many source files it has
+    files_done: int = 0                       # of those, how many ended done, failed and canceled
+    files_failed: int = 0                     # (a joined project counts as every file in it)
+    files_canceled: int = 0
     elapsed: float = 0.0
     output_dir: str | None = None
     error: str | None = None
@@ -601,11 +604,19 @@ def diarize(request: Request, body: DiarizeRequest) -> JobCreated:
     job = request.app.state.jobs.create()
 
     def work(progress) -> MergedOutput:
-        return transcribe_regions(
-            str(wav), speaker_regions,
-            lambda w: transcribe_track(w, cache=cache, language=body.language),
-            options=options, progress=progress,
-        )
+        done = []                                 # speakers finished, so cached: a cancel says how many
+
+        def fn(w):
+            out = transcribe_track(w, cache=cache, language=body.language)
+            done.append(w)
+            return out
+
+        try:
+            return transcribe_regions(str(wav), speaker_regions, fn, options=options, progress=progress)
+        except JobCancelled:
+            if done:
+                raise JobCancelled(canceled_message(len(done), len(speaker_regions), unit="speaker"))
+            raise
 
     request.app.state.jobs.run(job, work, on_pause=unload_models)
     return JobCreated(job_id=job.id)
@@ -838,6 +849,7 @@ def _batch_out(batch) -> BatchStatusOut:
         gpu_freed=batch.gpu_freed, question=batch.question,
         projects=[ProjectStatusOut(name=p.name, status=p.status.value, progress=p.progress,
                                    message=p.message, weight=p.weight, sources=p.sources,
+                                   **{f"files_{k}": n for k, n in source_counts(p).items()},
                                    elapsed=p.elapsed,
                                    output_dir=p.output_dir, error=p.error,
                                    files=[FileStatusOut(name=f.name, status=f.status.value,

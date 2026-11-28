@@ -1645,6 +1645,37 @@ or throws work away (Clear cache, Shutdown, Remove speaker, Detect again, a Labe
 the red-tinted danger button as its action instead of the blue one, and `DESIGN.md` now describes
 the confirm box and the error sentence rule as components.
 
+## Failed files in a finished batch, Label Track's cancel count, refused Pause or Cancel (2026-11-28)
+
+The 28 November UI review's A5, and two gaps left by the second batch.
+
+- **A batch project with failed or canceled files (A5).** A one-transcript-per-file project that
+  finished with a failed or canceled file showed the green DONE chip, and the summary counted it as
+  complete. Its chip now says how many of its files are done ("1 of 3 done"), red when a file failed
+  and grey when files were only canceled; the summary counts it as not complete ("1 of 3 projects
+  complete · 1 done · 2 partly done"). The Retry button counts the files it runs again ("Retry 3
+  files"), not projects. Server: each project in `/api/batch` gains `files_done`, `files_failed` and
+  `files_canceled` (`source_counts` in `batch.py`; a project joined into one transcript counts as
+  every file in it). Its `status` is unchanged, so such a project is still "done" there.
+- **CLI and MCP:** `get-batch` / `get_batch` gain `failed` and `canceled` beside `files` and `done`,
+  counted in source files the same way; `failed` plus `canceled` is what a plain `retry-batch` /
+  `retry_batch` runs again. Nothing was renamed or removed. What `retry-batch` runs is unchanged:
+  a test checks that a project with a failed, a canceled and a done file runs only the first two.
+- **Label Track's cancel says how many speakers were done.** A canceled run read "Canceled" alone;
+  it now reads "Canceled · 1 of 3 speakers transcribed, kept for a retry" (grey), as Transcribe &
+  Merge does for tracks. The finished speakers are cached, so running it again reuses them.
+- **A refused Pause, Resume or Cancel says so.** Before, a refusal or no answer left the page silent
+  (and Cancel stuck on "Canceling…"). Now one red sentence: "Couldn't pause: unknown job." under the
+  bar and its buttons on Transcribe & Merge and Label Track, "Couldn't pause the batch: …" beside
+  Batch's buttons, "Couldn't cancel the Benchmark: …" beside its Cancel; "the server didn't answer"
+  when it doesn't. The button is usable again, and the line empties on the next one that goes
+  through (`sendControl` in `app.js`).
+
+Checked: 307 tests pass; `app.js` and `labeltrack.js` pass `node --check`. In Edge, headless and
+muted, against a server on its own port and folders, with runs, batches and the Benchmark faked in
+the browser and Pause and Cancel sent to the real server (which refuses the made-up runs), or left
+unanswered, or answered: each state above. Not checked: real runs, a narrow window.
+
 ## Partial / outstanding (v1 polish)
 
 - **FR-MG-4 bleed (P1):** detection flags `bleed_suspected`; the louder mic's line is marked
