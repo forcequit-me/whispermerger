@@ -386,8 +386,8 @@ function drawRegionWave({ canvas, from, to, un, color }) {
 
 // Split-lane view: one row per speaker (+ unassigned) under the waveform. Each lane spans the
 // waveform's own width and shows the same stretch of time, so a region sits at the same place in
-// its lane as on the waveform and moves with it on zoom and scroll; the lane's name sits on its
-// left end.
+// its lane as on the waveform and moves with it on zoom and scroll; the lane's name sits above its
+// left end, so it covers no region.
 let laneRows = [];   // [{ track, regs, un, color }]
 function renderLanes() {
   const root = $("#label-lanes");
@@ -409,15 +409,13 @@ function renderLanes() {
   rows.push({ name: "(unassigned)", color: "#8a93a3", regs: unassigned, un: true });
   for (const row of rows) {
     // no side borders: the lane's inside is exactly as wide as the waveform's view
-    const track = el("div", { className: "lane-track", style: "flex:1; border-left:0; border-right:0; border-radius:0" });
+    const track = el("div", { className: "lane-track", style: "align-self:stretch; border-left:0; border-right:0; border-radius:0" });
     const label = el("div", { className: "lane-label" + (row.un ? " un" : ""),
-      style: "position:absolute; left:0; top:0; height:18px; max-width:160px; z-index:1; pointer-events:none;" +
-             "border-radius:0 0 4px 0; background:color-mix(in srgb, var(--panel) 85%, transparent)" },
+      style: "height:18px; max-width:160px; border-radius:4px 4px 0 0" },
       el("span", { className: "lane-swatch", style: `background:${row.un ? UNASSIGNED : row.color}` }),
       el("span", { className: "lane-name", textContent: row.name, style: `color:${row.un ? "var(--muted)" : row.color}` }),
       el("span", { className: "lane-count", textContent: row.regs.length || "" }));
-    track.append(label);
-    root.append(el("div", { className: "lane-row" }, track));
+    root.append(el("div", { className: "lane-row" }, label, track));
     laneRows.push({ track, regs: row.regs, un: row.un, color: row.color });
   }
   syncView();   // place and draw the blocks after layout

@@ -45,15 +45,22 @@ header .sub { color: var(--muted); font-size: 12px; }
 #shutdown-btn:hover { border-color: var(--bleed); color: var(--bleed); }
 
 /* DAW cockpit detail: numeric/time fields ride a monospace stack so digits line up. */
-.dur, .lane-count, .lane-axis .tick span, .progress-pct,
+.dur, .lane-count, .progress-pct,
 table.editor td.tc input { font-family: var(--mono); }
 
 .tabs { display: flex; gap: 6px; margin-left: auto; }
 .tab-btn {
   background: transparent; color: var(--muted); border: 1px solid transparent;
-  padding: 7px 14px; border-radius: 7px; cursor: pointer; font-size: 13px;
+  padding: 7px 14px; border-radius: 7px; cursor: pointer; font-size: 13px; white-space: nowrap;
 }
 .tab-btn.active { color: var(--text); background: var(--panel-2); border-color: var(--line); }
+/* Narrower windows: the subtitle goes first, then the tabs move to a second header row. */
+@media (max-width: 1240px) { header .sub { display: none; } }
+@media (max-width: 1060px) {
+  header { flex-wrap: wrap; row-gap: 10px; }
+  header .tabs { order: 3; flex-basis: 100%; margin-left: 0; }
+  #clear-cache-btn { margin-left: auto; }
+}
 
 main { padding: 22px; max-width: 1400px; margin: 0 auto; }
 .tab { display: none; }
@@ -110,6 +117,9 @@ main:has(#tab-label.active) { max-width: none; }
 .source { border: 1px solid var(--line); border-radius: 8px; padding: 12px; margin-bottom: 10px; background: var(--panel-2); }
 .source .name { font-weight: 600; margin-bottom: 8px; display: flex; gap: 10px; align-items: center; }
 .source .name .dur { color: var(--muted); font-weight: 400; font-size: 12px; }
+/* Narrow windows: a project's buttons keep their names on one line; its name box gives way. */
+.source .name > button { white-space: nowrap; }
+.source .name > input { min-width: 120px; }
 .track-row { display: flex; gap: 10px; align-items: center; padding: 5px 0; }
 .track-row .ti { color: var(--muted); width: 64px; font-size: 12px; }
 
@@ -222,6 +232,8 @@ table.editor tr.flag-overlap { background: rgba(217, 164, 65, .07); }
 table.editor tr.flag-backchannel { background: rgba(91, 157, 255, .07); }
 table.editor tr.flag-bleed_suspected { background: rgba(224, 98, 94, .07); }
 table.editor td.tc input { width: 116px; }   /* fits HH:MM:SS.ss in monospace without clipping */
+/* Narrow windows: smaller time boxes (12 px readout type), so the Text column keeps more room. */
+@media (max-width: 900px) { table.editor td.tc input { width: 100px; min-height: 35px; font-size: 12px; } }
 /* Sized to the longest speaker name (--spk-ch, set by buildTable), within 96–260 px. */
 table.editor td.spk input { width: clamp(96px, calc(var(--spk-ch, 0) * 1ch + 22px), 260px); }
 /* Text is the main column — it absorbs the slack so Speaker/Start/End group up tight on the left. */
@@ -232,9 +244,10 @@ table.editor td.txt textarea {
   white-space: pre-wrap; overflow-wrap: anywhere;   /* wrap + honor manual breaks; break long tokens */
   line-height: 1.4; min-height: 34px; display: block; vertical-align: top;
 }
-/* per-line actions: clear gap between play/pause and delete so they aren't mis-clicked */
+/* per-line actions: play and "+" side by side, delete set apart after a wider gap so it isn't mis-clicked */
 table.editor td.act-col { white-space: nowrap; }
-table.editor .row-actions { display: flex; align-items: center; gap: 16px; justify-content: flex-end; }
+table.editor .row-actions { display: flex; align-items: center; gap: 6px; justify-content: flex-end; }
+table.editor .row-actions > .danger { margin-left: 14px; }
 /* "Notes" column hides entirely until a line is actually flagged */
 table.editor:not(.has-notes) .notes-col { display: none; }
 table.editor tr.editing { background: var(--panel-2); }
@@ -259,7 +272,8 @@ table.editor tr.editing { background: var(--panel-2); }
 
 /* split-lane view (Label Track) — DAW-style stacked speaker lanes */
 #label-lanes { background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 8px 10px; }
-.lane-row { display: flex; align-items: stretch; gap: 8px; margin: 4px 0; }
+/* A lane's name tab sits on a line of its own above its well, so it never covers a region near 0:00. */
+.lane-row { display: flex; flex-direction: column; align-items: flex-start; margin: 4px 0; }
 .lane-label { display: flex; align-items: center; gap: 7px; font-size: 12px; padding: 0 8px;
   background: var(--panel); border-radius: 4px; overflow: hidden; }
 .lane-swatch { width: 10px; height: 10px; border-radius: 3px; flex: none; }
@@ -272,13 +286,6 @@ table.editor tr.editing { background: var(--panel-2); }
   background-size: 100% 50%; }
 .lane-block { position: absolute; top: 3px; bottom: 3px; min-width: 2px; border-radius: 3px;
   cursor: pointer; box-shadow: inset 0 0 0 1px rgba(0,0,0,.25); }
-
-/* time ruler above the lanes */
-.lane-ruler { display: flex; align-items: flex-end; gap: 8px; margin: 0 0 4px; height: 18px; }
-.lane-axis { position: relative; height: 100%; }
-.lane-axis .tick { position: absolute; bottom: 0; width: 0; border-left: 1px solid var(--line); height: 6px; }
-.lane-axis .tick span { position: absolute; bottom: 7px; left: 3px; font-size: 10px; color: var(--muted);
-  white-space: nowrap; font-variant-numeric: tabular-nums; }
 
 /* batch progress — per-project cards with status chips + per-item cancel/restart */
 .batch-summary { font-size: 13px; margin-bottom: 4px; }
