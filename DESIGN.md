@@ -6,7 +6,14 @@ colors:
   conflict-amber: "#d9a441"
   conflict-red: "#e0625e"
   status-green: "#57b894"
-  surface-base: "#14161a"
+  speaker-2-rose: "#f0bed2"
+  speaker-3-sky: "#38c6ea"
+  speaker-4-plum: "#aa78b4"
+  speaker-5-deep-cyan: "#2a98b8"
+  speaker-6-lavender: "#aaa0fa"
+  speaker-7-ice: "#aad2fa"
+  speaker-8-orchid: "#f0aafa"
+  surface-base: "#0e1014"
   surface-panel: "#1c1f26"
   surface-raised: "#232732"
   hairline: "#2e3340"
@@ -54,6 +61,11 @@ components:
     textColor: "{colors.text-primary}"
     rounded: "{rounded.sm}"
     padding: "6px 9px"
+  button-danger:
+    backgroundColor: "rgba(224, 98, 94, .05)"
+    textColor: "{colors.text-primary}"
+    rounded: "{rounded.sm}"
+    padding: "6px 9px"
   panel:
     backgroundColor: "{colors.surface-panel}"
     textColor: "{colors.text-primary}"
@@ -93,7 +105,8 @@ meaning — the signal-blue accent and the three conflict hues — and is never 
 - Dark tinted-charcoal workbench; three tonal surfaces carry all depth (flat, no shadows).
 - Width belongs to the waveform — timeline surfaces run wide, not capped like a marketing page.
 - Monospace numerics everywhere a number is a readout.
-- One accent (signal blue) plus a fixed conflict palette (amber / red / green); nothing else colored.
+- One accent (signal blue) plus a fixed conflict palette (amber / red / green); nothing else colored,
+  except the Label Track speaker hues (see The Speaker Hues Exception).
 - Crisp inline-SVG icons, never emoji.
 
 ## 2. Colors
@@ -107,26 +120,53 @@ A near-monochrome dark workbench where color is spent only on the accent and on 
 
 ### Secondary
 The fixed **conflict palette** — these are semantic, not decorative, and map 1:1 to merge flags:
-- **Conflict Amber** (#d9a441): genuine speaker overlap.
+- **Conflict Amber** (#d9a441): genuine speaker overlap, and "needs your attention": the question
+  box a run shows before a large download nobody chose, and the warning line shown before an action
+  goes ahead (a long speaker name before Run batch or Export, lines with no timing in the Export
+  summary).
 - **Conflict Red** (#e0625e): suspected mic bleed, and all error/destructive states.
 - **Status Green** (#57b894): edited / preferred / done.
 
 ### Neutral
-- **Surface Base** (#14161a): the app background, the workbench top. Tinted toward blue, never pure black.
+- **Surface Base** (#0e1014): the app background, the workbench top, and the Label Track lane wells.
+  Tinted toward blue, never pure black.
 - **Surface Panel** (#1c1f26): panels, header, sticky lane labels — one step up from base.
 - **Surface Raised** (#232732): inputs, buttons, source rows, lane-track wells — the topmost tonal step.
 - **Hairline** (#2e3340): 1px borders and dividers. The only separator the system uses.
 - **Text Primary** (#e6e9ef): body and headings.
-- **Text Muted** (#9aa3b2): labels, helper text, secondary metadata.
+- **Text Muted** (#9aa3b2): labels, helper text, secondary metadata, and states that carry no
+  verdict: the CANCELED chip and the "no timing" chip are muted grey, not amber (canceled is a
+  choice, not a conflict; no timing is a missing value, not an overlap).
+
+### Speaker hues (Label Track only)
+Speaker 1 is Signal Blue. Speakers 2 to 8 take a separate set of muted hues, picked to stay clearly
+apart from the done-green, overlap-amber and error-red and from the grey of unassigned regions, and
+readable on the base surface (contrast 5.5:1 or more). Speaker 9 starts the list again.
+
+| Speaker | Name | Hex |
+|---|---|---|
+| 1 | Signal Blue | #5b9dff |
+| 2 | Rose | #f0bed2 |
+| 3 | Sky | #38c6ea |
+| 4 | Plum | #aa78b4 |
+| 5 | Deep Cyan | #2a98b8 |
+| 6 | Lavender | #aaa0fa |
+| 7 | Ice | #aad2fa |
+| 8 | Orchid | #f0aafa |
 
 ### Named Rules
 **The Meaning-Only Color Rule.** Hue is reserved for the accent and the three conflict states.
-Amber always means overlap, red always means bleed/error, green always means done/preferred. Never
-introduce a color that doesn't carry one of those meanings. A neutral that needs to stand out gets a
-tonal step (base → panel → raised), not a tint.
+Amber always means overlap or "needs your attention", red always means bleed/error/delete, green
+always means done/preferred. Never introduce a color that doesn't carry one of those meanings. A
+neutral that needs to stand out gets a tonal step (base → panel → raised), not a tint.
+
+**The Speaker Hues Exception.** The one allowed exception to the rule above: the Label Track speaker
+hues, which tell speakers apart and mean nothing else. They are never green, amber or red, and they
+are used only for speakers (swatch, lane name, regions). Each swatch still carries the speaker's
+name and region count, so identity never depends on color alone.
 
 **The No-Pure-Black Rule.** #000 and #fff are prohibited. Every neutral is tinted toward the blue
-hue (the base is `#14161a`, not `#101010`). Pure black reads as a hole, not a surface.
+hue (the base is `#0e1014`, not `#101010`). Pure black reads as a hole, not a surface.
 
 ## 3. Typography
 
@@ -142,7 +182,11 @@ a branded display face. The pairing is "OS-native chrome, instrument-grade reado
   — hierarchy comes from weight and color, the title does not scream.
 - **Body** (400, 14px, 1.5): all editable content, transcript text, controls.
 - **Label** (600, 13px, uppercase, 0.6px tracking, muted): panel section headers ("PROGRESS",
-  "MERGE OPTIONS"). Also an 11px muted variant for field captions.
+  "MERGE OPTIONS"), and the Export summary's "EXPORT" heading. Also a 12px muted variant for field
+  captions.
+- **Help line** (400, 11px, muted, one line): a short line of help under a field's box. Used only
+  for the merge thresholds (Transcribe & Merge and Batch) and the Export limits (Chars/line, Max
+  lines, Min dur, Pad). The field keeps its hover text.
 - **Mono** (400, 12px): every numeric readout — timecodes (HH:MM:SS.ss), durations, percentages,
   region counts, ruler ticks. Tabular figures, column-aligned.
 
@@ -151,13 +195,14 @@ a branded display face. The pairing is "OS-native chrome, instrument-grade reado
 mono with tabular numerics so digits align in a column. Words stay in the system sans; numbers
 become readouts. Never set a measurement in the proportional body face.
 
-**The Quiet Title Rule.** No oversized H1. The largest type in the app is 17px. Control hierarchy
-with weight, color, and tonal surface, never with a giant hero heading.
+**The Quiet Title Rule.** No oversized H1. The app title is 17px, and nothing else is larger except
+exactly two things: the start-screen titles (20px, 600) and the progress percent readout (26px, 700,
+mono). Control hierarchy with weight, color, and tonal surface, never with a giant hero heading.
 
 ## 4. Elevation
 
 Flat by default. The system uses **tonal layering**, not shadows: three stacked near-black surfaces
-(base #14161a → panel #1c1f26 → raised #232732), each one step lighter, plus 1px hairline borders
+(base #0e1014 → panel #1c1f26 → raised #232732), each one step lighter, plus 1px hairline borders
 (#2e3340) to separate regions. Depth is read from the tonal step and the border, never from a cast
 shadow. There is no ambient or drop-shadow vocabulary, and none should be added.
 
@@ -179,14 +224,20 @@ is wrong.
   opacity with `not-allowed`.
 - **Ghost:** raised-surface fill (#232732), hairline border, primary text. The default for every
   secondary action. Icon-only ghost buttons (play, close, reorder) center a 15px SVG with 6px padding.
-- **Hover/Focus:** subtle. The shutdown button is the one colored exception — it shifts to conflict
-  red on hover to signal a destructive/irreversible action.
+- **Danger:** a ghost button for actions that delete something (Clear cache, Remove speaker, Remove
+  line, Remove project, Remove file, Remove model). A faint red tint at rest (fill at ~5% and border
+  at ~25% of conflict red, primary text); on hover the border and text turn conflict red and the
+  fill rises to ~16%. Quiet enough never to compete with the one blue primary button.
+- **Hover/Focus:** subtle. The shutdown button shifts to conflict red on hover to signal an
+  irreversible action; danger buttons do the same.
 
 ### Chips
 - **Style:** tiny (10px), pill (10px radius), tinted background at ~20% of the conflict hue with the
   hue as text color. One chip per flag.
-- **State:** overlap → amber, backchannel → blue, bleed_suspected → red, edited/preferred → green.
-  Read-only meaning markers, not interactive filters.
+- **State:** overlap → amber, backchannel → blue, bleed_suspected → red, edited/preferred → green,
+  no timing → muted grey. Read-only meaning markers, not interactive filters.
+- **Status chips** (Batch): running → blue, done → green, failed → red, queued and canceled → muted
+  grey.
 
 ### Cards / Containers
 - **Panel** is the only container. Corner 10px, panel surface (#1c1f26), 1px hairline border, 16px
@@ -197,7 +248,8 @@ is wrong.
 
 ### Inputs / Fields
 - **Style:** raised surface (#232732), 1px hairline border, 6px radius, 6px/9px padding. Field
-  captions sit *above* the input (11px muted label, 4px gap).
+  captions sit *above* the input (12px muted label, 4px gap). A help line, where there is one, sits
+  under the box; a row with help lines aligns its boxes by the caption.
 - **Numeric inputs** (timecodes, durations) use the mono stack so digits align.
 - **Focus:** accent-colored focus ring required on every control (accessibility — see Do's).
 
@@ -208,16 +260,17 @@ is wrong.
 
 ### Signature Component — Split-Lane / Waveform (Label Track)
 The distinctive surface. A WaveSurfer waveform (180px) over a stacked **split-lane** view: one row
-per speaker, each lane a dark well (#14161a) with a center gridline, regions drawn as mini-waveform
-canvases tinted with the speaker color. Above the lanes sits a **time ruler** with snapped m:ss
+per speaker, each lane a dark well (#0e1014) with a center gridline, regions drawn as mini-waveform
+canvases tinted with the speaker color (see Speaker hues). Above the lanes sits a **time ruler** with snapped m:ss
 ticks. Each lane label is sticky and carries a color **swatch + name + region count** so identity
 never depends on color alone. This is where width and height are spent; it runs full-bleed wide.
 
 ## 6. Do's and Don'ts
 
 ### Do:
-- **Do** keep color meaningful: signal blue for action/live, amber=overlap, red=bleed/error,
-  green=done. If a color doesn't carry one of those meanings, remove it.
+- **Do** keep color meaningful: signal blue for action/live, amber=overlap or needs your attention,
+  red=bleed/error/delete, green=done, grey=canceled or no verdict. The Label Track speaker hues are
+  the one exception. If a color doesn't carry one of those meanings, remove it.
 - **Do** set every measurement (time, duration, percent, count) in the mono stack with tabular
   numerics, column-aligned.
 - **Do** convey depth with tonal steps (base → panel → raised) and 1px hairlines. Flat by default.
@@ -228,7 +281,8 @@ never depends on color alone. This is where width and height are spent; it runs 
 - **Do** put an accent focus ring on every interactive control, and honor `prefers-reduced-motion`.
 
 ### Don't:
-- **Don't** ship the **generic AI/SaaS dashboard** look: no purple/blue gradients as decoration, no
+- **Don't** ship the **generic AI/SaaS dashboard** look: no purple/blue gradients as decoration (the
+  progress fill is flat signal blue and the header ends on the plain hairline), no
   hero-metric cards, no identical icon+heading card grids, no decorative glassmorphism.
 - **Don't** look like a **bloated GUI toolkit** (Gradio / Streamlit / Electron / PyQt). Stay lean.
 - **Don't** go **consumer-cute**: no mascots, no emoji (icons are inline SVG, already enforced), no

@@ -1547,6 +1547,42 @@ model, two at once, the CLI and MCP; the two races on the fake speech model). No
 "just started" refusal live (the window is a few milliseconds; covered by a test), a word-timing
 model other than English, a batch or Benchmark live, other cards and drivers.
 
+## UI review, the look: colours, type, help lines and delete buttons (2026-11-28)
+
+The owner's answers to the 28 November UI review's questions on the look (B3, C4, and the parts
+of the older Transcript Merger worth bringing over), all in the page (`frontend/`) and `DESIGN.md`,
+no server change. Code and `DESIGN.md` now agree on each point.
+
+- **Label Track speaker colours:** speaker 1 stays blue; speakers 2 to 8 are rose, sky, plum, deep
+  cyan, lavender, ice and orchid, chosen to stay clear of the done-green, overlap-amber and
+  error-red and of the unassigned grey (the closest two speakers are further apart than the closest
+  two of the old list). `DESIGN.md` records them as the one exception to the meaning-only colour
+  rule.
+- **Grey, not amber:** the CANCELED chip in Batch and the "no timing" chip in the editors are muted
+  grey. Transcribe & Merge and Label Track already wrote "canceled" in grey. Amber stays for overlap
+  and, recorded in `DESIGN.md` as "needs your attention", for the question box before a large
+  download and the warning lines before Run batch or Export.
+- **Type:** the 20 px start-screen titles and the 26 px progress percent stay, and `DESIGN.md`
+  allows exactly those two. The Export summary's heading is now the small grey capitals of every
+  other heading. Field captions went from 11 to 12 px, still grey.
+- **Help lines:** one short grey line under each merge threshold (Transcribe & Merge and Batch) and
+  each Export limit (Chars/line, Max lines, Min dur, Pad), for example "Shorter subtitles stay up
+  this long". Hover text is unchanged. Rows with help lines line their boxes, buttons and checkboxes
+  up by the caption.
+- **Delete buttons:** Clear cache, Remove speaker, Remove line, Remove project, Remove file (Batch,
+  Transcribe & Merge, Label Track) and Remove model share one look: a faint red tint at rest,
+  red border and text on hover.
+- **Background and gradients:** `DESIGN.md` now gives the real background, #0e1014. The progress
+  bars are flat blue and the header ends on the plain hairline, as `DESIGN.md` bans decorative
+  gradients.
+
+Checked: 305 tests pass; `app.js` and `labeltrack.js` pass `node --check`. In Edge, headless and
+muted, against servers on their own ports and folders (the page before and after), at 1440 and
+800 px: Label Track with eight speakers on a recording made with a Windows voice (speech detection
+ran for real), and faked canceled, question, Export summary and Batch states, the help lines, and
+each delete button at rest and on hover. Screenshots are in `ui-review\2026-11-28\after-look\`. Not
+checked: real runs, light or high-contrast Windows themes, colour-blind simulation.
+
 ## Partial / outstanding (v1 polish)
 
 - **FR-MG-4 bleed (P1):** detection flags `bleed_suspected`; the louder mic's line is marked
