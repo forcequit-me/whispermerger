@@ -1235,6 +1235,11 @@ answer that makes the script fail; Cancel; the three failed starts; the server s
 again mid-run; and four real 422 answers. Label Track was not run in the browser (it gets the
 sentence through the same helper). Tests: 257 pass; both scripts pass `node --check`.
 
+Two places still read a refusal's `detail` their own way, so a 422 there showed `[object Object]`:
+"Open in editor" on a batch result, and the Download, Resume, Cancel, Use and Remove buttons in the
+Models tab. Both now use `errorText`, so a refusal that is not JSON shows its own text there too,
+and the old fallback wording appears only when there is nothing to show.
+
 ## Descript, Premiere Pro and DaVinci Resolve transcripts (2026-11-28)
 
 Edit Transcript, `get-transcript`, `export` and `edit-lines` open the plain-text transcripts
