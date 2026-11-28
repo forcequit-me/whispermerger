@@ -12,7 +12,7 @@ large-v3 + wav2vec2) → merge with conflict flags → edit → export. **Valida
 1h51m / 4-track recording** — full transcription in ~10 min (beats NFR-1). **103 GPU-independent
 tests pass**; the GPU path passes the §11.3 smoke gate. The Edit tab now imports all of our
 export formats (JSON/SRT/TXT/CSV); remaining work is optional polish (some `FR-UI-*` toggles)
-and proprietary-format import (Descript/Premiere).
+and the other proprietary formats (the Descript, Premiere and Resolve plain-text transcripts open since 2026-11-28).
 
 ## Built ✅
 
@@ -1235,6 +1235,69 @@ answer that makes the script fail; Cancel; the three failed starts; the server s
 again mid-run; and four real 422 answers. Label Track was not run in the browser (it gets the
 sentence through the same helper). Tests: 257 pass; both scripts pass `node --check`.
 
+## Descript, Premiere Pro and DaVinci Resolve transcripts (2026-11-28)
+
+Edit Transcript, `get-transcript`, `export` and `edit-lines` open the plain-text transcripts
+these three editors write, all `.txt`. The layout is told by content, not extension: the first
+line that looks like a time decides, and WhisperMerger's own `[start --> end]` TXT is checked
+first, so its own `.txt`, `.srt`, `.csv` and `.json` load exactly as before.
+
+- **Descript:** `[00:00:03] Name: text`, one start per line in whole seconds. Lines before the
+  first time (a title and its `===`) are skipped; a line without a time joins the line before.
+- **Premiere Pro:** `00:00:01:06 - 00:00:03:08`, then the speaker, then the text.
+- **DaVinci Resolve:** `[01:00:00:23 - 01:00:02:10]`, then the speaker, then the text, indented by
+  a space. A closing `]` lost in a hand edit is tolerated.
+- For both frame layouts a block with one line, or whose first line starts with a space, has no
+  speaker; text over several lines is joined with spaces. A `;` before the frames is read as
+  drop-frame.
+
+**Frame rate, per file.** Premiere and Resolve times end in frames, so a file in those layouts
+shows **Frame rate** next to *Attach audio*: 23.976, 24, 25, 29.97, 30, 50, 59.94, 60 or
+*Custom…*, which takes any number above 0. Zero, a negative or an empty value is refused with
+"The frame rate must be a number above 0, such as 24, 25 or 29.97." A WhisperMerger file or a
+Descript file shows no such setting. Changing the rate reads every time again from its frame
+counts, kept per line when the file loads, not from the rounded seconds; a time changed by hand
+since is kept. The default is 30, one constant per side (`FRAME_RATE` in `frontend/app.js` and
+in `backend/actions.py`). The CLI and MCP take it as `--frame-rate` / `frame_rate` (any number
+above 0, default 30) on `get-transcript`, `export` and `edit-lines`; other files ignore it.
+Times are kept to the millisecond, rounded half up on both sides.
+
+**How a frame time becomes seconds.** The frames are counted at the whole-number rate the
+labels use (24 for 23.976, 30 for 29.97, 60 for 59.94) and divided by the real rate. So at 29.97
+an hour of labels is 3603.6 s of audio: this is how a non-drop-frame 29.97 timeline runs, and
+reading it as 30 instead puts the end of an hour about 3.6 s early. Drop-frame (`;`) skips frame
+numbers 0 and 1 (0 to 3 at 59.94) every minute except each tenth, so its labels keep to the
+clock (01:00:00;00 is 3600.0 s). The rate is used exactly as given (29.97, not 30000/1001); the
+difference is 3.6 ms per hour, under a frame.
+
+**Decisions** (each easy to change):
+- **Descript end times:** a line ends where the next one starts. The last line lasts 0.4 s per
+  word, at least 1 s (`LAST_LINE_PER_WORD` / `_LAST_LINE_PER_WORD`).
+- **Resolve's one-hour start:** removed automatically, by the whole hours the first line starts
+  in (01:00:05:00 becomes 5 s, not 0). Applies to Premiere too. A file starting below one hour
+  keeps its times. The older Transcript Merger subtracted the first line's start instead, which
+  moves every line when the first sound is not at the timeline's start.
+- **Sound labels:** a Resolve entry without a speaker, such as `(Phone Ringing)`, stays its own
+  line with its text as written and the speaker `Speaker`, the name every format here gives a
+  line without one. Lines with a speaker keep it (`Speaker 1`, `Unknown`).
+- **Drop-frame:** read from the `;` on each time, for 29.97 and 59.94 only (other rates have no
+  drop-frame). A `:` at 29.97 is read as non-drop-frame.
+- **Round trip:** WhisperMerger exports only its own formats. A Premiere file exported as TXT
+  comes out as WhisperMerger's TXT, which opens again with the same lines and times; nothing is
+  written back in the Descript, Premiere or Resolve layouts.
+
+Page and backend share the same rules, in functions side by side: `txtLayout` / `parseLayout` /
+`tcFrames` / `frameSeconds` in `app.js` and `_txt_layout` / `_parse_layout` / `_tc_frames` /
+`_frame_seconds` in `actions.py`. Checked: tests for telling the layouts apart, their lines and
+times, frame times at 23.976, 24, 25, 29.97, 30, 59.94, drop-frame, and `frame_rate` through the
+actions, the CLI and MCP (refusals included); 261 tests pass. The page's parser, run in Node on
+18 sample transcripts in these layouts (and 7 other text files, read as none of them) at seven
+rates, gave the same lines, speakers and times as the backend's, every one. A Resolve sample read at 30 gave the same 34 start times as the older
+Transcript Merger. In the app (Edge, headless, muted, own server on its own port): one file of
+each layout opened, a Premiere file's times changed from 1.2 to 1.25 s at 24 and to 1.251 s at
+23.976, a custom 0 was refused with the sentence, and a WhisperMerger TXT opened with no frame
+rate setting.
+
 ## Partial / outstanding (v1 polish)
 
 - **FR-MG-4 bleed (P1):** detection flags `bleed_suspected`; the louder mic's line is marked
@@ -1283,7 +1346,9 @@ sentence through the same helper). Tests: 257 pass; both scripts pass `node --ch
   goes to the next line; Escape reverts the line; Ctrl+↑/↓ jump rows; plain ↑/↓ move the caret
   through the text and, from its very start/end, on to the row above/below (landing at the end of
   the text going up, the start going down, so every line of a multi-line cell is visited).
-- **FR-UI-6:** per-file framerate / timecode handling (for Edit mode) not implemented.
+- **FR-UI-6:** done (2026-11-28). Premiere Pro and DaVinci Resolve transcripts get a frame rate
+  setting per file in Edit Transcript (and `--frame-rate` / `frame_rate` for the CLI and MCP);
+  see the section of that date.
 - **FR-UI-9:** done (2026-11-09). Switching tabs never lost anything (tabs are hidden, not rebuilt);
   now each tab's settings also survive a reload or restart, in this browser (`localStorage`
   `wm-settings`): Batch language, one-transcript-per-file and its merge + subtitle settings;
@@ -1294,7 +1359,8 @@ sentence through the same helper). Tests: 257 pass; both scripts pass `node --ch
   (auto-detected by extension, with a content sniff fallback; parsers in `app.js` mirror
   `export.py`). JSON round-trips word-level timing; SRT/TXT/CSV import as plain segments
   (`words:[]`). Generic third-party SRT loads too (the parser isn't WhisperMerger-specific);
-  proprietary formats (Descript JSON, Premiere/Resolve XML) are still unsupported.
+  the plain-text transcripts of Descript, Premiere Pro and DaVinci Resolve open too (2026-11-28);
+  their other formats (Descript JSON, Premiere/Resolve XML) are still unsupported.
 
 - **TXT without timestamps opens in Edit Transcript as lines with no timing (2026-11-25):** Export
   has a *Timestamps in TXT* option (on by default). With it off, TXT lines have no
