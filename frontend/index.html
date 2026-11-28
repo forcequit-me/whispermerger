@@ -295,9 +295,10 @@
         </div>
         <!-- What Label Track is busy with: reading the track, loading the waveform, detecting speech. -->
         <div id="label-busy" class="busy" style="display:none"><div class="bar"><div></div></div><span class="muted"></span></div>
+        <canvas id="label-ruler" style="display:block; width:calc(100% - 2px); height:18px; margin:0 1px 2px"></canvas>
         <div id="waveform" style="background:var(--panel-2); border:1px solid var(--line); border-radius:8px"></div>
         <div id="label-stack" style="display:none"></div>
-        <div id="label-lanes" style="display:none; margin-top:10px"></div>
+        <div id="label-lanes" style="display:none; margin-top:10px; padding:8px 0 10px; overflow:hidden"></div>
         <div class="row" style="margin-top:12px">
           <button id="label-run" class="primary">Transcribe labeled regions</button>
           <label class="field"><span>Language</span>
@@ -430,7 +431,7 @@
     </section>
   </main>
 
-  <script src="app.js?v=55"></script>
-  <script type="module" src="labeltrack.js?v=16"></script>
+  <script src="app.js?v=56"></script>
+  <script type="module" src="labeltrack.js?v=17"></script>
 </body>
 </html>

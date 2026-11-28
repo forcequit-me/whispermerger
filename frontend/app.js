@@ -300,12 +300,53 @@ function lineAllTracks() {
   return _lineAll;
 }
 
+// Time ruler: tick marks and time labels for the stretch from..to seconds that the canvas spans,
+// spaced for the zoom: hundredths of a second zoomed far in, up to whole hours zoomed out. Each
+// step has a number of quieter minor ticks between labels. dur picks h:mm:ss for files of an hour
+// or more. Also used by Label Track (window.drawTimeRuler).
+const RULER_STEPS = [[0.01, 5], [0.02, 4], [0.05, 5], [0.1, 5], [0.2, 4], [0.5, 5], [1, 5], [2, 4], [5, 5],
+  [10, 5], [15, 3], [30, 3], [60, 4], [120, 4], [300, 5], [600, 5], [900, 3], [1800, 3], [3600, 4]];
+function drawTimeRuler(canvas, from, to, dur) {
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  if (!w || !h || !(to > from)) return;
+  const dpr = Math.min(window.devicePixelRatio || 1, 32000 / w);   // stay under the browser's canvas size limit
+  canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const css = getComputedStyle(canvas), pps = w / (to - from);
+  const [step, div] = RULER_STEPS.find(([s]) => s * pps >= 64) || [3600 * Math.ceil(64 / pps / 3600), 4];
+  const dec = step < 0.1 ? 2 : step < 1 ? 1 : 0, hours = (dur || to) >= 3600;
+  const label = (t) => {
+    const whole = Math.floor(t + 1e-6), hh = Math.floor(whole / 3600), mm = Math.floor(whole % 3600 / 60);
+    const ss = Math.max(0, t - hh * 3600 - mm * 60).toFixed(dec).padStart(dec ? 3 + dec : 2, "0");
+    return hours ? `${hh}:${String(mm).padStart(2, "0")}:${ss}` : `${mm}:${ss}`;
+  };
+  ctx.font = `10px ${css.getPropertyValue("--mono") || "monospace"}`;
+  ctx.textBaseline = "bottom";
+  const end = Math.min(to, dur || to), minor = step / div;
+  const x = (t) => Math.round((t - from) * pps) + 0.5;
+  if (minor * pps >= 6) {
+    ctx.fillStyle = css.getPropertyValue("--line") || "#2e3340";
+    for (let k = Math.max(0, Math.ceil(from / minor)); k * minor <= end + 1e-9; k++) ctx.fillRect(x(k * minor) - 0.5, h - 3, 1, 3);
+  }
+  ctx.fillStyle = css.getPropertyValue("--muted") || "#9aa3b2";
+  for (let k = Math.max(0, Math.floor(from / step)); k * step <= end + 1e-9; k++) {
+    const t = k * step, tx = x(t);
+    ctx.globalAlpha = 0.6; ctx.fillRect(tx - 0.5, h - 7, 1, 7);
+    const text = label(t);
+    ctx.globalAlpha = 1;
+    if (tx + 3 >= 0 && tx + 3 + ctx.measureText(text).width <= w) ctx.fillText(text, tx + 3, h - 6);   // whole labels only
+  }
+}
+window.drawTimeRuler = drawTimeRuler;
+
 // Lightweight canvas waveform fed by server-side peaks (/api/peaks). No full-audio download.
 // Click to play from that point (input-seek clip); horizontal zoom for precision on long files.
 function buildWaveform(preview) {
   const scroller = el("div", { style: "overflow-x:auto; background:var(--panel-2); border:1px solid var(--line); border-radius:8px" });
   const canvas = el("canvas", { height: 120, style: "display:block; height:120px; cursor:pointer" });
-  scroller.append(canvas);
+  const ruler = el("canvas", { style: "display:block; height:18px" });   // scrolls with the waveform
+  scroller.append(ruler, canvas);
   const zoom = el("input", { type: "range", min: 1, max: 20, value: 1, step: 1, title: "horizontal zoom" });
   const vzoom = el("input", { type: "range", min: 1, max: 20, value: 1, step: 0.5, title: "vertical (amplitude) zoom — for quiet audio" });
   const status = el("span", { className: "muted", textContent: "loading waveform…" });
@@ -315,6 +356,10 @@ function buildWaveform(preview) {
     const base = Math.max(scroller.clientWidth || 600, 600);
     const w = Math.floor(base * +zoom.value), h = canvas.height, gain = +vzoom.value;
     canvas.width = w; canvas.style.width = w + "px";
+    if (ruler.dataset.key !== `${w}:${duration}`) {             // not on every playhead frame
+      ruler.dataset.key = `${w}:${duration}`; ruler.style.width = w + "px";
+      drawTimeRuler(ruler, 0, duration, duration);
+    }
     const ctx = canvas.getContext("2d");
     ctx.clearRect(0, 0, w, h);
     ctx.fillStyle = "#566";
