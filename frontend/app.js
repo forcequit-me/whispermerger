@@ -162,13 +162,14 @@ window.capFirst = capFirst;
 
 // The in-page confirm box, in the Export summary's style. Resolves true on `ok`, false on Cancel or
 // Escape. Enter confirms (the box opens with `ok` focused) and focus goes back where it was.
-function confirmBox(text, ok) {
+// danger: the action deletes or throws work away, so `ok` has the delete buttons' look, not blue.
+function confirmBox(text, ok, danger = false) {
   const back = document.activeElement;
   const dlg = el("dialog", { className: "export-summary confirm-box" },
     el("p", { className: "confirm-text", textContent: text }),
     el("form", { method: "dialog", className: "row" }, el("div", { className: "spacer" }),
       el("button", { className: "ghost", value: "cancel", textContent: "Cancel" }),
-      el("button", { className: "primary", value: "ok", textContent: ok, autofocus: true })));
+      el("button", { className: danger ? "ghost danger" : "primary", value: "ok", textContent: ok, autofocus: true })));
   document.body.append(dlg);
   return new Promise((resolve) => {
     dlg.onclose = () => {
@@ -222,7 +223,7 @@ window.showQuestion = showQuestion;   // labeltrack.js (module) reuses it
 
 // --- shutdown --------------------------------------------------------------------------
 $("#shutdown-btn").onclick = async () => {
-  if (!(await confirmBox("Stop the WhisperMerger server?", "Stop the server"))) return;
+  if (!(await confirmBox("Stop the WhisperMerger server?", "Stop the server", true))) return;
   try { await fetch("/api/shutdown", { method: "POST" }); } catch (_) { /* server is going down */ }
   document.body.innerHTML =
     '<div style="display:flex;height:100vh;align-items:center;justify-content:center;color:#8a93a3;font:15px sans-serif">' +
@@ -249,7 +250,7 @@ refreshCacheStats();
 $("#clear-cache-btn").onclick = async (e) => {
   const btn = e.currentTarget;
   showError(btn, "");
-  if (!(await confirmBox("Delete all cached transcriptions? The next run will transcribe from scratch.", "Clear cache"))) return;
+  if (!(await confirmBox("Delete all cached transcriptions? The next run will transcribe from scratch.", "Clear cache", true))) return;
   const stat = $("#cache-stat");
   btn.disabled = true; stat.textContent = "clearing…";
   let reason = "";
@@ -340,12 +341,53 @@ function lineAllTracks() {
   return _lineAll;
 }
 
+// Time ruler: tick marks and time labels for the stretch from..to seconds that the canvas spans,
+// spaced for the zoom: hundredths of a second zoomed far in, up to whole hours zoomed out. Each
+// step has a number of quieter minor ticks between labels. dur picks h:mm:ss for files of an hour
+// or more. Also used by Label Track (window.drawTimeRuler).
+const RULER_STEPS = [[0.01, 5], [0.02, 4], [0.05, 5], [0.1, 5], [0.2, 4], [0.5, 5], [1, 5], [2, 4], [5, 5],
+  [10, 5], [15, 3], [30, 3], [60, 4], [120, 4], [300, 5], [600, 5], [900, 3], [1800, 3], [3600, 4]];
+function drawTimeRuler(canvas, from, to, dur) {
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  if (!w || !h || !(to > from)) return;
+  const dpr = Math.min(window.devicePixelRatio || 1, 32000 / w);   // stay under the browser's canvas size limit
+  canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const css = getComputedStyle(canvas), pps = w / (to - from);
+  const [step, div] = RULER_STEPS.find(([s]) => s * pps >= 64) || [3600 * Math.ceil(64 / pps / 3600), 4];
+  const dec = step < 0.1 ? 2 : step < 1 ? 1 : 0, hours = (dur || to) >= 3600;
+  const label = (t) => {
+    const whole = Math.floor(t + 1e-6), hh = Math.floor(whole / 3600), mm = Math.floor(whole % 3600 / 60);
+    const ss = Math.max(0, t - hh * 3600 - mm * 60).toFixed(dec).padStart(dec ? 3 + dec : 2, "0");
+    return hours ? `${hh}:${String(mm).padStart(2, "0")}:${ss}` : `${mm}:${ss}`;
+  };
+  ctx.font = `10px ${css.getPropertyValue("--mono") || "monospace"}`;
+  ctx.textBaseline = "bottom";
+  const end = Math.min(to, dur || to), minor = step / div;
+  const x = (t) => Math.round((t - from) * pps) + 0.5;
+  if (minor * pps >= 6) {
+    ctx.fillStyle = css.getPropertyValue("--line") || "#2e3340";
+    for (let k = Math.max(0, Math.ceil(from / minor)); k * minor <= end + 1e-9; k++) ctx.fillRect(x(k * minor) - 0.5, h - 3, 1, 3);
+  }
+  ctx.fillStyle = css.getPropertyValue("--muted") || "#9aa3b2";
+  for (let k = Math.max(0, Math.floor(from / step)); k * step <= end + 1e-9; k++) {
+    const t = k * step, tx = x(t);
+    ctx.globalAlpha = 0.6; ctx.fillRect(tx - 0.5, h - 7, 1, 7);
+    const text = label(t);
+    ctx.globalAlpha = 1;
+    if (tx + 3 >= 0 && tx + 3 + ctx.measureText(text).width <= w) ctx.fillText(text, tx + 3, h - 6);   // whole labels only
+  }
+}
+window.drawTimeRuler = drawTimeRuler;
+
 // Lightweight canvas waveform fed by server-side peaks (/api/peaks). No full-audio download.
 // Click to play from that point (input-seek clip); horizontal zoom for precision on long files.
 function buildWaveform(preview) {
   const scroller = el("div", { style: "overflow-x:auto; background:var(--panel-2); border:1px solid var(--line); border-radius:8px" });
   const canvas = el("canvas", { height: 120, style: "display:block; height:120px; cursor:pointer" });
-  scroller.append(canvas);
+  const ruler = el("canvas", { style: "display:block; height:18px" });   // scrolls with the waveform
+  scroller.append(ruler, canvas);
   const zoom = el("input", { type: "range", min: 1, max: 20, value: 1, step: 1, title: "horizontal zoom" });
   const vzoom = el("input", { type: "range", min: 1, max: 20, value: 1, step: 0.5, title: "vertical (amplitude) zoom — for quiet audio" });
   const status = el("span", { className: "muted", textContent: "loading waveform…" });
@@ -355,6 +397,10 @@ function buildWaveform(preview) {
     const base = Math.max(scroller.clientWidth || 600, 600);
     const w = Math.floor(base * +zoom.value), h = canvas.height, gain = +vzoom.value;
     canvas.width = w; canvas.style.width = w + "px";
+    if (ruler.dataset.key !== `${w}:${duration}`) {             // not on every playhead frame
+      ruler.dataset.key = `${w}:${duration}`; ruler.style.width = w + "px";
+      drawTimeRuler(ruler, 0, duration, duration);
+    }
     const ctx = canvas.getContext("2d");
     ctx.clearRect(0, 0, w, h);
     ctx.fillStyle = "#566";
@@ -442,12 +488,12 @@ function buildToolbar(container, merged) {
     renderEditor(container, merged);
   };
 
-  const removeBtn = el("button", { className: "ghost", textContent: "Remove speaker" });
+  const removeBtn = el("button", { className: "ghost danger", textContent: "Remove speaker" });
   removeBtn.onclick = async () => {
     const spk = from.value;
     const count = merged.segments.filter((s) => s.speaker === spk).length;
     if (!count) return;
-    if (!(await confirmBox(`Remove speaker "${spk}" and all ${count} of their line(s)? This can't be undone.`, "Remove speaker"))) return;
+    if (!(await confirmBox(`Remove speaker "${spk}" and all ${count} of their line(s)? This can't be undone.`, "Remove speaker", true))) return;
     merged.segments = merged.segments.filter((s) => s.speaker !== spk);
     renderEditor(container, merged);
   };
@@ -576,7 +622,7 @@ function buildRow(container, merged, seg, i, preview) {
   const flagsCell = el("td", { className: "notes-col" });
   renderFlags(flagsCell, seg);
 
-  const del = el("button", { className: "ghost icon-only", title: "Remove line" }, icon("close"));
+  const del = el("button", { className: "ghost icon-only danger", title: "Remove line" }, icon("close"));
   del.onclick = () => { merged.segments.splice(i, 1); renderEditor(container, merged); };
 
   const rowActions = el("div", { className: "row-actions" });
@@ -671,6 +717,15 @@ function longSpeakerNames(names, x) {
 }
 
 const EDITED_TIMING = [["align", "keep word timing"], ["even", "spread evenly"], ["whole", "one subtitle per line"]];
+// One line of help under the merge thresholds and the Export limits (Batch, Export panels; the
+// Transcribe & Merge options carry the same words in index.html).
+const HELP = {
+  bcWords: "Replies under this many words", overlap: "Talking at once this long",
+  bleedWin: "Max time apart for bleed", bleedSim: "How alike, 0 to 1",
+  bleedRatio: "Times louder to mark preferred",
+  cpl: "Longest subtitle line, in characters", maxLines: "Most lines on one subtitle",
+  minDur: "Shorter subtitles stay up this long", pad: "Added to each line's start and end",
+};
 
 function buildExportPanel(container, merged) {
   // This tab's last export choices (FR-UI-9), else the defaults.
@@ -737,7 +792,8 @@ function buildExportPanel(container, merged) {
     catch (e) { fail.textContent = failText("export", e.message); }
   };
 
-  const field = (label, node) => el("label", { className: "field" }, el("span", { textContent: label }), node);
+  const field = (label, node, help) => el("label", { className: "field" }, el("span", { textContent: label }), node,
+    help ? el("small", { className: "field-help", textContent: help }) : "");
   const panel = el("div", { className: "row", style: "margin:14px 0; padding-top:14px; border-top:1px solid var(--line)" },
     // A div, not field()'s <label>: a label around four boxes takes the first (SRT) as its own, so
     // SRT lit up when another format was hovered or pressed, and a click between them toggled it.
@@ -745,8 +801,8 @@ function buildExportPanel(container, merged) {
       ...fmtBoxes.map((c) => el("label", { className: "opt" }, c, c.value.toUpperCase())))),
     field("Filename", filename),
     el("label", { className: "opt" }, applyLimits, "Subtitle limits"),
-    field("Chars/line", cpl), field("Max lines", maxLines), field("Min dur (s)", minDur),
-    field("Pad (s)", pad), field("Edited lines", editedTiming),
+    field("Chars/line", cpl, HELP.cpl), field("Max lines", maxLines, HELP.maxLines), field("Min dur (s)", minDur, HELP.minDur),
+    field("Pad (s)", pad, HELP.pad), field("Edited lines", editedTiming),
     el("label", { className: "opt" }, showSpk, "Show speakers"),
     el("label", { className: "opt" }, onChange, "Name only on speaker change"),
     el("label", { className: "opt" }, txtTimes, "Timestamps in TXT"),
@@ -915,7 +971,7 @@ function renderSources() {
   root.innerHTML = "";
   uploaded.forEach((it, idx) => {
     const box = el("div", { className: "source" });
-    const rm = el("button", { className: "ghost icon-only", title: "Remove file", style: "margin-left:auto" }, icon("close"));
+    const rm = el("button", { className: "ghost icon-only danger", title: "Remove file", style: "margin-left:auto" }, icon("close"));
     rm.onclick = () => {
       uploaded.splice(idx, 1);
       if (!uploaded.length) {                          // back to the empty start screen
@@ -1445,7 +1501,8 @@ $("#tab-batch").addEventListener("change", () => { SAVED.batch = batchSettings; 
 
 // Editable fields bound to a settings object `s` (writes go straight into it, so re-renders keep them).
 function buildSettingsBlock(s) {
-  const field = (label, node, title) => el("label", { className: "field", title: title || "" }, el("span", { textContent: label }), node);
+  const field = (label, node, title, help) => el("label", { className: "field", title: title || "" }, el("span", { textContent: label }), node,
+    help ? el("small", { className: "field-help", textContent: help }) : "");
   const num = (obj, key, attrs = {}) => {
     const i = el("input", { type: "number", value: obj[key], style: "width:80px", ...attrs });
     i.onchange = () => { obj[key] = +i.value; };
@@ -1479,14 +1536,14 @@ function buildSettingsBlock(s) {
   return el("div", {},
     el("div", { className: "row" }, check(o, "detect_conflicts", "Detect conflicts (backchannel / overlap / bleed)")),
     el("div", { className: "row", style: "margin-top:4px" },
-      field("Backchannel", thresholds[0]), field("Backchannel max words", thresholds[1]),
-      field("Overlap min (s)", thresholds[2]), field("Bleed window (s)", thresholds[3]),
-      field("Bleed similarity", thresholds[4]),
-      field("Bleed loudness ratio", thresholds[5], "On a suspected bleed, mark the louder mic's line 'preferred' only if it is at least this many times louder.")),
+      field("Backchannel", thresholds[0]), field("Backchannel max words", thresholds[1], "", HELP.bcWords),
+      field("Overlap min (s)", thresholds[2], "", HELP.overlap), field("Bleed window (s)", thresholds[3], "", HELP.bleedWin),
+      field("Bleed similarity", thresholds[4], "", HELP.bleedSim),
+      field("Bleed loudness ratio", thresholds[5], "On a suspected bleed, mark the louder mic's line 'preferred' only if it is at least this many times louder.", HELP.bleedRatio)),
     el("div", { className: "row", style: "margin-top:8px" },
-      check(x, "apply_limits", "Subtitle limits"), field("Chars/line", limits[0]), field("Max lines", limits[1]),
-      field("Min dur (s)", limits[2]),
-      field("Pad (s)", num(x, "pad_seconds", { step: 0.1, min: 0 }), "extend each segment start/end by N seconds (video-edit breathing room)"),
+      check(x, "apply_limits", "Subtitle limits"), field("Chars/line", limits[0], "", HELP.cpl), field("Max lines", limits[1], "", HELP.maxLines),
+      field("Min dur (s)", limits[2], "", HELP.minDur),
+      field("Pad (s)", num(x, "pad_seconds", { step: 0.1, min: 0 }), "extend each segment start/end by N seconds (video-edit breathing room)", HELP.pad),
       field("Edited lines", edited), check(x, "show_speakers", "Show speakers"),
       check(x, "label_on_change", "Name only on speaker change"),
       check(x, "txt_timestamps", "Timestamps in TXT")));
@@ -1583,7 +1640,7 @@ function buildProjectCard(proj, pi) {
   name.oninput = () => { proj.name = name.value; };
   const addFiles = el("button", { className: "ghost", textContent: "Add files / folder" });
   addFiles.onclick = () => addToProject(proj, addFiles);
-  const removeProj = el("button", { className: "ghost icon-btn", title: "Remove project" },
+  const removeProj = el("button", { className: "ghost icon-btn danger", title: "Remove project" },
     icon("close"), "Remove project");
   removeProj.onclick = () => { projects.splice(pi, 1); renderProjects(); };
   box.append(el("div", { className: "name" },
@@ -1603,7 +1660,7 @@ function buildFileRow(proj, fi) {
   up.onclick = () => { if (fi > 0) swap(fi, fi - 1); };
   const down = el("button", { className: "ghost icon-only", title: "Move later" }, icon("down"));
   down.onclick = () => { if (fi < proj.files.length - 1) swap(fi, fi + 1); };
-  const rm = el("button", { className: "ghost icon-only", title: "Remove file" }, icon("close"));
+  const rm = el("button", { className: "ghost icon-only danger", title: "Remove file" }, icon("close"));
   rm.onclick = () => { proj.files.splice(fi, 1); renderProjects(); };
 
   wrap.append(el("div", { className: "track-row" },
@@ -2309,7 +2366,7 @@ function modelAction(m, active) {
   }
   if (m.installed) {
     const inUse = m.id === active;
-    const rm = el("button", { className: "ghost", textContent: "Remove", disabled: inUse,
+    const rm = el("button", { className: "ghost danger", textContent: "Remove", disabled: inUse,
       title: inUse ? "in use — choose another speech model first" : "delete from disk" });
     rm.onclick = () => call("", "DELETE", "remove this model");
     // A one-language model (CAMÕES) is used automatically for its language, not chosen app-wide.
@@ -2322,7 +2379,7 @@ function modelAction(m, active) {
   const get = el("button", { className: "ghost", textContent: m.partial ? "Resume" : "Download",
     title: m.partial ? "continue the download where it stopped" : "" });
   get.onclick = () => call("/download", "POST", m.partial ? "resume the download" : "download this model");
-  const rm = m.partial ? el("button", { className: "ghost", textContent: "Remove", title: "delete the partial download from disk" }) : "";
+  const rm = m.partial ? el("button", { className: "ghost danger", textContent: "Remove", title: "delete the partial download from disk" }) : "";
   if (rm) rm.onclick = () => call("", "DELETE", "remove the partial download");
   const note = d && d.status === "error" ? el("span", { className: "err", textContent: d.error })
     : d && d.status === "canceled" ? el("span", { className: "meta", textContent: "canceled" }) : "";

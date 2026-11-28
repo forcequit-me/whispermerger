@@ -29,7 +29,9 @@ function setPlayIcon(name) {
   if (b && window.uiIcon) b.replaceChildren(window.uiIcon(name));
 }
 
-const PALETTE = ["#5b9dff", "#57b894", "#d9a441", "#e0625e", "#b07cff", "#46c6c6", "#e08a3c", "#9ac85b"];
+// Speaker colours: blue, then muted hues kept away from the done-green, overlap-amber and error-red
+// (DESIGN.md, "The Speaker Hues exception").
+const PALETTE = ["#5b9dff", "#f0bed2", "#38c6ea", "#aa78b4", "#2a98b8", "#aaa0fa", "#aad2fa", "#f0aafa"];
 const UNASSIGNED = "rgba(150,160,175,0.25)";
 const BOUNDARY = "rgba(230,233,239,0.9)";
 const alpha = (hex) => hex + "66";
@@ -51,7 +53,7 @@ $("#label-choose").onclick = addFiles;
 $("#label-choose-more").onclick = addFiles;
 // Detection runs by itself when a recording loads; the button is the fallback to start over.
 $("#label-vad").onclick = async () => {
-  if (assign.size && !(await window.confirmBox("Detect speech again? This replaces the current regions and their speaker labels.", "Detect again"))) return;
+  if (assign.size && !(await window.confirmBox("Detect speech again? This replaces the current regions and their speaker labels.", "Detect again", true))) return;
   runVad();
 };
 // Region pad applies straight away while nothing is labeled yet (no need to detect again).
@@ -116,7 +118,7 @@ document.addEventListener("keydown", (e) => {
 
 // Changing the files rebuilds the waveform, which loses the regions' speaker labels: ask first.
 async function mayRebuild(action) {
-  return !assign.size || window.confirmBox(`${action} rebuilds the waveform, which replaces the current regions and their speaker labels.`, "Rebuild");
+  return !assign.size || window.confirmBox(`${action} rebuilds the waveform, which replaces the current regions and their speaker labels.`, "Rebuild", true);
 }
 
 async function addFiles() {
@@ -151,7 +153,7 @@ function renderFiles() {
     up.onclick = () => { if (i > 0) swap(i, i - 1); };
     const down = el("button", { className: "ghost icon-only", title: "Move later" }, window.uiIcon("down"));
     down.onclick = () => { if (i < files.length - 1) swap(i, i + 1); };
-    const rm = el("button", { className: "ghost icon-only", title: "Remove" }, window.uiIcon("close"));
+    const rm = el("button", { className: "ghost icon-only danger", title: "Remove" }, window.uiIcon("close"));
     rm.onclick = async () => {
       if (!(await mayRebuild("Removing a file"))) return;
       release(f.file_id); files.splice(i, 1); renderFiles(); rebuild();
@@ -264,6 +266,9 @@ function initWave(fid, track) {
   ws.on("error", (e) => { busy(null); $("#label-files-err").textContent = window.failText("load the audio", e && e.message || e); });
   ws.on("ready", () => { captureDecoded(); applyZoom(); runVad(); });   // fit whole file, then auto-detect speech
   ws.on("scroll", (_s, _e, left) => { $("#label-stack").scrollLeft = left; drawStack(); });   // stacked tracks follow
+  ws.on("scroll", syncView);                // the ruler and the lanes follow too
+  ws.on("zoom", syncView);
+  ws.on("redrawcomplete", syncView);
   // Spacebar transport + button glyph both reflect the real play state.
   ws.on("play", () => {
     setPlayIcon("pause");
@@ -323,45 +328,75 @@ function captureDecoded() {
   } catch (_) { /* not decoded yet */ }
 }
 
-// Draw one region's slice of the decoded audio into its lane canvas (max-abs envelope, same
-// amplitude gain as the vertical-zoom slider). Falls back to a flat tint until audio is decoded.
-function drawRegionWave({ canvas, start, end, un, color }) {
-  const w = canvas.clientWidth, h = canvas.clientHeight;
+// The main waveform's time axis on screen: the page x of time 0 and pixels per second, read from
+// the waveform itself (regions sit at a share of its full scroll width), so anything drawn with
+// it lines up with the waveform at any zoom, scroll position, padding or screen scaling.
+function waveAxis() {
+  const r = ws.getWrapper().getBoundingClientRect(), dur = ws.getDuration() || activeDuration || 1;
+  return { x0: r.left, pps: r.width / dur, dur };
+}
+
+// Redraw what follows the waveform's view (the ruler, the lane blocks), once per frame at most.
+let viewRaf = 0;
+function syncView() {
+  if (viewRaf) return;
+  viewRaf = requestAnimationFrame(() => {
+    viewRaf = 0;
+    if (!ws) return;
+    drawWaveRuler($("#label-ruler"));
+    if (splitView && laneRows.length) {
+      drawWaveRuler($("#label-lanes .lane-ruler-canvas"));
+      positionLanes();
+    }
+  });
+}
+
+// A time ruler canvas showing the stretch of time that sits above or below it on the waveform.
+function drawWaveRuler(canvas) {
+  if (!canvas || !ws) return;
+  const { x0, pps, dur } = waveAxis(), c = canvas.getBoundingClientRect();
+  window.drawTimeRuler(canvas, (c.left - x0) / pps, (c.right - x0) / pps, dur);
+}
+
+// Draw one region's visible slice (from..to seconds) of the decoded audio into its lane canvas
+// (max-abs envelope, same amplitude gain as the vertical-zoom slider). Falls back to a flat tint
+// until audio is decoded.
+function drawRegionWave({ canvas, from, to, un, color }) {
+  const dpr = window.devicePixelRatio || 1;
+  const w = Math.round(canvas.clientWidth * dpr), h = Math.round(canvas.clientHeight * dpr);
   if (!w || !h) return;
   canvas.width = w; canvas.height = h;
   if (!decoded) return;
   const ctx = canvas.getContext("2d");
   const { data, sr } = decoded;
-  const i0 = Math.max(0, Math.floor(start * sr)), i1 = Math.min(data.length, Math.ceil(end * sr));
+  const i0 = Math.max(0, Math.floor(from * sr)), i1 = Math.min(data.length, Math.ceil(to * sr));
   if (i1 <= i0) return;
   const gain = +($("#label-vzoom").value) || 1;
   ctx.fillStyle = un ? "rgba(230,233,239,0.6)" : color;
   const per = (i1 - i0) / w;
+  const stride = Math.max(1, Math.floor(per / 64));   // long views: sample each column, keep scrolling smooth
   for (let x = 0; x < w; x++) {
     let mx = 0;
     const s = i0 + Math.floor(x * per), e = Math.max(s + 1, i0 + Math.floor((x + 1) * per));
-    for (let j = s; j < e; j++) { const a = Math.abs(data[j]); if (a > mx) mx = a; }
+    for (let j = s; j < e; j += stride) { const a = Math.abs(data[j]); if (a > mx) mx = a; }
     const ph = Math.min(h, Math.max(1, mx * h * gain));
     ctx.fillRect(x, (h - ph) / 2, 1, ph);
   }
 }
 
-// Split-lane view: one row per speaker (+ unassigned), regions as mini-waveforms on a shared timescale.
+// Split-lane view: one row per speaker (+ unassigned) under the waveform. Each lane spans the
+// waveform's own width and shows the same stretch of time, so a region sits at the same place in
+// its lane as on the waveform and moves with it on zoom and scroll; the lane's name sits on its
+// left end.
+let laneRows = [];   // [{ track, regs, un, color }]
 function renderLanes() {
   const root = $("#label-lanes");
   if (!root) return;
+  laneRows = [];
   if (!splitView || !regions) { root.style.display = "none"; return; }
   root.style.display = "";
-  root.style.overflowX = "auto";
   root.innerHTML = "";
-  const dur = activeDuration || 1;
-  // Horizontal zoom: lane strip width = (fit width) * zoom factor; factor 1 fits the whole file,
-  // higher scrolls — kept proportional to the main waveform zoom (shared #label-zoom slider).
-  const factor = +($("#label-zoom").value) || 1;
-  const labelW = 110, gap = 8;
-  const trackW = Math.max(50, root.clientWidth - labelW - gap - 4) * factor;
-  const inner = el("div", { style: `width:${labelW + gap + trackW}px` });
-  inner.append(buildRuler(dur, labelW, trackW));
+  root.append(el("canvas", { className: "lane-ruler-canvas", style: "display:block; width:100%; height:18px; margin-bottom:4px" }));
   const byName = new Map();
   const unassigned = [];
   for (const r of regions.getRegions()) {
@@ -372,28 +407,46 @@ function renderLanes() {
   }
   const rows = speakers.map((s) => ({ name: s.name, color: s.color, regs: byName.get(s.name) || [] }));
   rows.push({ name: "(unassigned)", color: "#8a93a3", regs: unassigned, un: true });
-  const pending = [];
   for (const row of rows) {
-    const track = el("div", { className: "lane-track", style: `flex:none; width:${trackW}px` });
+    // no side borders: the lane's inside is exactly as wide as the waveform's view
+    const track = el("div", { className: "lane-track", style: "flex:1; border-left:0; border-right:0; border-radius:0" });
+    const label = el("div", { className: "lane-label" + (row.un ? " un" : ""),
+      style: "position:absolute; left:0; top:0; height:18px; max-width:160px; z-index:1; pointer-events:none;" +
+             "border-radius:0 0 4px 0; background:color-mix(in srgb, var(--panel) 85%, transparent)" },
+      el("span", { className: "lane-swatch", style: `background:${row.un ? UNASSIGNED : row.color}` }),
+      el("span", { className: "lane-name", textContent: row.name, style: `color:${row.un ? "var(--muted)" : row.color}` }),
+      el("span", { className: "lane-count", textContent: row.regs.length || "" }));
+    track.append(label);
+    root.append(el("div", { className: "lane-row" }, track));
+    laneRows.push({ track, regs: row.regs, un: row.un, color: row.color });
+  }
+  syncView();   // place and draw the blocks after layout
+}
+
+// Place each lane's blocks for the part of the file the waveform shows: a block covers its
+// region's visible stretch, at the waveform's x for those times, and is cut at the view's edges.
+function positionLanes() {
+  const { x0, pps } = waveAxis();
+  for (const row of laneRows) {
+    const { track } = row;
+    track.querySelectorAll(".lane-block").forEach((n) => n.remove());
+    const left = track.getBoundingClientRect().left + track.clientLeft, w = track.clientWidth;
     for (const r of row.regs) {
+      const a = x0 + r.start * pps - left, b = x0 + r.end * pps - left;
+      if (b < 0 || a > w) continue;                        // off screen
+      const L = Math.max(0, a), R = Math.min(w, b);
       const blk = el("canvas", { className: "lane-block", title: `${r.start.toFixed(2)}–${r.end.toFixed(2)}s` });
-      blk.style.left = (r.start / dur * 100) + "%";
-      blk.style.width = Math.max(0.3, (r.end - r.start) / dur * 100) + "%";
+      blk.style.left = L + "px";
+      blk.style.width = (R - L) + "px";
+      blk.style.height = "calc(100% - 6px)";              // a canvas would otherwise keep its own 2:1 shape
       blk.style.background = row.un ? UNASSIGNED : alpha(row.color);
       blk.style.outline = selection.has(r.id) ? "2px solid #e6e9ef" : "none";
       blk.onclick = () => { selection.clear(); selection.add(r.id); anchorId = r.id; highlight(); r.play(); };
       track.append(blk);
-      pending.push({ canvas: blk, start: r.start, end: r.end, un: row.un, color: row.un ? "#aab" : row.color });
+      drawRegionWave({ canvas: blk, from: (L + left - x0) / pps, to: (R + left - x0) / pps,
+                       un: row.un, color: row.un ? "#aab" : row.color });
     }
-    const label = el("div", { className: "lane-label" + (row.un ? " un" : ""),
-      style: `width:${labelW}px; flex:none; position:sticky; left:0; z-index:1` },
-      el("span", { className: "lane-swatch", style: `background:${row.un ? UNASSIGNED : row.color}` }),
-      el("span", { className: "lane-name", textContent: row.name, style: `color:${row.un ? "var(--muted)" : row.color}` }),
-      el("span", { className: "lane-count", textContent: row.regs.length || "" }));
-    inner.append(el("div", { className: "lane-row" }, label, track));
   }
-  root.append(inner);
-  requestAnimationFrame(() => pending.forEach(drawRegionWave));   // size+draw after layout
 }
 
 // "All tracks": the file's other tracks as read-only waveforms under the main one, same width
@@ -480,29 +533,6 @@ function drawPeaks(canvas, peaks, pFrom, pTo, from, to, gain) {
     const ph = Math.min(h, Math.max(1, p * h * 0.9 * gain));
     ctx.fillRect(x, (h - ph) / 2, 1, ph);
   }
-}
-
-// DAW-style time ruler aligned to the lane tracks: ticks + mm:ss labels at a readable spacing.
-function buildRuler(dur, labelW, trackW) {
-  const ruler = el("div", { className: "lane-ruler" });
-  const spacer = el("div", { className: "lane-label", style: `width:${labelW}px; flex:none; position:sticky; left:0; z-index:1` });
-  const axis = el("div", { className: "lane-axis", style: `flex:none; width:${trackW}px` });
-  // aim for a tick roughly every ~90px; snap the interval to a "nice" number of seconds
-  const targetTicks = Math.max(2, Math.floor(trackW / 90));
-  const raw = dur / targetTicks;
-  const nice = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600].find((n) => n >= raw) || raw;
-  for (let t = 0; t <= dur + 0.001; t += nice) {
-    const tick = el("div", { className: "tick", style: `left:${(t / dur) * 100}%` },
-      el("span", { textContent: fmtTick(t) }));
-    axis.append(tick);
-  }
-  ruler.append(spacer, axis);
-  return ruler;
-}
-function fmtTick(s) {
-  s = Math.round(s);
-  const m = Math.floor(s / 60), sec = s % 60;
-  return `${m}:${String(sec).padStart(2, "0")}`;
 }
 
 // --- speakers + assignment -------------------------------------------------------------
