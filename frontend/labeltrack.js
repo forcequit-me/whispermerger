@@ -683,14 +683,22 @@ function poll(jobId, btn, speakerCount) {
   cancelBtn.style.display = pauseBtn.style.display = "";
   cancelBtn.disabled = pauseBtn.disabled = false;
   cancelBtn.textContent = "Cancel"; pauseBtn.textContent = "Pause";
+  // A refused Pause, Resume or Cancel: on a line under the bar and its buttons (no room beside them).
+  const controlErr = (msg) => window.showError($("#label-progress .progress-line"), msg, "div");
+  controlErr("");
   cancelBtn.onclick = async () => {
     cancelBtn.disabled = true; cancelBtn.textContent = "Canceling…";
-    try { await fetch(`/api/cancel/${jobId}`, { method: "POST" }); } catch {}
+    if (!await window.sendControl(`/api/cancel/${jobId}`, "cancel", controlErr)) {
+      cancelBtn.disabled = false; cancelBtn.textContent = "Cancel";
+    }
   };
   pauseBtn.onclick = async () => {
     pauseBtn.disabled = true;
+    const action = paused ? "resume" : "pause";
     pauseBtn.textContent = paused ? "Resuming…" : "Pausing…";
-    try { await fetch(`/api/${paused ? "resume" : "pause"}/${jobId}`, { method: "POST" }); } catch {}
+    if (!await window.sendControl(`/api/${action}/${jobId}`, action, controlErr)) {
+      pauseBtn.disabled = false; pauseBtn.textContent = paused ? "Resume" : "Pause";
+    }
   };
   const finish = () => {
     btn.disabled = false;

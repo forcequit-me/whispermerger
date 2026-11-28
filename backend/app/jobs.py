@@ -32,12 +32,13 @@ class JobCancelled(Exception):
     the job's message (see canceled_message)."""
 
 
-def canceled_message(transcribed: int = 0, tracks: int = 0) -> str:
-    """"canceled", and how far the run got when some of its tracks were transcribed first. Nothing
-    of it is written, but every finished track is in the cache, so running it again reuses them."""
+def canceled_message(transcribed: int = 0, tracks: int = 0, unit: str = "track") -> str:
+    """"canceled", and how far the run got when some of its tracks (Label Track: speakers) were
+    transcribed first. Nothing of it is written, but every finished one is in the cache, so running
+    it again reuses them."""
     if not transcribed:
         return "canceled"
-    return f"canceled · {transcribed} of {tracks} track{'s' if tracks != 1 else ''} transcribed, kept for a retry"
+    return f"canceled · {transcribed} of {tracks} {unit}{'s' if tracks != 1 else ''} transcribed, kept for a retry"
 
 
 WAITING_ANSWER = "waiting for your answer"       # status line while a run has a question for the user

@@ -226,6 +226,33 @@ def test_diarize_flow(client, two_stream_file, monkeypatch):
     assert any(s["speaker"] == "Alice" for s in res["segments"])
 
 
+def test_a_canceled_label_track_run_says_how_many_speakers_were_done(client, two_stream_file, monkeypatch):
+    """Label Track's cancel lands before the next speaker; the message says how many of its speakers
+    were transcribed first (they are cached), as Transcribe & Merge does for tracks."""
+    import threading
+    calls, gate = [], threading.Event()
+
+    def stub(w, **_kw):
+        calls.append(w)
+        gate.wait(5)
+        return _stub_transcribe(w)
+
+    monkeypatch.setattr(routes.api, "transcribe_track", stub)
+    file_id = _add(client, two_stream_file)[0]["file_id"]
+    speakers = {"Alice": [[0.0, 0.5]], "Bob": [[0.5, 1.0]], "Cleo": [[1.0, 1.5]]}
+    job_id = client.post("/api/diarize", json={"file_id": file_id, "speakers": speakers}).json()["job_id"]
+    deadline = time.time() + 5
+    while not calls and time.time() < deadline:
+        time.sleep(0.01)
+    assert client.post(f"/api/cancel/{job_id}").json() == {"canceling": True}   # while Alice runs
+    gate.set()
+    while client.get(f"/api/progress/{job_id}").json()["status"] != "canceled" and time.time() < deadline:
+        time.sleep(0.02)
+    p = client.get(f"/api/progress/{job_id}").json()
+    assert p["status"] == "canceled" and len(calls) == 1
+    assert p["message"] == "canceled · 1 of 3 speakers transcribed, kept for a retry"
+
+
 def test_combine_registers_sequenced_source(client, two_stream_file):
     f1 = _add(client, two_stream_file)[0]["file_id"]
     f2 = _add(client, two_stream_file)[0]["file_id"]

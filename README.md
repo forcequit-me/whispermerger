@@ -348,13 +348,17 @@ the projects that finished, leaving their done files alone (the app's Retry butt
 A project that is still running or queued can't be retried (in the app too): wait for it, or
 cancel it first. Right after a batch is canceled, until the track in progress has stopped, a retry
 or a restart of a file is refused with "the batch is still stopping; try again in a moment". A finished batch reads "canceled" when it was canceled or every project in it
-was, and a one-transcript-per-file project when all its files were; a mix reads "done".
-`files` and `done` in `get-batch` count source files, as `run-batch` does: a project joined into
-one transcript is one item that counts as every file in it. A file that is canceled while it is
+was, and a one-transcript-per-file project when all its files were; a mix reads "done" (the app
+shows it as, for example, "1 of 3 done", in red when a file failed and grey when files were only
+canceled). `files`, `done`, `failed` and `canceled` in `get-batch` count source files, as
+`run-batch` does: a project joined into one transcript is one item that counts as every file in it.
+`failed` plus `canceled` is what a plain `retry-batch` runs again, and what the app's Retry button
+counts ("Retry 2 files"). A file that is canceled while it is
 being transcribed is not written, whichever track it was on: that track stops at its next stretch of
 audio (during word timing, when the track ends) and is not cached, while its finished tracks are,
 so `retry-batch` reuses them. Its message says how far it got, e.g.
-`canceled · 1 of 2 tracks transcribed, kept for a retry` (a job canceled part-way says the same).
+`canceled · 1 of 2 tracks transcribed, kept for a retry` (a job canceled part-way says the same;
+a Label Track run counts speakers: `canceled · 1 of 3 speakers transcribed, kept for a retry`).
 A run that is waiting for another run to finish with the GPU pauses or cancels at once. Otherwise a pause waits for the end of the track
 being transcribed (Label Track: the speaker, Benchmark: the model; `get-progress` / `get-batch`
 say "pausing" until then, "GPU released" after, and the batch item that was in progress says

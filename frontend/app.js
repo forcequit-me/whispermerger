@@ -156,6 +156,19 @@ function showError(node, msg, tag = "span") {
   n.textContent = msg;
 }
 window.showError = showError;
+// Sends a run's Pause, Resume or Cancel. One the server refuses, or doesn't answer, says so
+// ("Couldn't pause: unknown job.") through `show`; one that goes through empties that line.
+// True when it went through.
+async function sendControl(url, what, show) {
+  let msg;
+  try {
+    const r = await fetchTO(url, { method: "POST" });
+    msg = r.ok ? "" : failText(what, await errorText(r));
+  } catch { msg = failText(what, "the server didn't answer"); }
+  show(msg);
+  return !msg;
+}
+window.sendControl = sendControl;
 // A server message as a sentence start ("canceled · …" reads "Canceled · …"), the same on every tab.
 const capFirst = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 window.capFirst = capFirst;
@@ -1062,10 +1075,15 @@ async function runPipeline() {
 function pollJob(jobId, runBtn) {
   let fails = 0;
   const cancelBtn = $("#cancel-job");
+  // A refused Pause, Resume or Cancel: on a line under the bar and its buttons (no room beside them).
+  const controlErr = (msg) => showError($("#progress-wrap .progress-line"), msg, "div");
+  controlErr("");
   cancelBtn.style.display = ""; cancelBtn.disabled = false; cancelBtn.textContent = "Cancel";
   cancelBtn.onclick = async () => {
     cancelBtn.disabled = true; cancelBtn.textContent = "Canceling…";
-    try { await fetch(`/api/cancel/${jobId}`, { method: "POST" }); } catch {}
+    if (!await sendControl(`/api/cancel/${jobId}`, "cancel", controlErr)) {
+      cancelBtn.disabled = false; cancelBtn.textContent = "Cancel";
+    }
   };
   const pauseBtn = $("#pause-job");
   let paused = false;                                  // last-known server pause state
@@ -1074,7 +1092,9 @@ function pollJob(jobId, runBtn) {
     pauseBtn.disabled = true;
     const action = paused ? "resume" : "pause";        // toggle against the known state
     pauseBtn.textContent = paused ? "Resuming…" : "Pausing…";
-    try { await fetch(`/api/${action}/${jobId}`, { method: "POST" }); } catch {}
+    if (!await sendControl(`/api/${action}/${jobId}`, action, controlErr)) {
+      pauseBtn.disabled = false; pauseBtn.textContent = paused ? "Resume" : "Pause";
+    }
   };
   const finish = () => {
     runBtn.disabled = false;
@@ -1824,9 +1844,12 @@ function pollBatch(id, btn, reveal = false) {
   foldBatchSetup(true);
   cancelBtn.style.display = ""; cancelBtn.disabled = false; cancelBtn.textContent = "Cancel batch";
   retryBtn.style.display = "none";
+  const controlErr = (msg) => { runErr.textContent = msg; };
   cancelBtn.onclick = async () => {
     cancelBtn.disabled = true; cancelBtn.textContent = "Canceling…";
-    try { await fetch(`/api/batch/${id}/cancel`, { method: "POST" }); } catch {}
+    if (!await sendControl(`/api/batch/${id}/cancel`, "cancel the batch", controlErr)) {
+      cancelBtn.disabled = false; cancelBtn.textContent = "Cancel batch";
+    }
   };
   let paused = false;                                  // last-known server pause state
   pauseBtn.style.display = ""; pauseBtn.disabled = false; pauseBtn.textContent = "Pause";
@@ -1834,7 +1857,9 @@ function pollBatch(id, btn, reveal = false) {
     pauseBtn.disabled = true;
     const action = paused ? "resume" : "pause";        // toggle against the known state
     pauseBtn.textContent = paused ? "Resuming…" : "Pausing…";
-    try { await fetch(`/api/batch/${id}/${action}`, { method: "POST" }); } catch {}
+    if (!await sendControl(`/api/batch/${id}/${action}`, `${action} the batch`, controlErr)) {
+      pauseBtn.disabled = false; pauseBtn.textContent = paused ? "Resume" : "Pause";
+    }
   };
   const finish = () => {
     btn.disabled = false;
@@ -1863,13 +1888,15 @@ function pollBatch(id, btn, reveal = false) {
     if (b.status === "done" || b.status === "canceled") {
       refreshCacheStats();
       finish();
-      // A project that finished with a failed/canceled file counts too: the retry re-runs just those files.
+      // A project that finished with a failed/canceled file counts too: the retry re-runs just those
+      // files. The button counts the source files it runs again (all of a project that has none).
       const bad = (s) => s === "error" || s === "canceled";
-      const failed = b.projects.filter((p) => bad(p.status) || (p.files || []).some((f) => bad(f.status))).length;
+      const failed = b.projects.filter((p) => bad(p.status) || (p.files || []).some((f) => bad(f.status)))
+        .reduce((n, p) => n + ((p.files_failed + p.files_canceled) || p.sources), 0);
       if (failed) {
         retryBtn.style.display = "";
         retryBtn.disabled = false;
-        retryBtn.textContent = `Retry ${failed} failed/canceled`;
+        retryBtn.textContent = `Retry ${failed} file${failed === 1 ? "" : "s"}`;
         retryBtn.onclick = async () => {
           retryBtn.disabled = true;
           runErr.textContent = "";
@@ -1901,6 +1928,12 @@ const BATCH_STATE = {
 let batchParked = false;
 const batchMeta = (status) => batchParked && status === "running" ? { label: "Paused", cls: "queued" }
   : BATCH_STATE[status] || { label: status, cls: "queued" };
+// A project that finished with failed or canceled files says how many of its files are done, in red
+// when one failed, grey when they were only canceled; not the clean green Done.
+const partlyDone = (p) => p.status === "done" && (p.files_failed || p.files_canceled);
+const projectMeta = (p) => partlyDone(p)
+  ? { label: `${p.files_done} of ${p.sources} done`, cls: p.files_failed ? "error" : "canceled" }
+  : batchMeta(p.status);
 
 function renderBatchStatus(b, id, btn) {
   // Overall bar: weighted by each project's audio length × tracks, so a long project moves it more.
@@ -1910,9 +1943,9 @@ function renderBatchStatus(b, id, btn) {
 
   const ended = b.status === "done" || b.status === "canceled";
   batchParked = !!(b.paused && b.gpu_freed && !ended);
-  const counts = { queued: 0, running: 0, paused: 0, done: 0, error: 0, canceled: 0 };
+  const counts = { queued: 0, running: 0, paused: 0, done: 0, partly: 0, error: 0, canceled: 0 };
   b.projects.forEach((p) => {
-    const k = batchParked && p.status === "running" ? "paused" : p.status;
+    const k = batchParked && p.status === "running" ? "paused" : partlyDone(p) ? "partly" : p.status;
     counts[k] = (counts[k] || 0) + 1;
   });
   const total = b.projects.length;
@@ -1931,7 +1964,7 @@ function renderBatchStatus(b, id, btn) {
   const overallText = ` · overall ${pct}%${audioText} · ${fmtElapsed(b.elapsed)} elapsed`;
   const parts = [];
   for (const [k, label] of [["running", "running"], ["paused", "paused"], ["queued", "queued"], ["done", "done"],
-                            ["error", "failed"], ["canceled", "canceled"]]) {
+                            ["partly", "partly done"], ["error", "failed"], ["canceled", "canceled"]]) {
     if (counts[k]) parts.push(`${counts[k]} ${label}`);
   }
   const countsText = parts.join("  ·  ");
@@ -2101,7 +2134,7 @@ function projectDetail(p, meta, pct) {
 
 // One project row: name + status chip + (cancel | restart), its own progress bar + detail.
 function buildBatchItem(p, i, id, btn, ended) {
-  const meta = batchMeta(p.status);
+  const meta = projectMeta(p);
   const pct = Math.round((p.progress || 0) * 100);
   const card = el("div", { className: `batch-item state-${meta.cls}` });
   card.dataset.pidx = String(i);
@@ -2126,7 +2159,7 @@ function buildBatchItem(p, i, id, btn, ended) {
 // are rebuilt. The scrollable file list stays alive and its rows update in place too.
 function updateBatchItem(card, p, i, id, btn, ended) {
   if (!card) return;
-  const meta = batchMeta(p.status);
+  const meta = projectMeta(p);
   const pct = Math.round((p.progress || 0) * 100);
   card.className = `batch-item state-${meta.cls}`;
 
@@ -2569,9 +2602,12 @@ $("#bench-run").onclick = async () => {
   const { job_id } = await r.json();
   run.disabled = true; cancel.style.display = ""; cancel.disabled = false;
   setBar(0); line.classList.add("show");
+  showError(cancel, "");
   cancel.onclick = async () => {
     cancel.disabled = true;
-    try { await fetch(`/api/cancel/${job_id}`, { method: "POST" }); } catch {}
+    if (!await sendControl(`/api/cancel/${job_id}`, "cancel the Benchmark", (msg) => showError(cancel, msg))) {
+      cancel.disabled = false;
+    }
   };
   let fails = 0;
   // Asks until the server answers. null: refused for good (e.g. "unknown job" after a server restart).

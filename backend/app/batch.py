@@ -634,6 +634,16 @@ def _file_summary(ps: ProjectStatus) -> str:
     return " · ".join(parts) or f"{len(ps.files)} files"
 
 
+def source_counts(ps: ProjectStatus) -> dict[str, int]:
+    """How many of a project's source files ended done, failed and canceled. A project joined into
+    one transcript counts as every file in it; a one-transcript-per-file project counts its files, so
+    one that finished "done" with a failed file says so. The failed and canceled ones are what a
+    plain retry runs again."""
+    rows = [f.status for f in ps.files] or [ps.status] * ps.sources
+    return {"done": rows.count(Status.DONE), "failed": rows.count(Status.ERROR),
+            "canceled": rows.count(Status.CANCELED)}
+
+
 def _recalc_project(ps: ProjectStatus) -> None:
     """Roll a per-file project's file statuses up into its overall progress (length-weighted) and
     a short summary/current-file message."""

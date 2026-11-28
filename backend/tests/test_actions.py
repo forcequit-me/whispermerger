@@ -981,6 +981,51 @@ def test_a_plain_retry_reruns_the_canceled_or_failed_files_of_finished_projects(
     assert rows(bid) == [(1, "done"), (2, "done")] and len(calls) == 3
 
 
+def test_a_project_with_a_failed_and_a_canceled_file_counts_its_files(api, two_stream_file, monkeypatch,
+                                                                       tmp_path):
+    """One transcript per file: file 1 fails, file 2 is canceled, file 3 is done. The project still
+    ends "done", but the page's /api/batch says how many of its files ended each way, get_batch (so
+    the CLI and MCP) counts them in "failed" and "canceled", and a plain retry runs files 1 and 2
+    again, not 3. A project joined into one transcript counts as every file in it."""
+    f, calls, gate = str(two_stream_file), [], threading.Event()
+
+    def stub(_wav, **_kw):
+        calls.append(_wav)
+        if len(calls) == 1:
+            raise RuntimeError("boom")
+        if len(calls) == 2:
+            gate.wait(5)
+        return _stub_transcribe(_wav)
+
+    monkeypatch.setattr(routes.api, "transcribe_track", stub)
+    monkeypatch.setattr(routes.api, "unload_models", lambda: None)
+    done = lambda bid: _until(lambda: actions.get_batch(bid)["status"] == "done")
+    counts = lambda bid: {k: v for k, v in actions.get_batch(bid).items() if k in ("files", "done", "failed", "canceled")}
+    project = lambda bid: {k: v for k, v in api.get(f"/api/batch/{bid}").json()["projects"][0].items()
+                           if k in ("status", "sources", "files_done", "files_failed", "files_canceled")}
+
+    bid = actions.run_batch([f, f, f], out=str(tmp_path / "a"), formats=["txt"], tracks=[1])["batch_id"]
+    _until(lambda: len(calls) == 2)
+    actions.cancel(bid, file=2)                    # while file 2 runs
+    gate.set()
+    done(bid)
+    assert [(i["file"], i["status"]) for i in actions.get_batch(bid)["items"]] == [
+        (1, "error"), (2, "canceled"), (3, "done")]
+    assert project(bid) == {"status": "done", "sources": 3, "files_done": 1, "files_failed": 1, "files_canceled": 1}
+    assert counts(bid) == {"files": 3, "done": 1, "failed": 1, "canceled": 1}
+    actions.retry_batch(bid)
+    done(bid)
+    assert len(calls) == 5                         # files 1 and 2 ran again, file 3 did not
+    assert project(bid) == {"status": "done", "sources": 3, "files_done": 3, "files_failed": 0, "files_canceled": 0}
+    assert counts(bid) == {"files": 3, "done": 3, "failed": 0, "canceled": 0}
+
+    calls.clear()                                  # joined: its one failure is both of its files
+    bid = actions.run_batch([f, f], out=str(tmp_path / "b"), per_file=False, formats=["txt"], tracks=[1])["batch_id"]
+    _until(lambda: actions.get_batch(bid)["status"] == "done")
+    assert project(bid) == {"status": "error", "sources": 2, "files_done": 0, "files_failed": 2, "files_canceled": 0}
+    assert counts(bid) == {"files": 2, "done": 0, "failed": 2, "canceled": 0}
+
+
 def test_get_batch_shows_paused_on_the_item_in_progress(api, two_stream_file, monkeypatch, tmp_path):
     gate = _held(monkeypatch)
     bid = actions.run_batch([str(two_stream_file)], out=str(tmp_path), formats=["txt"])["batch_id"]
