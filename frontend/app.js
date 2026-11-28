@@ -121,9 +121,17 @@ async function fetchTO(url, opts = {}, ms = 15000) {
 window.fetchTO = fetchTO;   // labeltrack.js (module) reuses it
 
 // The sentence a refused request gives (the server's {"detail": "..."}), else its raw text.
+// A badly formed request (422) has a list in detail instead: each field and what is wrong with it.
 async function errorText(r) {
   const text = await r.text();
-  try { const d = JSON.parse(text).detail; if (typeof d === "string") return d; } catch {}
+  try {
+    const d = JSON.parse(text).detail;
+    if (typeof d === "string") return d;
+    if (Array.isArray(d) && d.length) return "the request was not understood: " + d.map(({ loc, msg }) => {
+      const field = loc.slice(["body", "query", "path"].includes(loc[0]) ? 1 : 0).join(".");
+      return field ? `"${field}": ${msg}` : msg;
+    }).join("; ");
+  } catch {}
   return text || r.statusText;
 }
 window.errorText = errorText;   // labeltrack.js (module) reuses it
