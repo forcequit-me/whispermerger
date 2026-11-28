@@ -276,6 +276,8 @@ whispermerger run-benchmark --wait                      :: time every downloaded
 whispermerger set-my-languages --languages en,pt        :: "Languages I use" (models shows it); no --languages empties it
 whispermerger set-auto-portuguese --variant pt-PT       :: what Auto-detect treats Portuguese as: pt-PT | pt-BR; no --variant = neither
 whispermerger set-pt-punctuation --on                   :: Portugal punctuation (also run large-v3); without --on it turns off
+whispermerger status                                    :: is the server up, and is its GPU in use (never starts it)
+whispermerger release-gpu                               :: an idle server unloads its models for another program; they load again at the next run
 whispermerger --help                                    :: every command; add --json for machine-readable output
 ```
 
@@ -359,11 +361,24 @@ say "pausing" until then, "GPU released" after, and the batch item that was in p
 "paused"). A run that has ended shows no pause. While a batch is paused (or pausing), canceling the
 project or file in progress takes effect at once; the rest of the batch stays paused until resume.
 
+For another program that wants the GPU: `status` never starts the server, and while it runs it
+also gives `gpu_busy` (true while any transcription, batch or Benchmark is running, queued,
+pausing, paused or waiting for an answer; `busy_with` lists each one's kind, id and state),
+`models_on_gpu` (`speech`, `word_timing`: loaded or not) and `gpu_memory_mb`, the GPU memory the
+server process itself holds (models, working memory and its CUDA context, not the whole card;
+`null` when Windows can't tell). A server that doesn't answer that within 2 seconds gives
+`running` and `url` alone. `release-gpu` unloads the models of an idle server and hands their
+memory back; the server stays up and the next run loads them again by itself, about 4 seconds
+more on a 12 GB card with large-v3 and English word timing. About 0.3 GB stays with the server
+until it stops (`shutdown` frees everything). It is refused while anything is in progress, with
+what is in the way (`a batch is paused; nothing was released: cancel it or let it finish first`),
+says so when no model was loaded, and with the server down says there is nothing to release.
+
 **MCP server** (`backend/mcp_server.py`, stdio), for Claude Code, Claude Desktop or any MCP client.
 Tools: `add_files`, `transcribe`, `get_progress`, `answer`, `cancel`, `pause`, `resume`,
 `get_transcript`, `edit_lines`, `export`, `run_batch`, `get_batch`, `retry_batch`, `list_models`, `download_model`, `cancel_download`, `use_model`,
 `run_benchmark`, `get_benchmark`, `set_my_languages`, `set_auto_portuguese`, `set_pt_punctuation`,
-`cache_stats`, `status`, and `remove_model`, `clear_cache` and `shutdown` (all three marked
+`cache_stats`, `status`, `release_gpu`, and `remove_model`, `clear_cache` and `shutdown` (all three marked
 destructive).
 
 - Claude Code:
