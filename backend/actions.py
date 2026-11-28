@@ -373,12 +373,13 @@ def _write(merged: dict, out: str, filename: str, formats: list[str], options: d
 
 def _export_options(max_chars: int, max_lines: int, pad: float, subtitle_limits: bool,
                     show_speakers: bool, name_on_change: bool, txt_timestamps: bool,
-                    min_duration: float = 1.0, edited_timing: str = "align") -> dict:
+                    min_duration: float = 1.0, edited_timing: str = "align", safe_cut: bool = False) -> dict:
     if edited_timing not in EDITED_TIMING:
         raise ActionError(f"edited_timing is one of {', '.join(EDITED_TIMING)}")
     return {"apply_limits": subtitle_limits, "chars_per_line": max_chars, "max_lines": max_lines,
             "pad_seconds": pad, "show_speakers": show_speakers, "label_on_change": name_on_change,
-            "txt_timestamps": txt_timestamps, "min_duration": min_duration, "edited_timing": edited_timing}
+            "txt_timestamps": txt_timestamps, "min_duration": min_duration, "edited_timing": edited_timing,
+            "safe_cut": safe_cut}
 
 
 _EXPORT_KEYS = tuple(inspect.signature(_export_options).parameters)
@@ -554,7 +555,12 @@ def get_transcript(source: str, full: bool = False, project: Optional[int] = Non
     DaVinci Resolve transcript): lines numbered from 0 (the numbers edit_lines takes), with start and
     end (seconds), speaker, text and flags (overlap, backchannel, edited...). Only a job, a batch
     result or a .json has word-level timings; a TXT line without a timestamp starts at 0 with the
-    flag no_timing.
+    flag no_timing. A line transcribed by this version also has safe_start and safe_end: its "safe
+    cut" times, the start moved back and the end moved forward to the nearest silence in that
+    speaker's own track (by at most 0.2 s, never past the middle of the gap to the same speaker's
+    next or previous line, never into another speaker's line), for cutting video without chopping a
+    sound; equal to start and end where there's no such silence. start and end stay the tight word
+    timing, for subtitles. Lines edited by hand, added lines and older or imported transcripts have none.
 
     full: the complete transcript including word-level timings.
     project: with a batch id: the project's number in get_batch.
@@ -565,9 +571,14 @@ def get_transcript(source: str, full: bool = False, project: Optional[int] = Non
         return merged
     return {"speakers": sorted({s["speaker"] for s in merged["segments"]}),
             "lines": [{"line": i, "start": round(s["start"], 2), "end": round(s["end"], 2),
+                       **{k: round(s[k], 2) for k in _SAFE_CUT if s.get(k) is not None},
                        "speaker": s["speaker"], "text": s["text"], "flags": s.get("flags", [])}
                       for i, s in enumerate(merged["segments"])]}
 
+
+# A line's safe cut times (#40). A line whose start, end or speaker is changed by hand loses them (as
+# in the page): they were measured against the old times and the old speaker's track.
+_SAFE_CUT = ("safe_start", "safe_end")
 
 # Top-level key edit_lines puts in the .json files it writes: such a file may be edited in place.
 _EDITED_COPY = "edit_lines_copy"
@@ -611,7 +622,9 @@ def edit_lines(source: str, rename_from: Optional[str] = None, rename_to: Option
     text, speaker (default: that line's speaker), start and end set it instead. Added after a line
     with no timing, it has none either. The result's added_line is its number.
     frame_rate: frames per second of a Premiere Pro or DaVinci Resolve transcript's times (as get_transcript).
-    A changed text is marked edited, so subtitle timing treats it like an edit made in the app."""
+    A changed text is marked edited, so subtitle timing treats it like an edit made in the app.
+    A line whose speaker, start or end changes loses its safe_start and safe_end, as does an added
+    line: export with safe_cut then writes that line at its own times."""
     src = Path(source).expanduser()
     dest = where = None
     if src.suffix.lower() in (".json", *_PARSERS) and src.is_file():
@@ -676,12 +689,16 @@ def edit_lines(source: str, rename_from: Optional[str] = None, rename_to: Option
                 s["text"] = text
                 if "edited" not in s.setdefault("flags", []):
                     s["flags"].append("edited")
+            was = (s["speaker"], s["start"], s["end"])
             if speaker is not None:
                 s["speaker"] = speaker
             if start is not None:
                 s["start"] = start
             if end is not None:
                 s["end"] = end
+            if (s["speaker"], s["start"], s["end"]) != was:
+                for k in _SAFE_CUT:
+                    s.pop(k, None)
         changed += 1
     if not changed:
         raise ActionError("nothing to change: give rename_from + rename_to, or line with text/speaker/start/end/delete, "
@@ -701,7 +718,7 @@ def edit_lines(source: str, rename_from: Optional[str] = None, rename_to: Option
 def export(source: str, out: Optional[str] = None, formats: list[str] = ["srt"], filename: Optional[str] = None,
            max_chars: int = 42, max_lines: int = 2, pad: float = 0.0, subtitle_limits: bool = True,
            show_speakers: bool = True, name_on_change: bool = False, txt_timestamps: bool = True,
-           min_duration: float = 1.0, edited_timing: str = "align",
+           min_duration: float = 1.0, edited_timing: str = "align", safe_cut: bool = False,
            project: Optional[int] = None, file: Optional[int] = None, frame_rate: float = FRAME_RATE) -> dict:
     """Write a transcript (a job id, a batch id with project or file, or a transcript file: a
     WhisperMerger .json, or an .srt, .txt or .csv; a .txt may also be a Descript, Premiere Pro or
@@ -718,10 +735,11 @@ def export(source: str, out: Optional[str] = None, formats: list[str] = ["srt"],
     txt_timestamps: start each TXT line with its start and end time (off, and show_speakers off: text alone).
     A TXT without timestamps opens in Edit Transcript as lines with no timing; keep a JSON to edit later.
     min_duration: shortest time an SRT subtitle stays on screen, in seconds (part of the subtitle limits).
-    edited_timing: SRT timing for a line whose text was edited: "align" (keep word timing for unchanged words), "even" (spread the text evenly over the line) or "whole" (one subtitle per line)."""
+    edited_timing: SRT timing for a line whose text was edited: "align" (keep word timing for unchanged words), "even" (spread the text evenly over the line) or "whole" (one subtitle per line).
+    safe_cut: write each line's safe cut times (safe_start and safe_end, see get_transcript) in place of its start and end, in every format, for cutting video; off (the default) writes the tight times, for subtitles. pad is added on top, and the SRT min_duration still applies. Lines without safe cut times keep their own; the result's "note" then says how many."""
     merged, name = _merged(source, project, file, frame_rate)
     opts = _export_options(max_chars, max_lines, pad, subtitle_limits, show_speakers, name_on_change,
-                           txt_timestamps, min_duration, edited_timing)
+                           txt_timestamps, min_duration, edited_timing, safe_cut)
     src, name = Path(source).expanduser(), filename or name
     if out is None:
         out = str(src.parent) if src.is_file() else os.getcwd()
@@ -729,7 +747,12 @@ def export(source: str, out: Optional[str] = None, formats: list[str] = ["srt"],
         if src.is_file() and dest.exists() and dest.samefile(src):
             raise ActionError(f"that would write over {src.name}, the transcript being read; "
                               "give another out folder or filename")
-    return {"files": _write(merged, out, name, formats, opts)}
+    result = {"files": _write(merged, out, name, formats, opts)}
+    without = sum(1 for s in merged["segments"] if any(s.get(k) is None for k in _SAFE_CUT))
+    if safe_cut and without:
+        result["note"] = (f"{without} of {len(merged['segments'])} lines have no safe cut times (changed by "
+                          "hand, added, or from a transcript made without them) and are written at their own times")
+    return result
 
 
 def run_batch(paths: list[str], out: Optional[str] = None, per_file: bool = True,
@@ -738,7 +761,7 @@ def run_batch(paths: list[str], out: Optional[str] = None, per_file: bool = True
               tracks: Optional[list[int]] = None, projects: Optional[list[dict]] = None,
               max_chars: int = 42, max_lines: int = 2, pad: float = 0.0, subtitle_limits: bool = True,
               show_speakers: bool = True, name_on_change: bool = False, txt_timestamps: bool = True,
-              min_duration: float = 1.0, edited_timing: str = "align",
+              min_duration: float = 1.0, edited_timing: str = "align", safe_cut: bool = False,
               detect_conflicts: bool = True, backchannel_render: str = "parenthetical",
               backchannel_max_words: int = 4, overlap_min_seconds: float = 2.0,
               bleed_window_seconds: float = 1.0, bleed_similarity: float = 0.7,
@@ -752,7 +775,7 @@ def run_batch(paths: list[str], out: Optional[str] = None, per_file: bool = True
     tracks: which tracks to use, numbered from 1 (default: all).
     projects: more projects for the same run. Each is an object with "paths" and, where it differs from what is given here, "name" (default "Project 2", ...), "names", "tracks", "per_file", "formats" or any of the options below. On the command line: JSON text, or the path of a .json file holding the list.
     max_chars, max_lines, pad, subtitle_limits, show_speakers, name_on_change, txt_timestamps,
-    min_duration, edited_timing: how the files are written, as in export.
+    min_duration, edited_timing, safe_cut: how the files are written, as in export.
     detect_conflicts, backchannel_render, backchannel_max_words, overlap_min_seconds,
     bleed_window_seconds, bleed_similarity, bleed_prefer_ratio: how the tracks are merged, as in transcribe.
     word_timing: time every word (the default). Off takes roughly half the time per file and needs no per-language word-timing model; the words are the same, but there are no word-level times and the lines are longer, so line times are coarser and SRT splits inside a line are estimated (see transcribe). A file's message then ends with "(no word timing)".

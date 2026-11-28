@@ -25,7 +25,7 @@ from pydantic import BaseModel
 from .. import benchmark, modelstore
 from ..batch import STOPPING, ProjectInput, Status, _RunSpec, run_batch, source_counts, stopping
 from ..diarize import detect_speech, transcribe_regions
-from ..export import ExportOptions, pad_segments, to_csv, to_json, to_srt, to_txt
+from ..export import ExportOptions, export_times, to_csv, to_json, to_srt, to_txt
 from ..extract import compute_peaks, concat_wavs, extract_clip, extract_sample, extract_track
 from ..jobs import WAITING_ANSWER, JobCancelled, JobStatus, canceled_message
 from ..merge import BackchannelRender, MergeOptions
@@ -200,6 +200,7 @@ class ExportOptionsIn(BaseModel):
     edited_timing: Literal["align", "even", "whole"] = "align"   # SRT timing for edited lines
     label_on_change: bool = False            # SRT: name the speaker only when the speaker changes
     txt_timestamps: bool = True              # TXT: "[start --> end]" before each line
+    safe_cut: bool = False                   # every format: the lines' safe cut times (#40) for their own
 
     def to_options(self) -> ExportOptions:
         return ExportOptions(**self.model_dump())
@@ -767,7 +768,7 @@ def _render(merged: MergedOutput, fmt: str, opts: ExportOptions) -> tuple[str, s
     if fmt not in _FORMATS:
         raise HTTPException(400, f"unsupported format {fmt}")
     fn, media_type, ext = _FORMATS[fmt]
-    merged = pad_segments(merged, opts.pad_seconds)  # all formats carry padded timecodes
+    merged = export_times(merged, opts)  # all formats carry the safe cut (if chosen) and padded timecodes
     return (fn(merged, opts) if fmt in ("srt", "txt") else fn(merged)), media_type, ext
 
 

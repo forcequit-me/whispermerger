@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_serializer
 
 
 class Word(BaseModel):
@@ -31,6 +31,20 @@ class Segment(BaseModel):
     # Conflict markers read by the editor for highlighting/filtering, e.g.
     # ["overlap"], ["backchannel"], ["bleed_suspected", "preferred"].
     flags: list[str] = Field(default_factory=list)
+    # "Safe cut" times (#40): start moved back and end moved forward to the nearest silence in the
+    # speaker's own track (up to 0.2 s), for cutting video without chopping a sound. `start`/`end`
+    # stay the tight word-timing times. None (and then left out of the JSON): not known, e.g. a line
+    # whose times were changed by hand, an added line, or a transcript made before these existed.
+    safe_start: Optional[float] = None
+    safe_end: Optional[float] = None
+
+    @model_serializer(mode="wrap")
+    def _leave_out_unknown_safe_cut(self, handler):
+        data = handler(self)
+        for k in ("safe_start", "safe_end"):
+            if data.get(k, 0) is None:
+                del data[k]
+        return data
 
 
 class Track(BaseModel):

@@ -24,12 +24,17 @@ import numpy as np
 from .merge import MergeOptions, merge
 from .models import MergedOutput
 from .pipeline import WAITING
+from .silence import TrackSilence
 from .transcribe import chunk_progress
 
 Region = tuple[float, float]            # (start, end) seconds on the original timeline
 TranscribeFn = Callable[[str], dict]    # wav path -> WhisperX output dict
 
 SR = 16000  # tracks are extracted to mono/16k
+# Padding silero-VAD adds to each side of a region. Its own 30 ms left the quiet start of a word
+# outside 40% of the regions on a real recording; 100 ms left 7% (#40). Where two regions are closer
+# than twice this, the library splits the gap between them, so they meet but never overlap.
+SPEECH_PAD_MS = 100
 
 
 # --- VAD -------------------------------------------------------------------------------
@@ -49,7 +54,8 @@ def speech_spans(wav) -> list[Region]:
     with _vad_lock:
         if _vad_model is None:
             _vad_model = load_silero_vad()
-        spans = get_speech_timestamps(wav, _vad_model, sampling_rate=SR, return_seconds=True)
+        spans = get_speech_timestamps(wav, _vad_model, sampling_rate=SR, return_seconds=True,
+                                      speech_pad_ms=SPEECH_PAD_MS)
     return [(float(s["start"]), float(s["end"])) for s in spans]
 
 
@@ -171,7 +177,10 @@ def transcribe_regions(
             p.unlink(missing_ok=True)
         tmpdir.rmdir()
 
-    merged = merge(outputs, labels, [0.0] * len(outputs), options=options)
+    # Every speaker's lines sit on the one track, so its silence gives them all their safe cut times.
+    silence = TrackSilence.from_samples(audio, sr)
+    merged = merge(outputs, labels, [0.0] * len(outputs), options=options,
+                   silence_fn=lambda i, t, side: silence.safe_time(t, side))
     # Where two speakers' labeled regions overlap, the user marked deliberate talk-over (e.g. a
     # duplicated region), so both copies transcribe the same audio — that's overlap, not bleed.
     # ponytail: O(regions²) pairwise scan; fine for hand-labeled counts, sweep-line if it ever isn't.
