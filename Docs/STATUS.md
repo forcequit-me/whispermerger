@@ -1303,6 +1303,56 @@ each layout opened, a Premiere file's times changed from 1.2 to 1.25 s at 24 and
 23.976, a custom 0 was refused with the sentence, and a WhisperMerger TXT opened with no frame
 rate setting.
 
+## An added line lands in the gap after its line (2026-11-28)
+
+Before, Edit Transcript had one *+ Add line* button in the toolbar. It always added at the very
+end of the list, starting where the last line in the list ended, 1 second long, with the speaker
+picked in the toolbar's *Speaker* menu, no text and no flags, whatever lay around it. Now each row
+has a **+** that adds a line after that row, and *+ Add line* adds one after the last line, both
+placed by one rule:
+
+- It starts where the line it follows ends and lasts 2 seconds (`NEW_LINE_SECONDS`, one constant
+  per side, in `frontend/app.js` and `backend/actions.py`).
+- When the next line starts within those 2 seconds, it ends where that line starts: a 0.5 s gap
+  gives a 0.5 s line. A longer gap still gives 2 seconds, never the whole gap. After the last line
+  it is 2 seconds.
+- **The next line** is the first line, of any speaker, that starts at or after the new line's
+  start. A line already under way at that point (another speaker talking over the end of the line
+  before) doesn't count, since speakers overlap in a multi-speaker transcript. So after Ana's
+  0 to 5 s, with Bo's 4 to 9 s under way and the next line at 10 s, the new line is 5 to 7 s.
+- After a line with no timing (a TXT opened without timestamps), the new line has none either:
+  start and end 0 and the *no timing* mark, until its times are typed in. Before, it got 0 to 1 s
+  with no mark.
+- The new line is empty. A row's **+** gives it that row's speaker; *+ Add line* keeps the
+  toolbar's *Speaker* menu, as before.
+
+`edit-lines` adds a line too: `--add-after N` (`add_after` for MCP) adds it after line N, placed
+by the same rule, with `--text`, `--speaker` (default: line N's speaker), and `--start` / `--end`
+to set its times instead (a `--start` alone is placed by the rule from there). `--add-after -1`
+adds it before the first line, starting at 0. The result carries `added_line`, the new line's
+number; every later line moves down one. Refused, each in one sentence: `--add-after` with
+`--line` or `--delete` ("give line (to change or delete a line) or add_after (to add one), not
+both"), a number out of range ("no line 99: add_after is a line number from 0 to 11, or -1 to
+add before the first line"), and an end at or before the start. The rule lives in `newLineEnd`
+in `app.js` and `_new_line_end` in `actions.py`, side by side.
+
+**Decision** (easy to change, one line on each side): when a line starts exactly where the new
+one would start, so there is no gap at all, the new line still gets the full 2 seconds and
+overlaps that line. The alternatives were a line of no length (start equals end, which exports
+badly and is hard to see), or refusing to add one. With the next line defined as above, this case
+only arises when two lines touch; a line that started earlier never blocks the new one. Very
+small gaps give very short lines (a 0.05 s gap gives a 0.05 s line), as the 2-second cap asks.
+
+The new line goes into the list straight after the line it follows, so where another speaker's
+line started earlier but ends later, the list is briefly not in start order; nothing re-sorts it,
+as before. Checked: tests for a large gap, a small gap, the last line, no room, a line of another
+speaker under way, a TXT without timing, explicit start and end, before the first line, the
+refusals, and the add through the CLI and MCP; 262 tests pass; `app.js` passes `node --check`. In
+the page (Edge, headless, muted, the page served on its own port with no app server, as Edit
+Transcript reads files in the page): after 0 to 5 s with a line under way, 5 to 7 s; in a 0.5 s
+gap, 12 to 12.5 s; where the next line starts at once, 12.5 to 14.5 s; after the last line, 15 to
+17 s; in a TXT without timing, 0 to 0 with *no timing*.
+
 ## Partial / outstanding (v1 polish)
 
 - **FR-MG-4 bleed (P1):** detection flags `bleed_suspected`; the louder mic's line is marked
@@ -1345,8 +1395,9 @@ rate setting.
   Whisper's output has neither sound labels nor silence entries (its voice detection drops silence
   first), and Resolve compatibility is no longer a goal. Add them back only if Resolve transcripts
   are imported again.
-- **FR-UI-3:** add/remove lines works; "smart closed-caption placement" is basic (new line
-  starts at the previous line's end), not the full CC-placement logic.
+- **FR-UI-3:** done (2026-11-28). An added line starts where the line before it ends and lasts
+  2 seconds, or less to end where the next line starts; the same rule for `edit-lines
+  --add-after` / `add_after`. Where no gap is left it still gets 2 seconds (a decision, below).
 - **FR-UI-7 keyboard:** done (2026-11-09). In a text cell: Enter inserts a line break; Ctrl+Enter
   goes to the next line; Escape reverts the line; Ctrl+↑/↓ jump rows; plain ↑/↓ move the caret
   through the text and, from its very start/end, on to the row above/below (landing at the end of

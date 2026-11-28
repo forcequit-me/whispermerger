@@ -571,12 +571,23 @@ def get_transcript(source: str, full: bool = False, project: Optional[int] = Non
 
 # Top-level key edit_lines puts in the .json files it writes: such a file may be edited in place.
 _EDITED_COPY = "edit_lines_copy"
+NEW_LINE_SECONDS = 2.0  # how long an added line is, at most (as NEW_LINE_SECONDS in the page)
+
+
+def _new_line_end(segs: list[dict], start: float) -> float:
+    """Where a line added at start ends (as newLineEnd in the page): NEW_LINE_SECONDS later, or
+    sooner to end where the next line begins. The next line is the first of any speaker to start at
+    or after start; a line already under way at start doesn't count, as speakers overlap."""
+    nxt = min((s["start"] for s in segs if s["start"] >= start), default=None)
+    if nxt is None or nxt - start >= NEW_LINE_SECONDS:
+        return start + NEW_LINE_SECONDS
+    return nxt if nxt > start else start + NEW_LINE_SECONDS   # no room: the full length, overlapping it
 
 
 def edit_lines(source: str, rename_from: Optional[str] = None, rename_to: Optional[str] = None,
                line: Optional[int] = None, text: Optional[str] = None, speaker: Optional[str] = None,
                start: Optional[float] = None, end: Optional[float] = None,
-               delete: bool = False, out: Optional[str] = None,
+               delete: bool = False, add_after: Optional[int] = None, out: Optional[str] = None,
                project: Optional[int] = None, file: Optional[int] = None,
                frame_rate: float = FRAME_RATE) -> dict:
     """Edit a finished transcript of a job, of a batch (with project or file), or a transcript file
@@ -586,7 +597,7 @@ def edit_lines(source: str, rename_from: Optional[str] = None, rename_to: Option
     change. A transcript file is never written over: the edited copy goes to out, always a
     WhisperMerger .json (export turns it into SRT, TXT or CSV). A .json that edit_lines wrote can
     be edited again in place, with out left out. Give a rename, or a line with at least one
-    change, or both.
+    change, or add_after, or a rename with one of the others.
 
     source: the job id, a batch id, or a transcript file.
     out: with a transcript file: the .json file to write the edited copy to (an existing file there is overwritten, as export does).
@@ -595,6 +606,10 @@ def edit_lines(source: str, rename_from: Optional[str] = None, rename_to: Option
     rename_from: a speaker name to rename on every line, to rename_to.
     rename_to: the new name for rename_from.
     line: line number from get_transcript (counted from 0) to change with text / speaker / start / end, or delete.
+    add_after: line number to add a new line after (-1: before the first line); the lines after it move down one.
+    The new line starts where that line ends and lasts 2 seconds, less if the next line starts sooner;
+    text, speaker (default: that line's speaker), start and end set it instead. Added after a line
+    with no timing, it has none either. The result's added_line is its number.
     frame_rate: frames per second of a Premiere Pro or DaVinci Resolve transcript's times (as get_transcript).
     A changed text is marked edited, so subtitle timing treats it like an edit made in the app."""
     src = Path(source).expanduser()
@@ -630,6 +645,24 @@ def edit_lines(source: str, rename_from: Optional[str] = None, rename_to: Option
             for t in src.get("tracks", []):
                 if t["speaker"] == rename_from:
                     t["speaker"] = rename_to
+    if add_after is not None:
+        if line is not None or delete:
+            raise ActionError("give line (to change or delete a line) or add_after (to add one), not both")
+        if not -1 <= add_after < len(segs):
+            raise ActionError(f"no line {add_after}: add_after is a line number from 0 to {len(segs) - 1}, "
+                              "or -1 to add before the first line")
+        ref = segs[add_after] if add_after >= 0 else (segs[0] if segs else None)
+        if start is None and end is None and "no_timing" in (ref or {}).get("flags", []):
+            new = {"start": 0.0, "end": 0.0, "flags": ["no_timing"]}
+        else:
+            t0 = start if start is not None else (segs[add_after]["end"] if add_after >= 0 else 0.0)
+            new = {"start": t0, "end": end if end is not None else _new_line_end(segs, t0), "flags": []}
+            if new["end"] <= t0:
+                raise ActionError(f"the new line's end ({new['end']}) must come after its start ({t0})")
+        speaker = speaker if speaker is not None else (ref["speaker"] if ref else "Speaker")
+        segs.insert(add_after + 1, {"speaker": speaker, "start": new["start"], "end": new["end"],
+                                    "text": text or "", "words": [], "flags": new["flags"]})
+        changed += 1
     if line is not None:
         if not 0 <= line < len(segs):
             raise ActionError(f"no line {line}: lines are numbered 0 to {len(segs) - 1}")
@@ -651,14 +684,18 @@ def edit_lines(source: str, rename_from: Optional[str] = None, rename_to: Option
                 s["end"] = end
         changed += 1
     if not changed:
-        raise ActionError("nothing to change: give rename_from + rename_to, or line with text/speaker/start/end/delete")
+        raise ActionError("nothing to change: give rename_from + rename_to, or line with text/speaker/start/end/delete, "
+                          "or add_after")
+    result = {"changed_lines": changed, "lines": len(segs)}
+    if add_after is not None:
+        result["added_line"] = add_after + 1
     if dest is None:
         _api("PUT", where, merged)
-        return {"changed_lines": changed, "lines": len(segs)}
+        return result
     merged[_EDITED_COPY] = True
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_text(json.dumps(merged, ensure_ascii=False, indent=2), "utf-8")
-    return {"changed_lines": changed, "lines": len(segs), "file": str(dest.resolve())}
+    return {**result, "file": str(dest.resolve())}
 
 
 def export(source: str, out: Optional[str] = None, formats: list[str] = ["srt"], filename: Optional[str] = None,
