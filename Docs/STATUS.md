@@ -1478,6 +1478,75 @@ muted, against a server on its own port and folders, with every refusal, run, re
 faked in the browser: each state above, plus the good result, the paste section and the loaded
 model list next to them. Not checked: real runs and downloads, the speakers, narrow windows.
 
+## Is the GPU free, and an idle server lets go of it (2026-11-28)
+
+For another program that wants the GPU and drives WhisperMerger through the CLI or MCP. Before,
+`status` only said whether the server was up, and an idle server kept its models on the card
+(about 4.6 GB with large-v3 and English word timing).
+
+- **`status`** keeps `running` and `url` as they were, and with the server down answers exactly as
+  before (it never starts it). While it runs it also reads `GET /api/gpu` with a 2 s timeout;
+  slow, failing, garbled or an older server: the two fields alone. New fields: `gpu_busy`,
+  `busy_with` (a list of `{kind, id, state}`, kind `transcription` / `batch` / `benchmark`),
+  `models_on_gpu` (`{speech, word_timing}`) and `gpu_memory_mb`. The endpoint answered in 2 ms.
+- **Busy** means a run that uses the GPU or holds a place for it: a job (Transcribe, Label Track,
+  Benchmark) that is `pending` or `running`, or a batch that is `queued` or `running`. Its `state`
+  reads `queued`, `running`, `pausing` (asked, the track still finishing), `paused` (GPU released)
+  or `waiting for your answer`. A run waiting for another run's GPU turn is `running`. Idle: every
+  job and batch `done`, `error` or `canceled`. A model download on its own doesn't count: it uses
+  no GPU and holds no place in the run queue (one inside a run counts as that run).
+- **`gpu_memory_mb`** is what Windows' "GPU Process Memory" counter gives for the server process
+  (as Task Manager shows it): the speech model, PyTorch's models and working memory, and the CUDA
+  context, not the whole card. nvidia-smi says N/A per process on a Windows display card (WDDM),
+  and PyTorch can't see the speech model (CTranslate2), so neither would do. `null` if unreadable.
+- **`release-gpu`** (`release_gpu` for MCP; not marked destructive, nothing is lost): refused while
+  anything is busy, naming each run (`a transcription is running, a benchmark is queued and a batch
+  is paused; nothing was released: cancel them or let them finish first`). Otherwise it frees the
+  models the way a pause does (`_free_models`, under `GPU_TURN`), but at once or not at all: when a
+  run took its turn since the check, `a run has just started on the GPU; nothing was released`, and
+  that run keeps its models (no unload is left for the end of its turn). Result: `released`,
+  `unloaded`, `gpu_memory_mb_before` / `_after`, `message`; no model loaded is a success that says
+  so; the server down gives `the server isn't running; there is nothing to release`.
+- **The races.** A run arriving during the unload waits for the GPU turn (its line says "waiting
+  for another run to finish" for the fraction of a second), then loads fresh models; it can't pick
+  up a half-freed one, since models are only loaded inside the turn. A release asked for as a run
+  starts is either refused as busy, or finds the turn taken and leaves everything alone.
+
+**Measured** on the 3080 Ti (12 GB), own server on port 8791 with its own cache and upload folders,
+large-v3 (the default), English, word timing on, a 2 min 2 s two-track recording from the earlier
+live checks, cache cleared before each run. Other programs held 1.6 to 2.0 GB; at least 10 GB was
+free before every run.
+
+| | `gpu_memory_mb` | card used (nvidia-smi) |
+|---|---|---|
+| idle, before any job | 0 | 1,745 MB |
+| after a job (models loaded) | 4,624 | 6,328 MB (+4,583) |
+| right after `release-gpu`, and 2 s later | 342 | 2,043 / 2,029 MB (+298 / +284) |
+
+The counter and the card agree within about 45 MB (the other programs move a little too). About
+0.3 GB stays with the server after a release, its CUDA context and libraries, until it stops; the
+card was back at 1,631 MB once the server was stopped. That remainder grows with each load and
+unload: 342 MB after the first release, 538 MB after the 13th (about 15 MB per cycle), and the
+loaded figure 4,624 to 4,852 MB. Pause/Resume and the Benchmark free and reload the models the
+same way, so they likely do the same (not measured).
+
+The next run after a release: 9.3, 10.0, 9.4 and 9.2 s (job time); with the models already loaded:
+5.2, 5.4, 5.9 and 5.3 s. So a release costs the next run about 4 s (3.3 to 4.8 s). The first run
+of a fresh server took 15.7 s (imports and first load).
+
+Live races, a release and a job sent from one process at five offsets: three times the release
+went first (0.2 s), the job registered during or just after it and finished in 9 s with the models
+loaded again; twice the job registered first, the release was refused as `a transcription is
+running`, and the job finished in 5 s on the loaded models. All five transcripts were complete (27
+lines). Also through the real CLI with `--json`: `status` down, idle with and without models,
+running and paused; `release-gpu` down, idle with and without models, refused running and paused.
+
+Checked: 305 tests pass (43 new in `test_release_gpu.py`: status down, idle, busy in each state
+for each kind, ended runs, a slow or failing answer; release idle, busy in each state, down, no
+model, two at once, the CLI and MCP; the two races on the fake speech model). Not checked: the
+"just started" refusal live (the window is a few milliseconds; covered by a test), a word-timing
+model other than English, a batch or Benchmark live, other cards and drivers.
+
 ## Partial / outstanding (v1 polish)
 
 - **FR-MG-4 bleed (P1):** detection flags `bleed_suspected`; the louder mic's line is marked
