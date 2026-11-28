@@ -938,8 +938,36 @@ def clear_cache() -> dict:
 
 
 def status() -> dict:
-    """Whether the WhisperMerger server is running (it starts on first use), and its address."""
-    return {"running": _up(), "url": BASE}
+    """Whether the WhisperMerger server is running (it starts on first use), and its address.
+
+    Never starts the server. While it runs, also whether its GPU is free for another program:
+    gpu_busy is true while any transcription, batch or Benchmark is running, queued, pausing,
+    paused or waiting for an answer, and busy_with lists them (kind, id, state); models_on_gpu
+    says whether the speech and word-timing models are loaded; gpu_memory_mb is the GPU memory
+    the server process holds (its models, working memory and CUDA context, not the whole card),
+    or null when it can't be read. A server that doesn't answer that within 2 seconds gives
+    running and url alone."""
+    out = {"running": _up(), "url": BASE}
+    if out["running"]:
+        try:
+            out.update(_request("GET", "/api/gpu", timeout=2))
+        except (OSError, ActionError, ValueError):      # slow, failing or an older server
+            pass
+    return out
+
+
+def release_gpu() -> dict:
+    """Unload the speech and word-timing models from the GPU and hand their memory back, for
+    another program that wants the GPU. The server stays up, and the models load again by
+    themselves at the next run, which then takes a few seconds longer to start. Refused while a
+    transcription, batch or Benchmark is running, queued, pausing, paused or waiting for an answer.
+    Never starts the server: when it isn't running, there is nothing to release.
+    Returns released, unloaded (the models it unloaded), gpu_memory_mb_before and
+    gpu_memory_mb_after (held by the server process, null when unknown) and message."""
+    if not _up():
+        return {"running": False, "released": False,
+                "message": "the server isn't running; there is nothing to release"}
+    return _request("POST", "/api/gpu/release", timeout=60)
 
 
 def shutdown() -> dict:
@@ -954,5 +982,5 @@ def shutdown() -> dict:
 ACTIONS = [add_files, transcribe, get_progress, answer, cancel, pause, resume, get_transcript, edit_lines,
            export, run_batch, get_batch, retry_batch, list_models, download_model, cancel_download,
            remove_model, use_model, run_benchmark, get_benchmark, set_my_languages, set_auto_portuguese,
-           set_pt_punctuation, cache_stats, clear_cache, status, shutdown]
+           set_pt_punctuation, cache_stats, clear_cache, status, release_gpu, shutdown]
 DESTRUCTIVE = {remove_model, clear_cache, shutdown}

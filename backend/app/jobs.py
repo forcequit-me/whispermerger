@@ -159,6 +159,10 @@ class JobRegistry:
         with self._lock:
             return self._jobs.get(job_id)
 
+    def all(self) -> list[Job]:
+        with self._lock:
+            return list(self._jobs.values())
+
     def run(self, job: Job, work: Callable[[ProgressCb], MergedOutput],
             *, on_pause: Optional[Callable[[], None]] = None) -> None:
         """Run `work` in a background thread, streaming progress into the job. `on_pause` (if given)

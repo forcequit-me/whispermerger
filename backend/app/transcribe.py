@@ -10,6 +10,7 @@ Output shape matches what merge.py consumes:
 
 from __future__ import annotations
 
+import ctypes
 import importlib.util
 import os
 import threading
@@ -487,6 +488,79 @@ def _free_models() -> None:
             torch.cuda.empty_cache()
     except Exception:
         pass
+
+
+def models_on_gpu() -> dict:
+    """Whether a speech model and a word-timing model are loaded (on the GPU) right now."""
+    return {"speech": _load_model.cache_info().currsize > 0,
+            "word_timing": _load_align.cache_info().currsize > 0}
+
+
+# Another program wants the GPU (release-gpu): free the models now, under the GPU turn as
+# unload_models does, but never later: a run that has the turn keeps its models. A run asking for
+# its turn meanwhile waits for the unload to end, then loads them again.
+_release_lock = threading.Lock()
+
+
+def release_models() -> Optional[dict]:
+    """Unload the models at once if no run has its GPU turn. Returns what was loaded before (see
+    models_on_gpu), or None when a run has the turn (nothing is freed then)."""
+    global _unload_after_turn
+    with _release_lock:                               # a second release waits, then finds nothing loaded
+        with _unload_lock:
+            if not GPU_TURN.acquire(blocking=False):
+                return None
+        try:
+            loaded = models_on_gpu()
+            _free_models()
+        finally:
+            with _unload_lock:
+                _unload_after_turn = False            # anyone asking meanwhile: done just now
+                GPU_TURN.release()
+        return loaded
+
+
+class _PdhValue(ctypes.Structure):
+    _fields_ = [("status", ctypes.c_ulong), ("pad", ctypes.c_ulong), ("value", ctypes.c_longlong)]
+
+
+class _PdhItem(ctypes.Structure):
+    _fields_ = [("name", ctypes.c_wchar_p), ("value", _PdhValue)]
+
+
+def gpu_memory_mb() -> Optional[int]:
+    """GPU memory this process holds, in MB: everything it has in the card's own memory (models,
+    PyTorch's working memory, the CUDA context), as Task Manager shows it. Read from Windows' "GPU
+    Process Memory" counter, since nvidia-smi can't tell per process on a Windows display card
+    (WDDM) and PyTorch doesn't see the speech model's memory (CTranslate2). None where it can't be
+    read. About 0.3 s the first time (Windows loads its counters), about 1 ms after."""
+    if os.name != "nt":
+        return None
+    try:
+        pdh = ctypes.WinDLL("pdh")
+        query, counter = ctypes.c_void_p(), ctypes.c_void_p()
+        if pdh.PdhOpenQueryW(None, None, ctypes.byref(query)):
+            return None
+        try:
+            path = f"\\GPU Process Memory(pid_{os.getpid()}_*)\\Dedicated Usage"
+            if pdh.PdhAddEnglishCounterW(query, path, None, ctypes.byref(counter)):
+                return None
+            r = pdh.PdhCollectQueryData(query) & 0xFFFFFFFF
+            if r == 0x800007D5:                       # PDH_NO_DATA: no instance, the process never used the GPU
+                return 0
+            size, n = ctypes.c_ulong(0), ctypes.c_ulong(0)
+            if r or pdh.PdhGetFormattedCounterArrayW(counter, 0x400, ctypes.byref(size), ctypes.byref(n),
+                                                     None) & 0xFFFFFFFF != 0x800007D2:   # PDH_MORE_DATA
+                return None
+            buf = (ctypes.c_byte * size.value)()
+            if pdh.PdhGetFormattedCounterArrayW(counter, 0x400, ctypes.byref(size), ctypes.byref(n), buf):
+                return None
+            items = ctypes.cast(buf, ctypes.POINTER(_PdhItem))
+            return round(sum(items[i].value.value for i in range(n.value)) / 2**20)
+        finally:
+            pdh.PdhCloseQuery(query)
+    except Exception:
+        return None
 
 
 def transcribe_track(

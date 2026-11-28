@@ -679,6 +679,10 @@ class BatchRegistry:
         with self._lock:
             return self._batches.get(batch_id)
 
+    def all(self) -> list[BatchStatus]:
+        with self._lock:
+            return list(self._batches.values())
+
     def set_spec(self, batch_id: str, spec: _RunSpec) -> None:
         with self._lock:
             self._specs[batch_id] = spec
