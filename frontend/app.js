@@ -402,7 +402,7 @@ function buildToolbar(container, merged) {
     renderEditor(container, merged);
   };
 
-  const removeBtn = el("button", { className: "ghost", textContent: "Remove speaker" });
+  const removeBtn = el("button", { className: "ghost danger", textContent: "Remove speaker" });
   removeBtn.onclick = () => {
     const spk = from.value;
     const count = merged.segments.filter((s) => s.speaker === spk).length;
@@ -536,7 +536,7 @@ function buildRow(container, merged, seg, i, preview) {
   const flagsCell = el("td", { className: "notes-col" });
   renderFlags(flagsCell, seg);
 
-  const del = el("button", { className: "ghost icon-only", title: "Remove line" }, icon("close"));
+  const del = el("button", { className: "ghost icon-only danger", title: "Remove line" }, icon("close"));
   del.onclick = () => { merged.segments.splice(i, 1); renderEditor(container, merged); };
 
   const rowActions = el("div", { className: "row-actions" });
@@ -631,6 +631,15 @@ function longSpeakerNames(names, x) {
 }
 
 const EDITED_TIMING = [["align", "keep word timing"], ["even", "spread evenly"], ["whole", "one subtitle per line"]];
+// One line of help under the merge thresholds and the Export limits (Batch, Export panels; the
+// Transcribe & Merge options carry the same words in index.html).
+const HELP = {
+  bcWords: "Replies under this many words", overlap: "Talking at once this long",
+  bleedWin: "Max time apart for bleed", bleedSim: "How alike, 0 to 1",
+  bleedRatio: "Times louder to mark preferred",
+  cpl: "Longest subtitle line, in characters", maxLines: "Most lines on one subtitle",
+  minDur: "Shorter subtitles stay up this long", pad: "Added to each line's start and end",
+};
 
 function buildExportPanel(container, merged) {
   // This tab's last export choices (FR-UI-9), else the defaults.
@@ -693,7 +702,8 @@ function buildExportPanel(container, merged) {
     await downloadExport({ ...merged, segments: segs }, fmts.join(","), filename.value || "transcript", options);
   };
 
-  const field = (label, node) => el("label", { className: "field" }, el("span", { textContent: label }), node);
+  const field = (label, node, help) => el("label", { className: "field" }, el("span", { textContent: label }), node,
+    help ? el("small", { className: "field-help", textContent: help }) : "");
   const panel = el("div", { className: "row", style: "margin:14px 0; padding-top:14px; border-top:1px solid var(--line)" },
     // A div, not field()'s <label>: a label around four boxes takes the first (SRT) as its own, so
     // SRT lit up when another format was hovered or pressed, and a click between them toggled it.
@@ -701,8 +711,8 @@ function buildExportPanel(container, merged) {
       ...fmtBoxes.map((c) => el("label", { className: "opt" }, c, c.value.toUpperCase())))),
     field("Filename", filename),
     el("label", { className: "opt" }, applyLimits, "Subtitle limits"),
-    field("Chars/line", cpl), field("Max lines", maxLines), field("Min dur (s)", minDur),
-    field("Pad (s)", pad), field("Edited lines", editedTiming),
+    field("Chars/line", cpl, HELP.cpl), field("Max lines", maxLines, HELP.maxLines), field("Min dur (s)", minDur, HELP.minDur),
+    field("Pad (s)", pad, HELP.pad), field("Edited lines", editedTiming),
     el("label", { className: "opt" }, showSpk, "Show speakers"),
     el("label", { className: "opt" }, onChange, "Name only on speaker change"),
     el("label", { className: "opt" }, txtTimes, "Timestamps in TXT"),
@@ -866,7 +876,7 @@ function renderSources() {
   root.innerHTML = "";
   uploaded.forEach((it, idx) => {
     const box = el("div", { className: "source" });
-    const rm = el("button", { className: "ghost icon-only", title: "Remove file", style: "margin-left:auto" }, icon("close"));
+    const rm = el("button", { className: "ghost icon-only danger", title: "Remove file", style: "margin-left:auto" }, icon("close"));
     rm.onclick = () => {
       uploaded.splice(idx, 1);
       if (!uploaded.length) {                          // back to the empty start screen
@@ -1376,7 +1386,8 @@ $("#tab-batch").addEventListener("change", () => { SAVED.batch = batchSettings; 
 
 // Editable fields bound to a settings object `s` (writes go straight into it, so re-renders keep them).
 function buildSettingsBlock(s) {
-  const field = (label, node, title) => el("label", { className: "field", title: title || "" }, el("span", { textContent: label }), node);
+  const field = (label, node, title, help) => el("label", { className: "field", title: title || "" }, el("span", { textContent: label }), node,
+    help ? el("small", { className: "field-help", textContent: help }) : "");
   const num = (obj, key, attrs = {}) => {
     const i = el("input", { type: "number", value: obj[key], style: "width:80px", ...attrs });
     i.onchange = () => { obj[key] = +i.value; };
@@ -1410,14 +1421,14 @@ function buildSettingsBlock(s) {
   return el("div", {},
     el("div", { className: "row" }, check(o, "detect_conflicts", "Detect conflicts (backchannel / overlap / bleed)")),
     el("div", { className: "row", style: "margin-top:4px" },
-      field("Backchannel", thresholds[0]), field("Backchannel max words", thresholds[1]),
-      field("Overlap min (s)", thresholds[2]), field("Bleed window (s)", thresholds[3]),
-      field("Bleed similarity", thresholds[4]),
-      field("Bleed loudness ratio", thresholds[5], "On a suspected bleed, mark the louder mic's line 'preferred' only if it is at least this many times louder.")),
+      field("Backchannel", thresholds[0]), field("Backchannel max words", thresholds[1], "", HELP.bcWords),
+      field("Overlap min (s)", thresholds[2], "", HELP.overlap), field("Bleed window (s)", thresholds[3], "", HELP.bleedWin),
+      field("Bleed similarity", thresholds[4], "", HELP.bleedSim),
+      field("Bleed loudness ratio", thresholds[5], "On a suspected bleed, mark the louder mic's line 'preferred' only if it is at least this many times louder.", HELP.bleedRatio)),
     el("div", { className: "row", style: "margin-top:8px" },
-      check(x, "apply_limits", "Subtitle limits"), field("Chars/line", limits[0]), field("Max lines", limits[1]),
-      field("Min dur (s)", limits[2]),
-      field("Pad (s)", num(x, "pad_seconds", { step: 0.1, min: 0 }), "extend each segment start/end by N seconds (video-edit breathing room)"),
+      check(x, "apply_limits", "Subtitle limits"), field("Chars/line", limits[0], "", HELP.cpl), field("Max lines", limits[1], "", HELP.maxLines),
+      field("Min dur (s)", limits[2], "", HELP.minDur),
+      field("Pad (s)", num(x, "pad_seconds", { step: 0.1, min: 0 }), "extend each segment start/end by N seconds (video-edit breathing room)", HELP.pad),
       field("Edited lines", edited), check(x, "show_speakers", "Show speakers"),
       check(x, "label_on_change", "Name only on speaker change"),
       check(x, "txt_timestamps", "Timestamps in TXT")));
@@ -1503,7 +1514,7 @@ function buildProjectCard(proj, pi) {
   name.oninput = () => { proj.name = name.value; };
   const addFiles = el("button", { className: "ghost", textContent: "Add files / folder" });
   addFiles.onclick = () => addToProject(proj, addFiles);
-  const removeProj = el("button", { className: "ghost icon-btn", title: "Remove project" },
+  const removeProj = el("button", { className: "ghost icon-btn danger", title: "Remove project" },
     icon("close"), "Remove project");
   removeProj.onclick = () => { projects.splice(pi, 1); renderProjects(); };
   box.append(el("div", { className: "name" },
@@ -1523,7 +1534,7 @@ function buildFileRow(proj, fi) {
   up.onclick = () => { if (fi > 0) swap(fi, fi - 1); };
   const down = el("button", { className: "ghost icon-only", title: "Move later" }, icon("down"));
   down.onclick = () => { if (fi < proj.files.length - 1) swap(fi, fi + 1); };
-  const rm = el("button", { className: "ghost icon-only", title: "Remove file" }, icon("close"));
+  const rm = el("button", { className: "ghost icon-only danger", title: "Remove file" }, icon("close"));
   rm.onclick = () => { proj.files.splice(fi, 1); renderProjects(); };
 
   wrap.append(el("div", { className: "track-row" },
@@ -2181,7 +2192,7 @@ function modelAction(m, active) {
   }
   if (m.installed) {
     const inUse = m.id === active;
-    const rm = el("button", { className: "ghost", textContent: "Remove", disabled: inUse,
+    const rm = el("button", { className: "ghost danger", textContent: "Remove", disabled: inUse,
       title: inUse ? "in use — choose another speech model first" : "delete from disk" });
     rm.onclick = () => call("", "DELETE");
     // A one-language model (CAMÕES) is used automatically for its language, not chosen app-wide.
@@ -2194,7 +2205,7 @@ function modelAction(m, active) {
   const get = el("button", { className: "ghost", textContent: m.partial ? "Resume" : "Download",
     title: m.partial ? "continue the download where it stopped" : "" });
   get.onclick = () => call("/download");
-  const rm = m.partial ? el("button", { className: "ghost", textContent: "Remove", title: "delete the partial download from disk" }) : "";
+  const rm = m.partial ? el("button", { className: "ghost danger", textContent: "Remove", title: "delete the partial download from disk" }) : "";
   if (rm) rm.onclick = () => call("", "DELETE");
   const note = d && d.status === "error" ? el("span", { className: "err", textContent: d.error })
     : d && d.status === "canceled" ? el("span", { className: "meta", textContent: "canceled" }) : "";
