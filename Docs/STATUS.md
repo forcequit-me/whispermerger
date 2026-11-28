@@ -1710,6 +1710,50 @@ For recordings with no stems (one mixed track, multiple speakers). All phases do
 - **Language dropdowns fit their longest name (2026-11-09).** They were 120 px like every field and
   cut "Portuguese (Brazil)" to "Portuguese (I"; the three Language selects now size to their options.
 
+## Label Track lanes line up with the waveform, and a time ruler (2026-11-28)
+
+From the 28 November UI review: A8 with the 10 November findings 5 (split lanes don't line up) and
+6 (no time ruler). Page only (`frontend/`), no server change.
+
+- **Why the lanes didn't line up.** The lanes were a separate strip with their own scroll position,
+  which never followed the waveform, and their own scale: (panel width minus a 122 px name column)
+  times the zoom, where the waveform uses its full width times the zoom. Zoomed in, each block was
+  also a canvas placed with only a top and a bottom, so the browser gave it a canvas's built-in 2:1
+  shape: wide blocks grew taller than the lane and spilled into the one below.
+- **Now** each lane spans exactly the waveform's view and shows the same stretch of time. Block
+  positions are read from the waveform itself (the page position and width of its scrolling
+  content, and its decoded duration), so they hold at any zoom, scroll position, padding or screen
+  scaling, with one file or joined files. Blocks follow every scroll and zoom (once per frame), are
+  cut at the view's edges, and keep the lane's height. The lane's name, swatch and count sit on its
+  left end instead of in a column of their own, as in "All tracks". The mini waveforms are drawn at
+  the screen's pixel density and only for their visible part.
+- **Time ruler** (`drawTimeRuler` in `app.js`, shared): ticks and labels in the mono stack, a
+  labelled tick at least 64 px apart, from 0.01 s up to an hour, with quieter minor ticks between;
+  `m:ss`, `m:ss.d` or `m:ss.dd` zoomed in, `h:mm:ss` for files of an hour or more. Colours come
+  from `--line` and `--muted`. It sits above the Label Track waveform, above the lanes (replacing
+  their old ruler), and above the transcript waveform in Transcribe & Merge, Label Track's result
+  and Edit Transcript, where it scrolls with that waveform.
+
+**Measured** in Edge, headless and muted, own server on port 8791, a 2 min 11 s two-track test
+recording from `bleed_sim.py`, alone and joined to a second one (4 min 22 s): the page position of
+every region edge visible on the waveform against the same edge in its lane, at zoom 1, 4, 20 and
+100, scrolled to the start, middle and end, with 2 and with 5 speakers (40 views; zoom 1 has no scrolling).
+
+| | largest difference | blocks outside their lane |
+|---|---|---|
+| before | 52 to 118,671 px (126 px at zoom 1) | up to 5 per view |
+| after | 0.5 px (0.03 px or less in 37 of 40 views) | none |
+
+Every block was in its own speaker's lane in both. Also 0.03 px at 150% screen scaling and at a
+912 px window. Screenshots in `ui-review/2026-11-28/after-lanes/` (not in git). The old lane ruler
+styles (`.lane-ruler`, `.lane-axis`) are no longer used.
+
+Checked: 305 tests pass; `app.js` and `labeltrack.js` pass `node --check`. Not checked: dragging
+or resizing a region while zoomed (the lanes redraw on each change as before), very long files
+(over an hour), touch scrolling, a real transcript in Transcribe & Merge (checked in Edit
+Transcript with a pasted transcript and its source attached, the same component).
+
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.
