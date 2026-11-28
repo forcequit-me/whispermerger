@@ -114,6 +114,13 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   plain segments. Standard SRT from other tools loads too (the parser is generic). A TXT without
   timestamps (or any plain text, one line per row) loads too: each line starts at 0 and is marked
   *no timing* in the Notes column until you type its Start and End.
+- **Descript, Premiere Pro and DaVinci Resolve transcripts open too** — their plain-text `.txt`
+  exports, told apart by content. Premiere and Resolve times end in frames (`HH:MM:SS:FF`), so
+  such a file gets a **Frame rate** setting (23.976, 24, 25, 29.97, 30, 50, 59.94, 60 or any
+  custom number above 0; default 30); changing it re-reads every time from its frames. A Resolve
+  timeline's one-hour start is removed, a line without a speaker (a sound label such as
+  `(Phone Ringing)`) gets the speaker *Speaker*, and a Descript line ends where the next starts.
+  Exports are in WhisperMerger's own formats.
 - **Export** — SRT / TXT / CSV / JSON, all carrying start+end timing (untick **Timestamps in TXT**
   for TXT without them; with *Show speakers* off too, it's the text alone). Tick one format for a plain
   file or several for one zip; a summary (formats, subtitle limits, padding, edited-line timing,
@@ -212,7 +219,8 @@ split also prints to the server console as a scrollback record (`[timing] <file>
   appears on a waveform, label regions per speaker, then transcribe into one transcript.
 - **Edit Transcript** — load a WhisperMerger transcript in any export format (`.json` / `.srt` /
   `.txt` / `.csv`, or paste it) to tweak and re-export (e.g. a batch result). A TXT without
-  timestamps loads as lines with no timing, which you can type back in.
+  timestamps loads as lines with no timing, which you can type back in. A Descript, Premiere Pro or
+  DaVinci Resolve `.txt` transcript opens too, with a frame rate setting for the two with frames.
 - **Models** — every speech and word-timing model, whether it's on disk, its size, Download /
   Remove, on two tabs: **Speech models** (one line each, grouped Multilingual / English only / One
   language) and **Word-timing models** (a compact grid by language, with its code). Downloads show progress, can be canceled, and resume where they stopped (also after a
@@ -247,6 +255,7 @@ whispermerger export <job id or transcript.json> --format srt --max-chars 42
 whispermerger export <job id or transcript.json> --format txt --no-txt-timestamps --no-show-speakers   :: the text alone
 whispermerger export <job id or transcript.json> --min-duration 1.5 --edited-timing whole   :: edited lines: align | even | whole
 whispermerger transcript talk.srt                       :: an .srt, .txt or .csv opens too; so does export talk.srt --formats csv
+whispermerger transcript cut.txt --frame-rate 23.976    :: a Premiere Pro / DaVinci Resolve .txt: frames at that rate (default 30)
 whispermerger transcribe ep1.mov --no-word-timing       :: about twice as fast, same words, no word-level times; run-batch takes it too
 whispermerger transcribe ep1.mov --no-detect-conflicts   :: merge options: also --backchannel-render skip, --overlap-min-seconds 3, --bleed-...
 whispermerger run-batch D:\rec --out D:\subs --formats srt,txt --wait
@@ -286,7 +295,10 @@ Track always times words.
 
 `get-transcript` and `export` take a job id or a transcript file: a WhisperMerger `.json`, or an
 `.srt`, `.txt` or `.csv`, read the way Edit Transcript opens them (no word timings; a TXT line
-without a timestamp gets the `no_timing` flag). `export` never writes over the file it is reading;
+without a timestamp gets the `no_timing` flag). A `.txt` may also be a Descript, Premiere Pro or
+DaVinci Resolve transcript; `get-transcript`, `export` and `edit-lines` take `--frame-rate`
+(`frame_rate` for MCP: any number above 0, default 30) for the frames at the end of Premiere and
+Resolve times, and other files ignore it. `export` never writes over the file it is reading;
 give another `--out` folder or `--filename`.
 
 `edit-lines` edits a job's or a batch's transcript in place. Given a transcript file, it never
