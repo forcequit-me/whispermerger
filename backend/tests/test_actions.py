@@ -218,6 +218,110 @@ def test_hand_written_srt_txt_csv_parse_like_the_app():
         "speaker": "Ana", "start": 0.0, "end": 1.0, "text": "hi", "words": [], "flags": ["overlap", "edited"]}
 
 
+# Made-up snippets in the layouts Descript, Premiere Pro and DaVinci Resolve write (FR-UI-6).
+DESCRIPT = "A Title\n===\n\n[00:00:01] Ana: Hi there.\n\n[00:00:04] Bo: Hello, Ana. How are\nyou?\n[00:00:09] no name here\n"
+PREMIERE = ("00:00:01:06 - 00:00:03:12\r\nSpeaker 1\r\nHello there.\r\n\r\n"
+            "00:00:04:00 - 00:00:05:15\r\nUnknown\r\nSecond line\r\ngoes on.\r\n")
+RESOLVE = ("[01:00:00:00 - 01:00:00:20]\n (Door Opens)\n\n[01:00:00:20 - 01:00:02:10]\nSpeaker 1\n Morning, all.\n\n"
+           "[01:00:03:00 - 01:00:04:00]\n No speaker on this one.\n")
+
+
+def _rows(segs):
+    return [(s["speaker"], s["start"], s["end"], s["text"]) for s in segs]
+
+
+def test_descript_premiere_resolve_are_told_from_our_own_txt():
+    assert actions._txt_layout(DESCRIPT) == "descript"
+    assert actions._txt_layout(PREMIERE) == "premiere"
+    assert actions._txt_layout(RESOLVE) == "resolve"
+    for own in ("[00:00:01,000 --> 00:00:02,000] Ana: hi\n[00:00:02,000 --> 00:00:03,000] Bo: yo\n",
+                "Ana: hi\nBo: no timestamps\n", "just text\n", ""):
+        assert actions._txt_layout(own) is None
+    # our own TXT export is read as before, whatever the layouts
+    assert _rows(actions._parse_txt("[00:00:01.000 --> 00:00:02.500] Ana: hi\n")) == [("Ana", 1.0, 2.5, "hi")]
+
+
+def test_descript_premiere_resolve_lines_and_times():
+    # Descript: a line ends where the next starts; the last lasts 0.4 s a word (at least 1 s); title lines skipped
+    assert _rows(actions._parse_layout(DESCRIPT, "descript")) == [
+        ("Ana", 1.0, 4.0, "Hi there."), ("Bo", 4.0, 9.0, "Hello, Ana. How are you?"), ("Speaker", 9.0, 10.2, "no name here")]
+    assert actions._parse_layout("[00:00:02] Ana: one\n", "descript")[0]["end"] == 3.0
+    # Premiere: time line, speaker, text (over more lines too); frames at the given rate
+    assert _rows(actions._parse_layout(PREMIERE, "premiere", 24)) == [
+        ("Speaker 1", 1.25, 3.5, "Hello there."), ("Unknown", 4.0, 5.625, "Second line goes on.")]
+    assert _rows(actions._parse_layout(PREMIERE, "premiere", 25))[0][1:3] == (1.24, 3.48)
+    # Resolve: the hour the first line is in is removed; a one-line block (a sound label) has no speaker
+    assert _rows(actions._parse_layout(RESOLVE, "resolve", 24)) == [
+        ("Speaker", 0.0, 0.833, "(Door Opens)"), ("Speaker 1", 0.833, 2.417, "Morning, all."),
+        ("Speaker", 3.0, 4.0, "No speaker on this one.")]
+    later = actions._parse_layout("[01:00:05:00 - 01:00:06:00]\nSpeaker 2\n Hi.\n", "resolve", 24)
+    assert _rows(later) == [("Speaker 2", 5.0, 6.0, "Hi.")]                    # the hour, not the first line's start
+    at_zero = actions._parse_layout("[00:00:05:12 - 00:00:06:00]\nSpeaker 2\n Hi.\n", "resolve", 24)
+    assert at_zero[0]["start"] == 5.5
+    no_bracket = actions._parse_layout("[00:00:01:00 - 00:00:02:00\nAna\n hi\n\n[00:00:03:00 - 00:00:04:00]\nBo\n yo\n",
+                                       "resolve", 24)
+    assert _rows(no_bracket) == [("Ana", 1.0, 2.0, "hi"), ("Bo", 3.0, 4.0, "yo")]   # a "]" lost by hand
+
+
+def test_frame_times_at_several_rates():
+    sec = actions._frame_seconds
+    assert sec((0, 0, 1, 12, False), 24, 0) == 1.5
+    assert sec((0, 0, 1, 12, False), 25, 0) == 1.48
+    assert sec((0, 0, 1, 15, False), 30, 0) == 1.5
+    assert sec((0, 0, 1, 30, False), 60, 0) == 1.5
+    # 23.976 / 29.97 / 59.94 count 24 / 30 / 60 frames a labelled second, played slightly slower:
+    assert sec((0, 0, 1, 6, False), 23.976, 0) == 1.251                        # frame 30 / 23.976
+    assert sec((1, 0, 0, 0, False), 23.976, 0) == 3603.604                     # an hour of labels is 3.6 s longer
+    assert sec((1, 0, 0, 0, False), 29.97, 0) == 3603.604
+    assert sec((1, 0, 0, 0, False), 30, 0) == 3600.0
+    assert sec((1, 0, 0, 0, False), 59.94, 0) == 3603.604
+    # drop-frame (";") labels keep to the clock: frame numbers are skipped every minute but each tenth
+    assert sec((1, 0, 0, 0, True), 29.97, 0) == 3600.0                         # 107892 frames
+    assert sec((1, 0, 0, 0, True), 59.94, 0) == 3600.0                         # 215784 frames
+    assert sec((0, 1, 0, 2, True), 29.97, 0) == 60.06                          # 00:01:00;02 is frame 1800
+    assert sec((0, 10, 0, 0, True), 29.97, 0) == 600.0                         # frame 17982
+    assert sec((1, 0, 0, 12, False), 24, 1) == 0.5                             # counted from the hour given
+    dropped = actions._parse_layout("00:00:59;29 - 00:01:00;02\nAna\nhi\n", "premiere", 29.97)
+    assert _rows(dropped) == [("Ana", 60.027, 60.06, "hi")]                    # frames 1799 and 1800
+
+
+def test_frame_rate_through_the_actions_cli_and_mcp(api, tmp_path, capsys):
+    from mcp.server.mcpserver.exceptions import ToolError
+    src = tmp_path / "cut.txt"
+    src.write_bytes(PREMIERE.encode("utf-8-sig"))
+    starts = lambda r: [ln["start"] for ln in r["lines"]]
+    assert starts(actions.get_transcript(str(src))) == [1.2, 4.0]               # the default, 30
+    assert actions.FRAME_RATE == 30.0
+    assert starts(actions.get_transcript(str(src), frame_rate=24)) == [1.25, 4.0]
+    assert actions.get_transcript(str(src), frame_rate=25)["speakers"] == ["Speaker 1", "Unknown"]
+    assert cli.main(["--json", "get-transcript", str(src), "--frame-rate", "24"]) == 0
+    assert starts(json.loads(capsys.readouterr().out)) == [1.25, 4.0]
+    _mcp("get_transcript", {"source": str(src), "frame_rate": 25})
+    assert starts(actions.get_transcript(str(src), frame_rate=12.345)) == [1.46, 3.89]   # 18 and 48 frames, 12 a second
+    for bad in (0, -1, float("nan"), float("inf")):                           # any positive number, nothing else
+        with pytest.raises(actions.ActionError, match="^frame_rate must be a number above 0, such as 24, 25 or 29.97$"):
+            actions.get_transcript(str(src), frame_rate=bad)
+    with pytest.raises(ToolError, match="frame_rate must be a number above 0"):
+        _mcp("get_transcript", {"source": str(src), "frame_rate": -1})
+    with pytest.raises(ToolError):
+        _mcp("get_transcript", {"source": str(src), "frame_rate": "fast"})
+    assert cli.main(["get-transcript", str(src), "--frame-rate", "0"]) == 1
+    assert "frame_rate must be a number above 0" in capsys.readouterr().err
+    with pytest.raises(SystemExit):
+        cli.main(["get-transcript", str(src), "--frame-rate", "fast"])
+    assert "invalid float value: 'fast'" in capsys.readouterr().err
+    # export writes WhisperMerger's own formats: the TXT reads back as ours, at the times read
+    out = actions.export(str(src), out=str(tmp_path / "out"), formats=["srt", "txt"], frame_rate=24)["files"]
+    assert "00:00:01,250 --> 00:00:03,500" in Path(out[0]).read_text("utf-8")
+    back = Path(out[1]).read_text("utf-8")
+    assert actions._txt_layout(back) is None
+    assert _rows(actions._parse_txt(back)) == _rows(actions._parse_layout(PREMIERE, "premiere", 24))
+    # edit_lines: the copy keeps the times read at the rate given
+    copy = actions.edit_lines(str(src), line=1, text="Changed.", out=str(tmp_path / "e.json"), frame_rate=24)["file"]
+    assert [(s["start"], s["end"]) for s in actions.get_transcript(copy, full=True)["segments"]] == [(1.25, 3.5), (4.0, 5.625)]
+    assert src.read_bytes() == PREMIERE.encode("utf-8-sig")
+
+
 def test_batch_on_a_folder(api, two_stream_file, tmp_path):
     b = actions.run_batch([str(two_stream_file.parent)], out=str(tmp_path / "out"), formats=["txt"], wait=True)
     assert b["status"] == "done" and b["done"] == b["files"] >= 1
