@@ -1841,7 +1841,7 @@ async function openBatchResult(url, b) {
   $("#batch-err").textContent = "";
   try {
     const r = await fetchTO(url, {}, 30000);
-    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
+    if (!r.ok) throw new Error((await errorText(r)) || r.statusText);
     const { merged, source_path } = await r.json();
     loadEdit(JSON.stringify(merged), "result.json");
     if (source_path) {
@@ -2107,7 +2107,7 @@ function modelAction(m, active) {
   const call = async (path, method = "POST") => {
     $("#models-err").textContent = "";
     const r = await fetch(`/api/models/${encodeURIComponent(m.id)}${path}`, { method });
-    if (!r.ok) $("#models-err").textContent = (await r.json().catch(() => ({}))).detail || "request failed";
+    if (!r.ok) $("#models-err").textContent = (await errorText(r)) || "request failed";
     refreshModels();
   };
   const d = m.download;
