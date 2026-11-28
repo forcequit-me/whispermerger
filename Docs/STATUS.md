@@ -1645,6 +1645,149 @@ or throws work away (Clear cache, Shutdown, Remove speaker, Detect again, a Labe
 the red-tinted danger button as its action instead of the blue one, and `DESIGN.md` now describes
 the confirm box and the error sentence rule as components.
 
+## Region and line edges inside sound: measured (2026-11-28, #40 part 1)
+
+A measuring job, nothing changed in the app. New dev script `backend/edge_clip_measure.py` (with
+`tests/test_edge_clip_measure.py`, 20 GPU-free tests): `run` transcribes and merges each track as
+Transcribe & Merge does and detects speech per track as Label Track does; `sim-truth` renders each
+voice of `bleed_sim.py`'s files alone, as the true answer; `table` prints the tables below. Run it
+again after part 2 for the before and after.
+
+**Where each edge comes from today.**
+
+- **Label Track regions:** silero-VAD (`detect_speech` in `diarize.py`), used as it comes, with the
+  library's defaults (the app passes none): speech above 0.5 probability (off below 0.35), 30 ms
+  padding added to each side (`speech_pad_ms`), gaps under 100 ms bridged (`min_silence_duration_ms`),
+  regions under 250 ms dropped (`min_speech_duration_ms`), 32 ms steps.
+- **Line times:** WhisperX's word timing (`whisperx.align` in `transcribe_track`; English uses the
+  wav2vec2 base model, 20 ms steps). A line is one sentence: its start is the start of its first
+  aligned letter, its end the end of its last aligned letter. Digits and symbols have no letters to
+  align, so a line ending in "$4,000" ends where the word before it ends (550 ms early in the test
+  file). WhisperX's own speech detection (pyannote, onset 0.5, offset 0.363, 30 s chunks) only
+  chooses what audio Whisper hears, not the times. `merge()` keeps the times as they are.
+- **Word times:** the same alignment, first and last letter of each word.
+- **Padding:** `pad_segments` (`pad_seconds`, default 0) widens every line by a fixed amount at
+  export only (all formats, and SRT word cues); the minimum cue duration (1.0 s) lengthens short SRT
+  cues at the end. Neither looks at the audio, and nothing touches regions or saved word times.
+- **`loudness_profile`** (`extract.py`): mean square per 50 ms per track, kept only for the bleed
+  pick; nothing uses it for edges.
+
+**Method.** Each track's own audio (mono, 16 kHz, as the app extracts it) is cut into 10 ms frames.
+A frame is quiet when it is under the track's noise floor (10th percentile of the frames that are not
+digital silence) plus 6 dB, or more than 40 dB under the track's loud speech (95th percentile),
+whichever is higher. Silence is at least 50 ms of quiet frames. For a start, the *cut* is the sound
+between the nearest silence before it and the start; for an end, between the end and the nearest
+silence after it. An edge sits *inside sound* when its cut is at least 20 ms. When the nearest
+silence lies past the middle of the same speaker's neighbouring line, region or word, the edge is
+counted as *no silence before the neighbour* instead (words in connected speech, sentences run
+together), not as a cut. *Slack* is the silence between an edge in silence and its sound.
+
+**Recordings.** Generated: seven `bleed_sim.py` files, two voices, 2 min 11 s each (1 min 45 s with
+overlaps): the clean control, the talking-at-once control, bleed at 12% (6 kHz), 25% and 50% (3 kHz
+with room), 35% (1.5 kHz with room), and talking at once with 25% bleed. Real: a real multi-track
+meeting recording, 1 h 20 min 57 s, three audio tracks (stereo, 44.1 kHz, 24-bit), all of it
+measured. Track 0 is a microphone of its own (it sounds at the same time as the others in under 10%
+of its sound); tracks 1 and 2 carry the same room at nearly the same level (median 2 to 3 dB apart,
+92% of track 1's sound coincides with track 2's; 480 lines flagged `bleed_suspected`). All three are
+gated: digital silence 74%, 62% and 20% of the time. Transcription as the app does it by default:
+large-v3, Auto-detect (English, 1.00 on every track), word timing on, no cache, on the 3080 Ti
+(7 min 13 s for the three tracks).
+
+**Is the definition right? Checked on the generated files**, against each voice alone, for the lines,
+words and regions of each track's own voice: the two agree on 100% of region edges, 97.0% of line
+starts, 95.5% of line ends and 99.3% of word edges, and where both say inside sound the cut differs
+by 0 ms (median and 90th percentile). Changing the rule moves the answer little: line starts read
+80% inside sound at 30, 40 or 50 dB under loud speech and with 30, 50 or 100 ms silences; line ends
+35% to 47%. Limits: the generated voices are synthetic (no breaths, even loudness, a quiet steady
+floor). On a real track, loudness can't tell the speaker from the other person's bleed, room noise
+or music: on tracks 1 and 2 here, "sound" is largely both people. Track 0 is the one to trust.
+
+**Generated files, own voice, against the truth** (7 files):
+
+| edges | n | inside sound | 50 ms+ | cut median / 90% / max (ms) | no silence before neighbour |
+|---|---|---|---|---|---|
+| region start | 369 | 18.4% | 3.0% | 20 / 50 / 70 | 0% |
+| region end | 369 | 0% | 0% | - | 0% |
+| line start | 198 | 80.3% | 60.6% | 70 / 120 / 140 | 0% |
+| line end | 198 | 47.5% | 26.8% | 50 / 110 / 980 | 0% |
+| word start, inside a line | 2,062 | 10.5% | 7.8% | 60 / 124 / 280 | 89.1% |
+| word end, inside a line | 2,062 | 6.4% | 4.8% | 60 / 150 / 550 | 91.8% |
+
+Per file, measured on the recorded tracks (share inside sound, cut median / max in ms):
+
+| file | region start | region end | line start | line end |
+|---|---|---|---|---|
+| clean | 26% (30/70) | 0% | 64% (80/130) | 44% (60/550) |
+| talking at once | 17% (40/60) | 0% | 71% (60/130) | 54% (40/550) |
+| 12% bleed, 6 kHz | 15% (20/40) | 0% | 79% (60/130) | 54% (50/550) |
+| 25% bleed, 3 kHz + room | 20% (20/50) | 0% | 93% (70/120) | 50% (45/960) |
+| 50% bleed, 3 kHz + room | 20% (20/50) | 0% | 96% (70/120) | 43% (50/980) |
+| 35% bleed, 1.5 kHz + room | 20% (20/50) | 0% | 77% (70/140) | 53% (60/960) |
+| talking at once + 25% bleed | 9% (25/40) | 0% | 81% (70/670) | 58% (55/1470) |
+
+Line ends by the last word's final sound (spelling, all generated lines): ending in s, f, sh or th
+78% inside sound, a vowel 28%, a stop 49%. Starts differ less (vowel 66%, s/f/h 79%, stop 73%).
+
+**Real recording, whole file:**
+
+| edges | track 0 (own mic) | tracks 1 and 2 (shared room) |
+|---|---|---|
+| region start | 611 · 40.3% · 40 / 100 / 720 | 1,623 · 40.1% · 40 / 140 / 1,750 |
+| region end | 611 · 9.8% · 50 / 240 / 820 | 1,623 · 22.7% · 70 / 274 / 860 |
+| line start | 381 · 60.1% · 130 / 702 / 1,990 | 810 · 54.4% · 110 / 780 / 1,980 |
+| line end | 381 · 46.7% · 115 / 700 / 1,870 | 810 · 59.5% · 120 / 509 / 2,000 |
+| word start | 3,080 · 23.0% · 100 / 414 / 1,330 | 8,091 · 17.2% · 120 / 430 / 1,740 |
+| word end | 3,080 · 15.6% · 110 / 360 / 1,390 | 8,091 · 17.2% · 140 / 370 / 1,280 |
+
+Each cell: edges · inside sound · cut median / 90% / max (ms). Of track 0's clipped line starts, 146
+of 229 are cut by under 200 ms; of the 37 cut by more than 0.5 s, 28 would cross the end of the same
+speaker's previous line if moved: two sentences spoken without a pause, split into two lines.
+71% to 80% of word edges (84% of those inside a line) have no silence before the neighbouring word. Quiet edges (the
+200 ms inside 10 dB or more under the track's speech) were not worse: 25% of quiet line ends inside
+sound, against 55% of all.
+
+**What moving each edge out to its silence would do.** Share of the edges inside sound whose silence
+lies within the limit, and after the slash, within it without crossing the same speaker's neighbour
+or landing inside another speaker's line or region (a line's own bleed copy doesn't count):
+
+| edges | inside sound | 0.1 s | 0.2 s | 0.3 s | 0.5 s | crosses own neighbour | into another speaker |
+|---|---|---|---|---|---|---|---|
+| generated, line start | 159 | 81 / 62% | 100 / 77% | 100 / 77% | 100 / 77% | 14% | 10% |
+| generated, line end | 94 | 84 / 77% | 91 / 83% | 91 / 83% | 93 / 83% | 6% | 9% |
+| track 0, line start | 229 | 44 / 33% | 65 / 49% | 71 / 54% | 84 / 61% | 23% | 16% |
+| track 0, line end | 178 | 47 / 38% | 66 / 50% | 75 / 54% | 85 / 58% | 30% | 14% |
+| track 0, region start | 246 | 92 / 71% | 97 / 74% | 98 / 75% | 99 / 75% | 1% | 24% |
+
+The same shares are what a blind pad of that size would cover, except that a pad also moves every
+edge already in silence, towards its neighbours.
+
+**The speech detector's own padding** (tried on copies of the regions; the app is unchanged):
+
+| track | setting | regions | total length | starts inside sound | ends inside sound |
+|---|---|---|---|---|---|
+| real, track 0 | default (30 ms pad) | 611 | 1,138 s | 40% | 10% |
+| real, track 0 | 100 ms pad | 611 | 1,224 s | 7% | 5% |
+| real, track 0 | 200 ms pad | 611 | 1,328 s | 4% | 4% |
+| real, track 0 | threshold 0.35 | 603 | 1,161 s | 35% | 8% |
+| real, track 0 | gaps under 300 ms bridged | 502 | 1,165 s | 41% | 9% |
+| generated, 4 tracks | default | 163 | 308 s | 10% to 36% | 0% |
+| generated, 4 tracks | 100 ms pad | 163 | 331 s | 0% | 0% |
+
+**What the numbers say.** Starts are worse than ends in every set. Regions clip a little and only at
+the start (typically 20 to 40 ms, the detector's 30 ms pad being too short), and a 100 ms pad all but
+ends it. Lines clip much more often and by more: the word-timing step puts a line's start about
+70 ms into the first sound (generated: 80% of starts, at most 140 ms), and its end before a final
+s, f or th; on real speech the typical cut is 115 to 130 ms. A move to the nearest silence within
+0.2 s reaches silence for about two thirds of clipped real line edges and 90% or more of generated
+ones; without touching a neighbour, about half of the real ones and about 80% of the generated ones.
+The rest are sentences run together or overlapping speakers, where no silence exists and the edge
+can only be marked. A limit beyond 0.3 s gains little and runs into neighbours more often.
+
+**Caveats.** One real recording, gated, with two of its three tracks sharing a room; two synthetic
+voices; English only; large-v3 only. The spelling-based sound classes are rough. Breaths could not
+be told apart. Not measured: other word-timing languages and models, a recording with music,
+Label Track's transcription of hand-labelled regions.
+
 ## Partial / outstanding (v1 polish)
 
 - **FR-MG-4 bleed (P1):** detection flags `bleed_suspected`; the louder mic's line is marked
