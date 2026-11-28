@@ -794,16 +794,18 @@ def run_batch(paths: list[str], out: Optional[str] = None, per_file: bool = True
 def get_batch(batch_id: str) -> dict:
     """Progress of a batch: overall percent, and each file's status, message and where its transcript
     went. Each item carries its project number and, in a one-transcript-per-file project, its file
-    number: the numbers cancel, retry_batch, get_transcript, edit_lines and export take. "files" and
-    "done" count source files, as run_batch does: a project joined into one transcript is one item
-    that counts as every file in it. A canceled item that had finished some of its tracks says how
+    number: the numbers cancel, retry_batch, get_transcript, edit_lines and export take. "files",
+    "done", "failed" and "canceled" count source files, as run_batch does: a project joined into one
+    transcript is one item that counts as every file in it. "failed" plus "canceled" is what a plain
+    retry_batch runs again. A canceled item that had finished some of its tracks says how
     many, e.g. "canceled · 1 of 2 tracks transcribed, kept for a retry": nothing of it is written,
     but retry_batch reuses them. A finished batch is "canceled" when it was canceled or every project
     in it was, and a one-transcript-per-file project is "canceled" when all its files were; a mix
-    is "done". When the result has "question", the batch has stopped to ask
-    about the file named in it and stays put until you call answer."""
+    is "done", with its failed and canceled files counted in "failed" and "canceled". When the
+    result has "question", the batch has stopped to ask about the file named in it and stays put
+    until you call answer."""
     b = _api("GET", f"/api/batch/{batch_id}")
-    files, total, done = [], 0, 0
+    files, total, done, failed, canceled = [], 0, 0, 0, 0
     for n, p in enumerate(b["projects"], 1):
         rows = [{"project": n, "file": m, **f} for m, f in enumerate(p.get("files") or [], 1)] or [{"project": n, **p}]
         files += [{**{k: f[k] for k in ("project", "file") if k in f},
@@ -813,8 +815,10 @@ def get_batch(batch_id: str) -> dict:
         each = 1 if p.get("files") else p["sources"]      # source files behind each of its rows
         total += each * len(rows)
         done += each * sum(f["status"] == "done" for f in rows)
+        failed += each * sum(f["status"] == "error" for f in rows)
+        canceled += each * sum(f["status"] == "canceled" for f in rows)
     out = {"batch_id": batch_id, "status": b["status"], "percent": round(b["progress"] * 100), "files": total,
-           "done": done, "items": files}
+           "done": done, "failed": failed, "canceled": canceled, "items": files}
     if b["paused"]:
         out["paused"] = _paused(b, "the track being transcribed")
     if b.get("question"):
