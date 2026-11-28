@@ -113,3 +113,21 @@ def test_agreement_counts_edges_judged_alike():
                                            ("make", "end", "stop"), ("garden", "end", "other")])
 def test_sound_class_from_spelling(word, side, cls):
     assert m.sound_class(word, side) == cls
+
+
+def test_safe_report_counts_moves_fixes_and_why_an_edge_stayed():
+    t = _track("." * 50 + "#" * 100 + "." * 10 + "#" * 100 + "." * 50)   # sounds 0.5-1.5 and 1.6-2.6
+    seg = lambda s, e, ss, se: {"speaker": "A", "start": s, "end": e, "safe_start": ss, "safe_end": se, "flags": []}
+    tr = {"sources": [{"tracks": [{"speaker": "A", "track_index": 0}]}],
+          "segments": [seg(0.6, 1.45, 0.5, 1.45), seg(1.52, 2.3, 1.52, 2.3)]}
+    r = m.safe_report(tr, {0: t})
+    assert r["lines"] == 2 and r["start"]["moved"] == [pytest.approx(100.0)]
+    assert (r["start"]["inside"], r["start"]["fixed"]) == (1, 1)     # 1.52 is in silence already
+    # 1.45's silence (1.5) lies past the middle of the gap to 1.52; 2.3's is 0.3 s away
+    assert (r["end"]["inside"], r["end"]["own neighbour"], r["end"]["no silence within reach"]) == (2, 1, 1)
+    assert (r["touch"], r["overlap"], r["into_other"]) == (0, 0, 0)
+
+
+def test_region_report_counts_touching_and_overlapping_neighbours():
+    r = m.region_report({"0": [[0.0, 1.0], [1.0, 2.0], [1.9, 3.0], [4.0, 5.0]]})
+    assert r["0"] == {"regions": 4, "length": 4.1, "touch": 1, "overlap": 1}

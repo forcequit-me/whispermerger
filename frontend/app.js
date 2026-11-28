@@ -607,10 +607,17 @@ function buildRow(container, merged, seg, i, preview) {
   const snapshot = JSON.stringify(seg);
 
   const spk = el("input", { value: seg.speaker, title: seg.speaker });
-  spk.oninput = () => { seg.speaker = spk.title = spk.value; };
+  spk.oninput = () => { seg.speaker = spk.title = spk.value; handEdited(); };
 
-  const start = el("input", { value: fmtTimeShort(seg.start) });
-  const end = el("input", { value: fmtTimeShort(seg.end) });
+  const start = el("input", { value: fmtTimeShort(seg.start), title: safeCutTitle(seg, "start") });
+  const end = el("input", { value: fmtTimeShort(seg.end), title: safeCutTitle(seg, "end") });
+  // A line whose speaker, start or end is changed by hand loses its safe cut times (as edit_lines does):
+  // they were found for its old times on its old speaker's track. Export then uses its own times.
+  const handEdited = () => {
+    if (seg.safe_start == null && seg.safe_end == null) return;
+    delete seg.safe_start; delete seg.safe_end;
+    start.title = end.title = "";
+  };
   // A line loaded without timing loses its "no timing" mark once it has a start and a later end.
   const timed = () => {
     if (seg.end <= seg.start || !seg.flags.includes("no_timing")) return;
@@ -618,8 +625,8 @@ function buildRow(container, merged, seg, i, preview) {
     renderFlags(flagsCell, seg);
     tr.classList.remove("flag-no_timing");
   };
-  start.onchange = () => { seg.start = parseTime(start.value); timed(); };
-  end.onchange = () => { seg.end = parseTime(end.value); timed(); };
+  start.onchange = () => { seg.start = parseTime(start.value); timed(); handEdited(); };
+  end.onchange = () => { seg.end = parseTime(end.value); timed(); handEdited(); };
 
   const txt = el("textarea", { value: seg.text, rows: 1 });
   txt.oninput = () => {
@@ -679,6 +686,18 @@ function buildRow(container, merged, seg, i, preview) {
   tr._textInput = txt;
   tr._seg = seg;
   return tr;
+}
+
+// Hover text of a line's Start / End: its safe cut time (#40), the nearest silence in the speaker's own
+// track, which Export's "Safe cut times" writes in place of the line's own. Nothing when it has none.
+function safeCutTitle(seg, side) {
+  const t = side === "start" ? seg.safe_start : seg.safe_end;
+  if (t == null) return "";
+  const own = side === "start" ? seg.start : seg.end;
+  const d = Math.abs(own - t);
+  return `Safe cut ${side}: ${fmtTime(t)}` + (d >= 0.005
+    ? ` (${d.toFixed(2)} s ${side === "start" ? "earlier" : "later"}, in silence)`
+    : " (the same: in silence already, or no silence within 0.2 s)");
 }
 
 function renderFlags(cell, seg) {
@@ -757,6 +776,11 @@ const HELP = {
   cpl: "Longest subtitle line, in characters", maxLines: "Most lines on one subtitle",
   minDur: "Shorter subtitles stay up this long", pad: "Added to each line's start and end",
 };
+// Hover text of the "Safe cut times" export choice (Export panels and Batch).
+const SAFE_CUT_TITLE = "Write each line's safe cut times in place of its own: its start moved back and its end " +
+  "moved forward to the nearest silence in that speaker's track (up to 0.2 s, never into a neighbouring line), " +
+  "for cutting video without chopping a sound. Off: the tight times, for subtitles. Pad is added on top. " +
+  "Lines without them (times changed by hand, added lines, older or imported transcripts) keep their own.";
 
 function buildExportPanel(container, merged) {
   // This tab's last export choices (FR-UI-9), else the defaults.
@@ -779,6 +803,7 @@ function buildExportPanel(container, merged) {
     title: "SRT: name the speaker on the first subtitle after a speaker change only" });
   const txtTimes = el("input", { type: "checkbox", checked: was.txt_timestamps ?? true,
     title: "TXT: start each line with its start and end time. Off, with Show speakers off too, gives the text alone." });
+  const safeCut = el("input", { type: "checkbox", checked: was.safe_cut ?? false });
   const warn = el("div", { className: "warn", style: "flex-basis:100%" });
   const checkNames = () => {
     const names = merged.segments.filter((s) => !container._disabled.has(s.speaker)).map((s) => s.speaker);
@@ -802,7 +827,7 @@ function buildExportPanel(container, merged) {
     chars_per_line: +cpl.value, max_lines: +maxLines.value,
     min_duration: +minDur.value, show_speakers: showSpk.checked,
     pad_seconds: +pad.value, edited_timing: editedTiming.value, label_on_change: onChange.checked,
-    txt_timestamps: txtTimes.checked,
+    txt_timestamps: txtTimes.checked, safe_cut: safeCut.checked,
   });
   const btn = el("button", { className: "primary", textContent: "Export" });
   // Export's refusals, on a line under the row, at the button's end of it.
@@ -818,7 +843,8 @@ function buildExportPanel(container, merged) {
     const hidden = distinctSpeakers(merged).filter((s) => container._disabled.has(s));
     const edited = segs.filter((s) => (s.flags || []).includes("edited")).length;
     const untimed = segs.filter((s) => (s.flags || []).includes("no_timing")).length;
-    if (!(await confirmExport({ fmts, options, hidden, edited, untimed, lines: segs.length }))) return;
+    const safe = segs.filter((s) => s.safe_start != null && s.safe_end != null).length;
+    if (!(await confirmExport({ fmts, options, hidden, edited, untimed, safe, lines: segs.length }))) return;
     try { await downloadExport({ ...merged, segments: segs }, fmts.join(","), filename.value || "transcript", options); }
     catch (e) { fail.textContent = failText("export", e.message); }
   };
@@ -837,6 +863,7 @@ function buildExportPanel(container, merged) {
     el("label", { className: "opt" }, showSpk, "Show speakers"),
     el("label", { className: "opt" }, onChange, "Name only on speaker change"),
     el("label", { className: "opt" }, txtTimes, "Timestamps in TXT"),
+    el("label", { className: "opt", title: SAFE_CUT_TITLE }, safeCut, "Safe cut times"),
     el("div", { className: "spacer" }), btn, fail, warn);
   panel.addEventListener("change", () => {
     (SAVED.export ||= {})[tabId] = { formats: formats(), ...exportOptions() };
@@ -847,7 +874,7 @@ function buildExportPanel(container, merged) {
 
 // What will shape the export, shown before writing it. "Don't show again" is remembered in this
 // browser only.
-function confirmExport({ fmts, options: o, hidden, edited, untimed, lines }) {
+function confirmExport({ fmts, options: o, hidden, edited, untimed, safe, lines }) {
   // Lines loaded without timing would be written at 00:00:00 in any format that carries times.
   const timedFmts = fmts.filter((f) => f !== "txt" || o.txt_timestamps).map((f) => f.toUpperCase());
   const noTiming = untimed && timedFmts.length
@@ -862,6 +889,8 @@ function confirmExport({ fmts, options: o, hidden, edited, untimed, lines }) {
     ["Lines", String(lines)],
     ["Subtitle limits", !srt ? "SRT only (not exported)" : o.apply_limits
       ? `on · ${o.chars_per_line} chars/line · ${o.max_lines} lines max · ${o.min_duration} s min` : "off"],
+    ["Line times", !o.safe_cut ? "tight (as transcribed)" : safe === lines ? "safe cut times"
+      : `safe cut times on ${safe} of ${lines} lines; the rest have none and keep their own`],
     ["Padding", o.pad_seconds ? `${o.pad_seconds} s added to each line's start and end` : "none"],
     ["Edited lines (SRT)", !srt ? "SRT only (not exported)" : EDITED_TIMING.find(([v]) => v === o.edited_timing)[1]],
     ["Speaker names", !o.show_speakers ? "off" : srt && o.label_on_change ? "on, in SRT only when the speaker changes" : "on every line"],
@@ -1537,7 +1566,8 @@ const DEFAULT_BATCH_SETTINGS = {
   options: { detect_conflicts: true, backchannel_render: "parenthetical", backchannel_max_words: 4,
              overlap_min_seconds: 2, bleed_window_seconds: 1, bleed_similarity: 0.7, bleed_prefer_ratio: 2 },
   export: { apply_limits: true, chars_per_line: 42, max_lines: 2, min_duration: 1, pad_seconds: 0,
-            show_speakers: true, edited_timing: "align", label_on_change: false, txt_timestamps: true },
+            show_speakers: true, edited_timing: "align", label_on_change: false, txt_timestamps: true,
+            safe_cut: false },
 };
 const batchSettings = structuredClone(DEFAULT_BATCH_SETTINGS);
 if (SAVED.batch) for (const k of ["options", "export"]) Object.assign(batchSettings[k], SAVED.batch[k]);
@@ -1591,7 +1621,8 @@ function buildSettingsBlock(s) {
       field("Pad (s)", num(x, "pad_seconds", { step: 0.1, min: 0 }), "extend each segment start/end by N seconds (video-edit breathing room)", HELP.pad),
       field("Edited lines", edited), check(x, "show_speakers", "Show speakers"),
       check(x, "label_on_change", "Name only on speaker change"),
-      check(x, "txt_timestamps", "Timestamps in TXT")));
+      check(x, "txt_timestamps", "Timestamps in TXT"),
+      Object.assign(check(x, "safe_cut", "Safe cut times"), { title: SAFE_CUT_TITLE })));
 }
 
 function addProject() {

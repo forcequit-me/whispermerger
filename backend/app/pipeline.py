@@ -18,6 +18,7 @@ from typing import Callable, Optional
 from .extract import extract_ahead, extract_tracks, loudness_profile, span_rms
 from .merge import MergeOptions, merge
 from .models import InputSource, MergedOutput
+from .silence import TrackSilence
 from .transcribe import chunk_progress
 
 WAITING = "waiting for another run to finish"   # shown while another job has the GPU
@@ -41,6 +42,11 @@ class PreparedSource:
 def _rms_from(profiles: list):
     """merge()'s loudness hook over per-track profiles; None when none were measured."""
     return (lambda i, s, e: span_rms(profiles[i], s, e)) if profiles else None
+
+
+def _silence_from(silences: list[TrackSilence]):
+    """merge()'s safe cut hook over per-track silences (#40)."""
+    return lambda i, t, side: silences[i].safe_time(t, side)
 
 
 def _extract_into(tmpdir: Path, p: "PreparedSource") -> dict:
@@ -83,6 +89,7 @@ def run_merge_pipeline(
     done = 0
     done_weight = 0.0
     profiles: list = []                        # per-track loudness, for the bleed `preferred` pick
+    silences: list[TrackSilence] = []          # per-track silence, for the lines' safe cut times
     detect = (options or MergeOptions()).detect_conflicts
     tmpdir = Path(tempfile.mkdtemp(prefix="wm_pipe_"))
     try:
@@ -108,6 +115,7 @@ def run_merge_pipeline(
                     outputs.append(transcribe_fn(str(wavs[track.track_index])))
                 if detect:                                         # measure before the wav goes
                     profiles.append(loudness_profile(wavs[track.track_index]))
+                silences.append(TrackSilence.from_wav(wavs[track.track_index]))
                 wavs[track.track_index].unlink(missing_ok=True)   # free it right away
                 labels.append(track.speaker)
                 offsets.append(base)
@@ -117,7 +125,7 @@ def run_merge_pipeline(
 
         report(0.99, "Merging tracks…")
         return merge(outputs, labels, offsets, options=options, sources=sources,
-                     rms_fn=_rms_from(profiles))
+                     rms_fn=_rms_from(profiles), silence_fn=_silence_from(silences))
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
 
@@ -182,6 +190,7 @@ def run_per_file_pipeline(
                 outputs: list[dict] = []
                 labels: list[str] = []
                 profiles: list = []
+                silences: list[TrackSilence] = []
                 completed = True
                 for j, track in enumerate(selected):
                     if cancelled():
@@ -197,11 +206,13 @@ def run_per_file_pipeline(
                         outputs.append(transcribe_fn(str(wavs[track.track_index])))
                     if detect:
                         profiles.append(loudness_profile(wavs[track.track_index]))
+                    silences.append(TrackSilence.from_wav(wavs[track.track_index]))
                     wavs[track.track_index].unlink(missing_ok=True)
                     labels.append(track.speaker)
                 if completed:
                     merged = merge(outputs, labels, [0.0] * len(outputs),
-                                   options=options, sources=[p.input], rms_fn=_rms_from(profiles))
+                                   options=options, sources=[p.input], rms_fn=_rms_from(profiles),
+                                   silence_fn=_silence_from(silences))
                     on_done(i, p, merged)
             except _FileCancelled:
                 on_skip(i, p)
