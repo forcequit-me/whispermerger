@@ -52,6 +52,7 @@ const ICONS = {
   down:  { d: "M6 10l6 6 6-6" },
   warn:  { d: "M12 4l9 16H3zM12 10v4M12 17h.01" },
   plus:  { d: "M12 5v14M5 12h14" },
+  trash: { d: "M4 7h16M9 7V5h6v2M6 7l1 13h10l1-13" },
 };
 function icon(name, size = 15) {
   const ns = "http://www.w3.org/2000/svg";
@@ -511,10 +512,14 @@ function buildToolbar(container, merged) {
     renderEditor(container, merged);
   };
 
-  const addBtn = el("button", { className: "ghost", textContent: "+ Add line" });
+  // Like a row's "+": the new line takes the speaker of the line it follows, here the last one.
+  const addBtn = el("button", { className: "ghost", textContent: "+ Add line at end",
+    title: "Add an empty line after the last one, with the last line's speaker" });
   addBtn.onclick = () => {
-    addLineAfter(merged, merged.segments.length - 1, from.value || "Speaker");
+    const last = merged.segments[merged.segments.length - 1];
+    const seg = addLineAfter(merged, merged.segments.length - 1, last ? last.speaker : "Speaker");
     renderEditor(container, merged);
+    focusLine(container, seg);
   };
 
   return el("div", { className: "row", style: "margin-bottom:12px" },
@@ -535,13 +540,24 @@ function newLineEnd(segments, start) {
 }
 
 // Add an empty line after line i (as edit_lines with add_after): it starts where line i ends,
-// or has no timing when line i has none.
+// or has no timing when line i has none. Returns the new line.
 function addLineAfter(merged, i, speaker) {
   const after = merged.segments[i];
   const untimed = (after?.flags || []).includes("no_timing");
   const start = untimed || !after ? 0 : after.end;
-  merged.segments.splice(i + 1, 0, { speaker, start, end: untimed ? 0 : newLineEnd(merged.segments, start),
-    text: "", words: [], flags: untimed ? ["no_timing"] : [] });
+  const seg = { speaker, start, end: untimed ? 0 : newLineEnd(merged.segments, start),
+    text: "", words: [], flags: untimed ? ["no_timing"] : [] };
+  merged.segments.splice(i + 1, 0, seg);
+  return seg;
+}
+
+// The typing cursor into a line's text box, once the table is drawn again; the line is scrolled into
+// view after the text boxes have grown to their text (autoGrow, a frame later).
+function focusLine(container, seg) {
+  const tr = [...container.querySelectorAll("table.editor tbody tr")].find((r) => r._seg === seg);
+  if (!tr) return;
+  tr._textInput.focus({ preventScroll: true });
+  requestAnimationFrame(() => tr.scrollIntoView({ block: "nearest" }));
 }
 
 // Per-speaker include/exclude toggle. A disabled speaker is dropped from every export (all
@@ -635,7 +651,7 @@ function buildRow(container, merged, seg, i, preview) {
   const flagsCell = el("td", { className: "notes-col" });
   renderFlags(flagsCell, seg);
 
-  const del = el("button", { className: "ghost icon-only danger", title: "Remove line" }, icon("close"));
+  const del = el("button", { className: "ghost icon-only danger", title: "Remove line" }, icon("trash"));
   del.onclick = () => { merged.segments.splice(i, 1); renderEditor(container, merged); };
 
   const rowActions = el("div", { className: "row-actions" });
@@ -648,7 +664,7 @@ function buildRow(container, merged, seg, i, preview) {
     rowActions.append(jump);
   }
   const add = el("button", { className: "ghost icon-only", title: "Add a line after this one" }, icon("plus"));
-  add.onclick = () => { addLineAfter(merged, i, seg.speaker); renderEditor(container, merged); };
+  add.onclick = () => { const added = addLineAfter(merged, i, seg.speaker); renderEditor(container, merged); focusLine(container, added); };
   rowActions.append(add, del);
   const actions = el("td", { className: "act-col" }, rowActions);
 
@@ -661,6 +677,7 @@ function buildRow(container, merged, seg, i, preview) {
     actions);
   tr.dataset.rowText = "";
   tr._textInput = txt;
+  tr._seg = seg;
   return tr;
 }
 
@@ -713,10 +730,11 @@ function transcriptName(base) {
   return `${base || "transcript"} Transcript (${stamp})`;
 }
 
-// Base name from the loaded transcript's first source (stem), stripping any prior
+// Base name from the loaded transcript's first source (stem), else the opened file's own name
+// (a Descript, Premiere or Resolve file, or an SRT, TXT or CSV), stripping any prior
 // " Transcript (…)" so re-exporting an exported file doesn't compound the label.
 function exportBase(merged) {
-  const src = merged.sources && merged.sources[0] && merged.sources[0].filename;
+  const src = (merged.sources && merged.sources[0] && merged.sources[0].filename) || openedName.get(merged);
   let base = src ? src.replace(/\.[^.]+$/, "") : "transcript";       // drop extension
   base = base.replace(/\s*Transcript \([^)]*\)\s*$/, "").trim();
   return base || "transcript";
@@ -1207,8 +1225,10 @@ function setProgress(frac, msg, failed = false, look = "run") {
 // Edit Transcript tab
 // =======================================================================================
 let editMerged = null, editPreview = null;
+const openedName = new WeakMap();   // transcript -> the name of the file it was opened from
 // Frame rate for a Premiere / Resolve file's times (see parseLayout) until one is picked, and the menu's rates.
 const FRAME_RATE = 30;
+let editFrameRate = FRAME_RATE;   // the rate the loaded file's times are read at now
 const FRAME_RATES = [23.976, 24, 25, 29.97, 30, 50, 59.94, 60];
 (function initEditTab() {
   const dz = $("#dropzone-edit"), input = $("#file-input-edit");
@@ -1282,11 +1302,13 @@ function loadEdit(text, name) {
   merged.version = merged.version || "1.0";
   merged.sources = merged.sources || [];
   merged.segments.forEach((s) => { s.words = s.words || []; s.flags = s.flags || []; });
+  if (name) openedName.set(merged, name);
   editMerged = merged; editPreview = null;
   $("#edit-attach-name").textContent = "attach the source file to scrub the waveform & play lines";
   showError($("#edit-attach"), "");
   // The frame rate setting, for a file whose times carry frames (Premiere, Resolve); each file starts at FRAME_RATE.
   $("#edit-fps-wrap").style.display = merged.segments.some((s) => segTimecode.has(s)) ? "" : "none";
+  editFrameRate = FRAME_RATE;
   $("#edit-fps").value = FRAME_RATE; $("#edit-fps-custom").style.display = "none"; $("#edit-fps-err").textContent = "";
   $("#dropzone-edit").style.display = "none";
   $("#paste-details").style.display = "none";
@@ -1486,10 +1508,13 @@ function parseLayout(text, layout, rate = FRAME_RATE) {
 }
 
 // A new frame rate for the loaded Premiere / Resolve file: each line's times are read again from
-// its frame counts. A time changed by hand since is kept.
+// its frame counts. A time changed by hand since is kept. A refused rate says which rate is still in use.
 function setEditFrameRate(rate) {
-  $("#edit-fps-err").textContent = rate > 0 && isFinite(rate) ? "" : "The frame rate must be a number above 0, such as 24, 25 or 29.97.";
-  if (!(rate > 0 && isFinite(rate)) || !editMerged) return;
+  const ok = rate > 0 && isFinite(rate);
+  $("#edit-fps-err").textContent = ok ? "" : failText("change the frame rate",
+    "it must be a number above 0, such as 24, 25 or 29.97") + ` The times are still read at ${editFrameRate} fps.`;
+  if (!ok || !editMerged) return;
+  editFrameRate = rate;
   for (const s of editMerged.segments) {
     const tc = segTimecode.get(s);
     if (!tc) continue;
