@@ -2182,44 +2182,76 @@ refreshModels();
 // Benchmark: every downloaded speech model, cold load + transcription of a spoken test sentence.
 $("#bench-run").onclick = async () => {
   const run = $("#bench-run"), cancel = $("#bench-cancel"), status = $("#bench-status");
-  const r = await fetch("/api/benchmark", { method: "POST" });
-  if (!r.ok) { status.textContent = (await r.json().catch(() => ({}))).detail || "couldn't start"; return; }
+  let r;
+  try { r = await fetch("/api/benchmark", { method: "POST" }); }
+  catch { status.textContent = "couldn't reach the server to start — is it still running?"; return; }
+  if (!r.ok) { status.textContent = (await errorText(r)) || "couldn't start"; return; }
   const { job_id } = await r.json();
   run.disabled = true; cancel.style.display = ""; cancel.disabled = false;
-  cancel.onclick = () => { cancel.disabled = true; fetch(`/api/cancel/${job_id}`, { method: "POST" }); };
-  let p, gone = "";
-  do {
-    await new Promise((res) => setTimeout(res, 700));
-    const pr = await fetchTO(`/api/progress/${job_id}`);
-    if (pr.status >= 400 && pr.status < 500) { gone = await errorText(pr); break; }   // e.g. "unknown job" after a server restart
-    p = await pr.json();
-    status.textContent = p.message || p.status;
-  } while (p.status === "queued" || p.status === "running");
-  run.disabled = false; cancel.style.display = "none";
-  if (gone) { status.textContent = `the server no longer knows this benchmark (${gone}), probably because it restarted · run it again`; return; }
-  // A canceled or failed run still shows the models it timed before it stopped.
-  const { expected, results } = await (await fetch(`/api/benchmark/${job_id}`)).json();
-  const stopped = p.status === "error" ? "error: " + p.error : p.status === "canceled" ? "canceled" : "";
-  if (stopped && !results.length) { status.textContent = stopped; return; }
-  status.textContent = stopped && `${stopped} · the models timed before that:`;
-  const t = $("#bench-results");
-  t.style.display = "";
-  t.innerHTML = "";
-  // One group per test sentence (English; European Portuguese when a CAMÕES model is downloaded).
-  for (const test of [...new Set(results.map((x) => x.test))]) {
-    t.append(el("tr", {}, el("td", { colSpan: 6 }, el("strong", { textContent: test }),
-      el("div", { className: "meta", textContent: `Said: "${expected[test]}"` }))));
-    t.append(el("tr", {}, ...["Model", "Load", "Transcribe", "Speed", "Match", "What it heard"]
-      .map((h) => el("td", { className: "meta", textContent: h }))));
-    for (const x of results.filter((r) => r.test === test)) {
-      const name = (modelNames[x.model] || `Whisper ${x.model}`);
-      t.append(el("tr", {},
-        el("td", { textContent: name }),
-        el("td", { className: "size", textContent: `${x.load_s}s` }),
-        el("td", { className: "size", textContent: `${x.transcribe_s}s` }),
-        el("td", { className: "size", textContent: `${x.speed_x}× realtime`, title: `${x.audio_s}s of audio` }),
-        el("td", { className: "size", textContent: `${Math.round(x.match * 100)}%` }),
-        el("td", { className: "meta", textContent: x.heard })));
+  cancel.onclick = async () => {
+    cancel.disabled = true;
+    try { await fetch(`/api/cancel/${job_id}`, { method: "POST" }); } catch {}
+  };
+  let fails = 0;
+  // Asks until the server answers. null: refused for good (e.g. "unknown job" after a server restart).
+  const ask = async (url) => {
+    for (;;) {
+      try {
+        const r = await fetchTO(url);
+        if (r.status >= 400 && r.status < 500) {
+          status.textContent = `the server no longer knows this benchmark (${await errorText(r)}), probably because it restarted · run it again`;
+          return null;
+        }
+        if (!r.ok) throw new Error(await errorText(r));
+        const data = await r.json();
+        fails = 0;
+        return data;
+      } catch {
+        // Server briefly unresponsive (first-run model load ties it up) — keep waiting, never freeze.
+        status.textContent = (++fails > 5)
+          ? "still working… first-run model load can take a few minutes (watch the server window)"
+          : "working… waiting for the server";
+        await new Promise((res) => setTimeout(res, 1200));
+      }
     }
+  };
+  try {
+    let p;
+    do {
+      await new Promise((res) => setTimeout(res, 700));
+      p = await ask(`/api/progress/${job_id}`);
+      if (!p) return;
+      status.textContent = p.message || p.status;
+    } while (p.status === "queued" || p.status === "running");
+    cancel.style.display = "none";
+    // A canceled or failed run still shows the models it timed before it stopped.
+    const out = await ask(`/api/benchmark/${job_id}`);
+    if (!out) return;
+    const { expected, results } = out;
+    const stopped = p.status === "error" ? "error: " + p.error : p.status === "canceled" ? "canceled" : "";
+    if (stopped && !results.length) { status.textContent = stopped; return; }
+    status.textContent = stopped && `${stopped} · the models timed before that:`;
+    const t = $("#bench-results");
+    t.style.display = "";
+    t.innerHTML = "";
+    // One group per test sentence (English; European Portuguese when a CAMÕES model is downloaded).
+    for (const test of [...new Set(results.map((x) => x.test))]) {
+      t.append(el("tr", {}, el("td", { colSpan: 6 }, el("strong", { textContent: test }),
+        el("div", { className: "meta", textContent: `Said: "${expected[test]}"` }))));
+      t.append(el("tr", {}, ...["Model", "Load", "Transcribe", "Speed", "Match", "What it heard"]
+        .map((h) => el("td", { className: "meta", textContent: h }))));
+      for (const x of results.filter((r) => r.test === test)) {
+        const name = (modelNames[x.model] || `Whisper ${x.model}`);
+        t.append(el("tr", {},
+          el("td", { textContent: name }),
+          el("td", { className: "size", textContent: `${x.load_s}s` }),
+          el("td", { className: "size", textContent: `${x.transcribe_s}s` }),
+          el("td", { className: "size", textContent: `${x.speed_x}× realtime`, title: `${x.audio_s}s of audio` }),
+          el("td", { className: "size", textContent: `${Math.round(x.match * 100)}%` }),
+          el("td", { className: "meta", textContent: x.heard })));
+      }
+    }
+  } finally {
+    run.disabled = false; cancel.style.display = "none";
   }
 };
