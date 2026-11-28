@@ -1210,6 +1210,31 @@ server on its own port and cache): with the server stopped, Transcribe & Merge k
 waiting for the server" and Batch kept its buttons; after the restart both showed the sentence with
 Run usable again. Label Track and the Benchmark were not run in the browser. Tests: 257 pass.
 
+## The Benchmark waits for the server, and a badly formed request in plain words (2026-11-28)
+
+When the server gave no answer during a Benchmark (not reachable, no reply within 15 seconds, a 5xx
+or an unreadable answer), the page stopped on a script error: "Benchmark downloaded models" stayed
+disabled and Cancel stayed on screen until the page was reloaded. The same went for the request for
+the results at the end. Now both keep asking, with the waiting lines Transcribe & Merge uses
+("working… waiting for the server", later "still working… first-run model load can take a few
+minutes (watch the server window)"). A 4xx answer still ends the wait with "the server no longer
+knows this benchmark (...)", now for the results request too. However the run ends, a script error
+included, the Run button is usable again and Cancel is hidden; Cancel is also hidden once the run is
+over and only the results are still to come. A start that cannot reach the server says "couldn't
+reach the server to start — is it still running?".
+
+A request the server rejects as badly formed (HTTP 422) showed as raw JSON. `errorText` in `app.js`
+now turns it into one sentence naming each field, for example `the request was not understood:
+"paths": Field required`, so every place that uses the helper shows that, the Benchmark's start
+included.
+
+Checked in the app (Edge, headless, muted, own server on its own port and cache, with the benchmark
+itself faked, so no model was loaded): no connection, a 500, a non-JSON answer and a request that
+never answers, each followed by recovery; the same for the results request; a 404 on either; an
+answer that makes the script fail; Cancel; the three failed starts; the server stopped and started
+again mid-run; and four real 422 answers. Label Track was not run in the browser (it gets the
+sentence through the same helper). Tests: 257 pass; both scripts pass `node --check`.
+
 ## Partial / outstanding (v1 polish)
 
 - **FR-MG-4 bleed (P1):** detection flags `bleed_suspected`; the louder mic's line is marked
