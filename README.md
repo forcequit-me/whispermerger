@@ -240,7 +240,10 @@ split also prints to the server console as a scrollback record (`[timing] <file>
   `<output>/<project>/` — either `<project>.{formats}` (merge) or one `<recording>.{formats}` per
   file. A failed project is skipped, not fatal. **Open folder** on a project that wrote transcripts
   shows that folder in the file explorer.
-- **Transcribe & Merge** — one-off: pick files, label tracks, run, edit, export.
+- **Transcribe & Merge** — one-off: pick files, label tracks, run, edit, export. The five conflict
+  thresholds (backchannel max words, overlap minimum, bleed window, similarity and loudness ratio)
+  sit in a closed **Merge settings** section under *Detect conflicts*, as Batch keeps them in its
+  *Merge & subtitle settings*; they are remembered and used whether it is open or closed.
 - **Label Track** — single-track files: add one (or several to sequence), auto-detected speech
   appears on a waveform, label regions per speaker, then transcribe into one transcript.
 - **Edit Transcript** — load a WhisperMerger transcript in any export format (`.json` / `.srt` /
@@ -373,9 +376,11 @@ the projects that finished, leaving their done files alone (the app's Retry butt
 A project that is still running or queued can't be retried (in the app too): wait for it, or
 cancel it first. Right after a batch is canceled, until the track in progress has stopped, a retry
 or a restart of a file is refused with "the batch is still stopping; try again in a moment". A finished batch reads "canceled" when it was canceled or every project in it
-was, and a one-transcript-per-file project when all its files were; a mix reads "done" (the app
-shows it as, for example, "1 of 3 done", in red when a file failed and grey when files were only
-canceled). `files`, `done`, `failed` and `canceled` in `get-batch` count source files, as
+was, and a one-transcript-per-file project when all its files were. Such a project reads "error"
+when none of its files is done and at least one failed (nothing of it was written; the app shows
+it as Failed, with "No file was transcribed: 3 failed"), and a mix with a done file reads "done"
+(the app shows it as, for example, "1 of 3 done", in red when a file failed and grey when files
+were only canceled). The batch itself still reads "done" when projects in it failed. `files`, `done`, `failed` and `canceled` in `get-batch` count source files, as
 `run-batch` does: a project joined into one transcript is one item that counts as every file in it.
 `failed` plus `canceled` is what a plain `retry-batch` runs again, and what the app's Retry button
 counts ("Retry 2 files"). A file that is canceled while it is
