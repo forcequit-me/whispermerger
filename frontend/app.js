@@ -1823,8 +1823,8 @@ const DEFAULT_BATCH_SETTINGS = {
 const batchSettings = structuredClone(DEFAULT_BATCH_SETTINGS);
 // The bleed window's default went from 1 s to 2 s. Batch saves every value, so a saved 1 is most likely
 // the old default: drop it once, and mark that done so a 1 chosen afterwards is kept.
-if (SAVED.batch && !SAVED.bleed_window_2s) {
-  if (SAVED.batch.options?.bleed_window_seconds === 1) delete SAVED.batch.options.bleed_window_seconds;
+if (!SAVED.bleed_window_2s) {
+  if (SAVED.batch?.options?.bleed_window_seconds === 1) delete SAVED.batch.options.bleed_window_seconds;
   SAVED.bleed_window_2s = true; saveSettings();
 }
 if (SAVED.batch) for (const k of ["options", "export"]) Object.assign(batchSettings[k], SAVED.batch[k]);
