@@ -649,6 +649,10 @@ function collectSpeakerRegions() {
   return map;
 }
 
+// Regions left without a speaker: a short pause with one of them in it still starts a new line.
+const unassignedRegions = () => regions.getRegions()
+  .filter((r) => !boundaryIds.has(r.id) && !assign.get(r.id)).map((r) => [r.start, r.end]);
+
 async function runTranscribe() {
   const map = collectSpeakerRegions();
   if (!Object.keys(map).length) { setStatus(window.failText("start the run", "no region is assigned to a speaker yet"), true); return; }
@@ -664,7 +668,8 @@ async function runTranscribe() {
     res = await window.fetchTO("/api/diarize", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ file_id: activeFileId, track_index: activeTrack, speakers: map, options: { detect_conflicts: true },
-                             language: $("#label-language").value || null }),
+                             language: $("#label-language").value || null,
+                             bridge_pauses: $("#label-bridge").checked, unassigned: unassignedRegions() }),
     }, 30000);
   } catch (e) { setLabelBar(0, window.failText("start the run", "the server didn't answer"), true); btn.disabled = false; return; }
   if (!res.ok) { setLabelBar(0, window.failText("start the run", await window.errorText(res)), true); btn.disabled = false; return; }

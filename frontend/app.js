@@ -32,12 +32,13 @@ const el = (tag, props = {}, ...kids) => {
 };
 
 // Each tab's settings survive a reload or restart (FR-UI-9), in this browser only: the fields below,
-// Batch's merge + subtitle settings, and each tab's Export panel. Not files, names or zoom.
+// Batch's merge + subtitle settings, each tab's Export panel and the folder last exported into. Not
+// files, names or zoom.
 const SAVED = (() => { try { return JSON.parse(localStorage.getItem("wm-settings")) || {}; } catch { return {}; } })();
 function saveSettings() { try { localStorage.setItem("wm-settings", JSON.stringify(SAVED)); } catch {} }
 for (const id of ["batch-language", "batch-perfile", "batch-word-timing", "opt-detect", "opt-word-timing", "opt-language",
                   "opt-backchannel", "opt-bc-words", "opt-overlap", "opt-bleed-win", "opt-bleed-sim", "opt-bleed-ratio",
-                  "label-pad", "label-language"]) {
+                  "label-pad", "label-language", "label-bridge"]) {
   const n = $(`#${id}`), k = n.type === "checkbox" ? "checked" : "value";
   if (SAVED[id] !== undefined) n[k] = SAVED[id];
   n.addEventListener("change", () => { SAVED[id] = n[k]; saveSettings(); });
@@ -950,11 +951,11 @@ const SAFE_CUT_TITLE = "Write each line's safe cut times in place of its own: it
   "Lines without them (times changed by hand, added lines, older or imported transcripts) keep their own.";
 
 // Export's folder, per transcript: the source recording's folder when the page knows it (set where the
-// transcript is loaded), then what is typed or chosen. A transcript with none starts from the folder
-// last exported into, while the page is open. Empty: the browser downloads the files.
+// transcript is loaded), then what is typed, chosen or cleared. A transcript with none starts from the
+// folder last exported into, remembered with the settings (one gone since is shown, and Export's
+// refusal says so). Empty: the browser downloads the files, and the remembered folder stays.
 const exportFolder = new WeakMap();
 window.exportFolder = exportFolder;   // labeltrack.js (module) sets its transcript's
-let lastExportFolder = "";
 
 // The server's folder picker (Batch's "Choose folder…"): the chosen path, or "" when none was chosen.
 async function pickFolder(btn) {
@@ -977,7 +978,7 @@ function buildExportPanel(container, merged) {
   const name = transcriptName(exportBase(merged));
   // Wide enough to read the whole name (the 120px field width cut it off).
   const filename = el("input", { value: name, size: Math.max(36, name.length), style: "width:auto" });
-  const start = exportFolder.has(merged) ? exportFolder.get(merged) : lastExportFolder;
+  const start = exportFolder.has(merged) ? exportFolder.get(merged) : (SAVED.export_folder || "");
   // Wide enough for most paths; a narrow window shrinks it (styles.css).
   const folder = el("input", { value: start, size: Math.max(36, Math.min(72, start.length + 1)), style: "width:auto",
     placeholder: "empty: the browser's download folder",
@@ -1073,7 +1074,7 @@ function buildExportPanel(container, merged) {
     try {
       if (!dir) { await downloadExport(out, fmts.join(","), base, options); showDone({}); return; }
       const r = await saveExport(out, fmts, base, options, dir);
-      lastExportFolder = r.folder;
+      SAVED.export_folder = r.folder; saveSettings();
       showDone(r);
     } catch (e) { fail.textContent = failText("export", e.message); }
   };

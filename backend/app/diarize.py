@@ -36,6 +36,10 @@ SR = 16000  # tracks are extracted to mono/16k
 # outside 40% of the regions on a real recording; 100 ms left 7% (#40). Where two regions are closer
 # than twice this, the library splits the gap between them, so they meet but never overlap.
 SPEECH_PAD_MS = 100
+# Label Track's "keep a sentence together across a pause": a line may run over a gap between two of its
+# speaker's regions shorter than this, when no other region (another speaker's or an unassigned one)
+# lies in it. The speech detector leaves a breath out of its regions; a longer gap is a new line.
+PAUSE_BRIDGE = 1.0
 
 
 # --- VAD -------------------------------------------------------------------------------
@@ -118,9 +122,22 @@ def _piece_of(start: float, end: float, mapping: list[tuple[float, float, float]
     return max(ks, key=lambda k: (min(end, mapping[k][0] + mapping[k][2]) - max(start, mapping[k][0]), -k))
 
 
-def _gap_between(a: int, b: int, mapping: list[tuple[float, float, float]]) -> bool:
-    """Whether the original timeline has a stretch outside the speaker's regions between pieces a < b."""
-    return any(mapping[k][1] - (mapping[k - 1][1] + mapping[k - 1][2]) > 1e-6 for k in range(a + 1, b + 1))
+def _gap_between(a: int, b: int, mapping: list[tuple[float, float, float]], bridged: frozenset = frozenset()) -> bool:
+    """Whether the original timeline has a stretch outside the speaker's regions between pieces a < b,
+    other than the pauses in `bridged` (a piece's index: the gap before that piece may be spanned)."""
+    return any(mapping[k][1] - (mapping[k - 1][1] + mapping[k - 1][2]) > 1e-6 and k not in bridged
+               for k in range(a + 1, b + 1))
+
+
+def _bridged_pauses(mapping: list[tuple[float, float, float]], others: list[Region]) -> frozenset:
+    """The pieces whose gap before them a line may span: shorter than PAUSE_BRIDGE, with no region of
+    `others` (the other speakers' and the unassigned ones) anywhere in it."""
+    out = set()
+    for k in range(1, len(mapping)):
+        a, b = mapping[k - 1][1] + mapping[k - 1][2], mapping[k][1]
+        if 1e-6 < b - a < PAUSE_BRIDGE - 1e-6 and not any(s < b - 1e-6 and e > a + 1e-6 for s, e in others):
+            out.add(k)
+    return frozenset(out)
 
 
 def _split_text(text: str, runs: list[list[dict]]) -> list[str]:
@@ -138,7 +155,7 @@ def _split_text(text: str, runs: list[list[dict]]) -> list[str]:
     return [text[a:b].strip() for a, b in zip(bounds, bounds[1:])]
 
 
-def _remap_output(wx: dict, mapping: list[tuple[float, float, float]]) -> dict:
+def _remap_output(wx: dict, mapping: list[tuple[float, float, float]], bridged: frozenset = frozenset()) -> dict:
     """Remap a WhisperX output (on concat timeline) onto the original timeline. Segment
     bounds are recomputed from remapped words so region seams don't distort them.
 
@@ -150,7 +167,8 @@ def _remap_output(wx: dict, mapping: list[tuple[float, float, float]]) -> dict:
     seam fell in those 20 ms. So: a line never ends after the next one starts; each word lies in the
     one region that holds most of it; and a line whose words lie in regions with a stretch between
     them is split there, into one line per stretch of regions (its text cut between the words).
-    A line without word times can't be split and keeps its own times."""
+    A line without word times can't be split and keeps its own times. `bridged`: the short pauses
+    (see _bridged_pauses) a line is not split at."""
     segs = wx.get("segments", [])
     starts = [c for c, _, _ in mapping]
     out_segments = []
@@ -168,7 +186,7 @@ def _remap_output(wx: dict, mapping: list[tuple[float, float, float]]) -> dict:
             k = _piece_of(start, end, mapping, starts)
             c, o, d = mapping[k]
             word = {**w, "start": o + min(max(start, c), c + d) - c, "end": o + min(max(end, c), c + d) - c}
-            if last is None or _gap_between(last, k, mapping):
+            if last is None or _gap_between(last, k, mapping, bridged):
                 runs.append([])
             runs[-1].append(word)
             last = k
@@ -200,9 +218,14 @@ def transcribe_regions(
     *,
     options: Optional[MergeOptions] = None,
     progress: Optional[Callable[[float, str], None]] = None,
+    bridge_pauses: bool = False,
+    unassigned: Optional[list[Region]] = None,
 ) -> MergedOutput:
     """Transcribe each speaker on only their labeled regions, remap onto the original
     timeline, and merge. `track_wav` is the single track extracted to mono/16k.
+    `bridge_pauses`: a line is kept whole across a gap between its speaker's regions shorter than
+    PAUSE_BRIDGE when no other speaker's region and none of `unassigned` (regions on the track left
+    without a speaker) lies in it; off, a line is split at every gap.
     `progress(frac, msg)` fires before each speaker, weighted by labeled seconds; it is also the
     job's pause/cancel checkpoint, so those take effect between speakers, and at once while a
     speaker waits for another run to finish with the GPU."""
@@ -237,7 +260,9 @@ def transcribe_regions(
             sf.write(str(clip), concat, sr, subtype="PCM_16")
             with chunk_progress(on_chunk):
                 wx = transcribe_fn(str(clip))
-            outputs.append(_remap_output(wx, mapping))
+            others = [r for spk, regs in speaker_regions.items() if spk != speaker for r in regs]
+            bridged = _bridged_pauses(mapping, others + list(unassigned or [])) if bridge_pauses else frozenset()
+            outputs.append(_remap_output(wx, mapping, bridged))
             labels.append(speaker)
     finally:
         for p in tmpdir.glob("*"):
