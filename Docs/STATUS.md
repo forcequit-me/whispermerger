@@ -2144,6 +2144,259 @@ count all of a speaker's lines, not only the shown ones ("Track 1 14 lines" besi
 shown"): they say what each speaker adds to the export, which writes every line, so this was kept.
 Nothing needed fixing.
 
+## Merge settings folded on Transcribe & Merge, and an all-failed batch project reads "error" (2026-11-29)
+
+- **Transcribe & Merge's thresholds fold away (UI review of 10 November, finding 9, still true).**
+  Its Merge options panel showed five number boxes (Backchannel max words, Overlap min, Bleed
+  window, Bleed similarity, Bleed loudness ratio) at the weight of Language, while Batch keeps the
+  same options in a closed "Merge & subtitle settings" section. They now sit in a closed section
+  named "Merge settings" (Batch's kind of `<details>`, in `index.html` only), right under the Detect
+  conflicts and Word timing boxes; Language, Backchannel and the run button stay where they were.
+  The name drops "& subtitle": on this tab the subtitle settings are in the editor's Export panel,
+  not here. The boxes keep their ids, so they are still remembered between restarts, still sent with
+  every run when the section is closed, and still greyed out when Detect conflicts is unticked.
+  Batch's closed section gives no sign when a value inside differs from its default, so this one
+  gives none either. Label Track shows none of these boxes, so nothing changed there. No script or
+  style change, so the page tags stay `styles.css?v=41`, `app.js?v=62`, `labeltrack.js?v=21`.
+- **A one-transcript-per-file project with no done file and a failed one is "error".** Before, such
+  a project read "done" whenever not every file was canceled, including when all of them failed
+  (the page showed a red "0 of 3 done"). Now, when none of its files is done and at least one
+  failed, its status is "error" (no new status word): nothing of it was written and something
+  failed, as a joined project that fails reads "error". All canceled stays "canceled"; any mix with
+  a done file stays "done". Its message is the file tally ("3 failed", "1 failed · 1 canceled") and
+  its `error` is "No file was transcribed: 3 failed". It keeps the progress its files reached, as a
+  failed or canceled project does, instead of being set to 100%. A joined project that fails is
+  unchanged. In `_process_project` in `batch.py`.
+- **What follows from it.** The batch itself still ends "done" (or "canceled" when it was canceled
+  or every project was), as it does today when joined projects fail; a batch canceled after such a
+  project finished reads "canceled" and the project stays "error". Retry, the page's "Retry N
+  files" and Restart already treat "error" as retryable and run exactly the failed and canceled
+  files once each. On the page the project shows the red Failed chip with "No file was transcribed:
+  3 failed" under its name, and the counts line says "1 failed" instead of "1 partly done"; Failed
+  was kept over "0 of 3 done" because it says plainly that nothing came out. Open folder and Open in
+  editor were already left off (no file done). No page code changed.
+- **CLI and MCP.** `get-batch` / `get_batch` list files, not projects, so their output is the same
+  before and after for such a project: the batch's `status` stays "done", each item is "error" with
+  its own reason, and `failed` counts the files. Only the explanation of the statuses in
+  `actions.py` (shared by the CLI and MCP) changed, to say when a project reads "error" and that the
+  batch still reads "done" when projects in it failed.
+
+Checked: 398 tests pass (4 new in `test_actions.py`: all failed, failed plus canceled with none
+done, all canceled, and a canceled batch holding an all-failed project, each followed by a retry
+that runs each file once; the first also compares `get_batch` with the MCP tool and `get-batch
+--json`; the mixed case is the existing test of 2026-11-28). `app.js` and `labeltrack.js` pass
+`node --check`. In Edge, headless and muted, against a server on its own port, cache and settings,
+at 1440 and 700 px, before and after: Transcribe & Merge's panel closed and open (also with Detect
+conflicts off), Batch's section closed and open, and a faked batch with an all-failed project beside
+a partly done one. In the page: closed by default, a changed value kept after a reload and sent
+with a run while closed, the five boxes greyed with Detect conflicts off. Not checked: a real batch
+of files that fail.
+
+## Lines that start or end on a number, and Label Track's overlapping lines (2026-11-29)
+
+Two faults in line times, both found during #40. The owner cuts video from these transcripts, so a
+line's start and end must cover what was said.
+
+### A line that ends on a number ended before the number was said
+
+**The cause.** The word-timing step (`whisperx.align`, WhisperX 3.4.2) knows only letters. It does
+not leave a number untimed, as part 1 thought: every character outside its alphabet becomes a
+wildcard, so "$4,000." still gets a start and an end, but squeezed into the few frames right after
+the word before it. A line's end is its last word's end, so a line ending on a number ended up to a
+second before the speaker finished saying it, and the 0.2 s safe cut reach could not rescue it.
+Checked on every run below: no word anywhere lacked a time (a word only goes without one when a
+whole stretch fails to align, and then the line has no words at all). The cache keeps the aligned
+lines and words as they came; Whisper's own times from before word timing are not kept, and they
+would not help: with WhisperX's batched transcription they are the edges of 30 s speech chunks,
+not of sentences.
+
+**Starts.** A line that starts on a number is not late in the same way: a wildcard at the start
+lands on the first sound, so such a start sits as far inside its sound as any other line's start
+(70 and 90 ms on the generated files, against a typical 70 ms). It gets the same rule anyway, since
+the cause is the same.
+
+**The rule** (`merge.extend_number_edges`, through a new `sound_end_fn` hook of `merge()` next to
+`silence_fn`). A line whose last word ends, or whose first word starts, on a digit or a symbol
+("$4,000.", "10%", "COVID-19"; punctuation around a word doesn't count, and "2K" or "4th" end on a
+letter) has that edge moved out to the edge of the nearest silence in its own track (the safe cut
+times' silence), when that lies within 1.5 s (`silence.NUMBER_REACH`, set from the measured
+shortfalls of 0.18 to 1.07 s). It never passes the same speaker's neighbouring line (the number is
+said before that line's first word), never moves inward, and stays put where no silence lies within
+reach. The number's own word moves with the edge, so word times stay inside their line and the
+SRT's last cue, which ends on the last word, covers the number too. A number inside a line keeps its
+squeezed time (out of scope; the next word's start bounds it). It runs before conflicts, safe cut
+times and marks are worked out, so all of them follow the new times. It reads the audio on every
+run, like the safe cut times, so a re-run from the cache gets it without clearing anything.
+Everywhere: Transcribe & Merge, both Batch modes, Label Track (where the edge also stays inside the
+line's region), and `edge_clip_measure.py`'s `run` and `after`. The CLI and MCP return the same
+transcript. A run without word timing has no words, so nothing changes there. No new field, flag
+or setting.
+
+**Before and after** (the same transcription, from one cache; large-v3, Auto-detect, word timing
+on). Sound left outside the edge, against each voice alone on the generated files:
+
+| set | number edges | inside sound before | after | moved (max) | marked before / after |
+|---|---|---|---|---|---|
+| generated files (7), own voice, ends | 7 | 7 (550 to 980 ms) | 4 | 7 (0.55 s) | 7 / 4 |
+| generated files, own voice, starts | 2 | 2 (70, 90 ms) | 0 | 2 | 0 / 0 |
+| real recording, all three tracks, ends | 16 | 13 | 8 | 11 (0.92 s) | 12 / 8 |
+| real recording, track 0 (own microphone), ends | 6 | 4 (180 to 1,370 ms) | 2 | 4 | 3 / 2 |
+| real recording, all tracks, starts | 7 | 7 | 7 | 2 (20 ms) | 7 / 7 |
+
+The three clean generated files (clean, talking at once, 12% bleed) now end where the number does
+(550 ms later). In the four "room" files the word timing started the speaker's next line right
+after the squeezed number, inside it, so the end stops there (40 to 60 ms later) and stays marked:
+that next line starts about 1.5 s early, which is the same fault seen from the other side, not
+fixed here (it would mean moving a start inward). On the real recording the edges still in sound
+are sentences run together (the next line starts 20 ms later) or long stretches with no silence;
+every line starting on a number there follows the previous line by 20 ms. Nothing else moved: no
+edge of any line without a number at it changed, the line count is the same, and the overall
+`edge_clip_measure.py` tables only improved (real, all tracks: line ends inside sound 55.4% to
+55.1%, safe cut ends 36.2% to 35.9%, end marks 538 to 534; generated: line ends 53.4% to 51.9%,
+safe cut ends 15.8% to 14.3%, end marks 62 to 57). The marks still agree with the measurement (0
+inside sound unmarked, 0 marked in silence). No two lines of one speaker overlap; 8 pairs on the
+real recording and 5 on the generated files now meet (a number's end reaching the next line).
+*Live:* a server of its own (own port, cache and settings) driven through the CLI's actions and the
+MCP tools, on the clean generated file: `transcribe --tracks 2 --wait` gives the line ending on
+"$4,000" the end 20.96 s (it was 20.41 s; its safe cut end is the same, unmarked), the CLI and MCP
+`get-transcript` lines are identical, with the same fields as before; `--no-word-timing` gives lines
+without words, which this rule never touches.
+
+### Label Track left one speaker's lines overlapping
+
+**The cause** (reproduced on the real recording's track 0, every region as one speaker and the
+regions shared alternately between two speakers, with the raw word timing kept). Label Track joins a
+speaker's regions into one audio with no pauses at the seams, transcribes it, and maps the times
+back. Two faults showed there, one inside the other:
+- *The 20 ms overlaps* are already in the joined audio: all 17 pairs (one speaker) and 18 (two)
+  overlap by exactly 20 ms before any mapping. The word timing can end a stretch's last letter one
+  frame (20 ms at its 50 frames a second) after the end of the audio Whisper heard for it, and in
+  the joined audio, with speech running on, those stretches meet back to back, so the next line
+  starts right there. A normal track has pauses between stretches, so it doesn't show (0 of 1,191
+  lines in Transcribe & Merge on the same recording); the same overrun could appear there in speech
+  that runs over 30 s without a pause.
+- *The long overlaps* (2 to 19 s) are the same 20 ms with a seam inside them: the line's end
+  crossed the seam and was mapped into the next region, up to minutes later, while the next line
+  still started before the seam. Behind it is a second fault: any word timed across a seam was
+  mapped across the whole stretch between the two regions (132 words in the one-speaker run, 109 in
+  the two-speaker run, spanning up to 3 minutes), so 157 and 136 lines spanned a stretch where
+  their speaker wasn't labelled (the longest line: 174 s and 365 s).
+
+**The fix** (`_remap_output` and `_concat_regions` in `diarize.py`; Label Track only). In the
+joined audio a line never ends after the next one starts; each word goes to the region that holds
+most of it and stays inside it; and a line whose words lie in regions with a stretch between them
+is split there, one line per stretch of touching regions, its text cut between the words (so none
+is lost or doubled). A line without word times can't be split and keeps its own times. A speaker's
+overlapping regions (Region pad can make them) are joined before transcribing, so their shared
+audio is no longer transcribed twice. Transcribe & Merge and Batch don't use this code.
+
+**Before and after** (the same transcription, from the cache):
+
+| run | lines | words | same-speaker overlapping pairs | lines outside one stretch of their regions | longest line |
+|---|---|---|---|---|---|
+| one speaker, before | 291 | 3,123 | 17 (14 of 20 ms; 2.2, 10.0, 19.1 s) | 157 | 174 s |
+| one speaker, after | 570 | 3,123 | 0 | 0 | 12.5 s |
+| two speakers, before | 293 | 3,225 | 18 (16 of 20 ms; 3.4, 13.7 s) | 136 | 365 s |
+| two speakers, after | 612 | 3,225 | 0 | 0 | 8.1 s |
+
+Every speaker's words and text come out in the same order as before, none lost or doubled. The
+lines nearly double because sentences the joined audio ran together are now cut where their
+speaker's regions have time between them: with two speakers that time is the other speaker's turn
+(median 5.6 s); with one, it is a pause the speech detector left unlabelled (median 1.3 s, 97 of 273
+under 1 s). Safe cut times inside sound: one speaker 34.4% to 19.5% of starts and 25.1% to 16.8% of
+ends; two speakers 45.4% to 18.8% and 39.9% to 13.4%. Marks agree with the measurement in all four
+runs.
+
+**Tests.** `tests/test_number_edges.py` (12) and `tests/test_label_track_lines.py` (10), GPU-free:
+which words count, an end, a start, both, a number inside a line, the neighbour limit, no silence in
+reach, SRT, both pipelines, the cache, word timing off, Label Track's region limit; the 20 ms
+overrun, a seam inside it, a word across a seam, a line split across regions, touching regions,
+two speakers, overlapping regions, a long run of seams with every property and all the text, the
+text cut. Both files fail on the code before the fix.
+
+## Export into a folder from the editor, and Open folder there too (2026-11-29)
+
+Batch wrote into a chosen folder, said where and had Open folder; the editor's Export everywhere else
+handed the files to the browser as downloads, so the app never knew where they landed. The places that
+export through the page are all one panel (`buildExportPanel`): the Transcribe & Merge result, Label
+Track's result, and Edit Transcript (a file opened by the picker or dropped, pasted text, and a
+transcript opened from Batch with Open in editor). All of them change the same way.
+
+**What the page does now.** The Export panel has a **Folder** box beside Filename, with Batch's
+**Choose folder…** button (the same server folder picker and its "Couldn't open the folder picker"
+sentences); a path can also be typed. With a folder, Export sends the transcript to the server, which
+writes one file per ticked format into it, and a line under the Export row reads, in green, "Saved to
+<folder> as <name>.srt, .txt and .json", with an **Open folder** button. The line stays when the
+editor redraws, until the next Export. The summary box shows a new row, **Save to** (the folder, or
+"the browser's download folder"), and says "(one zip)" only for a download. With Folder empty, the
+browser downloads the files as before (one format as a file, several as one zip) and the line reads,
+in grey, "Downloaded by the browser, into its download folder (the page can't tell which one). Fill
+in Folder to save straight into a folder."
+
+**Where Folder starts.**
+- *Transcribe & Merge:* the folder of the first file in the run (files are added by path).
+- *Label Track:* the folder of the first file in the list.
+- *A transcript opened from Batch:* the batch's output folder for it (the project's folder, or that
+  file's folder in a one-transcript-per-file project). The result route now gives `output_dir`.
+- *Edit Transcript, a file opened by the picker, dropped, or pasted:* the browser gives no path, and a
+  transcript's `sources` hold only file names, so nothing tells where it came from. It starts as the
+  folder last exported into while the page is open, else empty (the browser download). Attaching the
+  recording with Attach audio then sets it to the recording's folder, unless a folder was already
+  typed, chosen or cleared for this transcript.
+- To give the page the folder, every added file (`/api/add-path`, `/api/browse`, `/api/add-folder`)
+  now carries `folder`. The CLI's and MCP's `add_files` output is unchanged.
+
+**The rules, following Batch.**
+- *Remembered:* no. Like Batch's output folder, it lasts while the page is open (per transcript, and
+  the last folder used); a reload or restart starts again from the recording's folder.
+- *A file of the same name already there:* kept; the new files get `_2`, `_3` on the name, as a merged
+  Batch project does (only the ticked formats are checked). The line says the name used.
+- *A folder that doesn't exist:* refused, not made: "Couldn't export: the folder … doesn't exist."
+  Batch's own folder always exists (it comes from the picker); it only makes the project's subfolder
+  inside it. Also refused: a path that isn't a full path, a file in place of a folder, a folder that
+  takes no new files ("… can't be written to (Permission denied)."), and a filename with
+  `\ / : * ? " < > |`. All in red under the Export button; nothing is written and nothing is
+  downloaded.
+- *The files:* the same bytes the browser download gives for the same transcript and settings (the
+  server renders them with the same code and writes them as sent, UTF-8 with no line ends changed).
+
+**Open folder.** New route `POST /api/export-folder/{id}/open`. The server opens only a folder it has
+itself written an export into since it started: `POST /api/export-to-folder` returns an id for the
+folder (one per folder), and the page sends that id, never a path. An id it didn't give (or one from
+before a restart) is refused with "this server hasn't exported into that folder since it started"; a
+folder deleted since gives "Couldn't open the folder: the folder … no longer exists." beside the
+button. Batch's Open folder route is unchanged; both share the opening and the missing-folder check.
+
+**Found and fixed on the way:** the first version checked the folder with Python's `tempfile`, which on
+Windows retries a refused file for ever, so a folder that refused new files left the request spinning.
+The check is now one exclusive file create, refused at once.
+
+**CLI and MCP.** `export` now goes through the same route (`/api/export-to-folder`), so the page and
+the CLI share one code path for writing as well as rendering; before, the CLI fetched each format from
+`/api/export` and wrote the file itself. What it does is unchanged: it still makes a missing `--out`
+folder and still writes over a file of the same name (the route's `replace`), and the transcript it is
+reading is still never written over. Its default folder differs from the page's, and was left as it
+is: `export` with no `--out` writes beside the transcript file, or into the current folder for a job
+or batch id; the page starts beside the recording. No new command: they return the paths written.
+
+Checked: 18 new tests in `tests/test_export_to_folder.py` (each format alone, under nine sets of
+options, on a transcript edited as the page edits it, byte for byte against the download; four formats
+against the downloaded zip; `_2` and `_3`; every refusal, with a real folder denied new files; Open
+folder on an exported folder, an unknown id, a restarted server and a deleted folder, with the opening
+replaced; `folder` on an added file; `output_dir` on a Batch result; the CLI's export through the route,
+making its folder and writing over its own name). 412 tests pass, and 438 once merged with the two
+sections above. `app.js` and `labeltrack.js` pass
+`node --check`; page tags `styles.css?v=42`, `app.js?v=63`, `labeltrack.js?v=22`. In Edge, headless and
+muted, against a server on its own port and folders, at 1440 and 700 px: a faked Transcribe & Merge run
+on a real two-track file (the Folder started at the file's folder), Edit Transcript with a file opened
+by the picker (empty in a fresh page, the last folder after an export), a transcript opened from Batch
+(its output folder), the fallback download, each refusal and a deleted folder. With edits made in the
+page (a text, a speaker name, a start time, a speaker left out, Pad, Safe cut times, Chars/line, Name
+only on speaker change), all 16 files saved into a folder matched the browser's downloads byte for
+byte. No sideways scroll at either width. The real opening was tried once, on a temporary folder: one
+file explorer window opened on it. Not checked: Label Track's result in the browser (same panel, its
+start folder is one line), a network folder, Mac and Linux opening.
+
 ## Line edges on the editor's waveform, one-row single-track files and Batch's Language (2026-11-29)
 
 Three page-only changes: the last unbuilt idea of #40, and the rest of finding 10 of the 10 November

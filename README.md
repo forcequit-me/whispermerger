@@ -129,9 +129,20 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   `(Phone Ringing)`) gets the speaker *Speaker*, and a Descript line ends where the next starts.
   Exports are in WhisperMerger's own formats.
 - **Export** — SRT / TXT / CSV / JSON, all carrying start+end timing (untick **Timestamps in TXT**
-  for TXT without them; with *Show speakers* off too, it's the text alone). Tick one format for a plain
-  file or several for one zip; a summary (formats, subtitle limits, padding, edited-line timing,
-  hidden speakers, edited-line count) shows before writing, with *Don't show again*. It warns when
+  for TXT without them; with *Show speakers* off too, it's the text alone). **Folder** says where the
+  files go: the server writes them straight into it, one file per ticked format, and the page then
+  says *Saved to <folder> as <name>.srt and .json* with an **Open folder** button. It starts as the
+  recording's folder on Transcribe & Merge and Label Track (the first file's, with several), as the
+  batch's output folder for a transcript opened from Batch, and as the attached recording's folder
+  in Edit Transcript; otherwise as the folder last exported into while the page is open, or empty.
+  **Choose folder…** picks one (as in Batch), or type a full path. The folder must already exist
+  and take new files, else Export says why in red and writes nothing; a file of the same name
+  already there is kept and the new one gets `_2`, `_3` (as a Batch project does). The folder is
+  not remembered after a reload. With Folder empty, the browser downloads the files instead (one
+  format as a plain file, several as one zip) into its own download folder, which the page can't
+  see, and says so. Either way the files are the same, byte for byte. A summary (where to, formats,
+  subtitle limits, padding, edited-line timing, hidden speakers, edited-line count) shows before
+  writing, with *Don't show again*. It warns when
   lines marked *no timing* are about to be written into a format that carries times. SRT splits lines on real
   word timestamps (toggleable subtitle limits). **Pad (s)** extends each segment's start/end by N
   seconds (render-time only — source stays clean) so cut points aren't abrupt in a video editor.
@@ -139,7 +150,10 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   the start moved back and the end moved forward to the nearest silence in that speaker's own track
   (at most 0.2 s, never past the middle of the gap to the same speaker's neighbouring line, never into
   another speaker's line), so a cut made from the transcript lands in silence, not inside a sound.
-  Off (the default) writes the tight word-timing times, which subtitles want. Pad and the minimum
+  Off (the default) writes the tight word-timing times, which subtitles want; a line that starts or
+  ends on a number ("$4,000", "10%") is the exception, since word timing can't place digits: that
+  edge reaches out to the silence around the number (at most 1.5 s, never past the same speaker's
+  neighbouring line), in every format and with either choice. Pad and the minimum
   duration come on top of it; SRT splits inside a line stay on word timing. Every transcribed line
   carries both pairs (`start`/`end` and `safe_start`/`safe_end` in the JSON); where no silence lies
   within reach (sentences run together, people talking at once) the safe cut time is the line's own.
@@ -237,7 +251,10 @@ split also prints to the server console as a scrollback record (`[timing] <file>
   `<output>/<project>/` — either `<project>.{formats}` (merge) or one `<recording>.{formats}` per
   file. A failed project is skipped, not fatal. **Open folder** on a project that wrote transcripts
   shows that folder in the file explorer.
-- **Transcribe & Merge** — one-off: pick files, label tracks, run, edit, export.
+- **Transcribe & Merge** — one-off: pick files, label tracks, run, edit, export. The five conflict
+  thresholds (backchannel max words, overlap minimum, bleed window, similarity and loudness ratio)
+  sit in a closed **Merge settings** section under *Detect conflicts*, as Batch keeps them in its
+  *Merge & subtitle settings*; they are remembered and used whether it is open or closed.
 - **Label Track** — single-track files: add one (or several to sequence), auto-detected speech
   appears on a waveform, label regions per speaker, then transcribe into one transcript.
 - **Edit Transcript** — load a WhisperMerger transcript in any export format (`.json` / `.srt` /
@@ -326,7 +343,11 @@ without a timestamp gets the `no_timing` flag). A `.txt` may also be a Descript,
 DaVinci Resolve transcript; `get-transcript`, `export` and `edit-lines` take `--frame-rate`
 (`frame_rate` for MCP: any number above 0, default 30) for the frames at the end of Premiere and
 Resolve times, and other files ignore it. `export` never writes over the file it is reading;
-give another `--out` folder or `--filename`.
+give another `--out` folder or `--filename`. Its files are written by the server, as the page's
+Export into a folder is, so they are the same bytes; unlike the page, `export` makes a missing
+`--out` folder and writes over a file of the same name. With no `--out` it writes beside the
+transcript file, or into the current folder for a job or batch id (the page starts beside the
+recording instead).
 
 `edit-lines` edits a job's or a batch's transcript in place. Given a transcript file, it never
 writes over it: the edited copy goes to the `.json` file you name with `--out` (`out` for MCP),
@@ -370,9 +391,11 @@ the projects that finished, leaving their done files alone (the app's Retry butt
 A project that is still running or queued can't be retried (in the app too): wait for it, or
 cancel it first. Right after a batch is canceled, until the track in progress has stopped, a retry
 or a restart of a file is refused with "the batch is still stopping; try again in a moment". A finished batch reads "canceled" when it was canceled or every project in it
-was, and a one-transcript-per-file project when all its files were; a mix reads "done" (the app
-shows it as, for example, "1 of 3 done", in red when a file failed and grey when files were only
-canceled). `files`, `done`, `failed` and `canceled` in `get-batch` count source files, as
+was, and a one-transcript-per-file project when all its files were. Such a project reads "error"
+when none of its files is done and at least one failed (nothing of it was written; the app shows
+it as Failed, with "No file was transcribed: 3 failed"), and a mix with a done file reads "done"
+(the app shows it as, for example, "1 of 3 done", in red when a file failed and grey when files
+were only canceled). The batch itself still reads "done" when projects in it failed. `files`, `done`, `failed` and `canceled` in `get-batch` count source files, as
 `run-batch` does: a project joined into one transcript is one item that counts as every file in it.
 `failed` plus `canceled` is what a plain `retry-batch` runs again, and what the app's Retry button
 counts ("Retry 2 files"). A file that is canceled while it is

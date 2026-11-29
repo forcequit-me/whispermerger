@@ -949,17 +949,45 @@ const SAFE_CUT_TITLE = "Write each line's safe cut times in place of its own: it
   "for cutting video without chopping a sound. Off: the tight times, for subtitles. Pad is added on top. " +
   "Lines without them (times changed by hand, added lines, older or imported transcripts) keep their own.";
 
+// Export's folder, per transcript: the source recording's folder when the page knows it (set where the
+// transcript is loaded), then what is typed or chosen. A transcript with none starts from the folder
+// last exported into, while the page is open. Empty: the browser downloads the files.
+const exportFolder = new WeakMap();
+window.exportFolder = exportFolder;   // labeltrack.js (module) sets its transcript's
+let lastExportFolder = "";
+
+// The server's folder picker (Batch's "Choose folder…"): the chosen path, or "" when none was chosen.
+async function pickFolder(btn) {
+  showError(btn, "");
+  let res;
+  try { res = await fetch("/api/browse-folder", { method: "POST" }); }
+  catch { showError(btn, failText("open the folder picker", "the server didn't answer")); return ""; }
+  if (!res.ok) { showError(btn, failText("open the folder picker", await errorText(res))); return ""; }
+  return (await res.json()).path || "";
+}
+
 function buildExportPanel(container, merged) {
   // This tab's last export choices (FR-UI-9), else the defaults.
   const tabId = container.closest("section.tab")?.id || "tab";
   const was = (SAVED.export || {})[tabId] || {};
-  // One format downloads as that file; several as one zip.
+  // Into a folder: one file per format. Downloaded: one format as that file, several as one zip.
   const fmtBoxes = ["srt", "txt", "csv", "json"].map((f) => el("input", { type: "checkbox", value: f,
     checked: was.formats ? was.formats.includes(f) : f === "srt" }));
   const formats = () => fmtBoxes.filter((c) => c.checked).map((c) => c.value);
   const name = transcriptName(exportBase(merged));
   // Wide enough to read the whole name (the 120px field width cut it off).
   const filename = el("input", { value: name, size: Math.max(36, name.length), style: "width:auto" });
+  const start = exportFolder.has(merged) ? exportFolder.get(merged) : lastExportFolder;
+  // Wide enough for most paths; a narrow window shrinks it (styles.css).
+  const folder = el("input", { value: start, size: Math.max(36, Math.min(72, start.length + 1)), style: "width:auto",
+    placeholder: "empty: the browser's download folder",
+    title: "The folder Export writes into. Empty: the browser downloads the files instead." });
+  folder.oninput = () => exportFolder.set(merged, folder.value);   // kept when the editor redraws
+  const choose = el("button", { className: "ghost", textContent: "Choose folder…" });
+  choose.onclick = async () => {
+    const path = await pickFolder(choose);
+    if (path) { folder.value = path; exportFolder.set(merged, path); }
+  };
   const applyLimits = el("input", { type: "checkbox", checked: was.apply_limits ?? true });
   const cpl = el("input", { type: "number", value: was.chars_per_line ?? 42 });
   const maxLines = el("input", { type: "number", value: was.max_lines ?? 2 });
@@ -999,6 +1027,32 @@ function buildExportPanel(container, merged) {
   const btn = el("button", { className: "primary", textContent: "Export" });
   // Export's refusals, on a line under the row, at the button's end of it.
   const fail = el("div", { className: "err", style: "flex-basis:100%; text-align:right" });
+  // Where the last export went, on the line under that; kept for this transcript when the editor redraws.
+  const done = el("div", { className: "export-done" });
+  const showDone = (r) => {
+    container._exported = { merged, ...r };
+    if (!r.files) {
+      done.replaceChildren(el("span", { className: "muted", textContent: "Downloaded by the browser, into its download " +
+        "folder (the page can't tell which one). Fill in Folder to save straight into a folder." }));
+      return;
+    }
+    // "Name.srt", or "Name.srt, .txt and .json"
+    const names = r.files.map((f) => f.split(/[\\/]/).pop());
+    const rest = names.slice(1).map((n) => n.slice(n.lastIndexOf(".")));
+    const as = rest.length ? `${[names[0], ...rest.slice(0, -1)].join(", ")} and ${rest.at(-1)}` : names[0];
+    const open = el("button", { className: "ghost", textContent: "Open folder", title: "Open this folder in the file explorer" });
+    open.onclick = async () => {
+      open.disabled = true;
+      showError(open, "");
+      try {
+        const res = await fetchTO(`/api/export-folder/${r.folder_id}/open`, { method: "POST" }, 15000);
+        if (!res.ok) showError(open, failText("open the folder", await errorText(res)));
+      } catch { showError(open, failText("open the folder", "the server didn't answer")); }
+      open.disabled = false;
+    };
+    done.replaceChildren(el("span", { className: "ok", textContent: `Saved to ${r.folder} as ${as}` }), open);
+  };
+  if (container._exported?.merged === merged) showDone(container._exported);
   btn.onclick = async () => {
     fail.textContent = "";
     const options = exportOptions();
@@ -1011,9 +1065,17 @@ function buildExportPanel(container, merged) {
     const edited = segs.filter((s) => (s.flags || []).includes("edited")).length;
     const untimed = segs.filter((s) => (s.flags || []).includes("no_timing")).length;
     const safe = segs.filter((s) => s.safe_start != null && s.safe_end != null).length;
-    if (!(await confirmExport({ fmts, options, hidden, edited, untimed, safe, lines: segs.length }))) return;
-    try { await downloadExport({ ...merged, segments: segs }, fmts.join(","), filename.value || "transcript", options); }
-    catch (e) { fail.textContent = failText("export", e.message); }
+    const dir = folder.value.trim();
+    if (!(await confirmExport({ fmts, options, hidden, edited, untimed, safe, lines: segs.length, folder: dir }))) return;
+    done.replaceChildren();
+    container._exported = null;
+    const out = { ...merged, segments: segs }, base = filename.value || "transcript";
+    try {
+      if (!dir) { await downloadExport(out, fmts.join(","), base, options); showDone({}); return; }
+      const r = await saveExport(out, fmts, base, options, dir);
+      lastExportFolder = r.folder;
+      showDone(r);
+    } catch (e) { fail.textContent = failText("export", e.message); }
   };
 
   const field = (label, node, help) => el("label", { className: "field" }, el("span", { textContent: label }), node,
@@ -1024,6 +1086,7 @@ function buildExportPanel(container, merged) {
     el("div", { className: "field" }, el("span", { textContent: "Formats" }), el("div", { className: "row fmt-set" },
       ...fmtBoxes.map((c) => el("label", { className: "opt" }, c, c.value.toUpperCase())))),
     field("Filename", filename),
+    el("div", { className: "field" }, el("span", { textContent: "Folder" }), el("div", { className: "row folder-set" }, folder, choose)),
     el("label", { className: "opt" }, applyLimits, "Subtitle limits"),
     field("Chars/line", cpl, HELP.cpl), field("Max lines", maxLines, HELP.maxLines), field("Min dur (s)", minDur, HELP.minDur),
     field("Pad (s)", pad, HELP.pad), field("Edited lines", editedTiming),
@@ -1031,7 +1094,7 @@ function buildExportPanel(container, merged) {
     el("label", { className: "opt" }, onChange, "Name only on speaker change"),
     el("label", { className: "opt" }, txtTimes, "Timestamps in TXT"),
     el("label", { className: "opt", title: SAFE_CUT_TITLE }, safeCut, "Safe cut times"),
-    el("div", { className: "spacer" }), btn, fail, warn);
+    el("div", { className: "spacer" }), btn, fail, done, warn);
   panel.addEventListener("change", () => {
     (SAVED.export ||= {})[tabId] = { formats: formats(), ...exportOptions() };
     saveSettings();
@@ -1041,7 +1104,7 @@ function buildExportPanel(container, merged) {
 
 // What will shape the export, shown before writing it. "Don't show again" is remembered in this
 // browser only.
-function confirmExport({ fmts, options: o, hidden, edited, untimed, safe, lines }) {
+function confirmExport({ fmts, options: o, hidden, edited, untimed, safe, lines, folder }) {
   // Lines loaded without timing would be written at 00:00:00 in any format that carries times.
   const timedFmts = fmts.filter((f) => f !== "txt" || o.txt_timestamps).map((f) => f.toUpperCase());
   const noTiming = untimed && timedFmts.length
@@ -1052,7 +1115,8 @@ function confirmExport({ fmts, options: o, hidden, edited, untimed, safe, lines 
   try { if (!noTiming && localStorage.getItem("wm-skip-export-summary") === "1") return Promise.resolve(true); } catch {}
   const srt = fmts.includes("srt");
   const rows = [
-    ["Formats", fmts.map((f) => f.toUpperCase()).join(", ") + (fmts.length > 1 ? " (one zip)" : "")],
+    ["Formats", fmts.map((f) => f.toUpperCase()).join(", ") + (fmts.length > 1 && !folder ? " (one zip)" : "")],
+    ["Save to", folder || "the browser's download folder"],
     ["Lines", String(lines)],
     ["Subtitle limits", !srt ? "SRT only (not exported)" : o.apply_limits
       ? `on · ${o.chars_per_line} chars/line · ${o.max_lines} lines max · ${o.min_duration} s min` : "off"],
@@ -1084,6 +1148,20 @@ function confirmExport({ fmts, options: o, hidden, edited, untimed, safe, lines 
     };
     dlg.showModal();
   });
+}
+
+// Writes the files into `folder` through the server (the same bytes as the download); resolves to
+// { folder, folder_id, files }. Throws the reason when the server refuses or doesn't answer.
+async function saveExport(merged, formats, filename, options, folder) {
+  let res;
+  try {
+    res = await fetch("/api/export-to-folder", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ merged, options, filename, folder, formats }),
+    });
+  } catch { throw new Error("the server didn't answer"); }
+  if (!res.ok) throw new Error(await errorText(res));
+  return res.json();
 }
 
 // `format` is one format or several, comma-separated (the server zips several). Throws the reason
@@ -1360,6 +1438,7 @@ function pollJob(jobId, runBtn) {
           ? { file_id: uploaded[0].file_id, duration: uploaded[0].source.duration,
               trackOf: Object.fromEntries(uploaded[0].source.tracks.map((t) => [t.speaker, t.track_index])) }
           : null;
+        exportFolder.set(merged, uploaded[0]?.folder || "");   // beside the (first) recording
         renderEditor($("#editor-transcribe"), merged, preview);
         // Collapse to one line: "Done in 4m 12s · 2 tracks".
         const tracks = uploaded.reduce((n, it) => n + it.source.tracks.filter((t) => t.selected !== false).length, 0);
@@ -1470,6 +1549,8 @@ async function attachEditAudio() {
   if (!items.length) return;
   const it = items[0];
   editPreview = { file_id: it.file_id, duration: it.source.duration };
+  // Export starts beside the attached recording, unless this transcript already has a folder.
+  if (!exportFolder.has(editMerged)) exportFolder.set(editMerged, it.folder);
   $("#edit-attach-name").textContent = it.source.filename;
   renderEditor($("#editor-edit"), editMerged, editPreview);
 }
@@ -1482,8 +1563,9 @@ function readTranscriptFile(file) {
 }
 
 // name is the file's name for a dropped or chosen file, and missing for pasted text. A file's
-// refusal goes right under the drop area; pasted text's stays in the paste section.
-function loadEdit(text, name) {
+// refusal goes right under the drop area; pasted text's stays in the paste section. folder: where
+// Export starts (a Batch transcript's output folder).
+function loadEdit(text, name, folder) {
   const errSpan = $("#json-err"), fileErr = $("#edit-file-err");
   errSpan.textContent = fileErr.textContent = "";
   let merged;
@@ -1499,6 +1581,7 @@ function loadEdit(text, name) {
   merged.sources = merged.sources || [];
   merged.segments.forEach((s) => { s.words = s.words || []; s.flags = s.flags || []; });
   if (name) openedName.set(merged, name);
+  if (folder) exportFolder.set(merged, folder);
   editMerged = merged; editPreview = null;
   $("#edit-attach-name").textContent = "attach the source file to scrub the waveform & play lines";
   showError($("#edit-attach"), "");
@@ -2347,8 +2430,8 @@ async function openBatchResult(url, b) {
   try {
     const r = await fetchTO(url, {}, 30000);
     if (!r.ok) throw new Error((await errorText(r)) || r.statusText);
-    const { merged, source_path } = await r.json();
-    loadEdit(JSON.stringify(merged), "result.json");
+    const { merged, source_path, output_dir } = await r.json();
+    loadEdit(JSON.stringify(merged), "result.json", output_dir);
     if (source_path) {
       const a = await fetchTO("/api/add-path", { method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ paths: [source_path] }) }, 60000);
