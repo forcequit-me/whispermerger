@@ -233,6 +233,12 @@ table.editor tr.flag-overlap { background: rgba(217, 164, 65, .07); }
 table.editor tr.flag-backchannel { background: rgba(91, 157, 255, .07); }
 table.editor tr.flag-bleed_suspected { background: rgba(224, 98, 94, .07); }
 table.editor td.tc input { width: 116px; }   /* fits HH:MM:SS.ss in monospace without clipping */
+/* A start or end that can't be cut in silence (flag unsafe_cut_start / unsafe_cut_end): a small muted dot
+   in that time box's corner, not a row tint. It sits on a quarter to a third of a real recording's lines;
+   the box's hover text says what it means. */
+table.editor td.tc { position: relative; }
+table.editor td.tc.cut-in-sound::after { content: ""; position: absolute; top: 9px; right: 11px;
+  width: 5px; height: 5px; border-radius: 50%; background: var(--muted); pointer-events: none; }
 /* Narrow windows: smaller time boxes (12 px readout type), so the Text column keeps more room. */
 @media (max-width: 900px) { table.editor td.tc input { width: 100px; min-height: 35px; font-size: 12px; } }
 /* Sized to the longest speaker name (--spk-ch, set by buildTable), within 96–260 px. */
