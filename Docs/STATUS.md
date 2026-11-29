@@ -2614,7 +2614,30 @@ run, then `release-gpu`: the server process kept about 0.3 GB (its CUDA context)
 started, with browsers, a chat app and other desktop programs open. The server's process is
 listed among the card's users, as every process with a CUDA context is on Windows.
 
-451 tests pass (1 new, `tests/test_shutdown.py`).
+453 tests pass after merging the bleed-window change (452 before, 1 new: `tests/test_shutdown.py`).
+
+## Bleed window default is now 2 seconds (2026-11-29)
+
+**What changed.** The merge setting `bleed_window_seconds` (how far apart two lines from different
+tracks may start and still be compared as one voice picked up by two microphones) now defaults to
+2.0 instead of 1.0: in the merge engine, the server's API, the CLI (`--bleed-window-seconds`), the
+MCP tools `transcribe` and `run_batch`, and the page's *Bleed window (s)* fields on Transcribe &
+Merge and in Batch. Only lines that overlap in time are compared, as before; `bleed_similarity`
+(0.7) and `bleed_prefer_ratio` (2.0) are unchanged.
+
+**Why.** In the simulated-bleed measurement above (2026-11-28), a faint bleed copy is often timed a
+little differently from the original, so its line starts more than 1 s away. At 2 s, 632 of 688
+transcribed bleed copies were flagged against 591 at 1 s, with nothing flagged in either control.
+
+**Saved page settings.** Transcribe & Merge remembers a field only once someone changes it, so a
+remembered bleed window there was chosen and is kept. Batch remembers all its merge settings
+together, so a remembered 1 there cannot be told from the old default: the page drops a remembered
+1 once, on the first load after the update, and Batch then shows 2. Any other remembered value is
+kept, and a 1 chosen after that first load is kept too.
+
+Tests: the default is 2.0 in the merge engine, the API, both actions and the CLI; two alike lines
+that overlap with starts 1.5 s apart are flagged by default and not with the window at 1. Page tag
+`app.js?v=66`. 452 tests pass (450 before, 2 new).
 
 ## Partial / outstanding (v1 polish)
 
