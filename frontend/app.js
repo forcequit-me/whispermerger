@@ -335,8 +335,10 @@ function renderEditor(container, merged, preview) {
   container.innerHTML = "";
   container.append(buildToolbar(container, merged), buildSpeakerBar(container, merged),
     buildExportPanel(container, merged));
-  if (preview) { container.append(buildPreviewBar(preview)); container.append(buildWaveform(preview)); }
+  if (preview) { container.append(buildPreviewBar(preview)); container.append(buildWaveform(container, preview)); }
+  else container._drawEdges = null;
   container.append(buildTable(container, merged, preview));
+  if (container._drawEdges) container._waveShown();
 }
 
 // Per-line ▶ on a multi-track file: false = that speaker's track only, true = all tracks mixed.
@@ -389,17 +391,37 @@ function drawTimeRuler(canvas, from, to, dur) {
 }
 window.drawTimeRuler = drawTimeRuler;
 
+// "Show line edges" on the editor's waveform: off by default, kept for the browser session.
+let _lineEdges = null;
+function lineEdgesOn() {
+  if (_lineEdges === null) {
+    try { _lineEdges = sessionStorage.getItem("wm-line-edges") === "on"; } catch { _lineEdges = false; }
+  }
+  return _lineEdges;
+}
+// Line edges are drawn while the view gives them EDGE_ROOM px each on average; zoomed out further, the
+// lines show only as bars along the foot. Even then, an edge closer than EDGE_GAP px to the last one
+// drawn is left out.
+const EDGE_ROOM = 8, EDGE_GAP = 4;
+
 // Lightweight canvas waveform fed by server-side peaks (/api/peaks). No full-audio download.
 // Click to play from that point (input-seek clip); horizontal zoom for precision on long files.
-function buildWaveform(preview) {
+// Its zoom, amp, scroll and peaks stay while the editor is drawn again for the same file.
+function buildWaveform(container, preview) {
+  if (container._wave?.file_id !== preview.file_id)
+    container._wave = { file_id: preview.file_id, zoom: 1, amp: 1, scroll: 0, peaks: null, duration: 0 };
+  const kept = container._wave;
   const scroller = el("div", { style: "overflow-x:auto; background:var(--panel-2); border:1px solid var(--line); border-radius:8px" });
   const canvas = el("canvas", { height: 120, style: "display:block; height:120px; cursor:pointer" });
   const ruler = el("canvas", { style: "display:block; height:18px" });   // scrolls with the waveform
-  scroller.append(ruler, canvas);
-  const zoom = el("input", { type: "range", min: 1, max: 20, value: 1, step: 1, title: "horizontal zoom" });
-  const vzoom = el("input", { type: "range", min: 1, max: 20, value: 1, step: 0.5, title: "vertical (amplitude) zoom — for quiet audio" });
+  // Line edges go on a canvas the width of the view, kept over the visible stretch, so a long
+  // recording draws only what is in view and the playhead's frames never redraw them.
+  const overlay = el("canvas", { height: 120, style: "position:absolute; top:0; left:0; height:120px; pointer-events:none; display:none" });
+  scroller.append(ruler, el("div", { style: "position:relative" }, canvas, overlay));
+  const zoom = el("input", { type: "range", min: 1, max: 20, value: kept.zoom, step: 1, title: "horizontal zoom" });
+  const vzoom = el("input", { type: "range", min: 1, max: 20, value: kept.amp, step: 0.5, title: "vertical (amplitude) zoom — for quiet audio" });
   const status = el("span", { className: "muted", textContent: "loading waveform…" });
-  let peaks = [], duration = preview.duration || 1, playhead = 0, raf = 0;
+  let peaks = kept.peaks || [], duration = kept.duration || preview.duration || 1, playhead = 0, raf = 0;
 
   const draw = () => {
     const base = Math.max(scroller.clientWidth || 600, 600);
@@ -421,9 +443,95 @@ function buildWaveform(preview) {
     ctx.fillRect((playhead / duration) * w, 0, 2, h);
   };
 
-  fetch(`/api/peaks/${preview.file_id}`)
+  // Line edges (#40), for the lines the table shows: a solid line at a line's own start and end
+  // (with a short arm pointing into the line, so a start and an end read apart), a dashed line at
+  // its safe cut time where that lies 2 px or more away (the arm reaches out to it), a muted dot
+  // where that end can't be cut in silence, and a bar along the foot where the line runs. The line
+  // you are on (its row has the typing cursor, or its play button was pressed) is drawn on top in
+  // signal blue. Zoomed out, the edges give way to the bars (EDGE_ROOM, EDGE_GAP); the line you are
+  // on keeps its marks.
+  const edges = el("input", { type: "checkbox", checked: lineEdgesOn() });
+  const legend = el("div", { className: "muted", style: "font-size:12px; margin-top:4px; display:none",
+    textContent: "Solid: a line's start and end · dashed: its safe cut time, where that differs · dot: that end " +
+      "can't be cut in silence · blue: the line you are on · bar at the foot: where each line runs. " +
+      "Zoomed out, where the edges would crowd, only the bars show." });
+  const drawEdges = () => {
+    const on = edges.checked && peaks.length > 0;
+    overlay.style.display = legend.style.display = on ? "" : "none";
+    if (!on) return;
+    const vw = scroller.clientWidth, h = overlay.height, left = scroller.scrollLeft;
+    overlay.width = vw; overlay.style.width = vw + "px"; overlay.style.left = left + "px";
+    const pps = canvas.width / duration, x = (t) => t * pps - left, t0 = left / pps, t1 = (left + vw) / pps;
+    const css = getComputedStyle(document.documentElement);
+    const muted = css.getPropertyValue("--muted").trim() || "#9aa3b2", accent = css.getPropertyValue("--accent").trim() || "#5b9dff";
+    const ctx = overlay.getContext("2d");
+    ctx.clearRect(0, 0, vw, h);
+    const lines = (container._shownSegs || []).filter((s) => s.end > s.start && !(s.flags || []).includes("no_timing")
+      && (s.safe_end ?? s.end) >= t0 && (s.safe_start ?? s.start) <= t1);
+    const bar = (s, color, alpha) => {
+      ctx.globalAlpha = alpha; ctx.fillStyle = color;
+      const a = x(s.start), b = x(s.end);
+      ctx.fillRect(a, h - 3, Math.max(1, b - a), 3);
+      const sa = x(s.safe_start ?? s.start), sb = x(s.safe_end ?? s.end);   // the safe stretch, thinner
+      if (a - sa >= 1) ctx.fillRect(sa, h - 2, a - sa, 1);
+      if (sb - b >= 1) ctx.fillRect(b, h - 2, sb - b, 1);
+    };
+    const mark = (s, side, color) => {
+      const dir = side === "start" ? 1 : -1, tx = Math.round(x(s[side])) + 0.5;
+      const safe = side === "start" ? s.safe_start : s.safe_end, sx = safe == null ? tx : Math.round(x(safe)) + 0.5;
+      ctx.globalAlpha = 0.9; ctx.strokeStyle = ctx.fillStyle = color; ctx.lineWidth = 1;
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.moveTo(tx, 0); ctx.lineTo(tx, h);
+      const far = Math.abs(sx - tx) >= 2 ? sx : tx;   // the arm runs from the safe cut into the line
+      ctx.moveTo(far, 0.5); ctx.lineTo(tx + 3 * dir, 0.5);
+      ctx.moveTo(tx, h - 4.5); ctx.lineTo(tx + 3 * dir, h - 4.5);
+      ctx.stroke();
+      if (far !== tx) {
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath(); ctx.moveTo(sx, 0); ctx.lineTo(sx, h - 4); ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      if ((s.flags || []).includes(`unsafe_cut_${side}`)) {
+        ctx.beginPath(); ctx.arc(tx + 4 * dir, 8, 2.5, 0, 2 * Math.PI); ctx.fill();
+      }
+    };
+    const active = lines.includes(container._activeSeg) ? container._activeSeg : null;
+    lines.forEach((s) => { if (s !== active) bar(s, muted, 0.5); });
+    const all = [];
+    if (lines.length * 2 * EDGE_ROOM <= vw)
+      lines.forEach((s) => { if (s !== active) all.push([x(s.start), s, "start"], [x(s.end), s, "end"]); });
+    all.sort((a, b) => a[0] - b[0]);
+    let last = -Infinity;
+    for (const [ex, s, side] of all) if (ex - last >= EDGE_GAP) { mark(s, side, muted); last = ex; }
+    if (active) { bar(active, accent, 0.9); mark(active, "start", accent); mark(active, "end", accent); }
+    ctx.globalAlpha = 1;
+  };
+  edges.onchange = () => {
+    _lineEdges = edges.checked;
+    try { sessionStorage.setItem("wm-line-edges", edges.checked ? "on" : ""); } catch {}
+    drawEdges();
+  };
+  let edgeRaf = 0;
+  scroller.onscroll = () => {
+    kept.scroll = scroller.scrollLeft;
+    if (!edgeRaf) edgeRaf = requestAnimationFrame(() => { edgeRaf = 0; drawEdges(); });
+  };
+  container._drawEdges = drawEdges;
+  // Once the editor is in the page: the kept scroll back, and the waveform drawn at once when its
+  // peaks are already here.
+  container._waveShown = () => {
+    if (!kept.peaks) return;
+    draw(); scroller.scrollLeft = kept.scroll; drawEdges();
+  };
+
+  if (kept.peaks) status.textContent = "click to play · zoom for precision";
+  else fetch(`/api/peaks/${preview.file_id}`)
     .then((r) => r.json())
-    .then((d) => { peaks = d.peaks || []; duration = d.duration || duration; status.textContent = "click to play · zoom for precision"; draw(); })
+    .then((d) => {
+      peaks = kept.peaks = d.peaks || []; duration = kept.duration = d.duration || duration;
+      status.textContent = "click to play · zoom for precision"; draw(); drawEdges();
+    })
     .catch(() => { status.textContent = "waveform unavailable"; });
 
   canvas.onclick = (e) => {
@@ -440,8 +548,8 @@ function buildWaveform(preview) {
     };
     raf = requestAnimationFrame(tick);
   };
-  zoom.oninput = draw;
-  vzoom.oninput = draw;
+  zoom.oninput = () => { kept.zoom = +zoom.value; draw(); drawEdges(); };
+  vzoom.oninput = () => { kept.amp = +vzoom.value; draw(); };
 
   // Multi-track source: a line's ▶ can play just that speaker's mic, or every track mixed.
   const tracks = new Set(Object.values(preview.trackOf || {}).filter((t) => t != null));
@@ -460,10 +568,13 @@ function buildWaveform(preview) {
   return el("div", {},
     el("div", { className: "row", style: "margin:10px 0 6px" },
       el("span", { className: "muted", textContent: "Waveform" }), status,
-      el("div", { className: "spacer" }), lineMode,
+      el("div", { className: "spacer" }),
+      el("label", { className: "opt", title: "Mark each shown line's start and end, and its safe cut times, on the waveform" },
+        edges, "Show line edges"),
+      lineMode,
       el("span", { className: "muted", textContent: "zoom" }), zoom,
       el("span", { className: "muted", textContent: "amp" }), vzoom),
-    scroller);
+    scroller, legend);
 }
 
 function buildPreviewBar(preview) {
@@ -628,10 +739,12 @@ function buildTable(container, merged, preview) {
     tbody);
 
   const show = container._show && SHOW[container._show];
+  container._shownSegs = [];   // the waveform's line edges mark these
   merged.segments.forEach((seg, i) => {
     if (container._disabled.has(seg.speaker)) return;  // hidden — toggle the speaker back on to show
     if (show && !show(seg) && !container._keep.has(seg)) return;   // Show: only some lines
     if (show) container._keep.add(seg);
+    container._shownSegs.push(seg);
     tbody.append(buildRow(container, merged, seg, i, preview));
   });
   return table;
@@ -643,7 +756,7 @@ function buildRow(container, merged, seg, i, preview) {
   const snapshot = JSON.stringify(seg);
 
   const spk = el("input", { value: seg.speaker, title: seg.speaker });
-  spk.oninput = () => { seg.speaker = spk.title = spk.value; handEdited(); };
+  spk.oninput = () => { seg.speaker = spk.title = spk.value; handEdited(); container._drawEdges?.(); };
 
   const start = el("input", { value: fmtTimeShort(seg.start), title: safeCutTitle(seg, "start") });
   const end = el("input", { value: fmtTimeShort(seg.end), title: safeCutTitle(seg, "end") });
@@ -666,8 +779,14 @@ function buildRow(container, merged, seg, i, preview) {
     renderFlags(flagsCell, seg);
     tr.classList.remove("flag-no_timing");
   };
-  start.onchange = () => { seg.start = parseTime(start.value); timed(); handEdited(); };
-  end.onchange = () => { seg.end = parseTime(end.value); timed(); handEdited(); };
+  start.onchange = () => { seg.start = parseTime(start.value); timed(); handEdited(); container._drawEdges?.(); };
+  end.onchange = () => { seg.end = parseTime(end.value); timed(); handEdited(); container._drawEdges?.(); };
+  // The line you are on stands out on the waveform's line edges.
+  tr.addEventListener("focusin", () => {
+    if (container._activeSeg === seg) return;
+    container._activeSeg = seg;
+    container._drawEdges?.();
+  });
 
   const txt = el("textarea", { value: seg.text, rows: 1 });
   txt.oninput = () => {
@@ -1870,24 +1989,25 @@ function buildFileRow(proj, fi) {
   const rm = el("button", { className: "ghost icon-only danger", title: "Remove file" }, icon("close"));
   rm.onclick = () => { proj.files.splice(fi, 1); renderProjects(); };
 
-  wrap.append(el("div", { className: "track-row" },
-    el("span", { className: "ti", textContent: `${fi + 1}.` }),
-    el("span", { textContent: f.source.filename, style: "flex:1" }),
-    el("span", { className: "dur muted", textContent: fmtElapsed(f.source.duration) }),
-    up, down, rm));
-
-  f.source.tracks.forEach((t) => {
+  const speakerBox = (t) => {
     const spk = el("input", { value: t.speaker, size: 12 });
     spk.oninput = () => { t.speaker = spk.value; };
-    if (f.source.tracks.length > 1) {
-      const sel = el("input", { type: "checkbox", checked: t.selected !== false });
-      sel.onchange = () => { t.selected = sel.checked; };
-      wrap.append(el("div", { className: "track-row" },
-        sel, el("span", { className: "ti", textContent: `track ${t.track_index + 1}` }), spk));
-    } else {
-      wrap.append(el("div", { className: "track-row" },
-        el("span", { className: "ti", textContent: "speaker" }), spk));
-    }
+    return spk;
+  };
+  // One track: its speaker box sits on the file's own row (it wraps under the name when narrow).
+  const one = f.source.tracks.length === 1;
+  wrap.append(el("div", { className: "track-row" + (one ? " one-track" : "") },
+    el("span", { className: "ti", textContent: `${fi + 1}.` }),
+    el("span", { className: "fname", textContent: f.source.filename }),
+    one ? el("span", { className: "one-spk" }, el("span", { className: "ti", textContent: "speaker" }), speakerBox(f.source.tracks[0])) : "",
+    el("span", { className: "fctl" }, el("span", { className: "dur muted", textContent: fmtElapsed(f.source.duration) }),
+      up, down, rm)));
+
+  if (!one) f.source.tracks.forEach((t) => {
+    const sel = el("input", { type: "checkbox", checked: t.selected !== false });
+    sel.onchange = () => { t.selected = sel.checked; };
+    wrap.append(el("div", { className: "track-row" },
+      sel, el("span", { className: "ti", textContent: `track ${t.track_index + 1}` }), speakerBox(t)));
   });
   return wrap;
 }
