@@ -337,7 +337,7 @@ function renderEditor(container, merged, preview) {
   });
   // Per-speaker export toggles, keyed to the loaded transcript: a new `merged` resets them,
   // in-place re-renders (same object) keep them.
-  if (container._merged !== merged) { container._merged = merged; container._disabled = new Set(); }
+  if (container._merged !== merged) { container._merged = merged; container._disabled = new Set(); setShow(container, ""); }
   container.innerHTML = "";
   container.append(buildToolbar(container, merged), buildSpeakerBar(container, merged),
     buildExportPanel(container, merged));
@@ -518,13 +518,51 @@ function buildToolbar(container, merged) {
   addBtn.onclick = () => {
     const last = merged.segments[merged.segments.length - 1];
     const seg = addLineAfter(merged, merged.segments.length - 1, last ? last.speaker : "Speaker");
+    container._keep.add(seg);
     renderEditor(container, merged);
     focusLine(container, seg);
   };
 
   return el("div", { className: "row", style: "margin-bottom:12px" },
     el("span", { className: "muted", textContent: "Speaker:" }), from, to, renameBtn, removeBtn,
-    el("div", { className: "spacer" }), addBtn);
+    el("div", { className: "spacer" }), buildShowSwitch(container, merged), addBtn);
+}
+
+// The two unsafe cut flags (#40): that end's safe cut time still sits inside sound. Shown as a small
+// mark in the line's Start or End box, not as a Notes chip or a row tint.
+const CUT_FLAGS = ["unsafe_cut_start", "unsafe_cut_end"];
+// "Flagged" lines are the ones the table tints: overlap, possible bleed, backchannel.
+const TINT_FLAGS = ["overlap", "bleed_suspected", "backchannel"];
+const SHOW = {
+  flagged: (s) => (s.flags || []).some((f) => TINT_FLAGS.includes(f)),
+  cut: (s) => (s.flags || []).some((f) => CUT_FLAGS.includes(f)),
+};
+
+// Which lines the table shows. `_keep` holds lines that stay in view while a choice is on, even once
+// they no longer match it: every line already shown, and lines added since, so nothing vanishes
+// under the hand. A new choice starts it again.
+function setShow(container, show) { container._show = show; container._keep = new WeakSet(); }
+
+// Show: all lines, only the flagged ones, or only those that can't be cut in silence. A view only:
+// edits work on the full list, and Export always writes every line.
+function buildShowSwitch(container, merged) {
+  const included = merged.segments.filter((s) => !container._disabled.has(s.speaker));
+  const n = (f) => included.filter(f).length.toLocaleString();
+  const pick = el("select", { title: "Show only some of the lines. Editing works the same; Export always writes every line." },
+    el("option", { value: "", textContent: `All lines (${included.length.toLocaleString()})` }),
+    el("option", { value: "flagged", textContent: `Flagged lines (${n(SHOW.flagged)})`,
+      title: "Lines flagged as an overlap, a possible bleed or a backchannel" }),
+    el("option", { value: "cut", textContent: `Can't cut in silence (${n(SHOW.cut)})`,
+      title: "Lines whose start or end has no silence beside it: a cut there lands inside sound" }));
+  pick.value = container._show || "";
+  pick.onchange = () => { setShow(container, pick.value); renderEditor(container, merged); };
+  const out = el("div", { className: "row" }, el("span", { className: "muted", textContent: "Show:" }), pick);   // wraps as one
+  if (container._show) {
+    const shown = included.filter((s) => SHOW[container._show](s) || container._keep.has(s)).length;
+    out.append(el("span", { className: "muted",
+      textContent: `${shown.toLocaleString()} of ${included.length.toLocaleString()} lines shown · Export writes every line` }));
+  }
+  return out;
 }
 
 const NEW_LINE_SECONDS = 2;  // how long an added line is, at most (as NEW_LINE_SECONDS in actions.py)
@@ -583,7 +621,8 @@ function buildSpeakerBar(container, merged) {
 function buildTable(container, merged, preview) {
   const tbody = el("tbody");
   // "Notes" column only shows once a visible line carries a flag (conflict / edited).
-  const hasNotes = merged.segments.some((s) => !container._disabled.has(s.speaker) && (s.flags || []).length);
+  const hasNotes = merged.segments.some((s) => !container._disabled.has(s.speaker) &&
+    (s.flags || []).some((f) => !CUT_FLAGS.includes(f)));
   // Speaker column fits the longest name (CSS caps it; longer names show in full on hover).
   const longest = merged.segments.reduce((n, s) => Math.max(n, (s.speaker || "").length), 0);
   const table = el("table", { className: "editor" + (hasNotes ? " has-notes" : ""), style: `--spk-ch:${longest}` },
@@ -594,8 +633,11 @@ function buildTable(container, merged, preview) {
       el("th", { className: "act-col", textContent: "" }))),
     tbody);
 
+  const show = container._show && SHOW[container._show];
   merged.segments.forEach((seg, i) => {
     if (container._disabled.has(seg.speaker)) return;  // hidden — toggle the speaker back on to show
+    if (show && !show(seg) && !container._keep.has(seg)) return;   // Show: only some lines
+    if (show) container._keep.add(seg);
     tbody.append(buildRow(container, merged, seg, i, preview));
   });
   return table;
@@ -611,12 +653,17 @@ function buildRow(container, merged, seg, i, preview) {
 
   const start = el("input", { value: fmtTimeShort(seg.start), title: safeCutTitle(seg, "start") });
   const end = el("input", { value: fmtTimeShort(seg.end), title: safeCutTitle(seg, "end") });
-  // A line whose speaker, start or end is changed by hand loses its safe cut times (as edit_lines does):
-  // they were found for its old times on its old speaker's track. Export then uses its own times.
+  const startCell = el("td", { className: "tc" + (seg.flags.includes("unsafe_cut_start") ? " cut-in-sound" : "") }, start);
+  const endCell = el("td", { className: "tc" + (seg.flags.includes("unsafe_cut_end") ? " cut-in-sound" : "") }, end);
+  // A line whose speaker, start or end is changed by hand loses its safe cut times and its unsafe cut
+  // marks (as edit_lines does): they were found for its old times on its old speaker's track. Export
+  // then uses its own times.
   const handEdited = () => {
-    if (seg.safe_start == null && seg.safe_end == null) return;
+    if (seg.safe_start == null && seg.safe_end == null && !seg.flags.some((f) => CUT_FLAGS.includes(f))) return;
     delete seg.safe_start; delete seg.safe_end;
+    seg.flags = seg.flags.filter((f) => !CUT_FLAGS.includes(f));
     start.title = end.title = "";
+    startCell.classList.remove("cut-in-sound"); endCell.classList.remove("cut-in-sound");
   };
   // A line loaded without timing loses its "no timing" mark once it has a start and a later end.
   const timed = () => {
@@ -671,14 +718,18 @@ function buildRow(container, merged, seg, i, preview) {
     rowActions.append(jump);
   }
   const add = el("button", { className: "ghost icon-only", title: "Add a line after this one" }, icon("plus"));
-  add.onclick = () => { const added = addLineAfter(merged, i, seg.speaker); renderEditor(container, merged); focusLine(container, added); };
+  add.onclick = () => {
+    const added = addLineAfter(merged, i, seg.speaker);
+    container._keep.add(added);
+    renderEditor(container, merged); focusLine(container, added);
+  };
   rowActions.append(add, del);
   const actions = el("td", { className: "act-col" }, rowActions);
 
   tr.append(
     el("td", { className: "spk" }, spk),
-    el("td", { className: "tc" }, start),
-    el("td", { className: "tc" }, end),
+    startCell,
+    endCell,
     el("td", { className: "txt" }, txt),
     flagsCell,
     actions);
@@ -692,6 +743,9 @@ function buildRow(container, merged, seg, i, preview) {
 // track, which Export's "Safe cut times" writes in place of the line's own. Nothing when it has none.
 function safeCutTitle(seg, side) {
   const t = side === "start" ? seg.safe_start : seg.safe_end;
+  if ((seg.flags || []).includes(`unsafe_cut_${side}`))
+    return `The ${side} of this line has no silence ${side === "start" ? "before" : "after"} it: a cut here lands ` +
+      "inside sound (no silence within 0.2 s, or another line in the way).";
   if (t == null) return "";
   const own = side === "start" ? seg.start : seg.end;
   const d = Math.abs(own - t);
@@ -702,7 +756,7 @@ function safeCutTitle(seg, side) {
 
 function renderFlags(cell, seg) {
   cell.innerHTML = "";
-  for (const f of seg.flags || [])
+  for (const f of (seg.flags || []).filter((f) => !CUT_FLAGS.includes(f)))
     cell.append(el("span", { className: `chip ${f}`, textContent: f === "no_timing" ? "no timing" : f === "bleed_suspected" ? "possible bleed" : f }));
 }
 

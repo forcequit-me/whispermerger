@@ -11,6 +11,11 @@ below the track's noise floor (10th percentile of the frames that are not digita
 or more than 40 dB under the track's loud speech (95th percentile), whichever is higher. Silence is a
 run of quiet frames at least 50 ms long. The start and the end of the track count as silence too.
 
+An edge sits inside sound when at least INSIDE of sound lies outside it before the nearest silence (part
+1's tolerance: less than that is one 10 ms frame, the frames' own resolution). A line whose safe cut
+start or end still sits inside sound (no silence in reach, or the move was stopped by a neighbour) is
+marked with the flag `unsafe_cut_start` or `unsafe_cut_end` (merge.add_safe_cuts).
+
 Pure numpy apart from reading the wav; no GPU.
 """
 
@@ -27,6 +32,7 @@ RANGE_DB = 40.0        # ...or more than this under the track's loud speech (95t
 DIGITAL_SILENCE_DB = -100.0
 MIN_SILENCE = 0.05     # a silence is at least this long
 SAFE_REACH = 0.2       # a safe cut time moves at most this far from the line's own time
+INSIDE = 0.02          # an edge with at least this much sound outside it sits inside sound
 
 
 def frame_db(x: np.ndarray, sr: int = 16000, hop: float = HOP) -> np.ndarray:
@@ -132,3 +138,8 @@ class TrackSilence:
             return t
         target = (j + 1) * self.hop if side == "start" else j * self.hop
         return target if abs(target - t) <= reach + 1e-9 else None
+
+    def in_sound(self, t: float, side: str) -> bool:
+        """Whether a cut at edge `t` lands inside sound: at least INSIDE of sound outside it (before a
+        start, after an end) before the nearest silence."""
+        return self.cut(t, side, float("inf")) >= INSIDE - 1e-9

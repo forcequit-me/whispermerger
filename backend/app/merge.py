@@ -38,6 +38,13 @@ RmsFn = Callable[[int, float, float], float]
 # (`TrackSilence.safe_time`): the edge itself, the nearest silence outward within reach, or None when
 # there is none within reach.
 SilenceFn = Callable[[int, float, str], Optional[float]]
+# With it, the companion hook: (track index, edge time in the track's own time, side) -> whether a cut
+# there lands inside sound (`TrackSilence.in_sound`), for the unsafe cut marks.
+SoundFn = Callable[[int, float, str], bool]
+
+# The flags of a line whose safe cut start or end still sits inside sound (#40): no silence within reach,
+# or the move to it was stopped by the same speaker's neighbouring line or by another speaker's line.
+UNSAFE_CUT = {"start": "unsafe_cut_start", "end": "unsafe_cut_end"}
 
 
 class BackchannelRender(str, Enum):
@@ -48,7 +55,7 @@ class BackchannelRender(str, Enum):
 
 @dataclass
 class MergeOptions:
-    detect_conflicts: bool = True           # off -> just interleave by time, no flags
+    detect_conflicts: bool = True           # off -> just interleave by time, no conflict flags
     backchannel_max_words: int = 4          # FR-MG-2: "under N words"
     backchannel_render: BackchannelRender = BackchannelRender.PARENTHETICAL  # OQ-2 default
     overlap_min_seconds: float = 2.0        # FR-MG-3: "several seconds"
@@ -156,7 +163,8 @@ def _apply_backchannel_render(segments: list[Segment], render: BackchannelRender
     return out
 
 
-def add_safe_cuts(segments: Sequence[Segment], safe_fn: Callable[[Segment, str], Optional[float]]) -> None:
+def add_safe_cuts(segments: Sequence[Segment], safe_fn: Callable[[Segment, str], Optional[float]],
+                  in_sound: Optional[Callable[[Segment, str, float], bool]] = None) -> None:
     """Give every line its safe cut start and end (#40), in place. `safe_fn(line, "start" | "end")`
     is where a cut at that edge lands in the line's own track's silence (None: no silence in reach).
 
@@ -165,7 +173,12 @@ def add_safe_cuts(segments: Sequence[Segment], safe_fn: Callable[[Segment, str],
     speaker never get overlapping safe cut times (they may meet in the middle); and the stretch it
     adds never overlaps another speaker's line, since a cut there would land in that speaker's sound
     (a line flagged as bleed is the same voice on another microphone, so it doesn't count). Otherwise,
-    and when there's no silence in reach, the safe cut time is the line's own time."""
+    and when there's no silence in reach, the safe cut time is the line's own time.
+
+    A line whose safe cut time stayed on its own time inside sound gets the flag UNSAFE_CUT[side]: a cut
+    there chops a sound. `in_sound(line, side, t)` says whether a cut at t, that edge's safe cut time as
+    stored (rounded to 1 ms), lands inside sound (at least silence.INSIDE of sound outside it); without
+    it, any edge safe_fn doesn't report as in silence is."""
     def mid(a: float, b: float) -> float:
         return (a + b) / 2
 
@@ -189,16 +202,28 @@ def add_safe_cuts(segments: Sequence[Segment], safe_fn: Callable[[Segment, str],
     own: dict[str, list[Segment]] = {}
     for s in sorted(segments, key=lambda s: (s.start, s.end)):
         own.setdefault(s.speaker, []).append(s)
+    def unsafe(seg: Segment, side: str, found: Optional[float]) -> bool:
+        """The edge stays on its own time: whether that is inside sound."""
+        if in_sound is not None:
+            return in_sound(seg, side, seg.safe_start if side == "start" else seg.safe_end)
+        return found is None or abs(found - (seg.start if side == "start" else seg.end)) > 1e-6
+
     for spk, lines in own.items():
         for k, seg in enumerate(lines):
             lo = mid(lines[k - 1].end, seg.start) if k else float("-inf")
             hi = mid(seg.end, lines[k + 1].start) if k + 1 < len(lines) else float("inf")
-            a, b = safe_fn(seg, "start"), safe_fn(seg, "end")
+            fa, fb = safe_fn(seg, "start"), safe_fn(seg, "end")
+            a, b = fa, fb
             if a is None or a >= seg.start or a < lo - 1e-9 or not clear(spk, a, seg.start):
                 a = seg.start
             if b is None or b <= seg.end or b > hi + 1e-9 or not clear(spk, seg.end, b):
                 b = seg.end
             seg.safe_start, seg.safe_end = round(a, 3), round(b, 3)
+            seg.flags = [f for f in seg.flags if f not in UNSAFE_CUT.values()]
+            if a == seg.start and unsafe(seg, "start", fa):
+                seg.flags.append(UNSAFE_CUT["start"])
+            if b == seg.end and unsafe(seg, "end", fb):
+                seg.flags.append(UNSAFE_CUT["end"])
 
 
 def merge(
@@ -210,6 +235,7 @@ def merge(
     sources: Optional[Sequence[InputSource]] = None,
     rms_fn: Optional[RmsFn] = None,
     silence_fn: Optional[SilenceFn] = None,
+    sound_fn: Optional[SoundFn] = None,
 ) -> MergedOutput:
     """Merge per-track WhisperX outputs into one conflict-flagged transcript.
 
@@ -225,6 +251,8 @@ def merge(
     silence_fn: optional hook (track index, local edge time, "start" | "end") -> where a cut there
                lands in that track's silence; with it every line gets its safe cut times
                (add_safe_cuts). Without it they stay unset.
+    sound_fn : with silence_fn, optional hook (track index, local edge time, "start" | "end") ->
+               whether a cut there lands inside sound, for the unsafe cut flags (add_safe_cuts).
     """
     if len(outputs) != len(labels):
         raise ValueError("outputs and labels must be the same length")
@@ -267,7 +295,11 @@ def merge(
             i = track_of[id(seg)]
             t = silence_fn(i, (seg.start if side == "start" else seg.end) - offs[i], side)
             return None if t is None else t + offs[i]
-        add_safe_cuts(segments, safe_fn)
+
+        def in_sound(seg: Segment, side: str, t: float) -> bool:
+            i = track_of[id(seg)]
+            return sound_fn(i, t - offs[i], side)
+        add_safe_cuts(segments, safe_fn, in_sound if sound_fn is not None else None)
 
     return MergedOutput(
         version="1.0",
