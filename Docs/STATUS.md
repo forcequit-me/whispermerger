@@ -1990,6 +1990,104 @@ own start in the safe SRT; nothing else changed.
 such as "$4,000", any other speech detector setting. Caveats as part 1: one real recording, English,
 large-v3; on tracks 1 and 2 loudness can't tell the speaker from the other person.
 
+## Lines that can't be cut in silence are marked, and a Show switch in the editor (2026-11-29, #40 option 4)
+
+Part 2 gave every line safe cut times, but where no silence lay within reach the safe time stayed on the
+line's own time, inside sound, and nothing said which lines those were. The owner cuts video from these
+transcripts, often by handing them to an AI that picks the times, so the unsafe edges are now marked.
+
+**The marks.** Two new values in a line's existing `flags` list: `unsafe_cut_start` and
+`unsafe_cut_end`, one per end, so a program knows which end is unsafe. Nothing was renamed or
+removed, and every other flag means what it did. Flags rather than new fields, because `flags` is
+already the list of per-line markers that the editor and other programs filter on, and it already
+travels in the JSON, the CSV, `get-transcript` and the MCP tools.
+- *The rule:* an end is marked when its safe cut time stayed on the line's own time and a cut there
+  lands inside sound: no silence within 0.2 s, or the move to it was stopped by the same speaker's
+  neighbouring line or by another speaker's line. An end already in silence, or moved into silence,
+  is not marked. "Inside sound" is part 1's tolerance, now in the app: at least 20 ms of sound
+  outside the edge before the nearest silence (`silence.INSIDE`, `TrackSilence.in_sound`); one 10 ms
+  frame counts as silence, the frames' own resolution. The mark is judged at the safe cut time as
+  stored (rounded to 1 ms), so it agrees with what a program reads.
+- *Where:* in `merge.add_safe_cuts`, beside the safe cut times, through a new `sound_fn` hook next
+  to `silence_fn` (Transcribe & Merge, both Batch modes, Label Track's transcription, and
+  `edge_clip_measure.py`'s `run` and `after`). They come from the audio on every run, as the safe
+  cut times do, so a cached re-run gives the same marks. The safe cut times, the tight times, the
+  silence definition and the 0.2 s reach are unchanged.
+- *Hand edits:* a line whose start, end or speaker is changed by hand (Edit Transcript or
+  `edit-lines`) loses its marks with its safe cut times; an added line has none. Text edits, renaming
+  a speaker everywhere and deleting lines keep them.
+- *Older and imported transcripts* have neither and open and export as before. A WhisperMerger CSV
+  carries its flags, marks included, and keeps them when opened again (a marked end's safe cut time
+  equals its own time, so the mark stays true for either export).
+- *Not marked:* word times, Label Track regions.
+
+**In the editor.** The marks are not chips and do not tint the row: on a real recording they sit on
+more than half the lines. A 5 px muted grey dot sits in the corner of the line's Start or End box;
+the box's hover text says "The start of this line has no silence before it: a cut here lands inside
+sound (no silence within 0.2 s, or another line in the way)." The Notes column ignores them.
+
+**The Show switch.** One box at the right of the editor's toolbar, on every tab that shows the editor
+(Transcribe & Merge, Edit Transcript, a transcript opened from Batch, Label Track): *All lines (N)*
+(the default), *Flagged lines (N)* (the tinted ones: overlap, possible bleed, backchannel) and
+*Can't cut in silence (N)* (a line with either mark). The counts are of the included speakers' lines.
+With a choice on, a line beside it says "14 of 28 lines shown · Export writes every line". Nothing
+like it existed before (checked against today's page). It is a view only: the table is still drawn
+from the full list, so a row's **+**, its delete, Rename globally and Remove speaker work on the right
+lines; a line that is shown, or added, stays in view until the choice changes, even once it no longer
+matches (a Start edited by hand drops its mark but not its row). Export always writes every line.
+No CLI or MCP side: those return the flags, and a caller filters for itself.
+
+**Measured.** `edge_clip_measure.py table` now also prints, per side, how many ends are marked and
+checks them against its own measurement of the safe cut times: marked and inside sound, inside sound
+but not marked, marked but in silence.
+
+| set | lines | starts marked | ends marked | lines with a mark | inside, not marked | marked, in silence |
+|---|---|---|---|---|---|---|
+| real recording, track 0 (own microphone) | 381 | 156 (41%) | 126 (33%) | 224 (59%) | 0 | 0 |
+| real recording, all three tracks | 1,191 | 551 | 538 | 828 | 0 | 0 |
+| generated files (7) | 335 | 66 | 62 | 112 | 0 | 0 |
+| Label Track, track 0, one speaker | 291 | 123 | 102 | 179 | 0 | 0 |
+| Label Track, track 0, two speakers taking turns | 293 | 208 | 164 | 252 | 0 | 0 |
+
+Track 0's shares are part 2's safe cut start and end still inside sound (32.3% and 24.1%) plus the
+ends with no silence even before the neighbouring line (8.7% and 8.9%), which part 2's table counted
+separately.
+
+**Part 2 checked in Batch and Label Track on the real recording** (a real multi-track meeting
+recording, 1 h 21 min, three tracks; own server, own port, cache and settings; large-v3, Auto-detect,
+word timing on).
+- *Batch, one transcript per file,* with an empty cache: 5 min; then *Batch, one
+  joined transcript* and *Transcribe & Merge*, both from the cache. With one file the two Batch modes
+  are the same transcript. All three: 1,191 lines, every one with safe cut times; the same lines,
+  safe cut times and flags as each other, and the same lines and safe cut times as part 2's live
+  Transcribe & Merge run (whose flags lack only the marks). No two lines of one speaker overlap, at
+  their tight or their safe times.
+- *Exports, tight against safe:* CSV, 434 rows differ in their times, exactly the 434 lines whose
+  safe cut time moved, and every other column is the same; SRT, the same 1,539 cues and text, 277
+  cues start earlier (each at its line's safe start); every changed end is a line's safe end, or a
+  short subtitle stretched to the one-second minimum from its now earlier start (73 end up to 0.2 s
+  sooner, as part 2 noted). 828 CSV rows carry a mark; the JSON carries all 1,089.
+- *Label Track, track 0,* through the page's routes: Detect speech gave 611 regions, 1,224 s (as part
+  2), then every region transcribed as one speaker (42 s), and the regions shared alternately between
+  two speakers, as on a single track with two people taking turns (45 s). Every line has safe cut
+  times, the marks agree with the measurement, and the safe cut times add no overlap. The lines are
+  not Transcribe & Merge's (Whisper hears only the joined regions: 291 lines against 381), but the
+  shares are alike: 42% of starts and 35% of ends marked, against 41% and 33%. With two speakers the
+  other-speaker rule stops many moves (86 starts, 64 ends), so 71% of starts are marked.
+- *Found and fixed:* one end in the two-speaker run was marked although its stored safe cut time lay
+  in silence: its own time, 4833.174999…, fell one frame earlier than the stored 4833.175. The mark is
+  now judged at the stored time; nothing else changed.
+- *Found, not fixed (Label Track's transcription, older than part 2):* its tight times overlap for
+  17 pairs of one speaker's lines, 14 of them by 20 ms and three by 2 to 19 s (one line runs 87 s
+  across the next). Transcribe & Merge has none. The safe cut times keep such edges tight, as the
+  rules say.
+
+Tests: `tests/test_unsafe_cut.py` (19, GPU-free: each case of the rule, the 20 ms tolerance, the
+rounding, both pipelines, the cache, Label Track, JSON, CSV, older and Descript files,
+`get-transcript`, `edit-lines`, the CLI and the MCP tools) and one more in
+`test_edge_clip_measure.py`; 375 in all. Screenshots of the editor with the mark and the switch were
+taken in a headless, muted browser at 1440 and 860 px.
+
 ## Partial / outstanding (v1 polish)
 
 - **FR-MG-4 bleed (P1):** detection flags `bleed_suspected`; the louder mic's line is marked

@@ -553,14 +553,18 @@ def get_transcript(source: str, full: bool = False, project: Optional[int] = Non
     """A finished transcript, from a job id, a batch id (with project or file) or a transcript file
     (a WhisperMerger .json, or an .srt, .txt or .csv; a .txt may also be a Descript, Premiere Pro or
     DaVinci Resolve transcript): lines numbered from 0 (the numbers edit_lines takes), with start and
-    end (seconds), speaker, text and flags (overlap, backchannel, edited...). Only a job, a batch
+    end (seconds), speaker, text and flags (overlap, backchannel, bleed_suspected, preferred, edited,
+    no_timing, unsafe_cut_start, unsafe_cut_end). Only a job, a batch
     result or a .json has word-level timings; a TXT line without a timestamp starts at 0 with the
     flag no_timing. A line transcribed by this version also has safe_start and safe_end: its "safe
     cut" times, the start moved back and the end moved forward to the nearest silence in that
     speaker's own track (by at most 0.2 s, never past the middle of the gap to the same speaker's
     next or previous line, never into another speaker's line), for cutting video without chopping a
     sound; equal to start and end where there's no such silence. start and end stay the tight word
-    timing, for subtitles. Lines edited by hand, added lines and older or imported transcripts have none.
+    timing, for subtitles. Where a safe cut time still sits inside sound (no silence within reach,
+    or a neighbouring line in the way), the line has the flag unsafe_cut_start or unsafe_cut_end:
+    a cut at that end chops a sound. Lines edited by hand, added lines and older or imported
+    transcripts have neither safe cut times nor these flags.
 
     full: the complete transcript including word-level timings.
     project: with a batch id: the project's number in get_batch.
@@ -576,9 +580,10 @@ def get_transcript(source: str, full: bool = False, project: Optional[int] = Non
                       for i, s in enumerate(merged["segments"])]}
 
 
-# A line's safe cut times (#40). A line whose start, end or speaker is changed by hand loses them (as
-# in the page): they were measured against the old times and the old speaker's track.
+# A line's safe cut times (#40). A line whose start, end or speaker is changed by hand loses them and its
+# unsafe cut flags (as in the page): they were measured against the old times and the old speaker's track.
 _SAFE_CUT = ("safe_start", "safe_end")
+_UNSAFE_CUT = ("unsafe_cut_start", "unsafe_cut_end")
 
 # Top-level key edit_lines puts in the .json files it writes: such a file may be edited in place.
 _EDITED_COPY = "edit_lines_copy"
@@ -623,8 +628,9 @@ def edit_lines(source: str, rename_from: Optional[str] = None, rename_to: Option
     with no timing, it has none either. The result's added_line is its number.
     frame_rate: frames per second of a Premiere Pro or DaVinci Resolve transcript's times (as get_transcript).
     A changed text is marked edited, so subtitle timing treats it like an edit made in the app.
-    A line whose speaker, start or end changes loses its safe_start and safe_end, as does an added
-    line: export with safe_cut then writes that line at its own times."""
+    A line whose speaker, start or end changes loses its safe_start and safe_end and its flags
+    unsafe_cut_start and unsafe_cut_end, and an added line has none: export with safe_cut then
+    writes that line at its own times."""
     src = Path(source).expanduser()
     dest = where = None
     if src.suffix.lower() in (".json", *_PARSERS) and src.is_file():
@@ -699,6 +705,7 @@ def edit_lines(source: str, rename_from: Optional[str] = None, rename_to: Option
             if (s["speaker"], s["start"], s["end"]) != was:
                 for k in _SAFE_CUT:
                     s.pop(k, None)
+                s["flags"] = [f for f in s.get("flags", []) if f not in _UNSAFE_CUT]
         changed += 1
     if not changed:
         raise ActionError("nothing to change: give rename_from + rename_to, or line with text/speaker/start/end/delete, "

@@ -29,7 +29,8 @@ class Segment(BaseModel):
     text: str
     words: list[Word] = Field(default_factory=list)
     # Conflict markers read by the editor for highlighting/filtering, e.g.
-    # ["overlap"], ["backchannel"], ["bleed_suspected", "preferred"].
+    # ["overlap"], ["backchannel"], ["bleed_suspected", "preferred"]. Also "unsafe_cut_start" /
+    # "unsafe_cut_end" (#40): that end's safe cut time still sits inside sound, so a cut there chops it.
     flags: list[str] = Field(default_factory=list)
     # "Safe cut" times (#40): start moved back and end moved forward to the nearest silence in the
     # speaker's own track (up to 0.2 s), for cutting video without chopping a sound. `start`/`end`
