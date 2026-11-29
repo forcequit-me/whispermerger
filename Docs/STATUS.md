@@ -2133,6 +2133,17 @@ rounding, both pipelines, the cache, Label Track, JSON, CSV, older and Descript 
 `test_edge_clip_measure.py`; 375 in all. Screenshots of the editor with the mark and the switch were
 taken in a headless, muted browser at 1440 and 860 px.
 
+**Combined with the units and durations review above:** both changes were merged together (page tags
+`styles.css?v=41`, `app.js?v=62`, `labeltrack.js?v=21`; 394 tests pass) and the editor was checked in
+a headless, muted browser at 1440, 1100, 900 and 700 px, on Edit Transcript and on a faked Transcribe &
+Merge result, with a hand-written 28-line transcript carrying both cut flags and some overlaps. The
+toolbar wraps onto more rows as the window narrows (Show and its note together, "+ Add line at end"
+last) with nothing overlapping or running off the side and no sideways scroll; the grey dots sit
+inside the Start and End boxes at both box widths; the done line reads "Done in 8m 12s". The chips
+count all of a speaker's lines, not only the shown ones ("Track 1 14 lines" beside "12 of 28 lines
+shown"): they say what each speaker adds to the export, which writes every line, so this was kept.
+Nothing needed fixing.
+
 ## Partial / outstanding (v1 polish)
 
 - **FR-MG-4 bleed (P1):** detection flags `bleed_suspected`; the louder mic's line is marked
