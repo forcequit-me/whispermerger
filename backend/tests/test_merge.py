@@ -111,6 +111,16 @@ def test_bleed_flagged_on_similar_text():
     assert all("overlap" not in s.flags for s in out.segments)  # bleed wins precedence
 
 
+def test_bleed_window_defaults_to_two_seconds():
+    text = "lets go ahead and merge this branch now"
+    a, b = wx(seg(0.0, 3.0, text)), wx(seg(1.5, 4.5, text))   # overlap in time, starts 1.5 s apart
+    assert MergeOptions().bleed_window_seconds == 2.0
+    out = merge([a, b], ["A", "B"])
+    assert all("bleed_suspected" in s.flags for s in out.segments)
+    out = merge([a, b], ["A", "B"], options=MergeOptions(bleed_window_seconds=1.0))
+    assert all("bleed_suspected" not in s.flags for s in out.segments)
+
+
 def test_bleed_preferred_uses_rms_hook():
     text = "lets go ahead and merge this branch now"
     a = wx(seg(0.0, 3.0, text))
