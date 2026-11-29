@@ -23,7 +23,7 @@ from .export import ExportOptions, export_all, export_times
 from .merge import MergeOptions
 from .models import MergedOutput
 from .pipeline import WAITING, PreparedSource, run_merge_pipeline, run_per_file_pipeline
-from .jobs import WAITING_ANSWER, canceled_message
+from .jobs import WAITING_ANSWER, canceled_message, fmt_duration
 from .transcribe import asking, cache_tally, holding_gpu_turn, reused_since
 
 TranscribeFn = Callable[[str], dict]
@@ -192,11 +192,6 @@ def _file_statuses(project: ProjectInput) -> list[FileStatus]:
     if not project.per_file:
         return []
     return [FileStatus(name=p.input.filename, weight=_source_weight(p)) for p in project.prepared]
-
-
-def _fmt_dur(seconds: float) -> str:
-    s = int(round(seconds))
-    return f"{s}s" if s < 60 else f"{s // 60}m{s % 60:02d}s"
 
 
 def _project_output_parent(project: ProjectInput, output_mode: str, output_folder: Optional[str]) -> Path:
@@ -441,15 +436,15 @@ def _process_project(
                 fs.finished_at = time.time()
                 fs.output_dir = str(dest)
                 reused = i in tally_at and reused_since(tally_at[i])
-                fs.message = ("reused saved result" if reused else f"done in {fs.elapsed:.0f}s") + _lang(merged)
+                fs.message = ("reused saved result" if reused else f"done in {fmt_duration(fs.elapsed)}") + _lang(merged)
                 # Per-file timing split (also shown per-row in the UI): real read + ffmpeg time
                 # (everything before the GPU) vs the GPU transcription itself, so a run reveals read-
                 # vs GPU-bound files. Still printed to the console as a scrollback record.
                 extract_s = fs.extract_seconds
                 transcribe_s = fs.elapsed                       # elapsed is the GPU clock now
                 bound = "READ-bound" if extract_s > transcribe_s else "GPU-bound"
-                print(f"[timing] {fs.name}: read + extracted in {_fmt_dur(extract_s)} (pre-GPU) "
-                      f"· transcribed {_fmt_dur(transcribe_s)} on GPU · {bound}",
+                print(f"[timing] {fs.name}: read + extracted in {fmt_duration(extract_s)} (pre-GPU) "
+                      f"· transcribed {fmt_duration(transcribe_s)} on GPU · {bound}",
                       flush=True)
                 _recalc_project(ps)
 
@@ -500,7 +495,7 @@ def _process_project(
             return
         ps.progress = 1.0
         ps.message = (_file_summary(ps) if project.per_file else
-                      ("reused saved result" if reused_since(tally) else f"done in {ps.elapsed:.0f}s") + _lang(merged))
+                      ("reused saved result" if reused_since(tally) else f"done in {fmt_duration(ps.elapsed)}") + _lang(merged))
         ps.status = Status.DONE
     except Cancelled:
         ps.finished_at = time.time()

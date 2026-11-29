@@ -32,6 +32,13 @@ class JobCancelled(Exception):
     the job's message (see canceled_message)."""
 
 
+def fmt_duration(seconds: float) -> str:
+    """A duration as the app shows it everywhere: "42s", "8m 12s", "1h 05m 12s" (whole seconds)."""
+    s = int(round(seconds or 0))
+    h, m, sec = s // 3600, s % 3600 // 60, s % 60
+    return f"{h}h {m:02d}m {sec:02d}s" if h else f"{m}m {sec:02d}s" if m else f"{s}s"
+
+
 def canceled_message(transcribed: int = 0, tracks: int = 0, unit: str = "track") -> str:
     """"canceled", and how far the run got when some of its tracks (Label Track: speakers) were
     transcribed first. Nothing of it is written, but every finished one is in the cache, so running
@@ -183,7 +190,7 @@ class JobRegistry:
                 job.progress = 1.0
                 job.reused = reused_since(tally)
                 job.language = job.result.language_note() if isinstance(job.result, MergedOutput) else ""
-                job.message = ("reused saved result" if job.reused else f"done in {job.elapsed:.0f}s") \
+                job.message = ("reused saved result" if job.reused else f"done in {fmt_duration(job.elapsed)}") \
                     + (f" · {job.language}" if job.language else "")
                 job.status = JobStatus.DONE
             except JobCancelled as exc:  # cooperative cancel at a stage boundary

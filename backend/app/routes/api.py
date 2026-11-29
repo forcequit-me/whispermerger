@@ -959,6 +959,39 @@ def batch_file_result(request: Request, batch_id: str, pidx: int, fidx: int) -> 
     return _batch_result(_batch_item(request, batch_id, pidx, fidx))
 
 
+def _open_in_explorer(folder: str) -> None:
+    """Show a folder in the system's file explorer (tests replace this, so they open no window)."""
+    if sys.platform == "win32":
+        os.startfile(folder)
+    else:
+        subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", folder])
+
+
+@router.post("/batch/{batch_id}/project/{pidx}/open-folder")
+def open_batch_folder(request: Request, batch_id: str, pidx: int) -> dict:
+    """Open a batch project's output folder in the file explorer. The folder comes from the batch's
+    own record, never from the request: the project's folder when it (or one of its files) wrote a
+    transcript there, otherwise the folder of its first file that did."""
+    b = request.app.state.batches.get(batch_id)
+    if b is None or not 0 <= pidx < len(b.projects):
+        raise HTTPException(404, "unknown batch / project")
+    p = b.projects[pidx]
+    if p.files:
+        written = [f.output_dir for f in p.files if f.status is Status.DONE and f.output_dir]
+    else:
+        written = [p.output_dir] if p.status is Status.DONE and p.output_dir else []
+    if not written:
+        raise HTTPException(409, "this project hasn't written any transcripts yet")
+    folder = p.output_dir if p.output_dir in written else written[0]
+    if not Path(folder).is_dir():
+        raise HTTPException(404, f"the folder {folder} no longer exists")
+    try:
+        _open_in_explorer(folder)
+    except OSError as exc:
+        raise HTTPException(500, f"the file explorer didn't open ({exc})")
+    return {"opened": folder}
+
+
 @router.put("/batch/{batch_id}/project/{pidx}/result", response_model=MergedOutput)
 @router.put("/batch/{batch_id}/project/{pidx}/file/{fidx}/result", response_model=MergedOutput)
 def save_batch_result(request: Request, batch_id: str, pidx: int, body: MergedOutput,
