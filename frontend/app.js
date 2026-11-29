@@ -1815,12 +1815,18 @@ let projectCounter = 0;
 // Batch-wide in batchSettings; a project can carry its own copy (proj.settings) that overrides it.
 const DEFAULT_BATCH_SETTINGS = {
   options: { detect_conflicts: true, backchannel_render: "parenthetical", backchannel_max_words: 4,
-             overlap_min_seconds: 2, bleed_window_seconds: 1, bleed_similarity: 0.7, bleed_prefer_ratio: 2 },
+             overlap_min_seconds: 2, bleed_window_seconds: 2, bleed_similarity: 0.7, bleed_prefer_ratio: 2 },
   export: { apply_limits: true, chars_per_line: 42, max_lines: 2, min_duration: 1, pad_seconds: 0,
             show_speakers: true, edited_timing: "align", label_on_change: false, txt_timestamps: true,
             safe_cut: false },
 };
 const batchSettings = structuredClone(DEFAULT_BATCH_SETTINGS);
+// The bleed window's default went from 1 s to 2 s. Batch saves every value, so a saved 1 is most likely
+// the old default: drop it once, and mark that done so a 1 chosen afterwards is kept.
+if (SAVED.batch && !SAVED.bleed_window_2s) {
+  if (SAVED.batch.options?.bleed_window_seconds === 1) delete SAVED.batch.options.bleed_window_seconds;
+  SAVED.bleed_window_2s = true; saveSettings();
+}
 if (SAVED.batch) for (const k of ["options", "export"]) Object.assign(batchSettings[k], SAVED.batch[k]);
 // Fields write into batchSettings on change before this (bubbling) listener runs.
 $("#tab-batch").addEventListener("change", () => { SAVED.batch = batchSettings; saveSettings(); });
