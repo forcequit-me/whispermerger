@@ -33,6 +33,10 @@ DIGITAL_SILENCE_DB = -100.0
 MIN_SILENCE = 0.05     # a silence is at least this long
 SAFE_REACH = 0.2       # a safe cut time moves at most this far from the line's own time
 INSIDE = 0.02          # an edge with at least this much sound outside it sits inside sound
+# A line that starts or ends on a number is widened to the silence around it, by at most this much
+# (merge.extend_number_edges). Measured (2026-11-29): the word-timing step left 0.55 to 0.98 s of a
+# spoken number outside its line in generated files, 0.18 to 1.07 s on a real recording.
+NUMBER_REACH = 1.5
 
 
 def frame_db(x: np.ndarray, sr: int = 16000, hop: float = HOP) -> np.ndarray:

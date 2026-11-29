@@ -139,7 +139,10 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   the start moved back and the end moved forward to the nearest silence in that speaker's own track
   (at most 0.2 s, never past the middle of the gap to the same speaker's neighbouring line, never into
   another speaker's line), so a cut made from the transcript lands in silence, not inside a sound.
-  Off (the default) writes the tight word-timing times, which subtitles want. Pad and the minimum
+  Off (the default) writes the tight word-timing times, which subtitles want; a line that starts or
+  ends on a number ("$4,000", "10%") is the exception, since word timing can't place digits: that
+  edge reaches out to the silence around the number (at most 1.5 s, never past the same speaker's
+  neighbouring line), in every format and with either choice. Pad and the minimum
   duration come on top of it; SRT splits inside a line stay on word timing. Every transcribed line
   carries both pairs (`start`/`end` and `safe_start`/`safe_end` in the JSON); where no silence lies
   within reach (sentences run together, people talking at once) the safe cut time is the line's own.

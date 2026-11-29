@@ -12,7 +12,8 @@ model chosen in the Models tab, no cache, then merge(), as a Transcribe & Merge 
 detect_speech per track, as Label Track does. It writes OUT/transcript.json, OUT/regions.json and
 OUT/run.json (where the audio is); its lines carry the app's safe cut times and unsafe cut flags. `after`
 takes a run made before the safe cut times and Label Track's wider regions (#40 part 2) and gives it
-both (and the unsafe cut flags), as the app now does, without transcribing again: the same lines, so the tight and the safe times compare one to
+both (and the unsafe cut flags, and the wider edges of lines that start or end on a number), as the app
+now does, without transcribing again: the same lines, so the tight and the safe times compare one to
 one. `sim-truth` renders each voice of bleed_sim.py's recordings
 alone (no bleed, no noise) into SIMDIR/runs/<case>/truth/track_N.wav, the true answer for a `run`
 made into SIMDIR/runs/<case>. `table` measures every region, line and word edge against its own
@@ -46,7 +47,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # make `app` importable
 
-from app.silence import (FLOOR_MARGIN_DB, FLOOR_PCT, HOP, INSIDE, MIN_SILENCE, RANGE_DB,  # noqa: E402,F401
+from app.silence import (FLOOR_MARGIN_DB, FLOOR_PCT, HOP, INSIDE, MIN_SILENCE, NUMBER_REACH, RANGE_DB,  # noqa: E402,F401
                          SAFE_REACH, TrackSilence, frame_db, quiet_threshold, silence_mask, wav_db)
 
 SR = 16000
@@ -500,7 +501,7 @@ def run(out: Path, media: Path, tracks: list[int] | None, language: str | None) 
     from app.extract import extract_tracks, loudness_profile
     from app.merge import merge
     from app.models import InputSource, Track as TrackModel
-    from app.pipeline import _rms_from, _silence_from, _sound_from
+    from app.pipeline import _rms_from, _silence_from, _sound_end_from, _sound_from
     from app.transcribe import transcribe_track
 
     out.mkdir(parents=True, exist_ok=True)
@@ -530,7 +531,8 @@ def run(out: Path, media: Path, tracks: list[int] | None, language: str | None) 
     src = InputSource(filename=media.name, duration=duration,
                       tracks=[TrackModel(track_index=k, speaker=l) for k, l in zip(sorted(wavs), labels)])
     merged = merge(outputs, labels, [0.0] * len(outputs), sources=[src], rms_fn=_rms_from(profiles),
-                   silence_fn=_silence_from(silences), sound_fn=_sound_from(silences))
+                   silence_fn=_silence_from(silences), sound_fn=_sound_from(silences),
+                   sound_end_fn=_sound_end_from(silences))
     (out / "transcript.json").write_text(merged.model_dump_json(indent=1), "utf-8")
     (out / "regions.json").write_text(json.dumps(regions), "utf-8")
     (out / "run.json").write_text(json.dumps({"audio": str(audio_dir), "model": model,
@@ -540,11 +542,12 @@ def run(out: Path, media: Path, tracks: list[int] | None, language: str | None) 
 def after(run_dir: Path, out: Path) -> None:
     """A run made before #40 part 2, given what the app now does: the lines' safe cut times (from each
     track's silence, as merge() gives them) and Label Track's regions with the detector's wider padding.
-    The lines themselves are the run's, so the tight and safe times compare one to one."""
+    The lines themselves are the run's, so the tight and safe times compare one to one, apart from the
+    lines that start or end on a number, widened to cover it as merge() now does."""
     import shutil
     import time
     from app.diarize import detect_speech
-    from app.merge import add_safe_cuts
+    from app.merge import add_safe_cuts, extend_number_edges
     from app.models import MergedOutput
 
     meta = json.loads((run_dir / "run.json").read_text("utf-8"))
@@ -555,6 +558,8 @@ def after(run_dir: Path, out: Path) -> None:
     t0 = time.perf_counter()
     sil = {k: TrackSilence.from_wav(wavs[k]) for k in sorted(set(st.values()))}
     edge = lambda seg, side: seg.start if side == "start" else seg.end
+    extend_number_edges(merged.segments,
+                        lambda seg, side: sil[st[seg.speaker]].safe_time(edge(seg, side), side, NUMBER_REACH))
     add_safe_cuts(merged.segments, lambda seg, side: sil[st[seg.speaker]].safe_time(edge(seg, side), side),
                   lambda seg, side, t: sil[st[seg.speaker]].in_sound(t, side))
     secs = time.perf_counter() - t0
