@@ -122,6 +122,17 @@ main:has(#tab-label.active) { max-width: none; }
 .source .name > input { min-width: 120px; }
 .track-row { display: flex; gap: 10px; align-items: center; padding: 5px 0; }
 .track-row .ti { color: var(--muted); width: 64px; font-size: 12px; }
+/* Batch's file list: a file's name takes the room left. A file with one track has its speaker box on
+   the same row; when the window is narrow the row wraps, name first. */
+.track-row .fname { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.track-row.one-track { flex-wrap: wrap; }
+.track-row.one-track .fname { flex-basis: 220px; }
+.track-row :is(.one-spk, .fctl) { display: inline-flex; gap: 10px; align-items: center; }
+.track-row .one-spk .ti { width: auto; }
+.track-row.one-track .fctl { margin-left: auto; }
+@media (max-width: 800px) {
+  .track-row.one-track .one-spk { order: 1; flex-basis: 100%; padding-left: 74px; }
+}
 
 input, select, button, textarea {
   font: inherit; color: var(--text); background: var(--panel-2);
