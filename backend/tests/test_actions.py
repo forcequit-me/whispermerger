@@ -732,7 +732,7 @@ def test_merge_options_reach_a_job_and_each_batch_project(api, two_stream_file, 
                            overlap_min_seconds=3.5, bleed_prefer_ratio=4.0)
     o = sent[0]
     assert (o.backchannel_render.value, o.backchannel_max_words, o.overlap_min_seconds, o.bleed_prefer_ratio,
-            o.detect_conflicts, o.bleed_window_seconds, o.bleed_similarity) == ("skip", 2, 3.5, 4.0, True, 1.0, 0.7)
+            o.detect_conflicts, o.bleed_window_seconds, o.bleed_similarity) == ("skip", 2, 3.5, 4.0, True, 2.0, 0.7)
     with pytest.raises(actions.ActionError, match="backchannel_render is one of"):
         actions.transcribe([f], backchannel_render="loud")
 
@@ -748,6 +748,16 @@ def test_merge_options_reach_a_job_and_each_batch_project(api, two_stream_file, 
     assert (a.detect_conflicts, a.backchannel_render, a.backchannel_max_words, a.overlap_min_seconds,
             a.bleed_window_seconds, a.bleed_similarity, a.bleed_prefer_ratio) == (False, "skip", 2, 3.0, 0.5, 0.9, 3.0)
     assert cli.build_parser().parse_args(["run-batch", "d", "--backchannel-render", "separate"]).backchannel_render == "separate"
+
+
+def test_the_bleed_window_defaults_to_two_seconds_everywhere():
+    import inspect
+    from app.merge import MergeOptions
+    assert MergeOptions().bleed_window_seconds == routes.api.MergeOptionsIn().bleed_window_seconds == 2.0
+    for fn in (actions.transcribe, actions.run_batch):
+        assert inspect.signature(fn).parameters["bleed_window_seconds"].default == 2.0
+    for cmd in (["transcribe", "a.mov"], ["run-batch", "d"]):
+        assert cli.build_parser().parse_args(cmd).bleed_window_seconds == 2.0
 
 
 def test_a_batch_carries_every_export_option(api, two_stream_file, tmp_path, monkeypatch):
