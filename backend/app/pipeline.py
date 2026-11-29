@@ -18,7 +18,7 @@ from typing import Callable, Optional
 from .extract import extract_ahead, extract_tracks, loudness_profile, span_rms
 from .merge import MergeOptions, merge
 from .models import InputSource, MergedOutput
-from .silence import TrackSilence
+from .silence import NUMBER_REACH, TrackSilence
 from .transcribe import chunk_progress
 
 WAITING = "waiting for another run to finish"   # shown while another job has the GPU
@@ -52,6 +52,11 @@ def _silence_from(silences: list[TrackSilence]):
 def _sound_from(silences: list[TrackSilence]):
     """merge()'s unsafe cut hook over the same silences (#40): is a cut at that edge inside sound."""
     return lambda i, t, side: silences[i].in_sound(t, side)
+
+
+def _sound_end_from(silences: list[TrackSilence]):
+    """merge()'s hook for lines that start or end on a number: where the sound at that edge ends."""
+    return lambda i, t, side: silences[i].safe_time(t, side, NUMBER_REACH)
 
 
 def _extract_into(tmpdir: Path, p: "PreparedSource") -> dict:
@@ -131,7 +136,7 @@ def run_merge_pipeline(
         report(0.99, "Merging tracks…")
         return merge(outputs, labels, offsets, options=options, sources=sources,
                      rms_fn=_rms_from(profiles), silence_fn=_silence_from(silences),
-                     sound_fn=_sound_from(silences))
+                     sound_fn=_sound_from(silences), sound_end_fn=_sound_end_from(silences))
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
 
@@ -218,7 +223,8 @@ def run_per_file_pipeline(
                 if completed:
                     merged = merge(outputs, labels, [0.0] * len(outputs),
                                    options=options, sources=[p.input], rms_fn=_rms_from(profiles),
-                                   silence_fn=_silence_from(silences), sound_fn=_sound_from(silences))
+                                   silence_fn=_silence_from(silences), sound_fn=_sound_from(silences),
+                                   sound_end_fn=_sound_end_from(silences))
                     on_done(i, p, merged)
             except _FileCancelled:
                 on_skip(i, p)

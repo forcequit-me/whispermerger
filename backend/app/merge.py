@@ -46,6 +46,15 @@ SoundFn = Callable[[int, float, str], bool]
 # or the move to it was stopped by the same speaker's neighbouring line or by another speaker's line.
 UNSAFE_CUT = {"start": "unsafe_cut_start", "end": "unsafe_cut_end"}
 
+# Optional hook for lines that start or end on a number (see extend_number_edges): (track index, a line
+# edge in the track's own time, "start" or "end") -> where the sound at that edge gives way to silence,
+# outward within silence.NUMBER_REACH (the edge itself when it is in silence); None when there is none.
+SoundEndFn = Callable[[int, float, str], Optional[float]]
+
+# Said but not spelled with letters at a word's edge are digits and symbols ("$4,000", "10%"); these
+# around a word are punctuation, not said.
+_UNSAID = ".,!?;:\"'()[]{}…¿¡«»“”‘’-–—"
+
 
 class BackchannelRender(str, Enum):
     PARENTHETICAL = "parenthetical"  # keep as its own line, text wrapped in ( )
@@ -163,6 +172,40 @@ def _apply_backchannel_render(segments: list[Segment], render: BackchannelRender
     return out
 
 
+def number_edge(word: str, side: str) -> bool:
+    """Whether `word` starts ("start") or ends ("end") on a digit or a symbol, punctuation aside."""
+    w = word.strip().strip(_UNSAID)
+    return bool(w) and not (w[0] if side == "start" else w[-1]).isalpha()
+
+
+def extend_number_edges(segments: Sequence[Segment], sound_end: Callable[[Segment, str], Optional[float]]) -> None:
+    """Widen, in place, the lines that start or end on a number to the sound around that number.
+
+    The word-timing model knows only letters. It still gives a number such as "$4,000" a time, but
+    squeezes it into the first few frames after the word before it, so a line ending on one ends
+    about half a second before the speaker finishes saying it, and a cut there chops the number off
+    (#40). Such an end moves forward to where the sound after it gives way to silence, a start back
+    to where the silence before it ends: `sound_end(line, side)`, at most silence.NUMBER_REACH away,
+    None when no silence lies within that. Never past the same speaker's neighbouring line (the
+    number is said before that line's first word), and never inward. The number's own word moves with
+    the edge, so word times stay inside the line. Numbers inside a line keep their times."""
+    own: dict[str, list[Segment]] = {}
+    for s in sorted(segments, key=lambda s: (s.start, s.end)):
+        own.setdefault(s.speaker, []).append(s)
+    for lines in own.values():
+        for k, seg in enumerate(lines):
+            if not seg.words:
+                continue
+            if number_edge(seg.words[0].word, "start") and (t := sound_end(seg, "start")) is not None:
+                t = max(t, lines[k - 1].end) if k else t
+                if t < seg.start:
+                    seg.start = seg.words[0].start = t
+            if number_edge(seg.words[-1].word, "end") and (t := sound_end(seg, "end")) is not None:
+                t = min(t, lines[k + 1].start) if k + 1 < len(lines) else t
+                if t > seg.end:
+                    seg.end = seg.words[-1].end = t
+
+
 def add_safe_cuts(segments: Sequence[Segment], safe_fn: Callable[[Segment, str], Optional[float]],
                   in_sound: Optional[Callable[[Segment, str, float], bool]] = None) -> None:
     """Give every line its safe cut start and end (#40), in place. `safe_fn(line, "start" | "end")`
@@ -236,6 +279,7 @@ def merge(
     rms_fn: Optional[RmsFn] = None,
     silence_fn: Optional[SilenceFn] = None,
     sound_fn: Optional[SoundFn] = None,
+    sound_end_fn: Optional[SoundEndFn] = None,
 ) -> MergedOutput:
     """Merge per-track WhisperX outputs into one conflict-flagged transcript.
 
@@ -253,6 +297,10 @@ def merge(
                (add_safe_cuts). Without it they stay unset.
     sound_fn : with silence_fn, optional hook (track index, local edge time, "start" | "end") ->
                whether a cut there lands inside sound, for the unsafe cut flags (add_safe_cuts).
+    sound_end_fn: optional hook (track index, local edge time, "start" | "end") -> where the sound at
+               that edge gives way to silence, within silence.NUMBER_REACH; with it, lines that start
+               or end on a number are widened to cover it (extend_number_edges), before anything else
+               looks at their times.
     """
     if len(outputs) != len(labels):
         raise ValueError("outputs and labels must be the same length")
@@ -270,6 +318,12 @@ def merge(
 
     # rms_fn speaks in (track index, track-local time); segments carry merged-timeline time.
     track_of = {id(seg): i for i, seg in tagged}
+    if sound_end_fn is not None:
+        def sound_end(seg: Segment, side: str) -> Optional[float]:
+            i = track_of[id(seg)]
+            t = sound_end_fn(i, (seg.start if side == "start" else seg.end) - offs[i], side)
+            return None if t is None else t + offs[i]
+        extend_number_edges([seg for _, seg in tagged], sound_end)
     loudness = None
     if rms_fn is not None:
         loudness = lambda seg, s, e: rms_fn(track_of[id(seg)], s - offs[track_of[id(seg)]],
