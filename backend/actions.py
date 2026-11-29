@@ -829,11 +829,12 @@ def get_batch(batch_id: str) -> dict:
     transcript is one item that counts as every file in it. "failed" plus "canceled" is what a plain
     retry_batch runs again. A canceled item that had finished some of its tracks says how
     many, e.g. "canceled · 1 of 2 tracks transcribed, kept for a retry": nothing of it is written,
-    but retry_batch reuses them. A finished batch is "canceled" when it was canceled or every project
-    in it was, and a one-transcript-per-file project is "canceled" when all its files were; a mix
-    is "done", with its failed and canceled files counted in "failed" and "canceled". When the
-    result has "question", the batch has stopped to ask about the file named in it and stays put
-    until you call answer."""
+    but retry_batch reuses them. A one-transcript-per-file project is "canceled" when all its files
+    were, "error" when none is done and at least one failed (nothing of it was written), and "done"
+    otherwise, with its failed and canceled files counted in "failed" and "canceled". A finished
+    batch is "canceled" when it was canceled or every project in it was, otherwise "done", even when
+    projects failed: count those in "failed". When the result has "question", the batch has stopped
+    to ask about the file named in it and stays put until you call answer."""
     b = _api("GET", f"/api/batch/{batch_id}")
     files, total, done, failed, canceled = [], 0, 0, 0, 0
     for n, p in enumerate(b["projects"], 1):
