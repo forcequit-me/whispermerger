@@ -2470,6 +2470,108 @@ a second project, at 1440, 1100, 900 and 700 px with no sideways scroll; Languag
 a reload and sent with a run (the run request was answered in the browser, so nothing ran); the folded
 line. Not checked: a real recording's transcript on the waveform, a real batch run, and Mac or Linux.
 
+## Label Track keeps a sentence together across a short pause, and Export remembers its last folder (2026-11-29)
+
+Two small changes the owner asked for after the two sections above.
+
+### A sentence with a breath in it is one line again (Label Track)
+
+**Why.** The fix for Label Track's overlapping lines (above) splits a line wherever its speaker's
+regions have unlabelled time between them. Between two speakers that is right: the gap is the other
+person's turn. But the speech detector leaves short pauses out of its regions, so one sentence with a
+breath in the middle became two lines: on a real multi-track meeting recording labelled as one
+speaker the lines went from 291 to 570 (the unlabelled gaps there have a median of 1.3 s; 97 of 273
+are under 1 s).
+
+**The rule** (`_bridged_pauses` and `_remap_output` in `diarize.py`, `PAUSE_BRIDGE = 1.0`). With the
+setting on, a gap between two of a speaker's regions no longer splits their line when it is shorter
+than 1 s and no other region lies anywhere in it. Still split: a gap of 1 s or more; a gap with
+another speaker's region in it, even partly (their turn, or talk-over); and a gap with a region left
+unassigned in it. The last is a choice: someone made a sound there that the user did not label, so
+it is not a plain breath; assigning that region to the speaker joins it to their regions (one stretch,
+never split), and assigning it to someone else makes it their turn, so the user decides either way. A
+region that only touches the gap at its edge is not in it. The 1 s is fixed; there is no number box.
+
+**What still holds.** Only a line's span is relaxed: it may now run over an unlabelled pause shorter
+than 1 s. No two lines of one speaker overlap (a line still never ends after the next one starts);
+every word lies in the region that holds most of it; the text is cut between words only where a line
+is still split, so none is lost or doubled; a line's start and end are its first and last words'
+edges. The safe cut times and the `unsafe_cut_start` / `unsafe_cut_end` marks of a joined line are
+worked out at its own two ends, as for any line; the pause inside it is not an end, so nothing is
+measured or marked there (a test checks that the joined line's safe start and end, and their marks,
+equal those of the first and last of the two lines it replaces).
+
+**The setting.** A tick box beside Language, by Transcribe labeled regions: "Keep a sentence together
+across a pause shorter than 1 s", on by default, remembered like Region pad and Language (the page's
+settings in this browser). The run sends `bridge_pauses` and, so the rule can see them, the regions
+left without a speaker (`unassigned`) to `POST /api/diarize`; the server's defaults are off and none,
+which is exactly the behaviour before. Transcribe & Merge and Batch don't use this code; Label Track
+has no CLI or MCP side.
+
+**Before and after** on the same recording's track 0, with the regions the speech detector gave
+(large-v3, Auto-detect, word timing on; one transcription for off and on):
+
+| run | lines | words | same-speaker overlapping pairs | lines spanning unlabelled time | pauses spanned (longest) | spanning 1 s or another region | longest line | marked starts / ends |
+|---|---|---|---|---|---|---|---|---|
+| one speaker, off | 570 | 3,123 | 0 | 0 | 0 | 0 | 12.5 s | 150 / 128 |
+| one speaker, on | 415 | 3,123 | 0 | 101 | 156 (0.9 s) | 0 | 23.8 s | 122 / 91 |
+| two speakers, off | 612 | 3,225 | 0 | 0 | 0 | 0 | 8.1 s | 156 / 124 |
+| two speakers, on | 612 | 3,225 | 0 | 0 | 0 | 0 | 8.1 s | 156 / 124 |
+
+Off, the result is the one in the section above (570 and 612 lines). On, the words and each speaker's
+text are the same, in the same order, as off. With two speakers (the regions shared alternately)
+every gap between one speaker's regions holds the other speaker's region, so nothing changes there,
+as intended. The one-speaker run has 155 fewer lines; it is still above the 291 from before the
+overlap fix because most of the remaining cuts are at gaps of 1 s or more. Fewer line edges also means
+fewer marked edges.
+
+**Tests.** `tests/test_label_track_pauses.py` (11), GPU-free with a stubbed transcription: a gap under
+1 s with nobody in it (one line), the setting off (two lines, as before), another speaker wholly and
+partly in the gap (split), a region only touching the gap (not split), an unassigned region in the gap
+(split) and elsewhere (not), gaps of exactly 1 s and 1.5 s (split) and of 0.99 s (one line), several
+short pauses in a row then a long one, the safe cut times and marks of a joined line, and a long run
+with every guarantee (no same-speaker overlap, no line over a 1 s gap or another region, every word in
+a region, the text neither lost nor doubled, edges at word edges). One more in `tests/test_api.py`:
+the route passes both new fields, and leaving them out means off.
+
+### Export starts from the last folder used, after a restart too
+
+**Why.** Where the page doesn't know the recording's folder (Edit Transcript with a file opened by
+the picker, dropped or pasted) the Folder box started from the last folder exported into while the
+page was open, so after a reload or restart it was empty and Export fell back to the browser
+download.
+
+**Now.** The folder last exported into is kept with the page's other remembered settings (the same
+store as each tab's Export choices and Region pad, in this browser), so it survives a reload and a
+restart. Where the box starts, in order: a folder typed, chosen or cleared for this transcript; the
+recording's folder where the page knows it (Transcribe & Merge, Label Track, a transcript opened from
+Batch, or a recording attached in Edit Transcript); the remembered folder; empty.
+- *Clearing the box by hand* is kept for that transcript, also when the editor redraws: an empty box
+  is how the user asks for a browser download.
+- *A browser download* leaves the remembered folder as it was; only an export into a folder sets it.
+- *A remembered folder deleted since* is still shown, not dropped: starting empty would quietly turn
+  Export into a browser download, which is what this change is meant to avoid. Export then refuses
+  with the existing red sentence, "Couldn't export: the folder … doesn't exist.", which names the
+  folder, and the summary before it shows the folder too.
+- Unchanged: an existing file is kept and the new one gets `_2`; a typed folder that doesn't exist is
+  refused, not made; an empty box means the browser download. CLI and MCP `export` are untouched.
+
+**Checked** in a headless, muted browser with a profile of its own, against a server on its own port,
+cache and settings: Edit Transcript with a file opened by the picker started empty in a fresh profile;
+after an export into a folder, with the browser closed and the server restarted, another file opened
+by the picker started with that folder; clearing the box gave a browser download, the box stayed empty
+when the editor redrew, and the remembered folder was unchanged (after a reload the next file started
+with it again); a faked Transcribe & Merge run on a real file started at that file's folder, not the
+remembered one; attaching a recording in Edit Transcript moved the box to the recording's folder,
+unless a folder had been typed first; with the remembered folder deleted on disk, the box showed it
+and Export refused with the sentence above. The Label Track tick box: ticked in a fresh profile, kept
+unticked over a reload, no sideways scroll at 700 px.
+
+`app.js` and `labeltrack.js` pass `node --check`; page tags `styles.css?v=43` (unchanged),
+`app.js?v=65`, `labeltrack.js?v=23`. 450 tests pass (438 before, 12 new). Not checked: a real Label Track run from the page with
+the tick box (the run request was checked through the route's test, the transcription directly), a
+dropped or pasted file (same code path as the picker), and Mac or Linux.
+
 ## Partial / outstanding (v1 polish)
 
 - **FR-MG-4 bleed (P1):** detection flags `bleed_suspected`; the louder mic's line is marked

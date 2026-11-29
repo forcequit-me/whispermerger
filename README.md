@@ -96,7 +96,10 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   applies straight away until you start labeling). Speech is detected when a recording loads;
   **Detect again** starts over (it asks first once regions are labeled). On a multi-track file,
   **All tracks** shows the other tracks under the waveform, zoomed and scrolled with it, to see
-  who's talking when. Overlapping speech is supported and flagged.
+  who's talking when. Overlapping speech is supported and flagged. A speaker's line is split where
+  their regions have unlabelled time between them, except, with **Keep a sentence together across a
+  pause shorter than 1 s** (beside Language, on by default and remembered), a gap under 1 s with no
+  other region in it (another speaker's, or one left unassigned): the sentence stays one line.
 - **Editor** — inline edit speaker/text/timing (text cells **wrap and auto-grow** so long lines
   stay fully visible instead of running off the edge), global speaker rename, **per-speaker
   show/hide toggle** (hides a speaker's lines from the table _and_ from every export, non-
@@ -134,11 +137,13 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   says *Saved to <folder> as <name>.srt and .json* with an **Open folder** button. It starts as the
   recording's folder on Transcribe & Merge and Label Track (the first file's, with several), as the
   batch's output folder for a transcript opened from Batch, and as the attached recording's folder
-  in Edit Transcript; otherwise as the folder last exported into while the page is open, or empty.
+  in Edit Transcript; otherwise as the folder last exported into (remembered with the page's settings,
+  after a reload or restart too), or empty. A folder typed, chosen or cleared for a transcript stays
+  for it; a browser download leaves the remembered folder as it was; a remembered folder deleted since
+  is still shown, and Export says it doesn't exist.
   **Choose folder…** picks one (as in Batch), or type a full path. The folder must already exist
   and take new files, else Export says why in red and writes nothing; a file of the same name
-  already there is kept and the new one gets `_2`, `_3` (as a Batch project does). The folder is
-  not remembered after a reload. With Folder empty, the browser downloads the files instead (one
+  already there is kept and the new one gets `_2`, `_3` (as a Batch project does). With Folder empty, the browser downloads the files instead (one
   format as a plain file, several as one zip) into its own download folder, which the page can't
   see, and says so. Either way the files are the same, byte for byte. A summary (where to, formats,
   subtitle limits, padding, edited-line timing, hidden speakers, edited-line count) shows before

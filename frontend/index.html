@@ -337,6 +337,8 @@
               <option value="ja">Japanese</option>
               <option value="zh">Chinese</option>
             </select></label>
+          <label class="opt" title="A pause shorter than 1 s between two of a speaker's regions stays inside one line, unless another speaker's region or an unassigned region lies in it. Off: a new line at every gap between a speaker's regions.">
+            <input type="checkbox" id="label-bridge" checked> Keep a sentence together across a pause shorter than 1 s</label>
           <span id="label-status" class="muted field-note"></span>
         </div>
         <!-- Compact progress, as on Transcribe & Merge (no stages here). -->
@@ -457,7 +459,7 @@
     </section>
   </main>
 
-  <script src="app.js?v=64"></script>
-  <script type="module" src="labeltrack.js?v=22"></script>
+  <script src="app.js?v=65"></script>
+  <script type="module" src="labeltrack.js?v=23"></script>
 </body>
 </html>

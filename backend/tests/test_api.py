@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from app import routes
 from app.main import create_app
+from app.models import MergedOutput
 
 
 @pytest.fixture
@@ -206,6 +207,20 @@ def test_diarize_passes_language(client, two_stream_file, monkeypatch):
     while client.get(f"/api/progress/{job_id}").json()["status"] not in ("done", "error")             and time.time() < deadline:
         time.sleep(0.02)
     assert seen == ["no"]
+
+
+def test_diarize_passes_the_pause_setting_and_the_unassigned_regions(client, two_stream_file, monkeypatch):
+    seen = []
+    monkeypatch.setattr(routes.api, "transcribe_regions",
+                        lambda *a, **kw: seen.append((kw["bridge_pauses"], kw["unassigned"])) or MergedOutput())
+    file_id = _add(client, two_stream_file)[0]["file_id"]
+    for body in ({}, {"bridge_pauses": True, "unassigned": [[1.0, 1.5]]}):
+        job_id = client.post("/api/diarize", json={
+            "file_id": file_id, "speakers": {"A": [[0.0, 1.0]]}, **body}).json()["job_id"]
+        deadline = time.time() + 5
+        while client.get(f"/api/progress/{job_id}").json()["status"] not in ("done", "error")                 and time.time() < deadline:
+            time.sleep(0.02)
+    assert seen == [(False, []), (True, [(1.0, 1.5)])]                  # left out: as before the setting
 
 
 def test_diarize_flow(client, two_stream_file, monkeypatch):
