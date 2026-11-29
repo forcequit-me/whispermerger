@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import io
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -120,6 +121,7 @@ def release_gpu(request: Request) -> dict:
 class UploadItem(BaseModel):
     file_id: str
     source: InputSource
+    folder: str = ""          # the folder the file is in: where the editor's Export starts
 
 
 class TrackSelection(BaseModel):
@@ -211,6 +213,13 @@ class ExportRequest(BaseModel):
     merged: MergedOutput
     options: ExportOptionsIn = ExportOptionsIn()
     filename: str = "transcript"
+
+
+class ExportToFolderRequest(ExportRequest):
+    """The editor's Export into a folder, and the CLI / MCP `export`: the server writes the files."""
+    folder: str
+    formats: list[str] = ["srt"]
+    replace: bool = False    # write over files of the same name (the CLI); else add _2, _3 as Batch does
 
 
 class BatchProjectIn(BaseModel):
@@ -332,7 +341,7 @@ def _register(app_state, file_path: Path, display_name: str) -> UploadItem:
     source = probe(file_path)
     source.filename = display_name
     app_state.uploads[file_id] = {"path": str(file_path), "source": source}
-    return UploadItem(file_id=file_id, source=source)
+    return UploadItem(file_id=file_id, source=source, folder=str(Path(os.path.abspath(file_path)).parent))
 
 
 @router.post("/add-path", response_model=list[UploadItem])
@@ -806,6 +815,67 @@ def export_inline(body: ExportRequest, format: str = "srt") -> Response:
     return _export(body.merged, format, body.filename, body.options.to_options())
 
 
+_BAD_NAME = re.compile(r'[<>:"/\\|?*\x00-\x1f]')   # what Windows refuses in a file name
+
+
+@router.post("/export-to-folder")
+def export_to_folder(request: Request, body: ExportToFolderRequest) -> dict:
+    """Write a transcript posted from the editor (or the CLI / MCP) into `folder`, as
+    `<filename>.<ext>` for each format: the same bytes /export gives for that format. The folder
+    must already exist and take files. Without `replace`, a name already there gets _2, _3 (as a
+    Batch project does). Returns the files and an id that /export-folder/{id}/open takes."""
+    raw = body.folder.strip().strip('"')
+    if not raw:
+        raise HTTPException(400, "no folder given")
+    folder = Path(raw)
+    if not folder.is_absolute():
+        raise HTTPException(400, f"the folder must be a full path, such as C:\\Recordings, not {raw}")
+    if not folder.exists():
+        raise HTTPException(404, f"the folder {folder} doesn't exist")
+    if not folder.is_dir():
+        raise HTTPException(400, f"{folder} is a file, not a folder")
+    name = body.filename.strip()
+    if not name or _BAD_NAME.search(name):
+        raise HTTPException(400, 'a filename can\'t be empty or contain \\ / : * ? " < > |')
+    fmts = list(dict.fromkeys(body.formats))
+    if not fmts:
+        raise HTTPException(400, "choose at least one format")
+    files = [_render(body.merged, f, body.options.to_options()) for f in fmts]
+    # Can it take a new file? Tried once (tempfile retries a refusal on Windows, endlessly).
+    probe = folder / f".whispermerger-{uuid.uuid4().hex}"
+    try:
+        os.close(os.open(probe, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+        probe.unlink()
+    except OSError as exc:
+        raise HTTPException(403, f"the folder {folder} can't be written to ({exc.strerror or exc})")
+    stem, n = name, 1
+    while not body.replace and any((folder / f"{stem}.{ext}").exists() for _, _, ext in files):
+        n += 1
+        stem = f"{name}_{n}"
+    written = []
+    for text, _, ext in files:
+        dest = folder / f"{stem}.{ext}"
+        try:
+            dest.write_bytes(text.encode("utf-8"))    # as /export sends it: no newline translation
+        except OSError as exc:
+            raise HTTPException(500, f"{dest.name} couldn't be written ({exc.strerror or exc})")
+        written.append(str(dest))
+    # Remember the folder for Open folder, under an id of our own: the page never sends a path to open.
+    ids = request.app.state.export_folders
+    folder_id = next((k for k, v in ids.items() if v == str(folder)), None) or uuid.uuid4().hex
+    ids[folder_id] = str(folder)
+    return {"folder": str(folder), "folder_id": folder_id, "files": written}
+
+
+@router.post("/export-folder/{folder_id}/open")
+def open_export_folder(request: Request, folder_id: str) -> dict:
+    """Open a folder this server wrote an export into since it started, by the id /export-to-folder gave."""
+    folder = request.app.state.export_folders.get(folder_id)
+    if folder is None:
+        raise HTTPException(404, "this server hasn't exported into that folder since it started")
+    return _open_folder(folder)
+
+
 # --- batch / studio (Method 1 + 2) -----------------------------------------------------
 
 @router.post("/batch", response_model=BatchCreated)
@@ -944,7 +1014,8 @@ def _batch_item(request: Request, batch_id: str, pidx: int, fidx: int | None = N
 
 
 def _batch_result(item) -> dict:
-    return {"merged": item.result.model_dump(mode="json"), "source_path": item.source_path}
+    return {"merged": item.result.model_dump(mode="json"), "source_path": item.source_path,
+            "output_dir": item.output_dir}
 
 
 @router.get("/batch/{batch_id}/project/{pidx}/result")
@@ -982,7 +1053,11 @@ def open_batch_folder(request: Request, batch_id: str, pidx: int) -> dict:
         written = [p.output_dir] if p.status is Status.DONE and p.output_dir else []
     if not written:
         raise HTTPException(409, "this project hasn't written any transcripts yet")
-    folder = p.output_dir if p.output_dir in written else written[0]
+    return _open_folder(p.output_dir if p.output_dir in written else written[0])
+
+
+def _open_folder(folder: str) -> dict:
+    """Open a folder the server itself knows (a batch's, or one it exported into) in the file explorer."""
     if not Path(folder).is_dir():
         raise HTTPException(404, f"the folder {folder} no longer exists")
     try:

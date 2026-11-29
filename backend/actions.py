@@ -361,14 +361,10 @@ def _write(merged: dict, out: str, filename: str, formats: list[str], options: d
         raise ActionError(f"unknown format {', '.join(bad)} (use {', '.join(FORMATS)})")
     folder = Path(out).expanduser().resolve()
     folder.mkdir(parents=True, exist_ok=True)
-    written = []
-    for fmt in formats:
-        data = _api("POST", f"/api/export?format={fmt}",
-                    {"merged": merged, "options": options, "filename": filename}, raw=True)
-        dest = folder / f"{filename}.{fmt}"
-        dest.write_bytes(data)
-        written.append(str(dest))
-    return written
+    # The server writes them, as it does for the editor's Export into a folder; files of the same
+    # name are written over here, as export always has.
+    return _api("POST", "/api/export-to-folder", {"merged": merged, "options": options, "filename": filename,
+                                                  "folder": str(folder), "formats": formats, "replace": True})["files"]
 
 
 def _export_options(max_chars: int, max_lines: int, pad: float, subtitle_limits: bool,
