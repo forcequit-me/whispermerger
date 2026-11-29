@@ -96,21 +96,15 @@ const fmtTime = (s) => {
   const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = (s % 60);
   return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${sec.toFixed(2).padStart(5, "0")}`;
 };
-// elapsed-time label, shared with the label-track module via window
+// The one way a duration reads on the page, shared with the label-track module via window:
+// "42s" under a minute, "8m 12s" under an hour, "1h 05m 12s" from an hour (whole seconds).
 function fmtElapsed(s) {
   s = Math.round(s || 0);
-  return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`;
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = String(s % 60).padStart(2, "0");
+  if (h) return `${h}h ${String(m).padStart(2, "0")}m ${sec}s`;
+  return m ? `${m}m ${sec}s` : `${s}s`;
 }
 window.fmtElapsed = fmtElapsed;
-
-// Hours-aware duration, for audio totals that can run to many hours (track-seconds across a batch).
-function fmtAudio(s) {
-  s = Math.round(s || 0);
-  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
-  if (h) return `${h}h ${String(m).padStart(2, "0")}m`;
-  if (m) return `${m}m ${String(s % 60).padStart(2, "0")}s`;
-  return `${s}s`;
-}
 
 // fetch with an abort-timeout, so a wedged/slow request can never freeze a polling loop
 // forever (the server goes briefly unresponsive while it loads models on the first run).
@@ -247,13 +241,13 @@ $("#shutdown-btn").onclick = async () => {
 // --- clear cache -----------------------------------------------------------------------
 // Wipes the WhisperX-output cache so the next run transcribes cold (e.g. to benchmark real
 // GPU time). Confirm first — afterwards re-runs of the same files are no longer instant.
-// The button shows what's cached ("42 · 1.2 GB") and greys out when there's nothing to clear.
+// The button shows what's cached ("42 transcripts · 1.2 GB") and greys out when there's nothing to clear.
 async function refreshCacheStats() {
   const btn = $("#clear-cache-btn"), stat = $("#cache-stat");
   try {
     const s = await (await fetch("/api/cache/stats")).json();
     const size = s.bytes >= 1e9 ? `${(s.bytes / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(s.bytes / 1e6))} MB`;
-    stat.textContent = s.entries ? `${s.entries} · ${size}` : "empty";
+    stat.textContent = s.entries ? `${s.entries} transcript${s.entries === 1 ? "" : "s"} · ${size}` : "empty";
     btn.disabled = !s.entries;
     btn.title = s.entries ? `${s.entries} cached transcription${s.entries === 1 ? "" : "s"} (${size}). `
       + "Delete them so the next run transcribes cold (for benchmarking)." : "Nothing cached";
@@ -572,7 +566,7 @@ function buildSpeakerBar(container, merged) {
       title: off ? "Excluded from export — click to include" : "Click to exclude from export" },
       el("span", { className: "spk-dot" }),
       el("span", { textContent: spk }),
-      el("span", { className: "spk-count", textContent: counts[spk] }));
+      el("span", { className: "spk-count", textContent: `${counts[spk]} line${counts[spk] === 1 ? "" : "s"}` }));
     chip.onclick = () => { off ? disabled.delete(spk) : disabled.add(spk); renderEditor(container, merged); };
     return chip;
   });
@@ -1043,7 +1037,7 @@ function renderSources() {
     };
     box.append(el("div", { className: "name" },
       el("span", { textContent: it.source.filename }),
-      el("span", { className: "dur", textContent: `${it.source.duration.toFixed(1)}s` }), rm));
+      el("span", { className: "dur", textContent: fmtElapsed(it.source.duration) }), rm));
 
     // FR-TK-4: track selector only when more than one stream.
     if (!it.source.tracks.length) {
@@ -1742,7 +1736,7 @@ function buildFileRow(proj, fi) {
   wrap.append(el("div", { className: "track-row" },
     el("span", { className: "ti", textContent: `${fi + 1}.` }),
     el("span", { textContent: f.source.filename, style: "flex:1" }),
-    el("span", { className: "dur muted", textContent: `${f.source.duration.toFixed(1)}s` }),
+    el("span", { className: "dur muted", textContent: fmtElapsed(f.source.duration) }),
     up, down, rm));
 
   f.source.tracks.forEach((t) => {
@@ -1982,6 +1976,8 @@ const BATCH_STATE = {
 };
 // While a paused batch has released the GPU, what was running reads "Paused" (in the neutral chip).
 let batchParked = false;
+// With one project, its own bar and the counts line only repeat the overall bar and its chip.
+let batchSingle = false;
 const batchMeta = (status) => batchParked && status === "running" ? { label: "Paused", cls: "queued" }
   : BATCH_STATE[status] || { label: status, cls: "queued" };
 // A project that finished with failed or canceled files says how many of its files are done, in red
@@ -2005,13 +2001,14 @@ function renderBatchStatus(b, id, btn) {
     counts[k] = (counts[k] || 0) + 1;
   });
   const total = b.projects.length;
+  batchSingle = total === 1;
 
   // Audio totals make the % concrete: it's measured by audio length × tracks, so show how much of
   // that total has been transcribed vs the whole (e.g. "2h 44m / 7h 24m audio").
   const totalWeight = b.projects.reduce((a, p) => a + (p.weight || 0), 0);
   const doneWeight = b.projects.reduce((a, p) => a + (p.weight || 0) * (p.progress || 0), 0);
   const audioText = totalWeight > 0
-    ? ` · ${fmtAudio(doneWeight)} / ${fmtAudio(totalWeight)} audio` : "";
+    ? ` · ${fmtElapsed(doneWeight)} / ${fmtElapsed(totalWeight)} audio` : "";
 
   const pauseText = (b.paused && !ended)
     ? (b.gpu_freed ? "  ·  Paused · GPU released" : "  ·  Pausing… (finishing the current track)")
@@ -2035,7 +2032,7 @@ function renderBatchStatus(b, id, btn) {
     }
   }));
   const timingText = (tRead + tGpu) > 0
-    ? `${fmtAudio(tRead)} reading/extracting · ${fmtAudio(tGpu)} on GPU so far`
+    ? `${fmtElapsed(tRead)} reading/extracting · ${fmtElapsed(tGpu)} on GPU so far`
     : "";
 
   // Structure signature — only a change here (a different batch, a changed project/file count, or
@@ -2050,6 +2047,7 @@ function renderBatchStatus(b, id, btn) {
     root.querySelector(".batch-summary > :first-child").textContent = summaryText;
     root.querySelector(".batch-summary > .muted").textContent = overallText;
     root.querySelector(".batch-counts").textContent = countsText;
+    root.querySelector(".batch-counts").style.display = batchSingle ? "none" : "";
     root.querySelector(".batch-timing").textContent = timingText;
     b.projects.forEach((p, i) =>
       updateBatchItem(root.querySelector(`.batch-item[data-pidx="${i}"]`), p, i, id, btn, ended));
@@ -2066,7 +2064,8 @@ function renderBatchStatus(b, id, btn) {
   root.append(el("div", { className: "batch-summary" },
     el("span", { textContent: summaryText }),
     el("span", { className: "muted", textContent: overallText })));
-  root.append(el("div", { className: "batch-counts muted", textContent: countsText }));
+  root.append(el("div", { className: "batch-counts muted", textContent: countsText,
+    style: batchSingle ? "display:none" : "" }));
   root.append(el("div", { className: "batch-timing muted", textContent: timingText }));
   b.projects.forEach((p, i) => root.append(buildBatchItem(p, i, id, btn, ended)));
   root.querySelectorAll(".batch-files").forEach((f) => {
@@ -2135,9 +2134,28 @@ function projectHead(p, i, id, btn, ended, meta) {
     el("span", { className: `chip-status ${meta.cls}`, textContent: meta.label }),
     el("div", { className: "spacer" }),
     el("span", { className: "muted bi-elapsed", textContent: fmtElapsed(p.elapsed) }),
+    wroteFiles(p) ? openFolderBtn(id, i) : "",
     p.status === "done" && !(p.files && p.files.length)
       ? openResultBtn(`/api/batch/${id}/project/${i}/result`) : "",
     projectActionBtn(p, i, id, btn, ended));
+}
+
+// "Open folder" on a project that wrote transcripts: the server opens that folder in the file
+// explorer. It takes the folder from its own record of the batch, so only a batch and project number go.
+const wroteFiles = (p) => (p.status === "done" && !(p.files && p.files.length)) || (p.files || []).some((f) => f.status === "done");
+function openFolderBtn(id, i) {
+  const b = el("button", { className: "ghost bi-folder", textContent: "Open folder",
+    title: "Open this project's output folder in the file explorer" });
+  b.onclick = async () => {
+    b.disabled = true;
+    rowError(b, "");
+    try {
+      const r = await fetchTO(`/api/batch/${id}/project/${i}/open-folder`, { method: "POST" }, 15000);
+      if (!r.ok) rowError(b, failText("open the folder", await errorText(r)));
+    } catch { rowError(b, failText("open the folder", "the server didn't answer")); }
+    b.disabled = false;
+  };
+  return b;
 }
 
 // "Open in editor" on a finished batch row: loads its transcript into Edit Transcript with the
@@ -2196,7 +2214,7 @@ function buildBatchItem(p, i, id, btn, ended) {
   card.dataset.pidx = String(i);
   card.append(projectHead(p, i, id, btn, ended, meta));
   // Per-item bar — only once there's something to show (skip idle queued rows).
-  if (p.status === "running" || (pct > 0 && pct < 100)) {
+  if (!batchSingle && (p.status === "running" || (pct > 0 && pct < 100))) {
     card.append(el("div", { className: "bar bi-bar" }, el("div", { style: `width:${pct}%` })));
   }
   card.append(projectDetail(p, meta, pct));
@@ -2224,6 +2242,9 @@ function updateBatchItem(card, p, i, id, btn, ended) {
   chip.className = `chip-status ${meta.cls}`;
   chip.textContent = meta.label;
   head.querySelector(".bi-elapsed").textContent = fmtElapsed(p.elapsed);
+  const folder = head.querySelector(".bi-folder");
+  if (wroteFiles(p) && !folder) head.insertBefore(openFolderBtn(id, i), head.querySelector(".bi-open, .bi-act"));
+  else if (!wroteFiles(p) && folder) folder.remove();
   const wantOpen = p.status === "done" && !(p.files && p.files.length);
   const open = head.querySelector(".bi-open");
   if (wantOpen && !open) head.insertBefore(openResultBtn(`/api/batch/${id}/project/${i}/result`), head.querySelector(".bi-act"));
@@ -2238,7 +2259,7 @@ function updateBatchItem(card, p, i, id, btn, ended) {
   const files = card.querySelector(".batch-files");        // the scroll container — must survive
   card.querySelectorAll(":scope > .bi-bar, :scope > .bi-msg").forEach((c) => c.remove());
   const frag = document.createDocumentFragment();
-  if (p.status === "running" || (pct > 0 && pct < 100)) {
+  if (!batchSingle && (p.status === "running" || (pct > 0 && pct < 100))) {
     frag.append(el("div", { className: "bar bi-bar" }, el("div", { style: `width:${pct}%` })));
   }
   frag.append(projectDetail(p, meta, pct));
@@ -2298,7 +2319,7 @@ function fileDetailText(f, meta, pct) {
 function fileTiming(f) {
   if (!(f.extract_seconds > 0) || (f.status !== "done" && f.status !== "running")) return null;
   const gpu = f.elapsed || 0;            // elapsed is the GPU clock; extraction is tracked separately
-  return `read ${fmtAudio(f.extract_seconds)} · gpu ${fmtAudio(gpu)}`;
+  return `read ${fmtElapsed(f.extract_seconds)} · gpu ${fmtElapsed(gpu)}`;
 }
 
 // One file row inside a per-file project: name + status chip + cancel/restart + its own bar.
@@ -2504,7 +2525,7 @@ function renderGroup(kind, models, free) {
   }
   box.state = { missing, active, free };
   const mb = missing.reduce((s, m) => s + m.size_mb, 0);
-  box.all.textContent = `Download all (${missing.length} · ${fmtSize(mb)})`;
+  box.all.textContent = `Download all (${missing.length} model${missing.length === 1 ? "" : "s"} · ${fmtSize(mb)})`;
   box.all.style.display = missing.length ? "" : "none";
   box.cancel.style.display = box.meta.style.display = active.length ? "" : "none";
   if (active.length) {
@@ -2514,7 +2535,7 @@ function renderGroup(kind, models, free) {
     const queued = active.filter((m) => m.download.status === "queued").length;
     const parts = [`${active.length - queued} downloading` + (queued ? `, ${queued} queued` : ""),
       `${fmtSize(Math.round(done / 1e6))} of ${fmtSize(Math.round(total / 1e6))}`];
-    if (speed > 0) parts.push(`${(speed / 1e6).toFixed(1)} MB/s`, `about ${fmtAudio((total - done) / speed)} left`);
+    if (speed > 0) parts.push(`${(speed / 1e6).toFixed(1)} MB/s`, `about ${fmtElapsed((total - done) / speed)} left`);
     box.meta.textContent = parts.join(" · ");
   }
   box.style.display = missing.length || active.length ? "" : "none";
