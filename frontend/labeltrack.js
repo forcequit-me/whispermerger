@@ -132,7 +132,7 @@ async function addFiles() {
   if (!res.ok) { err.textContent = window.failText("open the file picker", await window.errorText(res)); return; }
   for (const it of await res.json()) {
     files.push({ file_id: it.file_id, track_index: 0, filename: it.source.filename,
-                 duration: it.source.duration, tracks: it.source.tracks });
+                 duration: it.source.duration, tracks: it.source.tracks, folder: it.folder });
   }
   renderFiles();
   rebuild();
@@ -738,6 +738,7 @@ function poll(jobId, btn, speakerCount) {
         // Every speaker here was labeled on the one active track, so per-line playback plays that
         // stream (not a downmix). Proxy answers any name, so a global rename can't break the lookup.
         const t = activeTrack;
+        window.exportFolder.set(merged, files[0]?.folder || "");   // Export starts beside the (first) recording
         window.renderEditor($("#editor-label"), merged,
           { file_id: activeFileId, duration: activeDuration, trackOf: new Proxy({}, { get: () => t }) });
         // One line, as on Transcribe & Merge: "Done in 8s · 2 speakers · English 97%" (what Auto-detect chose).
