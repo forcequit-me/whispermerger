@@ -236,6 +236,9 @@ is wrong.
   hue as text color. One chip per flag.
 - **State:** overlap → amber, backchannel → blue, bleed_suspected → red, edited/preferred → green,
   no timing → muted grey. Read-only meaning markers, not interactive filters.
+- **Not a chip:** `unsafe_cut_start` / `unsafe_cut_end` (a cut at that end lands inside sound) sit on
+  a quarter to a third of a real recording's lines, so they get no chip and no row tint: a 5px muted
+  grey dot in the corner of that line's Start or End box, explained by the box's hover text.
 - **Status chips** (Batch): running → blue, done → green, failed → red, queued and canceled → muted
   grey. A project that finished with failed or canceled files says how many are done ("1 of 3
   done"): red when one failed, grey when they were only canceled.

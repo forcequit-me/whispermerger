@@ -10,15 +10,16 @@
 mono/16 kHz `track_N.wav` files as `extract_tracks` writes them): transcribe_track with the speech
 model chosen in the Models tab, no cache, then merge(), as a Transcribe & Merge run does; and
 detect_speech per track, as Label Track does. It writes OUT/transcript.json, OUT/regions.json and
-OUT/run.json (where the audio is); its lines carry the app's safe cut times. `after` takes a run made
-before the safe cut times and Label Track's wider regions (#40 part 2) and gives it both, as the app
-now does, without transcribing again: the same lines, so the tight and the safe times compare one to
+OUT/run.json (where the audio is); its lines carry the app's safe cut times and unsafe cut flags. `after`
+takes a run made before the safe cut times and Label Track's wider regions (#40 part 2) and gives it
+both (and the unsafe cut flags), as the app now does, without transcribing again: the same lines, so the tight and the safe times compare one to
 one. `sim-truth` renders each voice of bleed_sim.py's recordings
 alone (no bleed, no noise) into SIMDIR/runs/<case>/truth/track_N.wav, the true answer for a `run`
 made into SIMDIR/runs/<case>. `table` measures every region, line and word edge against its own
 track's loudness and prints the tables; with truth tracks it also measures against them and says
 how often the two agree; with safe cut times it measures those too ("safe cut start / end") and says
-how far they moved and why an edge didn't. Silent: audio is only read and written to files, never played.
+how far they moved and why an edge didn't, and whether the unsafe cut flags sit on exactly the edges
+still inside sound at their safe cut time. Silent: audio is only read and written to files, never played.
 
 How an edge is judged. Silence is as the app defines it for the safe cut times (app/silence.py, the
 same code): each track is cut into 10 ms frames and their level taken in dBFS; a frame is quiet when
@@ -45,11 +46,11 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # make `app` importable
 
-from app.silence import (FLOOR_MARGIN_DB, FLOOR_PCT, HOP, MIN_SILENCE, RANGE_DB, SAFE_REACH,  # noqa: E402,F401
-                         TrackSilence, frame_db, quiet_threshold, silence_mask, wav_db)
+from app.silence import (FLOOR_MARGIN_DB, FLOOR_PCT, HOP, INSIDE, MIN_SILENCE, RANGE_DB,  # noqa: E402,F401
+                         SAFE_REACH, TrackSilence, frame_db, quiet_threshold, silence_mask, wav_db)
 
 SR = 16000
-INSIDE_MS = 20         # an edge with at least this much sound outside it sits inside sound
+INSIDE_MS = round(INSIDE * 1000)   # an edge with at least this much sound outside it sits inside sound (the app's)
 SEARCH = 2.0           # look this far for silence
 LIMITS = (0.1, 0.2, 0.3, 0.5)
 QUIET_DB = -10.0       # an edge is "quiet" when the 200 ms inside it is this far under the track's speech
@@ -331,7 +332,10 @@ def safe_report(transcript: dict, tracks: dict[int, "Track"]) -> dict:
     those the safe cut time puts in silence, and why the rest stayed: no silence within SAFE_REACH,
     the silence lies past the middle of the gap to the same speaker's neighbour, or the move would
     run into another speaker's line. Also the pairs of one speaker's neighbouring lines whose safe
-    cut times touch or overlap, and moves that overlap another speaker's line."""
+    cut times touch or overlap, and moves that overlap another speaker's line. And the unsafe cut
+    flags (unsafe_cut_start / unsafe_cut_end): how many edges carry one, and whether they are exactly
+    the edges still inside sound at their safe cut time (a cut of INSIDE_MS or more, or no silence
+    within SEARCH): marked and inside, inside but not marked, marked but in silence."""
     st = _speaker_tracks(transcript)
     segs = sorted((s for s in transcript.get("segments", []) if s.get("safe_start") is not None),
                   key=lambda s: (s["start"], s["end"]))
@@ -342,7 +346,8 @@ def safe_report(transcript: dict, tracks: dict[int, "Track"]) -> dict:
     out = {"lines": len(segs), "touch": 0, "overlap": 0, "tight_overlap": 0, "into_other": 0}
     for side in ("start", "end"):
         out[side] = {"moved": [], "inside": 0, "fixed": 0, "no silence within reach": 0,
-                     "own neighbour": 0, "other speaker": 0}
+                     "own neighbour": 0, "other speaker": 0,
+                     "marked": 0, "marked inside": 0, "inside not marked": 0, "marked in silence": 0}
     for spk, lines in own.items():
         for a, b in zip(lines, lines[1:]):
             if a["end"] > b["start"] + 1e-3:
@@ -356,6 +361,13 @@ def safe_report(transcript: dict, tracks: dict[int, "Track"]) -> dict:
             for side in ("start", "end"):
                 o = out[side]
                 tight, safe = seg[side], seg[f"safe_{side}"]
+                sc = tr.cut(safe, side)
+                still = sc is None or sc * 1000 >= INSIDE_MS - 1e-6
+                marked = f"unsafe_cut_{side}" in seg.get("flags", [])
+                o["marked"] += marked
+                o["marked inside"] += marked and still
+                o["inside not marked"] += still and not marked
+                o["marked in silence"] += marked and not still
                 if abs(safe - tight) > 1e-6:
                     o["moved"].append(1000 * abs(safe - tight))
                     a, b = (safe, tight) if side == "start" else (tight, safe)
@@ -365,7 +377,6 @@ def safe_report(transcript: dict, tracks: dict[int, "Track"]) -> dict:
                 if c is not None and c * 1000 < INSIDE_MS - 1e-6:
                     continue
                 o["inside"] += 1
-                sc = tr.cut(safe, side)
                 if sc is not None and sc * 1000 < INSIDE_MS - 1e-6:
                     o["fixed"] += 1
                     continue
@@ -415,6 +426,13 @@ def print_safe_report(r: dict) -> None:
         print(f"| {side} | {len(m)} | {_f(_pct(m, 50))} / {_f(_pct(m, 90))} / {_f(m.max() if len(m) else float('nan'))} | "
               f"{o['inside']} | {o['fixed']} | {o['no silence within reach']} | {o['own neighbour']} | "
               f"{o['other speaker']} |")
+    print("\nUnsafe cut marks (flags unsafe_cut_start / unsafe_cut_end) against the edges still inside sound "
+          "at their safe cut time:\n")
+    print("| side | marked | marked, inside sound | inside sound, not marked | marked, in silence |")
+    print("|---|---|---|---|---|")
+    for side in ("start", "end"):
+        o = r[side]
+        print(f"| {side} | {o['marked']} | {o['marked inside']} | {o['inside not marked']} | {o['marked in silence']} |")
     print(f"\nNeighbouring lines of one speaker: safe cut times touching {r['touch']}, overlapping {r['overlap']} "
           f"(tight times already overlapping: {r['tight_overlap']}); moves overlapping another speaker's line: "
           f"{r['into_other']}.")
@@ -482,7 +500,7 @@ def run(out: Path, media: Path, tracks: list[int] | None, language: str | None) 
     from app.extract import extract_tracks, loudness_profile
     from app.merge import merge
     from app.models import InputSource, Track as TrackModel
-    from app.pipeline import _rms_from, _silence_from
+    from app.pipeline import _rms_from, _silence_from, _sound_from
     from app.transcribe import transcribe_track
 
     out.mkdir(parents=True, exist_ok=True)
@@ -512,7 +530,7 @@ def run(out: Path, media: Path, tracks: list[int] | None, language: str | None) 
     src = InputSource(filename=media.name, duration=duration,
                       tracks=[TrackModel(track_index=k, speaker=l) for k, l in zip(sorted(wavs), labels)])
     merged = merge(outputs, labels, [0.0] * len(outputs), sources=[src], rms_fn=_rms_from(profiles),
-                   silence_fn=_silence_from(silences))
+                   silence_fn=_silence_from(silences), sound_fn=_sound_from(silences))
     (out / "transcript.json").write_text(merged.model_dump_json(indent=1), "utf-8")
     (out / "regions.json").write_text(json.dumps(regions), "utf-8")
     (out / "run.json").write_text(json.dumps({"audio": str(audio_dir), "model": model,
@@ -536,8 +554,9 @@ def after(run_dir: Path, out: Path) -> None:
     wavs = _wavs_in(audio)
     t0 = time.perf_counter()
     sil = {k: TrackSilence.from_wav(wavs[k]) for k in sorted(set(st.values()))}
-    add_safe_cuts(merged.segments, lambda seg, side: sil[st[seg.speaker]].safe_time(
-        seg.start if side == "start" else seg.end, side))
+    edge = lambda seg, side: seg.start if side == "start" else seg.end
+    add_safe_cuts(merged.segments, lambda seg, side: sil[st[seg.speaker]].safe_time(edge(seg, side), side),
+                  lambda seg, side, t: sil[st[seg.speaker]].in_sound(t, side))
     secs = time.perf_counter() - t0
     old = json.loads((run_dir / "regions.json").read_text("utf-8")) if (run_dir / "regions.json").exists() else {}
     regions = {k: [[round(s, 3), round(e, 3)] for s, e in detect_speech(wavs[int(k)])] for k in old}
