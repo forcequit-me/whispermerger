@@ -411,7 +411,7 @@ def transcribe(paths: list[str], names: Optional[list[str]] = None, tracks: Opti
                formats: list[str] = ["srt", "json"], wait: bool = False,
                detect_conflicts: bool = True, backchannel_render: str = "parenthetical",
                backchannel_max_words: int = 4, overlap_min_seconds: float = 2.0,
-               bleed_window_seconds: float = 1.0, bleed_similarity: float = 0.7,
+               bleed_window_seconds: float = 2.0, bleed_similarity: float = 0.7,
                bleed_prefer_ratio: float = 2.0, word_timing: bool = True) -> dict:
     """Transcribe audio/video files into one merged, speaker-labeled transcript.
 
@@ -767,7 +767,7 @@ def run_batch(paths: list[str], out: Optional[str] = None, per_file: bool = True
               min_duration: float = 1.0, edited_timing: str = "align", safe_cut: bool = False,
               detect_conflicts: bool = True, backchannel_render: str = "parenthetical",
               backchannel_max_words: int = 4, overlap_min_seconds: float = 2.0,
-              bleed_window_seconds: float = 1.0, bleed_similarity: float = 0.7,
+              bleed_window_seconds: float = 2.0, bleed_similarity: float = 0.7,
               bleed_prefer_ratio: float = 2.0, word_timing: bool = True) -> dict:
     """Transcribe many files (or whole folders) in the background, writing transcripts as each finishes.
 
