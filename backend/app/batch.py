@@ -493,6 +493,13 @@ def _process_project(
             ps.message = _file_summary(ps)
             ps.status = Status.CANCELED
             return
+        # None done and one failed (the rest canceled, if any): nothing was written, so it failed.
+        if ps.files and not any(f.status is Status.DONE for f in ps.files) \
+                and any(f.status is Status.ERROR for f in ps.files):
+            ps.message = _file_summary(ps)
+            ps.error = f"No file was transcribed: {ps.message}"
+            ps.status = Status.ERROR
+            return
         ps.progress = 1.0
         ps.message = (_file_summary(ps) if project.per_file else
                       ("reused saved result" if reused_since(tally) else f"done in {fmt_duration(ps.elapsed)}") + _lang(merged))
