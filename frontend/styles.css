@@ -300,7 +300,7 @@ table.editor tr.editing { background: var(--panel-2); }
 .batch-item .bi-bar { height: 6px; margin: 8px 0 6px; }
 .bi-msg { font-size: 12px; margin-top: 4px; word-break: break-word; }
 .bi-msg.bi-err { color: var(--bleed); display: flex; align-items: center; gap: 3px; }
-.bi-act, .bi-open { font-size: 12px; padding: 4px 8px; }
+.bi-act, .bi-open, .bi-folder { font-size: 12px; padding: 4px 8px; }
 .batch-item > .err-beside, .batch-file > .err-beside { margin-top: 4px; }
 /* While a batch runs: the setup panels as one line. */
 .batch-folded { display: flex; align-items: center; gap: 12px; padding: 10px 16px; }

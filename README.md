@@ -161,10 +161,10 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   cache** button in the header wipes it on demand, so you can force a cold-GPU run for benchmarking.
 - **Progress that means something** — every processing tab shows a progress bar with the current
   stage (Transcribe & Merge has an Extract → Transcribe → Merge stepper; Batch shows an overall bar
-  plus a card per project; Label shows job progress) and total elapsed wall time. Progress is
+  plus a card per project, whose own bar is left out when there is only one; Label shows job progress) and total elapsed wall time. Progress is
   **weighted by audio length × track count**, not a naive file/track count — so a long recording
   moves the bar more than a short clip and it no longer lurches. The batch's overall line spells out
-  what the % means — **done / total audio** (e.g. `2h 44m / 7h 24m audio`) — so the bar has a
+  what the % means — **done / total audio** (e.g. `2h 44m 10s / 7h 24m 05s audio`) — so the bar has a
   concrete denominator. Polling is hang-proofed: if the server goes briefly unresponsive (e.g.
   loading ~3 GB of models on the first run) the UI keeps waiting and recovers instead of freezing.
 - **Storage-clean** — extracted audio is deleted right after use, and the working dir is wiped on
@@ -228,7 +228,8 @@ split also prints to the server console as a scrollback record (`[timing] <file>
   folder or "next to source files" → set the **output defaults** (merge vs one-transcript-per-file,
   and which formats; override per project as needed) → **Run batch**. Each project writes to
   `<output>/<project>/` — either `<project>.{formats}` (merge) or one `<recording>.{formats}` per
-  file. A failed project is skipped, not fatal.
+  file. A failed project is skipped, not fatal. **Open folder** on a project that wrote transcripts
+  shows that folder in the file explorer.
 - **Transcribe & Merge** — one-off: pick files, label tracks, run, edit, export.
 - **Label Track** — single-track files: add one (or several to sequence), auto-detected speech
   appears on a waveform, label regions per speaker, then transcribe into one transcript.

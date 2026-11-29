@@ -1990,6 +1990,51 @@ own start in the safe SRT; nothing else changed.
 such as "$4,000", any other speech detector setting. Caveats as part 1: one real recording, English,
 large-v3; on tracks 1 and 2 loudness can't tell the speaker from the other person.
 
+## UI review: units on numbers, one duration form, one-project Batch, Open folder (2026-11-29)
+
+Four findings from the 10 November UI review (8, 10, 11 and 12), checked against today's page first.
+
+- **Numbers with their unit (finding 8, still true).** The editor's Include chips read "Ana 14 lines"
+  (was "Ana 14"), Download all reads "Download all (33 models · 44.2 GB)", and the Clear cache button
+  reads "235 transcripts · 28 MB". The header still fits at 1440, 1100 and 700 px. One more of the
+  kind was found: Label Track's Split lanes name tab now reads "35 regions" (was "35"); the tab may
+  be 220 px wide instead of 160 px, so a name keeps the room it had. Left as they are: Label Track's
+  speaker buttons ("1 Ana", the 1 is the key that assigns, said on hover) and the Benchmark table's
+  seconds (they carry a unit).
+- **One duration form (finding 10, still true).** The file lists on Batch, Transcribe & Merge and
+  Label Track printed "300.0s"; the page had two helpers ("8m 12s", and "1h 05m" for audio
+  totals). Now one, `fmtElapsed`: "42s" under a minute, "8m 12s" under an hour, "1h 05m 12s" from
+  an hour, in whole seconds, for the file lists, elapsed times, audio totals, the read-vs-GPU line
+  and a download's time left. The server's "done in …" messages (a batch file or project, a job)
+  use the same form through `fmt_duration` in `jobs.py`, so a long Batch row no longer reads "done
+  in 492s"; the CLI and MCP messages change the same way. Not done, and still true today: a
+  single-track file still takes two rows in Batch's list (its name, then its speaker box), and
+  Language still sits in Batch's Output panel.
+- **One project in Batch (finding 11, still true).** With exactly one project its own bar and the
+  counts line ("1 running", "1 partly done") are left out: they repeated the overall bar and the
+  project's chip. Kept: the summary line with the overall percent, audio and elapsed time, the
+  reading/extracting vs GPU line, the per-file bars, paused and failed states, the "1 of 3 done"
+  chip and Retry. With two or more projects nothing changes.
+- **Open folder (finding 12, still true).** A Batch project that wrote transcripts (done, partly
+  done, or canceled after some of its files finished) has an Open folder button that shows its
+  folder in the file explorer. New route `POST /api/batch/{id}/project/{n}/open-folder`: it takes
+  no path from the page; the folder comes from the batch's own record (the project's folder when a
+  transcript was written there, otherwise the folder of its first finished file). Refused: an
+  unknown batch or project, a project that wrote nothing yet, and a folder that no longer exists
+  ("Couldn't open the folder: the folder … no longer exists.", red, under the project's row).
+  Transcribe & Merge and Edit Transcript export through the browser's download, so the server
+  never knows the folder and there is no button there. No CLI or MCP command: `get-batch` /
+  `get_batch` already give each item's `output_dir`.
+
+Checked: 374 tests pass (19 new in `test_open_folder.py`, with the opening replaced so no window
+opens, and the duration form); `app.js` and `labeltrack.js` pass `node --check`. In Edge, headless
+and muted, against a server on its own port and folders, at 1440 and 700 px, before and after:
+Batch's file list, one project running and partly done, two projects running and done, a refused
+Open folder, Transcribe & Merge's and Label Track's file lists, the editor chips, Download all and
+the header (also at 1100 px); batches were faked in the browser. The real opening was tried once,
+on a temporary folder: one file explorer window opened on it. Not checked: a real batch run with
+the button, the Split lanes tab on real regions (measured on its own), Mac and Linux opening.
+
 ## Partial / outstanding (v1 polish)
 
 - **FR-MG-4 bleed (P1):** detection flags `bleed_suspected`; the louder mic's line is marked
