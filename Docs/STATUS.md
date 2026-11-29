@@ -2314,7 +2314,6 @@ overrun, a seam inside it, a word across a seam, a line split across regions, to
 two speakers, overlapping regions, a long run of seams with every property and all the text, the
 text cut. Both files fail on the code before the fix.
 
-
 ## Partial / outstanding (v1 polish)
 
 - **FR-MG-4 bleed (P1):** detection flags `bleed_suspected`; the louder mic's line is marked
