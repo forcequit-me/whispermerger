@@ -301,6 +301,8 @@ class DiarizeRequest(BaseModel):
     speakers: dict[str, list[list[float]]]   # speaker name -> [[start, end], ...]
     options: MergeOptionsIn = MergeOptionsIn()
     language: str | None = None              # force a language code; None = auto-detect
+    bridge_pauses: bool = False              # keep a line whole across a pause under 1 s (Label Track's tick box)
+    unassigned: list[list[float]] = []       # regions on the track left without a speaker: [[start, end], ...]
 
 
 class CombineFile(BaseModel):
@@ -622,7 +624,9 @@ def diarize(request: Request, body: DiarizeRequest) -> JobCreated:
             return out
 
         try:
-            return transcribe_regions(str(wav), speaker_regions, fn, options=options, progress=progress)
+            return transcribe_regions(str(wav), speaker_regions, fn, options=options, progress=progress,
+                                      bridge_pauses=body.bridge_pauses,
+                                      unassigned=[(r[0], r[1]) for r in body.unassigned])
         except JobCancelled:
             if done:
                 raise JobCancelled(canceled_message(len(done), len(speaker_regions), unit="speaker"))

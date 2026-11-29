@@ -168,7 +168,7 @@ Note: bleed detection (FR-MG-4) is high value. Bleed happens on every recording 
 |---|---|---|
 | FR-EX-1 | Export SRT, TXT, CSV, and JSON, reusing the existing Transcript Merger logic. | P0 |
 | FR-EX-2 | SRT line splits use word-level timing (depends on FR-WD-3). | P1 |
-| FR-EX-3 | The editor's Export writes into a chosen folder through the server (starting from the source recording's folder when known), says where the files went and offers Open folder; with no folder it falls back to the browser's download. Both give the same bytes. | P1 |
+| FR-EX-3 | The editor's Export writes into a chosen folder through the server (starting from the source recording's folder when known, else from the folder last exported into, remembered between restarts), says where the files went and offers Open folder; with no folder it falls back to the browser's download. Both give the same bytes. | P1 |
 
 ### 8.8 Caching
 
@@ -353,7 +353,7 @@ Frame v2 as expanded use cases plus better accuracy, not primarily as faster.
 | FR-V2-5 | Support free-span selection on the waveform to create and assign a region VAD missed. | P2 |
 | FR-V2-6 | Support boundary refinement by dragging selection edges. | P2 |
 | FR-V2-7 | Support bulk assignment of a contiguous run of selections to one speaker. | P2 |
-| FR-V2-8 | Run WhisperX per speaker on that speaker's regions, populating one virtual track per speaker (Section 9.1). | P2 |
+| FR-V2-8 | Run WhisperX per speaker on that speaker's regions, populating one virtual track per speaker (Section 9.1). A line is split where its speaker's regions have unlabelled time between them; an optional setting, on by default, keeps it whole across a gap under 1 s with no other speaker's or unassigned region in it. | P2 |
 | FR-V2-9 | Provide per-region playback so the user can audition before and after assigning. | P2 |
 
 ---
