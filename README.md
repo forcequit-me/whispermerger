@@ -129,9 +129,20 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   `(Phone Ringing)`) gets the speaker *Speaker*, and a Descript line ends where the next starts.
   Exports are in WhisperMerger's own formats.
 - **Export** — SRT / TXT / CSV / JSON, all carrying start+end timing (untick **Timestamps in TXT**
-  for TXT without them; with *Show speakers* off too, it's the text alone). Tick one format for a plain
-  file or several for one zip; a summary (formats, subtitle limits, padding, edited-line timing,
-  hidden speakers, edited-line count) shows before writing, with *Don't show again*. It warns when
+  for TXT without them; with *Show speakers* off too, it's the text alone). **Folder** says where the
+  files go: the server writes them straight into it, one file per ticked format, and the page then
+  says *Saved to <folder> as <name>.srt and .json* with an **Open folder** button. It starts as the
+  recording's folder on Transcribe & Merge and Label Track (the first file's, with several), as the
+  batch's output folder for a transcript opened from Batch, and as the attached recording's folder
+  in Edit Transcript; otherwise as the folder last exported into while the page is open, or empty.
+  **Choose folder…** picks one (as in Batch), or type a full path. The folder must already exist
+  and take new files, else Export says why in red and writes nothing; a file of the same name
+  already there is kept and the new one gets `_2`, `_3` (as a Batch project does). The folder is
+  not remembered after a reload. With Folder empty, the browser downloads the files instead (one
+  format as a plain file, several as one zip) into its own download folder, which the page can't
+  see, and says so. Either way the files are the same, byte for byte. A summary (where to, formats,
+  subtitle limits, padding, edited-line timing, hidden speakers, edited-line count) shows before
+  writing, with *Don't show again*. It warns when
   lines marked *no timing* are about to be written into a format that carries times. SRT splits lines on real
   word timestamps (toggleable subtitle limits). **Pad (s)** extends each segment's start/end by N
   seconds (render-time only — source stays clean) so cut points aren't abrupt in a video editor.
@@ -326,7 +337,11 @@ without a timestamp gets the `no_timing` flag). A `.txt` may also be a Descript,
 DaVinci Resolve transcript; `get-transcript`, `export` and `edit-lines` take `--frame-rate`
 (`frame_rate` for MCP: any number above 0, default 30) for the frames at the end of Premiere and
 Resolve times, and other files ignore it. `export` never writes over the file it is reading;
-give another `--out` folder or `--filename`.
+give another `--out` folder or `--filename`. Its files are written by the server, as the page's
+Export into a folder is, so they are the same bytes; unlike the page, `export` makes a missing
+`--out` folder and writes over a file of the same name. With no `--out` it writes beside the
+transcript file, or into the current folder for a job or batch id (the page starts beside the
+recording instead).
 
 `edit-lines` edits a job's or a batch's transcript in place. Given a transcript file, it never
 writes over it: the edited copy goes to the `.json` file you name with `--out` (`out` for MCP),

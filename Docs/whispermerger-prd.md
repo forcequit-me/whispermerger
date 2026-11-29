@@ -168,6 +168,7 @@ Note: bleed detection (FR-MG-4) is high value. Bleed happens on every recording 
 |---|---|---|
 | FR-EX-1 | Export SRT, TXT, CSV, and JSON, reusing the existing Transcript Merger logic. | P0 |
 | FR-EX-2 | SRT line splits use word-level timing (depends on FR-WD-3). | P1 |
+| FR-EX-3 | The editor's Export writes into a chosen folder through the server (starting from the source recording's folder when known), says where the files went and offers Open folder; with no folder it falls back to the browser's download. Both give the same bytes. | P1 |
 
 ### 8.8 Caching
 
