@@ -2192,6 +2192,128 @@ a partly done one. In the page: closed by default, a changed value kept after a 
 with a run while closed, the five boxes greyed with Detect conflicts off. Not checked: a real batch
 of files that fail.
 
+## Lines that start or end on a number, and Label Track's overlapping lines (2026-11-29)
+
+Two faults in line times, both found during #40. The owner cuts video from these transcripts, so a
+line's start and end must cover what was said.
+
+### A line that ends on a number ended before the number was said
+
+**The cause.** The word-timing step (`whisperx.align`, WhisperX 3.4.2) knows only letters. It does
+not leave a number untimed, as part 1 thought: every character outside its alphabet becomes a
+wildcard, so "$4,000." still gets a start and an end, but squeezed into the few frames right after
+the word before it. A line's end is its last word's end, so a line ending on a number ended up to a
+second before the speaker finished saying it, and the 0.2 s safe cut reach could not rescue it.
+Checked on every run below: no word anywhere lacked a time (a word only goes without one when a
+whole stretch fails to align, and then the line has no words at all). The cache keeps the aligned
+lines and words as they came; Whisper's own times from before word timing are not kept, and they
+would not help: with WhisperX's batched transcription they are the edges of 30 s speech chunks,
+not of sentences.
+
+**Starts.** A line that starts on a number is not late in the same way: a wildcard at the start
+lands on the first sound, so such a start sits as far inside its sound as any other line's start
+(70 and 90 ms on the generated files, against a typical 70 ms). It gets the same rule anyway, since
+the cause is the same.
+
+**The rule** (`merge.extend_number_edges`, through a new `sound_end_fn` hook of `merge()` next to
+`silence_fn`). A line whose last word ends, or whose first word starts, on a digit or a symbol
+("$4,000.", "10%", "COVID-19"; punctuation around a word doesn't count, and "2K" or "4th" end on a
+letter) has that edge moved out to the edge of the nearest silence in its own track (the safe cut
+times' silence), when that lies within 1.5 s (`silence.NUMBER_REACH`, set from the measured
+shortfalls of 0.18 to 1.07 s). It never passes the same speaker's neighbouring line (the number is
+said before that line's first word), never moves inward, and stays put where no silence lies within
+reach. The number's own word moves with the edge, so word times stay inside their line and the
+SRT's last cue, which ends on the last word, covers the number too. A number inside a line keeps its
+squeezed time (out of scope; the next word's start bounds it). It runs before conflicts, safe cut
+times and marks are worked out, so all of them follow the new times. It reads the audio on every
+run, like the safe cut times, so a re-run from the cache gets it without clearing anything.
+Everywhere: Transcribe & Merge, both Batch modes, Label Track (where the edge also stays inside the
+line's region), and `edge_clip_measure.py`'s `run` and `after`. The CLI and MCP return the same
+transcript. A run without word timing has no words, so nothing changes there. No new field, flag
+or setting.
+
+**Before and after** (the same transcription, from one cache; large-v3, Auto-detect, word timing
+on). Sound left outside the edge, against each voice alone on the generated files:
+
+| set | number edges | inside sound before | after | moved (max) | marked before / after |
+|---|---|---|---|---|---|
+| generated files (7), own voice, ends | 7 | 7 (550 to 980 ms) | 4 | 7 (0.55 s) | 7 / 4 |
+| generated files, own voice, starts | 2 | 2 (70, 90 ms) | 0 | 2 | 0 / 0 |
+| real recording, all three tracks, ends | 16 | 13 | 8 | 11 (0.92 s) | 12 / 8 |
+| real recording, track 0 (own microphone), ends | 6 | 4 (180 to 1,370 ms) | 2 | 4 | 3 / 2 |
+| real recording, all tracks, starts | 7 | 7 | 7 | 2 (20 ms) | 7 / 7 |
+
+The three clean generated files (clean, talking at once, 12% bleed) now end where the number does
+(550 ms later). In the four "room" files the word timing started the speaker's next line right
+after the squeezed number, inside it, so the end stops there (40 to 60 ms later) and stays marked:
+that next line starts about 1.5 s early, which is the same fault seen from the other side, not
+fixed here (it would mean moving a start inward). On the real recording the edges still in sound
+are sentences run together (the next line starts 20 ms later) or long stretches with no silence;
+every line starting on a number there follows the previous line by 20 ms. Nothing else moved: no
+edge of any line without a number at it changed, the line count is the same, and the overall
+`edge_clip_measure.py` tables only improved (real, all tracks: line ends inside sound 55.4% to
+55.1%, safe cut ends 36.2% to 35.9%, end marks 538 to 534; generated: line ends 53.4% to 51.9%,
+safe cut ends 15.8% to 14.3%, end marks 62 to 57). The marks still agree with the measurement (0
+inside sound unmarked, 0 marked in silence). No two lines of one speaker overlap; 8 pairs on the
+real recording and 5 on the generated files now meet (a number's end reaching the next line).
+*Live:* a server of its own (own port, cache and settings) driven through the CLI's actions and the
+MCP tools, on the clean generated file: `transcribe --tracks 2 --wait` gives the line ending on
+"$4,000" the end 20.96 s (it was 20.41 s; its safe cut end is the same, unmarked), the CLI and MCP
+`get-transcript` lines are identical, with the same fields as before; `--no-word-timing` gives lines
+without words, which this rule never touches.
+
+### Label Track left one speaker's lines overlapping
+
+**The cause** (reproduced on the real recording's track 0, every region as one speaker and the
+regions shared alternately between two speakers, with the raw word timing kept). Label Track joins a
+speaker's regions into one audio with no pauses at the seams, transcribes it, and maps the times
+back. Two faults showed there, one inside the other:
+- *The 20 ms overlaps* are already in the joined audio: all 17 pairs (one speaker) and 18 (two)
+  overlap by exactly 20 ms before any mapping. The word timing can end a stretch's last letter one
+  frame (20 ms at its 50 frames a second) after the end of the audio Whisper heard for it, and in
+  the joined audio, with speech running on, those stretches meet back to back, so the next line
+  starts right there. A normal track has pauses between stretches, so it doesn't show (0 of 1,191
+  lines in Transcribe & Merge on the same recording); the same overrun could appear there in speech
+  that runs over 30 s without a pause.
+- *The long overlaps* (2 to 19 s) are the same 20 ms with a seam inside them: the line's end
+  crossed the seam and was mapped into the next region, up to minutes later, while the next line
+  still started before the seam. Behind it is a second fault: any word timed across a seam was
+  mapped across the whole stretch between the two regions (132 words in the one-speaker run, 109 in
+  the two-speaker run, spanning up to 3 minutes), so 157 and 136 lines spanned a stretch where
+  their speaker wasn't labelled (the longest line: 174 s and 365 s).
+
+**The fix** (`_remap_output` and `_concat_regions` in `diarize.py`; Label Track only). In the
+joined audio a line never ends after the next one starts; each word goes to the region that holds
+most of it and stays inside it; and a line whose words lie in regions with a stretch between them
+is split there, one line per stretch of touching regions, its text cut between the words (so none
+is lost or doubled). A line without word times can't be split and keeps its own times. A speaker's
+overlapping regions (Region pad can make them) are joined before transcribing, so their shared
+audio is no longer transcribed twice. Transcribe & Merge and Batch don't use this code.
+
+**Before and after** (the same transcription, from the cache):
+
+| run | lines | words | same-speaker overlapping pairs | lines outside one stretch of their regions | longest line |
+|---|---|---|---|---|---|
+| one speaker, before | 291 | 3,123 | 17 (14 of 20 ms; 2.2, 10.0, 19.1 s) | 157 | 174 s |
+| one speaker, after | 570 | 3,123 | 0 | 0 | 12.5 s |
+| two speakers, before | 293 | 3,225 | 18 (16 of 20 ms; 3.4, 13.7 s) | 136 | 365 s |
+| two speakers, after | 612 | 3,225 | 0 | 0 | 8.1 s |
+
+Every speaker's words and text come out in the same order as before, none lost or doubled. The
+lines nearly double because sentences the joined audio ran together are now cut where their
+speaker's regions have time between them: with two speakers that time is the other speaker's turn
+(median 5.6 s); with one, it is a pause the speech detector left unlabelled (median 1.3 s, 97 of 273
+under 1 s). Safe cut times inside sound: one speaker 34.4% to 19.5% of starts and 25.1% to 16.8% of
+ends; two speakers 45.4% to 18.8% and 39.9% to 13.4%. Marks agree with the measurement in all four
+runs.
+
+**Tests.** `tests/test_number_edges.py` (12) and `tests/test_label_track_lines.py` (10), GPU-free:
+which words count, an end, a start, both, a number inside a line, the neighbour limit, no silence in
+reach, SRT, both pipelines, the cache, word timing off, Label Track's region limit; the 20 ms
+overrun, a seam inside it, a word across a seam, a line split across regions, touching regions,
+two speakers, overlapping regions, a long run of seams with every property and all the text, the
+text cut. Both files fail on the code before the fix.
+
 ## Partial / outstanding (v1 polish)
 
 - **FR-MG-4 bleed (P1):** detection flags `bleed_suspected`; the louder mic's line is marked
