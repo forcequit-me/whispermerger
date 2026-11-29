@@ -49,6 +49,11 @@ def _silence_from(silences: list[TrackSilence]):
     return lambda i, t, side: silences[i].safe_time(t, side)
 
 
+def _sound_from(silences: list[TrackSilence]):
+    """merge()'s unsafe cut hook over the same silences (#40): is a cut at that edge inside sound."""
+    return lambda i, t, side: silences[i].in_sound(t, side)
+
+
 def _extract_into(tmpdir: Path, p: "PreparedSource") -> dict:
     """Extract a source's selected tracks (one ffmpeg pass) into a fresh subdir of `tmpdir`.
     A unique subdir per file keeps prefetched files (which coexist on disk) from colliding on
@@ -125,7 +130,8 @@ def run_merge_pipeline(
 
         report(0.99, "Merging tracks…")
         return merge(outputs, labels, offsets, options=options, sources=sources,
-                     rms_fn=_rms_from(profiles), silence_fn=_silence_from(silences))
+                     rms_fn=_rms_from(profiles), silence_fn=_silence_from(silences),
+                     sound_fn=_sound_from(silences))
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
 
@@ -212,7 +218,7 @@ def run_per_file_pipeline(
                 if completed:
                     merged = merge(outputs, labels, [0.0] * len(outputs),
                                    options=options, sources=[p.input], rms_fn=_rms_from(profiles),
-                                   silence_fn=_silence_from(silences))
+                                   silence_fn=_silence_from(silences), sound_fn=_sound_from(silences))
                     on_done(i, p, merged)
             except _FileCancelled:
                 on_skip(i, p)

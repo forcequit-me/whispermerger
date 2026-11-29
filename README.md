@@ -104,7 +104,10 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   their lines**, add/remove lines (a row's **+** adds a line after it, starting where it ends and
   2 seconds long, or shorter to end where the next line starts; *+ Add line* adds one after the
   last line), keyboard shortcuts, conflict highlighting (review tags in an
-  auto-hiding **Notes** column — present only when a line is flagged), per-line audio
+  auto-hiding **Notes** column — present only when a line is flagged), a **Show** switch above the
+  table (*All lines*, *Flagged lines* — overlap, possible bleed, backchannel — or *Can't cut in
+  silence*, each with its count; a view only: edits, added and deleted lines work as usual, lines
+  you touch or add stay in view, and Export always writes every line), per-line audio
   preview with a **▶/⏸ toggle** (play a line, click again to pause/resume — one clip at a time)
   or drag a jump bar; instant input-seek clips, works on huge files.
   **Spacebar** toggles play/pause on whatever you last played (unless you're typing in a field).
@@ -142,7 +145,11 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   within reach (sentences run together, people talking at once) the safe cut time is the line's own.
   A line whose start, end or speaker you change, an added line, and older or imported transcripts
   have no safe cut times and export at their own times (the summary says how many). The editor shows
-  a line's safe cut times in the hover text of its Start and End.
+  a line's safe cut times in the hover text of its Start and End. Where even the safe cut time still
+  sits inside sound (no silence within 0.2 s, or a neighbouring line in the way), the line carries the
+  flag `unsafe_cut_start` or `unsafe_cut_end` (in the JSON and CSV, `get-transcript` and MCP), and
+  the editor puts a small grey dot in the corner of that Start or End box, with a hover text that
+  says a cut there lands inside sound. A line changed by hand loses these flags with its safe cut times.
   With *Show speakers* on, the `Name: ` label counts toward *Chars/line* on each subtitle's first
   line. Known limit: a label (or a single word) longer than *Chars/line* still runs past it,
   since every subtitle line holds at least one word. Export and Batch warn before writing when a

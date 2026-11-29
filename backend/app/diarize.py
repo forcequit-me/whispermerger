@@ -180,7 +180,8 @@ def transcribe_regions(
     # Every speaker's lines sit on the one track, so its silence gives them all their safe cut times.
     silence = TrackSilence.from_samples(audio, sr)
     merged = merge(outputs, labels, [0.0] * len(outputs), options=options,
-                   silence_fn=lambda i, t, side: silence.safe_time(t, side))
+                   silence_fn=lambda i, t, side: silence.safe_time(t, side),
+                   sound_fn=lambda i, t, side: silence.in_sound(t, side))
     # Where two speakers' labeled regions overlap, the user marked deliberate talk-over (e.g. a
     # duplicated region), so both copies transcribe the same audio — that's overlap, not bleed.
     # ponytail: O(regions²) pairwise scan; fine for hand-labeled counts, sweep-line if it ever isn't.
