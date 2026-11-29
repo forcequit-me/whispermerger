@@ -2144,6 +2144,88 @@ count all of a speaker's lines, not only the shown ones ("Track 1 14 lines" besi
 shown"): they say what each speaker adds to the export, which writes every line, so this was kept.
 Nothing needed fixing.
 
+## Export into a folder from the editor, and Open folder there too (2026-11-29)
+
+Batch wrote into a chosen folder, said where and had Open folder; the editor's Export everywhere else
+handed the files to the browser as downloads, so the app never knew where they landed. The places that
+export through the page are all one panel (`buildExportPanel`): the Transcribe & Merge result, Label
+Track's result, and Edit Transcript (a file opened by the picker or dropped, pasted text, and a
+transcript opened from Batch with Open in editor). All of them change the same way.
+
+**What the page does now.** The Export panel has a **Folder** box beside Filename, with Batch's
+**Choose folder…** button (the same server folder picker and its "Couldn't open the folder picker"
+sentences); a path can also be typed. With a folder, Export sends the transcript to the server, which
+writes one file per ticked format into it, and a line under the Export row reads, in green, "Saved to
+<folder> as <name>.srt, .txt and .json", with an **Open folder** button. The line stays when the
+editor redraws, until the next Export. The summary box shows a new row, **Save to** (the folder, or
+"the browser's download folder"), and says "(one zip)" only for a download. With Folder empty, the
+browser downloads the files as before (one format as a file, several as one zip) and the line reads,
+in grey, "Downloaded by the browser, into its download folder (the page can't tell which one). Fill
+in Folder to save straight into a folder."
+
+**Where Folder starts.**
+- *Transcribe & Merge:* the folder of the first file in the run (files are added by path).
+- *Label Track:* the folder of the first file in the list.
+- *A transcript opened from Batch:* the batch's output folder for it (the project's folder, or that
+  file's folder in a one-transcript-per-file project). The result route now gives `output_dir`.
+- *Edit Transcript, a file opened by the picker, dropped, or pasted:* the browser gives no path, and a
+  transcript's `sources` hold only file names, so nothing tells where it came from. It starts as the
+  folder last exported into while the page is open, else empty (the browser download). Attaching the
+  recording with Attach audio then sets it to the recording's folder, unless a folder was already
+  typed, chosen or cleared for this transcript.
+- To give the page the folder, every added file (`/api/add-path`, `/api/browse`, `/api/add-folder`)
+  now carries `folder`. The CLI's and MCP's `add_files` output is unchanged.
+
+**The rules, following Batch.**
+- *Remembered:* no. Like Batch's output folder, it lasts while the page is open (per transcript, and
+  the last folder used); a reload or restart starts again from the recording's folder.
+- *A file of the same name already there:* kept; the new files get `_2`, `_3` on the name, as a merged
+  Batch project does (only the ticked formats are checked). The line says the name used.
+- *A folder that doesn't exist:* refused, not made: "Couldn't export: the folder … doesn't exist."
+  Batch's own folder always exists (it comes from the picker); it only makes the project's subfolder
+  inside it. Also refused: a path that isn't a full path, a file in place of a folder, a folder that
+  takes no new files ("… can't be written to (Permission denied)."), and a filename with
+  `\ / : * ? " < > |`. All in red under the Export button; nothing is written and nothing is
+  downloaded.
+- *The files:* the same bytes the browser download gives for the same transcript and settings (the
+  server renders them with the same code and writes them as sent, UTF-8 with no line ends changed).
+
+**Open folder.** New route `POST /api/export-folder/{id}/open`. The server opens only a folder it has
+itself written an export into since it started: `POST /api/export-to-folder` returns an id for the
+folder (one per folder), and the page sends that id, never a path. An id it didn't give (or one from
+before a restart) is refused with "this server hasn't exported into that folder since it started"; a
+folder deleted since gives "Couldn't open the folder: the folder … no longer exists." beside the
+button. Batch's Open folder route is unchanged; both share the opening and the missing-folder check.
+
+**Found and fixed on the way:** the first version checked the folder with Python's `tempfile`, which on
+Windows retries a refused file for ever, so a folder that refused new files left the request spinning.
+The check is now one exclusive file create, refused at once.
+
+**CLI and MCP.** `export` now goes through the same route (`/api/export-to-folder`), so the page and
+the CLI share one code path for writing as well as rendering; before, the CLI fetched each format from
+`/api/export` and wrote the file itself. What it does is unchanged: it still makes a missing `--out`
+folder and still writes over a file of the same name (the route's `replace`), and the transcript it is
+reading is still never written over. Its default folder differs from the page's, and was left as it
+is: `export` with no `--out` writes beside the transcript file, or into the current folder for a job
+or batch id; the page starts beside the recording. No new command: they return the paths written.
+
+Checked: 18 new tests in `tests/test_export_to_folder.py` (each format alone, under nine sets of
+options, on a transcript edited as the page edits it, byte for byte against the download; four formats
+against the downloaded zip; `_2` and `_3`; every refusal, with a real folder denied new files; Open
+folder on an exported folder, an unknown id, a restarted server and a deleted folder, with the opening
+replaced; `folder` on an added file; `output_dir` on a Batch result; the CLI's export through the route,
+making its folder and writing over its own name). 412 tests pass. `app.js` and `labeltrack.js` pass
+`node --check`; page tags `styles.css?v=42`, `app.js?v=63`, `labeltrack.js?v=22`. In Edge, headless and
+muted, against a server on its own port and folders, at 1440 and 700 px: a faked Transcribe & Merge run
+on a real two-track file (the Folder started at the file's folder), Edit Transcript with a file opened
+by the picker (empty in a fresh page, the last folder after an export), a transcript opened from Batch
+(its output folder), the fallback download, each refusal and a deleted folder. With edits made in the
+page (a text, a speaker name, a start time, a speaker left out, Pad, Safe cut times, Chars/line, Name
+only on speaker change), all 16 files saved into a folder matched the browser's downloads byte for
+byte. No sideways scroll at either width. The real opening was tried once, on a temporary folder: one
+file explorer window opened on it. Not checked: Label Track's result in the browser (same panel, its
+start folder is one line), a network folder, Mac and Linux opening.
+
 ## Partial / outstanding (v1 polish)
 
 - **FR-MG-4 bleed (P1):** detection flags `bleed_suspected`; the louder mic's line is marked
