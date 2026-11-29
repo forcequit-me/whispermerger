@@ -128,6 +128,18 @@ def test_safe_report_counts_moves_fixes_and_why_an_edge_stayed():
     assert (r["touch"], r["overlap"], r["into_other"]) == (0, 0, 0)
 
 
+def test_safe_report_checks_the_unsafe_cut_marks_against_the_edges_still_in_sound():
+    t = _track("." * 50 + "#" * 100 + "." * 10 + "#" * 100 + "." * 50)   # sounds 0.5-1.5 and 1.6-2.6
+    seg = lambda s, e, ss, se, flags: {"speaker": "A", "start": s, "end": e, "safe_start": ss, "safe_end": se,
+                                       "flags": flags}
+    tr = {"sources": [{"tracks": [{"speaker": "A", "track_index": 0}]}],
+          "segments": [seg(0.6, 1.45, 0.5, 1.45, ["unsafe_cut_end"]),        # right
+                       seg(1.52, 2.3, 1.52, 2.3, ["unsafe_cut_start"])]}     # start in silence, end not marked
+    r = m.safe_report(tr, {0: t})
+    assert [r["start"][k] for k in ("marked", "marked inside", "inside not marked", "marked in silence")] == [1, 0, 0, 1]
+    assert [r["end"][k] for k in ("marked", "marked inside", "inside not marked", "marked in silence")] == [1, 1, 1, 0]
+
+
 def test_region_report_counts_touching_and_overlapping_neighbours():
     r = m.region_report({"0": [[0.0, 1.0], [1.0, 2.0], [1.9, 3.0], [4.0, 5.0]]})
     assert r["0"] == {"regions": 4, "length": 4.1, "touch": 1, "overlap": 1}
