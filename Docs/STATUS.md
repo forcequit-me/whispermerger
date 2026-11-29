@@ -2144,6 +2144,54 @@ count all of a speaker's lines, not only the shown ones ("Track 1 14 lines" besi
 shown"): they say what each speaker adds to the export, which writes every line, so this was kept.
 Nothing needed fixing.
 
+## Merge settings folded on Transcribe & Merge, and an all-failed batch project reads "error" (2026-11-29)
+
+- **Transcribe & Merge's thresholds fold away (UI review of 10 November, finding 9, still true).**
+  Its Merge options panel showed five number boxes (Backchannel max words, Overlap min, Bleed
+  window, Bleed similarity, Bleed loudness ratio) at the weight of Language, while Batch keeps the
+  same options in a closed "Merge & subtitle settings" section. They now sit in a closed section
+  named "Merge settings" (Batch's kind of `<details>`, in `index.html` only), right under the Detect
+  conflicts and Word timing boxes; Language, Backchannel and the run button stay where they were.
+  The name drops "& subtitle": on this tab the subtitle settings are in the editor's Export panel,
+  not here. The boxes keep their ids, so they are still remembered between restarts, still sent with
+  every run when the section is closed, and still greyed out when Detect conflicts is unticked.
+  Batch's closed section gives no sign when a value inside differs from its default, so this one
+  gives none either. Label Track shows none of these boxes, so nothing changed there. No script or
+  style change, so the page tags stay `styles.css?v=41`, `app.js?v=62`, `labeltrack.js?v=21`.
+- **A one-transcript-per-file project with no done file and a failed one is "error".** Before, such
+  a project read "done" whenever not every file was canceled, including when all of them failed
+  (the page showed a red "0 of 3 done"). Now, when none of its files is done and at least one
+  failed, its status is "error" (no new status word): nothing of it was written and something
+  failed, as a joined project that fails reads "error". All canceled stays "canceled"; any mix with
+  a done file stays "done". Its message is the file tally ("3 failed", "1 failed · 1 canceled") and
+  its `error` is "No file was transcribed: 3 failed". It keeps the progress its files reached, as a
+  failed or canceled project does, instead of being set to 100%. A joined project that fails is
+  unchanged. In `_process_project` in `batch.py`.
+- **What follows from it.** The batch itself still ends "done" (or "canceled" when it was canceled
+  or every project was), as it does today when joined projects fail; a batch canceled after such a
+  project finished reads "canceled" and the project stays "error". Retry, the page's "Retry N
+  files" and Restart already treat "error" as retryable and run exactly the failed and canceled
+  files once each. On the page the project shows the red Failed chip with "No file was transcribed:
+  3 failed" under its name, and the counts line says "1 failed" instead of "1 partly done"; Failed
+  was kept over "0 of 3 done" because it says plainly that nothing came out. Open folder and Open in
+  editor were already left off (no file done). No page code changed.
+- **CLI and MCP.** `get-batch` / `get_batch` list files, not projects, so their output is the same
+  before and after for such a project: the batch's `status` stays "done", each item is "error" with
+  its own reason, and `failed` counts the files. Only the explanation of the statuses in
+  `actions.py` (shared by the CLI and MCP) changed, to say when a project reads "error" and that the
+  batch still reads "done" when projects in it failed.
+
+Checked: 398 tests pass (4 new in `test_actions.py`: all failed, failed plus canceled with none
+done, all canceled, and a canceled batch holding an all-failed project, each followed by a retry
+that runs each file once; the first also compares `get_batch` with the MCP tool and `get-batch
+--json`; the mixed case is the existing test of 2026-11-28). `app.js` and `labeltrack.js` pass
+`node --check`. In Edge, headless and muted, against a server on its own port, cache and settings,
+at 1440 and 700 px, before and after: Transcribe & Merge's panel closed and open (also with Detect
+conflicts off), Batch's section closed and open, and a faked batch with an all-failed project beside
+a partly done one. In the page: closed by default, a changed value kept after a reload and sent
+with a run while closed, the five boxes greyed with Detect conflicts off. Not checked: a real batch
+of files that fail.
+
 ## Partial / outstanding (v1 polish)
 
 - **FR-MG-4 bleed (P1):** detection flags `bleed_suspected`; the louder mic's line is marked
