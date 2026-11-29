@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>WhisperMerger</title>
   <link rel="icon" type="image/svg+xml" href="favicon.svg" />
-  <link rel="stylesheet" href="styles.css?v=42" />
+  <link rel="stylesheet" href="styles.css?v=43" />
 </head>
 <body>
   <header>
@@ -188,6 +188,27 @@
           <label class="opt"><input type="checkbox" id="opt-word-timing" checked>
             Word timing <span class="muted">(off: about twice as fast and no word-timing model needed, but each line is a whole stretch of speech, up to about 30 s, with no word times and estimated subtitle splits)</span></label>
         </div>
+        <!-- The conflict thresholds, folded away as Batch folds its merge settings; still sent with every run. -->
+        <details style="margin-bottom:10px">
+          <summary class="muted">Merge settings</summary>
+          <div class="row" style="margin-top:4px">
+            <label class="field"><span>Backchannel max words</span>
+              <input id="opt-bc-words" type="number" value="4" min="1" />
+              <small class="field-help">Replies under this many words</small></label>
+            <label class="field"><span>Overlap min (s)</span>
+              <input id="opt-overlap" type="number" value="2" step="0.5" />
+              <small class="field-help">Talking at once this long</small></label>
+            <label class="field"><span>Bleed window (s)</span>
+              <input id="opt-bleed-win" type="number" value="1" step="0.5" />
+              <small class="field-help">Max time apart for bleed</small></label>
+            <label class="field"><span>Bleed similarity</span>
+              <input id="opt-bleed-sim" type="number" value="0.7" step="0.05" min="0" max="1" />
+              <small class="field-help">How alike, 0 to 1</small></label>
+            <label class="field" title="On a suspected bleed, mark the louder mic's line 'preferred' only if it is at least this many times louder. Closer than that, neither is marked."><span>Bleed loudness ratio</span>
+              <input id="opt-bleed-ratio" type="number" value="2" step="0.5" min="1" />
+              <small class="field-help">Times louder to mark preferred</small></label>
+          </div>
+        </details>
         <div class="row">
           <label class="field"><span>Language</span>
             <select id="opt-language">
@@ -213,21 +234,6 @@
               <option value="skip">skip</option>
             </select>
           </label>
-          <label class="field"><span>Backchannel max words</span>
-            <input id="opt-bc-words" type="number" value="4" min="1" />
-            <small class="field-help">Replies under this many words</small></label>
-          <label class="field"><span>Overlap min (s)</span>
-            <input id="opt-overlap" type="number" value="2" step="0.5" />
-            <small class="field-help">Talking at once this long</small></label>
-          <label class="field"><span>Bleed window (s)</span>
-            <input id="opt-bleed-win" type="number" value="1" step="0.5" />
-            <small class="field-help">Max time apart for bleed</small></label>
-          <label class="field"><span>Bleed similarity</span>
-            <input id="opt-bleed-sim" type="number" value="0.7" step="0.05" min="0" max="1" />
-            <small class="field-help">How alike, 0 to 1</small></label>
-          <label class="field" title="On a suspected bleed, mark the louder mic's line 'preferred' only if it is at least this many times louder. Closer than that, neither is marked."><span>Bleed loudness ratio</span>
-            <input id="opt-bleed-ratio" type="number" value="2" step="0.5" min="1" />
-            <small class="field-help">Times louder to mark preferred</small></label>
           <div class="spacer"></div>
           <button id="run-btn" class="primary">Transcribe &amp; Merge</button>
         </div>
@@ -451,7 +457,7 @@
     </section>
   </main>
 
-  <script src="app.js?v=63"></script>
-  <script type="module" src="labeltrack.js?v=21"></script>
+  <script src="app.js?v=64"></script>
+  <script type="module" src="labeltrack.js?v=22"></script>
 </body>
 </html>

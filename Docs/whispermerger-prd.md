@@ -168,6 +168,7 @@ Note: bleed detection (FR-MG-4) is high value. Bleed happens on every recording 
 |---|---|---|
 | FR-EX-1 | Export SRT, TXT, CSV, and JSON, reusing the existing Transcript Merger logic. | P0 |
 | FR-EX-2 | SRT line splits use word-level timing (depends on FR-WD-3). | P1 |
+| FR-EX-3 | The editor's Export writes into a chosen folder through the server (starting from the source recording's folder when known), says where the files went and offers Open folder; with no folder it falls back to the browser's download. Both give the same bytes. | P1 |
 
 ### 8.8 Caching
 
@@ -241,7 +242,7 @@ The same structure drives both. The UI renders the track selector only when an i
 
 `flags` holds conflict markers, for example `["overlap"]`, `["bleed_suspected", "preferred"]`, or `["backchannel"]`. The editor UI reads these for highlighting and filtering (its **Show** switch shows all lines, only the flagged ones, or only those that can't be cut in silence). Two more flags (added in #40) are not conflicts: `unsafe_cut_start` and `unsafe_cut_end` mean that end's safe cut time (below) still sits inside sound, because no silence lies within reach or a neighbouring line is in the way, so a cut there chops a sound; such an edge's safe cut time equals its own. The editor shows them as a small grey dot in that Start or End box, not as a tint. Other flags in use: `edited` (the text was changed by hand) and `no_timing` (a line loaded without times).
 
-`safe_start` / `safe_end` (added in #40) are the line's "safe cut" times, for cutting video: `start` moved back and `end` moved forward to the nearest silence in the speaker's own track, by at most 0.2 s, never past the middle of the gap to the same speaker's neighbouring line and never into another speaker's line; equal to `start` / `end` where no such silence lies within reach. `start` and `end` stay the tight word-timing times, for subtitles. They are left out for a line whose start, end or speaker was changed by hand, for an added line, and in transcripts made before them or imported from another format; export's **Safe cut times** choice then writes that line at its own times. Such a line has no `unsafe_cut_start` / `unsafe_cut_end` flags either.
+`safe_start` / `safe_end` (added in #40) are the line's "safe cut" times, for cutting video: `start` moved back and `end` moved forward to the nearest silence in the speaker's own track, by at most 0.2 s, never past the middle of the gap to the same speaker's neighbouring line and never into another speaker's line; equal to `start` / `end` where no such silence lies within reach. `start` and `end` stay the tight word-timing times, for subtitles, except at the edge of a line that starts or ends on a number ("$4,000", "10%"): word timing can't place digits and squeezes them, so that edge, and the number's own word, reach out to the silence around the number (at most 1.5 s, never past the same speaker's neighbouring line, and in Label Track never outside the line's region). They are left out for a line whose start, end or speaker was changed by hand, for an added line, and in transcripts made before them or imported from another format; export's **Safe cut times** choice then writes that line at its own times. Such a line has no `unsafe_cut_start` / `unsafe_cut_end` flags either.
 
 ---
 
