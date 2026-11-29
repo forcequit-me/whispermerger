@@ -162,7 +162,7 @@ function renderFiles() {
     const row = el("div", { className: "track-row" },
       el("span", { className: "ti", textContent: `${i + 1}.` }),
       el("span", { textContent: f.filename, style: "flex:1" }),
-      el("span", { className: "dur muted", textContent: `${f.duration.toFixed(1)}s` }));
+      el("span", { className: "dur muted", textContent: window.fmtElapsed(f.duration) }));
     if (f.tracks.length > 1) {
       const sel = el("select");
       f.tracks.forEach((t) => sel.append(el("option", { value: t.track_index, textContent: `track ${t.track_index + 1}` })));
@@ -411,10 +411,10 @@ function renderLanes() {
     // no side borders: the lane's inside is exactly as wide as the waveform's view
     const track = el("div", { className: "lane-track", style: "align-self:stretch; border-left:0; border-right:0; border-radius:0" });
     const label = el("div", { className: "lane-label" + (row.un ? " un" : ""),
-      style: "height:18px; max-width:160px; border-radius:4px 4px 0 0" },
+      style: "height:18px; max-width:220px; border-radius:4px 4px 0 0" },
       el("span", { className: "lane-swatch", style: `background:${row.un ? UNASSIGNED : row.color}` }),
       el("span", { className: "lane-name", textContent: row.name, style: `color:${row.un ? "var(--muted)" : row.color}` }),
-      el("span", { className: "lane-count", textContent: row.regs.length || "" }));
+      el("span", { className: "lane-count", textContent: row.regs.length ? `${row.regs.length} region${row.regs.length === 1 ? "" : "s"}` : "" }));
     root.append(el("div", { className: "lane-row" }, label, track));
     laneRows.push({ track, regs: row.regs, un: row.un, color: row.color });
   }
