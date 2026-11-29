@@ -2144,6 +2144,79 @@ count all of a speaker's lines, not only the shown ones ("Track 1 14 lines" besi
 shown"): they say what each speaker adds to the export, which writes every line, so this was kept.
 Nothing needed fixing.
 
+## Line edges on the editor's waveform, one-row single-track files and Batch's Language (2026-11-29)
+
+Three page-only changes: the last unbuilt idea of #40, and the rest of finding 10 of the 10 November
+UI review, checked against today's page first (both parts were still true).
+
+**Show line edges (#40).** The owner cuts video from the transcript times and wanted to see where a
+cut lands against the sound. Before, the editor's waveform showed only the audio and the playhead.
+- *The switch:* a "Show line edges" tick box with the waveform's own controls (beside Line play, zoom
+  and amp), off by default and kept for the browser session, like Line play. Off, the waveform is
+  drawn exactly as before, and the legend line under it is hidden.
+- *The marks,* for each line the table shows: a solid muted line at its own start and end, with a 3 px
+  arm pointing into the line (so a start and an end read apart where two lines meet); a dashed muted
+  line at its safe cut time where that lies 2 px or more away, the arm reaching out to it; the same
+  5 px muted dot as the time boxes, just inside an end that can't be cut in silence; a thin muted bar
+  along the foot where the line runs (thinner over the safe stretch). The line you are on (the typing
+  cursor is in its row, or its play button was pressed) is drawn on top in signal blue. No speaker
+  hues (Label Track only) and no amber. A line without safe cut times (older or imported transcripts,
+  lines changed by hand, added lines) shows its own edges only; a line without timing shows nothing.
+  A one-line legend under the waveform says what each mark means while the switch is on.
+- *Crowding:* the edges are drawn while the view gives each one at least 8 px on average; zoomed out
+  further, only the bars show (the line you are on keeps its marks). Even when drawn, an edge closer
+  than 4 px to the last one drawn is left out. On a 37-line, 1 min 44 s file every edge shows from
+  zoom 1; on a generated 3,700-line, 2 h 54 min file only the bars show at every zoom (8½ minutes in
+  view at zoom 20); on a 1 h 21 min recording of about 1,200 lines the edges would just appear at
+  zoom 20.
+- *Speed:* the marks go on a second canvas the width of the view, over the visible stretch only, so
+  they follow zoom and scroll and the playhead's frames never redraw them. Redrawing them for the
+  3,700-line file took about 0.1 to 0.3 ms.
+- *Follows the editor:* a Start, End or speaker changed by hand (the line loses its safe cut times
+  and marks, as before), a line added or deleted, an Include chip switched off (that speaker's lines
+  go), and the Show choice (only the lines the table shows are marked, the same rule as the table:
+  with "Can't cut in silence" on, only those lines and any line already shown or added).
+- *Also changed:* the waveform's zoom, amp and scroll position, and its peaks, now stay while the
+  editor is drawn again for the same file (an Include chip, a Show choice, an added or deleted line).
+  Before, every such redraw put zoom back to 1 and fetched the peaks again, so the marks would have
+  jumped away from the place being checked.
+- *Where:* every editor with a waveform: a Transcribe & Merge result (one source file), Edit
+  Transcript with audio attached, a transcript opened from Batch (that opens in Edit Transcript with
+  its source), and Label Track's result editor. Label Track's own waveform and lanes are unchanged.
+  No CLI or MCP side: they return the times and flags.
+- *Not done:* the editor's waveform is 2,000 peaks for the whole file and its zoom stops at 20, both
+  as before. On a long recording a peak covers more than 0.2 s (2.4 s on 81 minutes), so the sound
+  under a mark is coarse, and long recordings can't be zoomed far enough for the edges to show.
+
+**One row for a single-track file (Batch).** A file with one audio track now has its speaker box
+on its own row, between the name and the duration; the duration and the move and remove buttons
+stay together at the right. Below 800 px the speaker box goes on its own line under the name, as
+before. Files with two or more tracks are unchanged. A long name wraps inside its space. The long
+speaker name warning before Run batch still reads the same names.
+
+**Language moves to the Projects panel (Batch).** It sat in the Output panel between the merge
+settings and the output defaults. Now it is the first row of the Projects panel, above the projects,
+with its note ("Auto-detect picks per file…"). Transcribe & Merge keeps it with the settings about
+reading the recording (Merge options, beside Word timing); Batch has no such panel, the setting
+applies to every file of every project, and the Projects panel is where those files are, so that
+is the nearest match without a new panel for one field. Same element and id, so the remembered value,
+what a run sends (`language`), the model-availability notes on its choices and the folded line while a
+batch runs (the Projects and Output panels fold together, Language with them) work as before.
+
+**Checked.** `node --check app.js`; 394 tests pass. In Edge, headless and muted (every media play
+stubbed out), against a server on its own port and folders with no GPU: test audio made by
+`bleed_sim.py` (the overlap control, and the same file looped 100 times), with transcripts whose
+times are the generator's true speech times made tight, every third sentence split in two at a word
+(no silence there), and safe cut times and marks computed by `merge.add_safe_cuts` over
+`silence.TrackSilence` read from each track (37 lines, 32 with a moved edge, 27 with a mark; 3,700
+lines). Before and after: the waveform off and on at zoom 1, 8 and 20, a selected line, an unsafe end,
+a hand-edited End, Show "Can't cut in silence", a speaker switched off, the long file zoomed out and
+in; a faked Transcribe & Merge result; Label Track's result editor has the switch; Batch's list with
+two single-track files (one with a 99-character name and a long speaker name), one two-track file and
+a second project, at 1440, 1100, 900 and 700 px with no sideways scroll; Language's value kept over
+a reload and sent with a run (the run request was answered in the browser, so nothing ran); the folded
+line. Not checked: a real recording's transcript on the waveform, a real batch run, and Mac or Linux.
+
 ## Partial / outstanding (v1 polish)
 
 - **FR-MG-4 bleed (P1):** detection flags `bleed_suspected`; the louder mic's line is marked

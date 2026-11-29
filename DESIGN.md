@@ -239,6 +239,13 @@ is wrong.
 - **Not a chip:** `unsafe_cut_start` / `unsafe_cut_end` (a cut at that end lands inside sound) sit on
   a quarter to a third of a real recording's lines, so they get no chip and no row tint: a 5px muted
   grey dot in the corner of that line's Start or End box, explained by the box's hover text.
+- **Line edges** (the editor's waveform, "Show line edges", off by default): 1px muted lines at a
+  line's own start and end, each with a 3px arm pointing into the line; a dashed muted line at its
+  safe cut time where that lies 2px or more away (the arm reaches out to it); the same 5px muted dot,
+  just inside the edge, for an end that can't be cut in silence; a 3px muted bar along the foot where
+  the line runs. The line being edited or played is drawn on top in signal blue. No speaker hues
+  (they are Label Track only) and no amber. Zoomed out, where edges would average under 8px apart,
+  only the bars show.
 - **Status chips** (Batch): running → blue, done → green, failed → red, queued and canceled → muted
   grey. A project that finished with failed or canceled files says how many are done ("1 of 3
   done"): red when one failed, grey when they were only canceled.
