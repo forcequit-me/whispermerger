@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>WhisperMerger</title>
   <link rel="icon" type="image/svg+xml" href="favicon.svg" />
-  <link rel="stylesheet" href="styles.css?v=41" />
+  <link rel="stylesheet" href="styles.css?v=42" />
 </head>
 <body>
   <header>
@@ -70,22 +70,8 @@
 
       <div class="panel" id="batch-projects-panel" style="display:none">
         <h2>Projects</h2>
-        <div id="projects"></div>
-        <button id="add-project" class="ghost">+ New project</button>
-      </div>
-
-      <div class="panel" id="batch-output-panel" style="display:none">
-        <h2>Output</h2>
-        <div class="row">
-          <label class="opt"><input type="radio" name="outmode" value="folder" checked> Single folder</label>
-          <button id="choose-folder" class="ghost">Choose folder…</button>
-          <span id="out-folder-path" class="muted">no folder chosen</span>
-        </div>
-        <div class="row" style="margin-top:6px">
-          <label class="opt"><input type="radio" name="outmode" value="source"> Next to each project's source files</label>
-        </div>
-        <div id="batch-settings" style="margin-top:6px"></div>
-        <div class="row" style="margin-top:6px">
+        <!-- How every file in every project is read (Transcribe & Merge keeps it in Merge options). -->
+        <div class="row" style="margin-bottom:12px">
           <label class="field"><span>Language</span>
             <select id="batch-language">
               <option value="">Auto-detect</option>
@@ -105,6 +91,21 @@
             </select></label>
           <span class="muted field-note">Auto-detect picks per file; choosing a language skips detection (and avoids first-use language-model downloads).</span>
         </div>
+        <div id="projects"></div>
+        <button id="add-project" class="ghost">+ New project</button>
+      </div>
+
+      <div class="panel" id="batch-output-panel" style="display:none">
+        <h2>Output</h2>
+        <div class="row">
+          <label class="opt"><input type="radio" name="outmode" value="folder" checked> Single folder</label>
+          <button id="choose-folder" class="ghost">Choose folder…</button>
+          <span id="out-folder-path" class="muted">no folder chosen</span>
+        </div>
+        <div class="row" style="margin-top:6px">
+          <label class="opt"><input type="radio" name="outmode" value="source"> Next to each project's source files</label>
+        </div>
+        <div id="batch-settings" style="margin-top:6px"></div>
         <div class="row" style="margin-top:10px"><span class="muted">Default output — applies to every project unless a project overrides it:</span></div>
         <div class="row" style="margin-top:4px">
           <label class="opt"><input type="checkbox" id="batch-perfile">
@@ -450,7 +451,7 @@
     </section>
   </main>
 
-  <script src="app.js?v=62"></script>
+  <script src="app.js?v=63"></script>
   <script type="module" src="labeltrack.js?v=21"></script>
 </body>
 </html>
