@@ -164,6 +164,88 @@ def test_bleed_rms_hook_gets_track_local_time_and_overlap_span():
     assert [s.flags for s in out.segments] == [["bleed_suspected"], ["bleed_suspected", "preferred"]]
 
 
+# bleed source declared by the user (bleed_from) ----------------------------------------
+BLEED = "lets go ahead and merge this branch now"
+
+
+def _flags(out):
+    return [(s.speaker, s.flags) for s in out.segments]
+
+
+def test_declared_source_is_preferred_even_when_the_bleed_copy_is_louder():
+    # "Mic" picks up "Desk": the mic's gain is high, so its bleed copy reads 4x louder than the source
+    a, b = wx(seg(0.0, 3.0, BLEED)), wx(seg(0.1, 3.1, BLEED))
+    rms = lambda i, s, e: [0.2, 0.8][i]
+    assert _flags(merge([a, b], ["Desk", "Mic"], rms_fn=rms)) == [
+        ("Desk", ["bleed_suspected"]), ("Mic", ["bleed_suspected", "preferred"])]           # loudness: wrong pick
+    calls = []
+    out = merge([a, b], ["Desk", "Mic"], rms_fn=lambda i, s, e: calls.append(i) or rms(i, s, e), bleed_from=[[], [0]])
+    assert _flags(out) == [("Desk", ["bleed_suspected", "preferred"]), ("Mic", ["bleed_suspected"])]
+    assert calls == []                                       # the ratio isn't consulted for that pair
+    assert len(out.segments) == 2                            # flag only: the bleed copy stays
+
+
+def test_declared_source_is_preferred_without_a_loudness_hook_too():
+    a, b = wx(seg(0.0, 3.0, BLEED)), wx(seg(0.1, 3.1, BLEED))
+    assert _flags(merge([a, b], ["A", "B"], bleed_from=[[1], []])) == [
+        ("A", ["bleed_suspected"]), ("B", ["bleed_suspected", "preferred"])]
+
+
+def test_declared_both_ways_or_not_at_all_falls_back_to_loudness():
+    a, b = wx(seg(0.0, 3.0, BLEED)), wx(seg(0.1, 3.1, BLEED))
+    for rms, want in (([0.9, 0.2], [["bleed_suspected", "preferred"], ["bleed_suspected"]]),
+                      ([0.5, 0.4], [["bleed_suspected"], ["bleed_suspected"]])):    # too close to call
+        plain = merge([a, b], ["A", "B"], rms_fn=lambda i, s, e: rms[i])
+        assert [s.flags for s in plain.segments] == want
+        for declared in ([[1], [0]], [[], []], None):
+            out = merge([a, b], ["A", "B"], rms_fn=lambda i, s, e: rms[i], bleed_from=declared)
+            assert out.model_dump() == plain.model_dump()
+
+
+def test_nothing_declared_is_identical_line_for_line():
+    tracks = [wx(seg(0.0, 3.0, BLEED), seg(5.0, 9.0, "a long answer about something else entirely"),
+                 seg(12.0, 12.5, "yeah")),
+              wx(seg(0.3, 3.2, BLEED), seg(6.0, 9.5, "and a different long line spoken over it"),
+                 seg(11.0, 14.0, "a line with a short reaction inside it"))]
+    rms = lambda i, s, e: [0.9, 0.3][i]
+    plain = merge(tracks, ["A", "B"], rms_fn=rms)
+    assert merge(tracks, ["A", "B"], rms_fn=rms, bleed_from=[[], []]).model_dump() == plain.model_dump()
+    assert {f for s in plain.segments for f in s.flags} >= {"bleed_suspected", "preferred", "overlap", "backchannel"}
+
+
+def test_three_tracks_one_mic_hears_two_sources():
+    # tracks 0 and 1 are the desktop and call audio, track 2 is a mic that hears both, louder than either
+    desk, call = wx(seg(0.0, 3.0, BLEED)), wx(seg(10.0, 13.0, "and the call says something else now"))
+    mic = wx(seg(0.2, 3.1, BLEED), seg(10.1, 13.2, "and the call says something else now"))
+    rms = lambda i, s, e: [0.1, 0.1, 0.9][i]
+    out = merge([desk, call, mic], ["Desk", "Call", "Mic"], rms_fn=rms, bleed_from=[[], [], [0, 1]])
+    preferred = sorted(s.speaker for s in out.segments if "preferred" in s.flags)
+    assert preferred == ["Call", "Desk"]
+    assert sum("bleed_suspected" in s.flags for s in out.segments) == 4
+    # only one source named: the other pair is left to loudness, which picks the (louder) mic
+    out = merge([desk, call, mic], ["Desk", "Call", "Mic"], rms_fn=rms, bleed_from=[[], [], [0]])
+    assert sorted((s.speaker, s.start) for s in out.segments if "preferred" in s.flags) == [("Desk", 0.0), ("Mic", 10.1)]
+
+
+def test_a_declaration_leaves_pairs_that_are_not_bleed_alone():
+    # overlapping lines that don't read alike (an overlap) and a same-text line outside the window
+    a = wx(seg(0.0, 4.0, "a long answer about something else entirely"), seg(10.0, 16.0, BLEED))
+    b = wx(seg(1.0, 5.0, "and a different long line spoken over it"), seg(13.0, 17.0, BLEED))
+    plain = merge([a, b], ["A", "B"], rms_fn=lambda i, s, e: [0.1, 0.9][i])
+    out = merge([a, b], ["A", "B"], rms_fn=lambda i, s, e: [0.1, 0.9][i], bleed_from=[[], [0]])
+    assert out.model_dump() == plain.model_dump()
+    assert all("preferred" not in s.flags and "bleed_suspected" not in s.flags for s in out.segments)
+
+
+def test_bleed_from_is_keyed_by_track_not_speaker_and_checked():
+    a, b = wx(seg(0.0, 3.0, BLEED)), wx(seg(0.1, 3.1, BLEED))
+    out = merge([a, b], ["Same", "Same"], rms_fn=lambda i, s, e: [0.1, 0.9][i], bleed_from=[[], [0]])
+    assert [s.flags for s in out.segments] == [["bleed_suspected", "preferred"], ["bleed_suspected"]]
+    import pytest
+    with pytest.raises(ValueError, match="bleed_from must match"):
+        merge([a, b], ["A", "B"], bleed_from=[[1]])
+
+
 # sequential ----------------------------------------------------------------------------
 def test_sequential_offsets_concatenate():
     f1 = wx(seg(0.0, 4.0, "first file speaker a"))
