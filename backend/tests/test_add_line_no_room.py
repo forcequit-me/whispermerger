@@ -169,3 +169,13 @@ def test_the_cli_and_the_mcp_server_take_no_room(tmp_path, capsys):
     call({"source": str(src), "add_after": 0, "no_room": "make-room", "out": str(tmp_path / "m.json")})
     assert _times(json.loads((tmp_path / "m.json").read_text("utf-8"))["segments"]) == \
         [("Ana", 0.0, 4.5), ("Ana", 4.5, 5.5), ("Bo", 5.5, 9.0)]
+
+
+def test_make_room_on_a_job_transcript_is_saved_back_to_that_job(monkeypatch):
+    merged = {"segments": [_seg("Ana", 0.0, 5.0), _seg("Bo", 5.0, 9.0)]}
+    sent = []
+    monkeypatch.setattr(actions, "_result", lambda source, project, file: (merged, "/api/result/j1"))
+    monkeypatch.setattr(actions, "_api", lambda method, path, body=None, **kw: sent.append((method, path)))
+    r = actions.edit_lines("j1", add_after=0, no_room="make-room")
+    assert sent == [("PUT", "/api/result/j1")]
+    assert r["added_line"] == 1 and [m["line"] for m in r["moved_lines"]] == [0, 2]

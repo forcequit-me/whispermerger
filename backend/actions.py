@@ -714,15 +714,15 @@ def edit_lines(source: str, rename_from: Optional[str] = None, rename_to: Option
             new = {"start": t0, "end": end if end is not None else _new_line_end(segs, t0), "flags": []}
             if new["end"] is None:
                 k = _next_line(segs, t0)
-                where = f"after line {add_after}" if add_after >= 0 else "before the first line"
+                place = f"after line {add_after}" if add_after >= 0 else "before the first line"
                 if no_room != "make-room":
-                    raise ActionError(f"no room for a new line {where}: line {k} starts less than 1 second after "
+                    raise ActionError(f"no room for a new line {place}: line {k} starts less than 1 second after "
                                       f"it would start ({t0:g} s); to add one anyway, set no_room to make-room "
                                       "(--no-room make-room) and the lines around it are moved apart")
                 prev = segs[add_after] if add_after >= 0 and start is None else None
                 room = _make_room(segs, prev, t0)
                 if room is None:
-                    raise ActionError(f"no room for a new line {where}, even with no_room make-room: the lines around "
+                    raise ActionError(f"no room for a new line {place}, even with no_room make-room: the lines around "
                                       "it are too short to open 1 second between them (each keeps at least 1 second)")
                 new["start"], new["end"], k = room
                 for n, s, side, t in ((add_after, prev, "end", new["start"]), (k, segs[k], "start", new["end"])):
