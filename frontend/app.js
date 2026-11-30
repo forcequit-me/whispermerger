@@ -231,8 +231,41 @@ function showQuestion(anchor, q, url) {
 window.showQuestion = showQuestion;   // labeltrack.js (module) reuses it
 
 // --- shutdown --------------------------------------------------------------------------
+// What stopping the server would cut off, as the lines the confirm box shows above its question; ""
+// when nothing is in progress. Also "" when the server can't say within a second: Shutdown is never
+// held up. Runs live only in the server's memory; each transcribed track is cached, a batch writes
+// each transcript as it finishes, and a download keeps its partial file.
+async function cutOffByShutdown() {
+  try {
+    const r = await fetch("/api/gpu", { signal: AbortSignal.timeout(1000) });
+    if (!r.ok) return "";
+    const { busy_with: runs, downloading } = await r.json();
+    const of = (kind) => runs.filter((x) => x.kind === kind).length;
+    const parts = [[of("transcription"), "transcription"], [of("batch"), "batch", "batches"],
+      [of("benchmark"), "Benchmark"], [downloading.length, "download"]]
+      .filter(([n]) => n).map(([n, one, many = `${one}s`]) => `${n} ${n === 1 ? one : many}`);
+    if (!parts.length) return "";
+    const one = downloading.length === 1;
+    // A lone download is named, with how far it got (not its speed or why it is retrying).
+    if (one) parts[parts.length - 1] += ` (${downloading[0].model}, ${downloading[0].progress.split(" · ")[0]})`;
+    const last = parts.pop();
+    const lines = [`Not finished yet: ${parts.length ? `${parts.join(", ")} and ${last}` : last}.`];
+    if (runs.length) lines.push(`The run${runs.length === 1 ? "" : "s"} will be lost and can't be resumed.`
+      + (of("transcription") || of("batch") ? " Tracks already transcribed are kept for a retry." : "")
+      + (of("batch") ? " Transcripts a batch has already written stay." : ""));
+    if (downloading.length) lines.push(one
+      ? "The download will stop, but what it has fetched is kept: downloading it again carries on from there."
+      : "The downloads will stop, but what they have fetched is kept: downloading them again carries on from there.");
+    return `${lines.join("\n")}\n\n`;
+  } catch { return ""; }
+}
+let askingBeforeShutdown = false;   // a second click while the server is asked opens no second box
 $("#shutdown-btn").onclick = async () => {
-  if (!(await confirmBox("Stop the WhisperMerger server?", "Stop the server", true))) return;
+  if (askingBeforeShutdown) return;
+  askingBeforeShutdown = true;
+  const cutOff = await cutOffByShutdown();
+  askingBeforeShutdown = false;
+  if (!(await confirmBox(`${cutOff}Stop the WhisperMerger server?`, "Stop the server", true))) return;
   try { await fetch("/api/shutdown", { method: "POST" }); } catch (_) { /* server is going down */ }
   document.body.innerHTML =
     '<div style="display:flex;height:100vh;align-items:center;justify-content:center;color:#8a93a3;font:15px sans-serif">' +
@@ -1043,13 +1076,23 @@ async function pickFolder(btn) {
   return (await res.json()).path || "";
 }
 
+// The Export panel's defaults. As in Batch, only what differs from them is remembered, per tab, so a
+// value nobody changed follows a later default. A copy saved before that holds every value: cut down on load.
+const EXPORT_DEFAULTS = { formats: ["srt"], apply_limits: true, chars_per_line: 42, max_lines: 2, min_duration: 1,
+  pad_seconds: 0, show_speakers: true, edited_timing: "align", label_on_change: false, txt_timestamps: true,
+  safe_cut: false };
+const changedExport = (values) => Object.fromEntries(          // as text, so the formats list compares too
+  Object.entries(values).filter(([name, v]) => String(v) !== String(EXPORT_DEFAULTS[name])));
+for (const tab in SAVED.export) SAVED.export[tab] = changedExport(SAVED.export[tab]);
+if (SAVED.export) saveSettings();
+
 function buildExportPanel(container, merged) {
   // This tab's last export choices (FR-UI-9), else the defaults.
   const tabId = container.closest("section.tab")?.id || "tab";
-  const was = (SAVED.export || {})[tabId] || {};
+  const was = { ...EXPORT_DEFAULTS, ...(SAVED.export || {})[tabId] };
   // Into a folder: one file per format. Downloaded: one format as that file, several as one zip.
   const fmtBoxes = ["srt", "txt", "csv", "json"].map((f) => el("input", { type: "checkbox", value: f,
-    checked: was.formats ? was.formats.includes(f) : f === "srt" }));
+    checked: was.formats.includes(f) }));
   const formats = () => fmtBoxes.filter((c) => c.checked).map((c) => c.value);
   const name = transcriptName(exportBase(merged));
   // Wide enough to read the whole name (the 120px field width cut it off).
@@ -1065,17 +1108,17 @@ function buildExportPanel(container, merged) {
     const path = await pickFolder(choose);
     if (path) { folder.value = path; exportFolder.set(merged, path); }
   };
-  const applyLimits = el("input", { type: "checkbox", checked: was.apply_limits ?? true });
-  const cpl = el("input", { type: "number", value: was.chars_per_line ?? 42 });
-  const maxLines = el("input", { type: "number", value: was.max_lines ?? 2 });
-  const minDur = el("input", { type: "number", value: was.min_duration ?? 1, step: 0.5 });
-  const pad = el("input", { type: "number", value: was.pad_seconds ?? 0, step: 0.1, min: 0, title: "extend each segment start/end by N seconds (video-edit breathing room)" });
-  const showSpk = el("input", { type: "checkbox", checked: was.show_speakers ?? true });
-  const onChange = el("input", { type: "checkbox", checked: was.label_on_change ?? false,
+  const applyLimits = el("input", { type: "checkbox", checked: was.apply_limits });
+  const cpl = el("input", { type: "number", value: was.chars_per_line });
+  const maxLines = el("input", { type: "number", value: was.max_lines });
+  const minDur = el("input", { type: "number", value: was.min_duration, step: 0.5 });
+  const pad = el("input", { type: "number", value: was.pad_seconds, step: 0.1, min: 0, title: "extend each segment start/end by N seconds (video-edit breathing room)" });
+  const showSpk = el("input", { type: "checkbox", checked: was.show_speakers });
+  const onChange = el("input", { type: "checkbox", checked: was.label_on_change,
     title: "SRT: name the speaker on the first subtitle after a speaker change only" });
-  const txtTimes = el("input", { type: "checkbox", checked: was.txt_timestamps ?? true,
+  const txtTimes = el("input", { type: "checkbox", checked: was.txt_timestamps,
     title: "TXT: start each line with its start and end time. Off, with Show speakers off too, gives the text alone." });
-  const safeCut = el("input", { type: "checkbox", checked: was.safe_cut ?? false });
+  const safeCut = el("input", { type: "checkbox", checked: was.safe_cut });
   const warn = el("div", { className: "warn", style: "flex-basis:100%" });
   const checkNames = () => {
     const names = merged.segments.filter((s) => !container._disabled.has(s.speaker)).map((s) => s.speaker);
@@ -1085,7 +1128,7 @@ function buildExportPanel(container, merged) {
   // How SRT times a line whose text you changed (its word timings no longer match the words).
   const editedTiming = el("select", { title: "SRT timing for lines whose text you edited", style: "min-width:180px" });
   EDITED_TIMING.forEach(([v, t]) => editedTiming.append(el("option", { value: v, textContent: t })));
-  editedTiming.value = was.edited_timing ?? "align";
+  editedTiming.value = was.edited_timing;
 
   // Subtitle limits only apply to SRT; toggling off disables (and ignores) the limit fields.
   const syncLimits = () => [cpl, maxLines, minDur].forEach((n) => { n.disabled = !applyLimits.checked; });
@@ -1173,7 +1216,7 @@ function buildExportPanel(container, merged) {
     el("label", { className: "opt", title: SAFE_CUT_TITLE }, safeCut, "Safe cut times"),
     el("div", { className: "spacer" }), btn, fail, done, warn);
   panel.addEventListener("change", () => {
-    (SAVED.export ||= {})[tabId] = { formats: formats(), ...exportOptions() };
+    (SAVED.export ||= {})[tabId] = changedExport({ formats: formats(), ...exportOptions() });
     saveSettings();
   });
   return panel;
@@ -1330,6 +1373,48 @@ function speakerInput(t) {
   return spk;
 }
 
+// "Picks up bleed from" on a track row of a file with two or more tracks (Transcribe & Merge and Batch):
+// the other tracks of the file whose voices this track's microphone also hears, kept in t.bleed_from
+// (their track_index). Where such a pair reads as a possible bleed, the merge marks the source track's
+// line preferred instead of the louder one. Folded: a short summary that opens a small list of the other
+// tracks by name; `refresh()` on it re-reads the names after one is typed.
+function bleedFromControl(tracks, t) {
+  const name = (o) => o.speaker.trim() || `track ${o.track_index + 1}`;
+  const sum = el("summary", { title: "Say so when this track's microphone also hears another track: a person "
+    + "sitting near it, or speakers playing the desktop or call audio. Where the two give the same words at "
+    + "once, the line on the track chosen here is marked preferred, however loud each one is. Nothing is removed." });
+  const list = el("div", { className: "bleed-list" });
+  const box = el("details", { className: "bleed-from" }, sum, list);
+  box.refresh = () => {
+    const from = tracks.filter((o) => o !== t && (t.bleed_from || []).includes(o.track_index));
+    sum.textContent = from.length ? `Picks up bleed from ${from.map(name).join(", ")}` : "Picks up bleed from: none";
+    sum.classList.toggle("muted", !from.length);
+  };
+  box.ontoggle = () => {
+    if (!box.open) return;
+    list.replaceChildren(...tracks.filter((o) => o !== t).map((o) => {
+      const cb = el("input", { type: "checkbox", checked: (t.bleed_from || []).includes(o.track_index) });
+      cb.onchange = () => {
+        const rest = (t.bleed_from || []).filter((k) => k !== o.track_index);
+        t.bleed_from = cb.checked ? [...rest, o.track_index] : rest;
+        box.refresh();
+      };
+      return el("label", { className: "opt" }, cb, name(o),
+        el("span", { className: "muted", textContent: `track ${o.track_index + 1}` }));
+    }));
+  };
+  box.refresh();
+  return box;
+}
+// A click outside an open "Picks up bleed from" list, or Escape, folds it again.
+document.addEventListener("click", (e) => document.querySelectorAll("details.bleed-from[open]")
+  .forEach((d) => { if (!d.contains(e.target)) d.open = false; }));
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") document.querySelectorAll("details.bleed-from[open]").forEach((d) => { d.open = false; });
+});
+const refreshBleedNames = (box) => box.addEventListener("input",
+  () => box.querySelectorAll("details.bleed-from").forEach((d) => d.refresh()));
+
 // Rename a speaker in the finished Transcribe & Merge result: every line, the Include toggles and
 // the speaker dropdown (via re-render), merged.sources (exports), and the speaker -> track map that
 // per-line playback stamps new lines from. Lines already stamped keep their track (segTrack).
@@ -1376,8 +1461,9 @@ function renderSources() {
         sel.onchange = () => { t.selected = sel.checked; };
         box.append(el("div", { className: "track-row" },
           sel, el("span", { className: "ti", textContent: `track ${t.track_index + 1}` }),
-          speakerInput(t), auditionBtn(it.file_id, t.track_index)));
+          speakerInput(t), auditionBtn(it.file_id, t.track_index), bleedFromControl(it.source.tracks, t)));
       });
+      refreshBleedNames(box);
     } else {
       const t = it.source.tracks[0];
       box.append(el("div", { className: "track-row" },
@@ -1415,6 +1501,7 @@ async function runPipeline() {
     sequence: it.source.sequence || 0,
     tracks: it.source.tracks.map((t) => ({
       track_index: t.track_index, speaker: t.speaker, selected: t.selected !== false,
+      bleed_from: t.bleed_from || [],
     })),
   }));
   const runBtn = $("#run-btn");
@@ -1983,7 +2070,7 @@ function buildSettingsBlock(s) {
       field("Backchannel", thresholds[0]), field("Backchannel max words", thresholds[1], "", HELP.bcWords),
       field("Overlap min (s)", thresholds[2], "", HELP.overlap), field("Bleed window (s)", thresholds[3], "", HELP.bleedWin),
       field("Bleed similarity", thresholds[4], "", HELP.bleedSim),
-      field("Bleed loudness ratio", thresholds[5], "On a suspected bleed, mark the louder mic's line 'preferred' only if it is at least this many times louder.", HELP.bleedRatio)),
+      field("Bleed loudness ratio", thresholds[5], "On a suspected bleed, mark the louder mic's line 'preferred' only if it is at least this many times louder. Where a track says which track it picks up bleed from, that decides instead.", HELP.bleedRatio)),
     el("div", { className: "row", style: "margin-top:8px" },
       check(x, "apply_limits", "Subtitle limits"), field("Chars/line", limits[0], "", HELP.cpl), field("Max lines", limits[1], "", HELP.maxLines),
       field("Min dur (s)", limits[2], "", HELP.minDur),
@@ -2126,8 +2213,10 @@ function buildFileRow(proj, fi) {
     const sel = el("input", { type: "checkbox", checked: t.selected !== false });
     sel.onchange = () => { t.selected = sel.checked; };
     wrap.append(el("div", { className: "track-row" },
-      sel, el("span", { className: "ti", textContent: `track ${t.track_index + 1}` }), speakerBox(t)));
+      sel, el("span", { className: "ti", textContent: `track ${t.track_index + 1}` }), speakerBox(t),
+      bleedFromControl(f.source.tracks, t)));
   });
+  if (!one) refreshBleedNames(wrap);
   return wrap;
 }
 
@@ -2235,6 +2324,7 @@ function runBatch() {
         sequence: i,
         tracks: f.source.tracks.map((t) => ({
           track_index: t.track_index, speaker: t.speaker, selected: t.selected !== false,
+          bleed_from: t.bleed_from || [],
         })),
       })),
     })),
