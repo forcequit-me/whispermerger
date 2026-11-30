@@ -121,10 +121,16 @@ def test_stalled_connection_is_restarted_and_resumed(tmp_path, monkeypatch):
     server = ThreadingHTTPServer(("127.0.0.1", 0), _HangsOnce)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     monkeypatch.setattr(torch.hub, "get_dir", lambda: str(tmp_path))
-    monkeypatch.setattr(ms, "STALL_SECONDS", 2)
+    _HangsOnce.hung = False
+    default = ms.STALL_SECONDS
+    # A short stall window only while the connection hangs: the window counts from each fetch
+    # process's start, and on a busy machine starting one takes longer than 2 s by itself.
     e = ms.ModelEntry("align:stall", "align", "Stall test", 2, url=f"http://127.0.0.1:{server.server_port}/m.pt")
     d = ms.DownloadManager().start(e)
+    _wait(lambda: _HangsOnce.hung)                        # the fetch is connected, the server gone silent
+    monkeypatch.setattr(ms, "STALL_SECONDS", 2)
     _wait(lambda: d.status == "retrying" and d.note.startswith("no data for 2 s"), timeout=15)
+    monkeypatch.setattr(ms, "STALL_SECONDS", default)     # the resumed fetch may start slowly
     _wait(lambda: d.status == "done", timeout=30)
     assert e.dest.read_bytes() == PAYLOAD
     server.shutdown()

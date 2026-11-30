@@ -3718,6 +3718,48 @@ console, its screen read back afterwards:
 visible console window; a second Ctrl+C while the message is being printed.
 
 
+## Tests that failed on a busy machine: the causes, removed (2026-11-30)
+
+Each was made to fail first, then fixed where it went wrong; all were faults in the tests, none
+in the app. Load: a busy-loop on every core (or bursts of it), with the test run many times.
+Each fixed test was also run once with the behaviour it guards broken on purpose, and failed.
+
+- **`test_a_file_canceled_mid_track_while_the_batch_is_pausing_reads_canceled_at_once`.** Its
+  fixed waits (20 s, then 10 s) also timed two things that are not what it checks: the first
+  speech run in a process loads the word-timing library (seconds when cold), and a pause between
+  files parks only once the next file's audio is extracted, an ffmpeg process that took 14 s on a
+  loaded machine. The rig now loads the library before a test starts, and the test's run copies
+  audio extracted up front (fixture `audio_extracted_up_front` in `backend/conftest.py`). Before:
+  50 of 50 cold runs and 33 of 50 warm runs failed under full load; after, with the same
+  change written inside the test (before it moved into the shared fixture): 0 of 50 cold and
+  0 of 50 warm. Not re-run 50 times on the final code with the shared fixture; that code passed
+  its break check and a single run.
+- **`test_per_file_extract_seconds_is_real_ffmpeg_even_when_prefetched`.** It required the second
+  file's extraction time to be at least 30 % of the first's. Both are real, but a burst of load
+  during the first ~40 ms extraction alone made it 3 to 12 times longer. The test now times each
+  extraction itself and checks the second file reports at least its own extraction (the old
+  idle-wait figure is always less). Before: 10 of 200 failed under bursty load; after: 0 of 200.
+- **`test_pipeline_cleans_temp_dirs`.** It compared the shared system temp folder before and after
+  the run, so another run's folder in flight looked left behind. It now records the folders this
+  run makes and checks they are gone. Before: 5 of 100 failed with two runs side by side; after:
+  0 of 400 side by side, and 0 of 200 side by side under bursty load.
+- **Ctrl+C tests in `test_cli_ctrl_c.py`** (`test_transcribe_wait_…`, `test_transcribe_out_…`,
+  `test_run_batch_wait_…`). Their 5 s wait for the run to end after the test let it go also timed
+  the run's ffmpeg extraction. They use `audio_extracted_up_front` too. Before, under full load:
+  28 of 35 failed (each file run five times); after: 0 of 350 (50 or more of each), and both whole files five times, 150 of 150.
+- **`test_stalled_connection_is_restarted_and_resumed`.** It set the stall window to 2 s for the
+  whole download, and the window counts from each fetch process's start: on a loaded machine the
+  process took longer than that to start, so every attempt looked stalled and the download gave up
+  after four. The short window now applies only while the test server hangs; the test also resets
+  the server's "hangs once" flag, so it hangs again when run a second time. Before: 5 of 5 failed
+  under full load; after: 0 of 50.
+
+**Partial / outstanding.** Other tests in `test_pause_gpu_turn.py` and `test_actions.py` wait a
+fixed time on runs that still extract with ffmpeg; they did not fail here, but a busy enough
+machine can slow them the same way. The batch Ctrl+C test would not notice if Ctrl+C canceled the
+batch (a cancel lands a moment after its check). Not changed: neither was on the list.
+
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.

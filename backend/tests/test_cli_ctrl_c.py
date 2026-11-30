@@ -26,7 +26,8 @@ def _run(argv, place, capsys):
 
 
 @pytest.mark.parametrize("place", JSON)
-def test_transcribe_wait_says_the_job_keeps_running(api, two_stream_file, monkeypatch, capsys, place):
+def test_transcribe_wait_says_the_job_keeps_running(api, two_stream_file, audio_extracted_up_front, monkeypatch,
+                                                    capsys, place):
     gate = _held(monkeypatch)
     _interrupt_the_wait(monkeypatch)
     code, out, err = _run(["transcribe", str(two_stream_file), "--wait"], place, capsys)
@@ -44,7 +45,8 @@ def test_transcribe_wait_says_the_job_keeps_running(api, two_stream_file, monkey
     assert json.loads(capsys.readouterr().out)["lines"][0]["text"] == "hello"
 
 
-def test_transcribe_out_says_the_files_were_not_written(api, two_stream_file, tmp_path, monkeypatch, capsys):
+def test_transcribe_out_says_the_files_were_not_written(api, two_stream_file, audio_extracted_up_front, tmp_path,
+                                                       monkeypatch, capsys):
     gate = _held(monkeypatch)
     _interrupt_the_wait(monkeypatch)
     subs = tmp_path / "my subs"
@@ -64,7 +66,8 @@ def test_transcribe_out_says_the_files_were_not_written(api, two_stream_file, tm
 
 
 @pytest.mark.parametrize("place", JSON)
-def test_run_batch_wait_says_the_batch_keeps_running(api, two_stream_file, monkeypatch, capsys, place):
+def test_run_batch_wait_says_the_batch_keeps_running(api, two_stream_file, audio_extracted_up_front, monkeypatch,
+                                                    capsys, place):
     gate = _held(monkeypatch)
     _interrupt_the_wait(monkeypatch)
     code, out, err = _run(["run-batch", str(two_stream_file), "--wait"], place, capsys)
