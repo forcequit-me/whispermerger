@@ -207,6 +207,37 @@ def test_peaks_drops_its_temp_wav(client, two_stream_file):
     assert not list((client.app.state.upload_dir / "peaks").glob("*.wav"))
 
 
+def test_peaks_windows_come_from_one_downmix(client, two_stream_file, monkeypatch):
+    """The editor's waveform: the first call keeps fine peaks with the file; the whole file and
+    any zoomed-in window are then answered from them without making the downmix again."""
+    calls = []
+    real = routes.api.extract_clip
+    monkeypatch.setattr(routes.api, "extract_clip", lambda *a, **k: calls.append(1) or real(*a, **k))
+    file_id = _add(client, two_stream_file)[0]["file_id"]
+    whole = client.get(f"/api/peaks/{file_id}?buckets=40").json()
+    assert len(whole["peaks"]) == 40 and max(whole["peaks"]) == 1.0
+    assert whole["start"] == 0 and abs(whole["end"] - 2.0) < 0.01 and 0 < whole["grain"] <= 0.005
+    w = client.get(f"/api/peaks/{file_id}?buckets=100&start=0.5&end=1.0").json()
+    assert len(w["peaks"]) == 100 and 0 < max(w["peaks"]) <= 1.0
+    assert w["start"] <= 0.5 and 1.0 <= w["end"] < 1.0 + w["grain"]
+    few = client.get(f"/api/peaks/{file_id}?buckets=100000&start=0&end=0.01").json()
+    assert len(few["peaks"]) == round(0.01 / few["grain"])        # never more than it holds
+    assert client.get(f"/api/peaks/{file_id}?buckets=10&start=5&end=6").json()["peaks"] == []
+    assert len(calls) == 1 and not list((client.app.state.upload_dir / "peaks").glob("*.wav"))
+    assert client.get(f"/api/peaks/{file_id}?track=0&buckets=20").json()["peaks"]   # Label Track's own path
+
+
+def test_combined_peaks_are_freed_with_the_file(client, two_stream_file):
+    ids = [_add(client, two_stream_file)[0]["file_id"] for _ in range(2)]
+    cid = client.post("/api/combine", json={"files": [{"file_id": f, "track_index": 0} for f in ids]}).json()["file_id"]
+    assert len(client.get(f"/api/peaks/{cid}?buckets=10").json()["peaks"]) == 10
+    entry = client.app.state.uploads[cid]
+    assert entry["fine_peaks"][0].nbytes <= 2 * 4.0 / entry["fine_peaks"][1]   # 2 bytes a value
+    client.post(f"/api/release/{cid}")
+    assert cid not in client.app.state.uploads
+    assert client.get(f"/api/peaks/{cid}?buckets=10").status_code == 404
+
+
 def test_peaks_for_one_track(client, two_stream_file):
     """Label Track's stacked view: peaks of each stream on its own (440 Hz vs 880 Hz sines)."""
     file_id = _add(client, two_stream_file)[0]["file_id"]

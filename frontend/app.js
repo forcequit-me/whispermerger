@@ -448,43 +448,98 @@ function lineEdgesOn() {
 // drawn is left out.
 const EDGE_ROOM = 8, EDGE_GAP = 4;
 
+// Draw peaks covering pFrom..pTo seconds into the canvas for from..to seconds, one column per
+// canvas pixel, mirrored around the middle. Also used by Label Track (window.drawPeaks).
+function drawPeaks(canvas, peaks, pFrom, pTo, from, to, gain) {
+  const ctx = canvas.getContext("2d"), w = canvas.width, h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = "#566";
+  const per = peaks.length / ((pTo - pFrom) || 1);         // peaks per second
+  const idx = (x) => Math.floor((from + (to - from) * x / w - pFrom) * per);
+  for (let x = 0; x < w; x++) {
+    const i0 = idx(x), i1 = Math.max(i0 + 1, idx(x + 1));
+    if (i0 >= peaks.length || i1 <= 0) continue;           // past the end of the audio
+    let p = 0;
+    for (let i = Math.max(0, i0); i < Math.min(peaks.length, i1); i++) if (peaks[i] > p) p = peaks[i];
+    const ph = Math.min(h, Math.max(1, p * h * 0.9 * gain));
+    ctx.fillRect(x, (h - ph) / 2, 1, ph);
+  }
+}
+window.drawPeaks = drawPeaks;
+
+// Fully zoomed in, the editor's waveform shows this many px a second (a 0.2 s gap is 40 px).
+const WAVE_MAX_PPS = 200;
+
 // Lightweight canvas waveform fed by server-side peaks (/api/peaks). No full-audio download.
-// Click to play from that point (input-seek clip); horizontal zoom for precision on long files.
+// Only the stretch in view is drawn, one column per screen pixel: from whole-file peaks at once,
+// then from a sharper window around the view (down to about 5 ms a value) once zoomed in past
+// what those show. A spacer as wide as the zoomed file carries the scrollbar. The zoom slider's
+// steps multiply, from the whole file in view to WAVE_MAX_PPS, and keep the moment in the
+// middle of the view where it was. Click to play from that point (input-seek clip).
 // Its zoom, amp, scroll and peaks stay while the editor is drawn again for the same file.
 function buildWaveform(container, preview) {
   if (container._wave?.file_id !== preview.file_id)
-    container._wave = { file_id: preview.file_id, zoom: 1, amp: 1, scroll: 0, peaks: null, duration: 0 };
+    container._wave = { file_id: preview.file_id, zoom: 1, amp: 1, scroll: 0, over: null, detail: null, duration: 0 };
   const kept = container._wave;
   const scroller = el("div", { style: "overflow-x:auto; background:var(--panel-2); border:1px solid var(--line); border-radius:8px" });
-  const canvas = el("canvas", { height: 120, style: "display:block; height:120px; cursor:pointer" });
-  const ruler = el("canvas", { style: "display:block; height:18px" });   // scrolls with the waveform
-  // Line edges go on a canvas the width of the view, kept over the visible stretch, so a long
-  // recording draws only what is in view and the playhead's frames never redraw them.
-  const overlay = el("canvas", { height: 120, style: "position:absolute; top:0; left:0; height:120px; pointer-events:none; display:none" });
-  scroller.append(ruler, el("div", { style: "position:relative" }, canvas, overlay));
-  const zoom = el("input", { type: "range", min: 1, max: 20, value: kept.zoom, step: 1, title: "horizontal zoom" });
+  const canvas = el("canvas", { style: "display:block; width:100%; height:120px; cursor:pointer" });
+  const ruler = el("canvas", { style: "display:block; width:100%; height:18px" });
+  // Line edges go on their own canvas, so the playhead's frames never redraw them.
+  const overlay = el("canvas", { height: 120, style: "position:absolute; top:18px; left:0; height:120px; pointer-events:none; display:none" });
+  // The view stays over the stretch scrolled to (sticky) and is drawn for it.
+  const view = el("div", { style: "position:sticky; left:0" }, ruler, canvas, overlay);
+  const spacer = el("div", {}, view);
+  scroller.append(spacer);
+  const zoom = el("input", { type: "range", min: 0, max: 1000, step: 1, title: `horizontal zoom: the whole file, up to ${WAVE_MAX_PPS} px a second` });
   const vzoom = el("input", { type: "range", min: 1, max: 20, value: kept.amp, step: 0.5, title: "vertical (amplitude) zoom — for quiet audio" });
   const status = el("span", { className: "muted", textContent: "loading waveform…" });
-  let peaks = kept.peaks || [], duration = kept.duration || preview.duration || 1, playhead = 0, raf = 0;
+  let duration = kept.duration || preview.duration || 1, playhead = 0, raf = 0;
+  let vw = 600, pps = 1, zmax = 1, fetching = false, fetchTimer = 0;
 
-  const draw = () => {
-    const base = Math.max(scroller.clientWidth || 600, 600);
-    const w = Math.floor(base * +zoom.value), h = canvas.height, gain = +vzoom.value;
-    canvas.width = w; canvas.style.width = w + "px";
-    if (ruler.dataset.key !== `${w}:${duration}`) {             // not on every playhead frame
-      ruler.dataset.key = `${w}:${duration}`; ruler.style.width = w + "px";
-      drawTimeRuler(ruler, 0, duration, duration);
-    }
+  // Sizes for the view's width and the zoom (a multiple of the whole file fitting the view).
+  const layout = () => {
+    vw = scroller.clientWidth || 600;
+    zmax = Math.max(20, WAVE_MAX_PPS * duration / vw);
+    kept.zoom = Math.min(Math.max(kept.zoom, 1), zmax);
+    pps = vw / duration * kept.zoom;
+    spacer.style.width = Math.round(duration * pps) + "px";
+    view.style.width = vw + "px";
+    zoom.value = Math.round(1000 * Math.log(kept.zoom) / Math.log(zmax));
+  };
+  const drawWave = () => {
+    const over = kept.over;
+    if (!over) return;
+    const dpr = window.devicePixelRatio || 1, w = Math.round(vw * dpr), h = Math.round(120 * dpr);
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    const t0 = scroller.scrollLeft / pps, t1 = t0 + vw / pps, d = kept.detail;
+    const density = (s) => s.peaks.length / ((s.to - s.from) || 1);
+    const src = d && d.from <= t0 && d.to >= Math.min(t1, over.to) && density(d) > density(over) ? d : over;
+    if (density(src) < 0.99 * Math.min(pps * dpr, 1 / src.grain)) wantDetail();   // coarser than the screen
+    drawPeaks(canvas, src.peaks, src.from, src.to, t0, t1, +vzoom.value);
     const ctx = canvas.getContext("2d");
-    ctx.clearRect(0, 0, w, h);
-    ctx.fillStyle = "#566";
-    const bw = w / (peaks.length || 1);
-    peaks.forEach((p, i) => {
-      const ph = Math.min(h, Math.max(1, p * h * 0.9 * gain));
-      ctx.fillRect(i * bw, (h - ph) / 2, Math.max(1, bw - 0.5), ph);
-    });
     ctx.fillStyle = "#5b9dff";
-    ctx.fillRect((playhead / duration) * w, 0, 2, h);
+    ctx.fillRect((playhead - t0) * pps * dpr, 0, 2 * dpr, h);
+  };
+  const draw = () => {
+    if (!kept.over) return;
+    const t0 = scroller.scrollLeft / pps;
+    drawWave(); drawTimeRuler(ruler, t0, t0 + vw / pps, duration); drawEdges();
+  };
+  // A sharper window (the view and one view-width either side), one request at a time and at
+  // most every 150 ms. When it lands the view is drawn again, which asks for the next one if the
+  // view has moved on. If it fails, the coarser drawing stays until the view moves.
+  const wantDetail = () => { if (!fetchTimer) fetchTimer = setTimeout(fetchDetail, 150); };
+  const fetchDetail = () => {
+    fetchTimer = 0;
+    if (fetching || !scroller.isConnected) return;
+    const span = vw / pps, t0 = scroller.scrollLeft / pps;
+    const a = Math.max(0, t0 - span), b = Math.min(duration, t0 + 2 * span);
+    const n = Math.ceil((b - a) * pps * (window.devicePixelRatio || 1));
+    fetching = true;
+    fetch(`/api/peaks/${preview.file_id}?buckets=${n}&start=${a}&end=${b}`)
+      .then((r) => (r.ok ? r.json() : Promise.reject()))
+      .then((p) => { kept.detail = { from: p.start, to: p.end, peaks: p.peaks, grain: p.grain }; fetching = false; drawWave(); })
+      .catch(() => { fetching = false; });
   };
 
   // Line edges (#40), for the lines the table shows: a solid line at a line's own start and end
@@ -500,12 +555,12 @@ function buildWaveform(container, preview) {
       "can't be cut in silence · blue: the line you are on · bar at the foot: where each line runs. " +
       "Zoomed out, where the edges would crowd, only the bars show." });
   const drawEdges = () => {
-    const on = edges.checked && peaks.length > 0;
+    const on = edges.checked && !!kept.over;
     overlay.style.display = legend.style.display = on ? "" : "none";
     if (!on) return;
-    const vw = scroller.clientWidth, h = overlay.height, left = scroller.scrollLeft;
-    overlay.width = vw; overlay.style.width = vw + "px"; overlay.style.left = left + "px";
-    const pps = canvas.width / duration, x = (t) => t * pps - left, t0 = left / pps, t1 = (left + vw) / pps;
+    const h = overlay.height, left = scroller.scrollLeft;
+    overlay.width = vw; overlay.style.width = vw + "px";
+    const x = (t) => t * pps - left, t0 = left / pps, t1 = (left + vw) / pps;
     const css = getComputedStyle(document.documentElement);
     const muted = css.getPropertyValue("--muted").trim() || "#9aa3b2", accent = css.getPropertyValue("--accent").trim() || "#5b9dff";
     const ctx = overlay.getContext("2d");
@@ -556,44 +611,49 @@ function buildWaveform(container, preview) {
     try { sessionStorage.setItem("wm-line-edges", edges.checked ? "on" : ""); } catch {}
     drawEdges();
   };
-  let edgeRaf = 0;
+  let scrollRaf = 0;
   scroller.onscroll = () => {
     kept.scroll = scroller.scrollLeft;
-    if (!edgeRaf) edgeRaf = requestAnimationFrame(() => { edgeRaf = 0; drawEdges(); });
+    if (!scrollRaf) scrollRaf = requestAnimationFrame(() => { scrollRaf = 0; draw(); });
   };
+  new ResizeObserver(() => { layout(); draw(); }).observe(scroller);
   container._drawEdges = drawEdges;
   // Once the editor is in the page: the kept scroll back, and the waveform drawn at once when its
   // peaks are already here.
   container._waveShown = () => {
-    if (!kept.peaks) return;
-    draw(); scroller.scrollLeft = kept.scroll; drawEdges();
+    if (!kept.over) return;
+    layout(); scroller.scrollLeft = kept.scroll; draw();
   };
 
-  if (kept.peaks) status.textContent = "click to play · zoom for precision";
-  else fetch(`/api/peaks/${preview.file_id}`)
+  if (kept.over) status.textContent = "click to play · zoom for precision";
+  else fetch(`/api/peaks/${preview.file_id}?buckets=4000`)
     .then((r) => r.json())
     .then((d) => {
-      peaks = kept.peaks = d.peaks || []; duration = kept.duration = d.duration || duration;
-      status.textContent = "click to play · zoom for precision"; draw(); drawEdges();
+      duration = kept.duration = d.duration || duration;
+      kept.over = { from: 0, to: d.end ?? duration, peaks: d.peaks || [], grain: d.grain || duration };
+      status.textContent = "click to play · zoom for precision"; layout(); draw();
     })
     .catch(() => { status.textContent = "waveform unavailable"; });
 
   canvas.onclick = (e) => {
-    const rect = canvas.getBoundingClientRect();
-    const t0 = (e.clientX - rect.left) / canvas.width * duration;
+    const t0 = (scroller.scrollLeft + e.clientX - canvas.getBoundingClientRect().left) / pps;
     playClip(preview.file_id, t0, 5);
-    playhead = t0; draw();
+    playhead = t0; drawWave();
     cancelAnimationFrame(raf);
     const tick = () => {
       if (previewAudio && !previewAudio.paused) {
-        playhead = t0 + previewAudio.currentTime; draw();
+        playhead = t0 + previewAudio.currentTime; drawWave();
         raf = requestAnimationFrame(tick);
       }
     };
     raf = requestAnimationFrame(tick);
   };
-  zoom.oninput = () => { kept.zoom = +zoom.value; draw(); drawEdges(); };
-  vzoom.oninput = () => { kept.amp = +vzoom.value; draw(); };
+  zoom.oninput = () => {                                   // keep the moment in the middle in place
+    const mid = (scroller.scrollLeft + vw / 2) / pps;
+    kept.zoom = zmax ** (+zoom.value / 1000);
+    layout(); scroller.scrollLeft = mid * pps - vw / 2; draw();
+  };
+  vzoom.oninput = () => { kept.amp = +vzoom.value; drawWave(); };
 
   // Multi-track source: a line's ▶ can play just that speaker's mic, or every track mixed.
   const tracks = new Set(Object.values(preview.trackOf || {}).filter((t) => t != null));

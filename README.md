@@ -116,11 +116,15 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   preview with a **▶/⏸ toggle** (play a line, click again to pause/resume — one clip at a time)
   or drag a jump bar; instant input-seek clips, works on huge files.
   **Spacebar** toggles play/pause on whatever you last played (unless you're typing in a field).
-- **Waveform + scrubbing in every editor** — drawn from server-computed downsampled peaks
-  (`/api/peaks`), so the browser never downloads full audio (scales to 100+ GB files). Click to
-  play from any point; **horizontal zoom** for precision (zoomed all the way out shows the whole
-  file) and **vertical/amplitude zoom** to read quiet audio. In *Edit Transcript*, *Attach audio*
-  to a loaded transcript to enable the waveform + ▶ for verification.
+- **Waveform + scrubbing in every editor** — drawn from server-computed peaks (`/api/peaks`),
+  so the browser never downloads full audio (scales to 100+ GB files). It is drawn like an audio
+  editor's: one column per screen pixel, only for the stretch in view, and as detailed as the zoom
+  needs (down to about 5 ms a value, kept by the server after the first look, so zooming and
+  scrolling stay instant). Click to play from any point; **horizontal zoom** goes from the whole
+  file in view to 200 px a second (a 0.2 s gap is 40 px wide), each step multiplying the zoom and
+  keeping the moment in the middle of the view in place; **vertical/amplitude zoom** reads quiet
+  audio. In *Edit Transcript*, *Attach audio* to a loaded transcript to enable the waveform + ▶ for
+  verification.
 - **Edit Transcript loads any of our formats** — drop/choose/paste a WhisperMerger **JSON, SRT,
   TXT, or CSV** (format auto-detected); JSON round-trips word-level timing, the others import as
   plain segments. Standard SRT from other tools loads too (the parser is generic). A TXT without
