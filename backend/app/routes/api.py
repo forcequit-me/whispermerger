@@ -23,7 +23,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
-from .. import benchmark, modelstore
+from .. import NO_WINDOW, benchmark, modelstore
 from ..batch import STOPPING, ProjectInput, Status, _RunSpec, run_batch, source_counts, stopping
 from ..diarize import detect_speech, transcribe_regions
 from ..export import ExportOptions, export_times, to_csv, to_json, to_srt, to_txt
@@ -95,10 +95,14 @@ def _gpu_runs(state) -> list[dict]:
 @router.get("/gpu")
 def gpu(request: Request) -> dict:
     """Whether the GPU is in use (any run in _gpu_runs), the models on it, and the GPU memory this
-    server process holds (MB, None if unknown). Answers at once: it waits for nothing."""
+    server process holds (MB, None if unknown). Also the model downloads queued or running, which
+    use no GPU, and `busy`: whether anything at all is in progress that stopping the server would
+    cut off (a run or a download). Answers at once: it waits for nothing."""
     runs = _gpu_runs(request.app.state)
-    return {"gpu_busy": bool(runs), "busy_with": runs, "models_on_gpu": models_on_gpu(),
-            "gpu_memory_mb": gpu_memory_mb()}
+    downloading = [{"model": d.id, "state": d.status, "progress": d.describe()}
+                   for d in list(modelstore.downloads.downloads.values()) if d.active]
+    return {"busy": bool(runs or downloading), "gpu_busy": bool(runs), "busy_with": runs,
+            "downloading": downloading, "models_on_gpu": models_on_gpu(), "gpu_memory_mb": gpu_memory_mb()}
 
 
 @router.post("/gpu/release")
@@ -379,7 +383,7 @@ _PICKER = (
 
 def _native_pick() -> list[str]:
     out = subprocess.run([sys.executable, "-c", _PICKER],
-                         capture_output=True, text=True, timeout=600)
+                         capture_output=True, text=True, timeout=600, creationflags=NO_WINDOW)
     return [p for p in out.stdout.splitlines() if p.strip()]
 
 
@@ -411,7 +415,7 @@ _DIR_PICKER = (
 
 def _native_pick_dir() -> str:
     out = subprocess.run([sys.executable, "-c", _DIR_PICKER],
-                         capture_output=True, text=True, timeout=600)
+                         capture_output=True, text=True, timeout=600, creationflags=NO_WINDOW)
     return out.stdout.strip()
 
 
@@ -1047,7 +1051,7 @@ def _open_in_explorer(folder: str) -> None:
     if sys.platform == "win32":
         os.startfile(folder)
     else:
-        subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", folder])
+        subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", folder], creationflags=NO_WINDOW)
 
 
 @router.post("/batch/{batch_id}/project/{pidx}/open-folder")

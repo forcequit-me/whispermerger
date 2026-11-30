@@ -10,6 +10,7 @@ import json
 import subprocess
 from pathlib import Path
 
+from . import NO_WINDOW
 from .models import InputSource, Track
 
 def _default_speaker(track_index: int) -> str:
@@ -23,7 +24,7 @@ def probe(path: str | Path) -> InputSource:
     result = subprocess.run(
         ["ffprobe", "-v", "error", "-print_format", "json",
          "-show_streams", "-show_format", str(path)],
-        check=True, capture_output=True, text=True,
+        check=True, capture_output=True, text=True, creationflags=NO_WINDOW,
     )
     data = json.loads(result.stdout)
 

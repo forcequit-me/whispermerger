@@ -2639,6 +2639,59 @@ Tests: the default is 2.0 in the merge engine, the API, both actions and the CLI
 that overlap with starts 1.5 s apart are flagged by default and not with the window at 1. Page tag
 `app.js?v=66`. 452 tests pass (450 before, 2 new).
 
+## A stopped server is noticed in half a second; a lone download counts as busy (2026-11-30)
+
+**A stopped server is noticed quickly.** The CLI and MCP actions now first make a plain connection
+to the server's port with a 0.5 s limit, and only then ask the server (with the 2 s limit as
+before). The 0.5 s limit is on the connection only: a running server takes a connection at once
+however busy it is (the system accepts it for the server), so a server that is up but slow to
+answer still reads as running and no second one is started against it (a test checks a server
+that takes 1 s to answer). `Shutdown.bat` gets the same limit (`curl --connect-timeout 0.5`). The
+page has no such check of its own. Measured on a server of its own, before and after:
+
+| | before | after |
+|---|---|---|
+| `status`, server stopped (5 tries) | 2.0 s each | 0.5 s each |
+| first command, has to start the server (3 tries) | 3.5 s | 2.5 s |
+| `status` during a Benchmark (about 135 calls over 50 s) | running every time, at most 354 ms | running every time, at most 336 ms |
+| `Shutdown.bat`, nothing running | 2.3 s (its `curl`) | 0.7 s |
+
+A plain connection to the server during the Benchmark took at most 11 ms. `status` against a
+stopped server still answers `running: false` with exit code 0.
+
+**A model download on its own counts as busy.** `status` (and the `/api/gpu` answer behind it)
+gains two fields; nothing it had changes:
+- `busy`: true while anything is in progress that `shutdown` would cut off, a run (as in
+  `gpu_busy`) or a model download, queued or running.
+- `downloading`: each download queued or running, as `model` (id, e.g. `whisper:tiny`), `state`
+  (`queued`, `connecting`, `downloading`, `retrying`) and `progress` (e.g. `40% of 78 MB`).
+
+`gpu_busy` and `busy_with` still mean "the GPU is not free for another program", and a download
+uses no GPU, so it isn't in them: a program that releases the GPU when `gpu_busy` is false does so
+during a download, `release-gpu` goes ahead, and the download carries on (tested). The page's
+Models tab already shows each download's progress; nothing was added there.
+
+**A download cut off by `shutdown`** (live, the smallest speech model, 78 MB, into a model folder of
+its own): before, `status` said `busy: false`; during, `busy: true`, `gpu_busy: false`,
+`downloading: [whisper:tiny, downloading]`. `shutdown` stopped it with 10 MB fetched. Afterwards no
+server and no download process was left running, the partial file stayed on disk and stopped
+growing, the next server listed the model as partial (not installed, no download running), and
+downloading it again carried on from the partial file (its first reading was 26%, not 0%) and
+finished, with the model installed and nothing partial left. The test files were deleted.
+
+**The page's Shutdown button** (Edge, headless and muted, own server, three tabs): the confirm box
+says "Stop the WhisperMerger server?"; afterwards the tab shows "Server stopped — you can close
+this tab." A second tab that confirmed Clear cache inside the 0.3 s showed "Couldn't clear the
+cache: the server is shutting down." beside the button, and the cache was not cleared; a third tab
+reloaded in that moment loaded normally. No script error and no browser pop-up in any tab. Fixed:
+the cache counter beside Clear cache read "empty" after a refused answer, though the cache was not
+empty; it now stays blank, as when the server doesn't answer. Page tag `app.js?v=68`.
+
+461 tests pass after merging the bleed-ratio change (455 before, 6 new: `tests/test_server_up.py`, `tests/test_status_downloads.py`).
+Not checked: Mac or Linux (the connection limit is the same there, the 2 s refusal is Windows
+behaviour), a server so busy that the system stops accepting connections for it, and the Shutdown
+confirm box saying what is in progress (it doesn't today, for runs or downloads).
+
 ## Bleed loudness ratio defaults to 1.5, and Batch remembers only what was changed (2026-11-30)
 
 **New default.** The merge setting `bleed_prefer_ratio` (on a suspected bleed, how many times
@@ -2672,7 +2725,88 @@ change. It now saves, per tab, only what differs from the panel's defaults (`EXP
 `app.js`), the ticked formats included: they are stored as one list, only when it is not SRT alone.
 A copy saved before is cut down the same way when the page loads; no export default changed, so
 every field shows what it did and no one-time mark is needed. The same one difference applies as in
-Batch. The folder last exported into is stored as before. Page tag `app.js?v=69`.
+Batch. The folder last exported into is stored as before. Page tag `app.js?v=70`.
+
+## No room for an added line, and exports always in start order (2026-11-30)
+
+**No room for an added line.** Before, a line added where the next line starts at once still got
+2 seconds and overlapped it (the decision in "An added line lands in the gap after its line",
+2026-11-28). That is no longer the default. Edit Transcript's toolbar has a setting beside
+*+ Add line at end*, **When there's no room**, used by every row's **+** and by *+ Add line at end*
+on every tab with the editor, and remembered with the page's other settings once changed:
+
+- **Refuse** (the default): nothing is added, and a red line says why and how to switch, under the
+  row whose **+** was pressed or beside the toolbar's button: "No room for a new line here: the
+  next line starts less than 1 second after this one ends. To add one anyway, set "When there's no
+  room" to "Make room", and the lines around it will be moved apart."
+- **Make room**: the end of the line it follows and the start of the next line are moved apart,
+  half each, to open 1 second for the new line. Neither is left shorter than 1 second; where one
+  can't give its half, the other gives more. After 0 to 5 s with the next line at 5 to 9 s:
+  0 to 4.5, the new line 4.5 to 5.5, the next 5.5 to 9. When the two together can't open 1 second
+  (both are short), nothing is added, and a red line says so.
+
+Settled:
+
+- **No room means a gap under 1 second** (`MIN_LINE_SECONDS`, one constant per side, in
+  `frontend/app.js` and `backend/actions.py`), not just a gap of zero. A shorter line is of little
+  use, and Export's default *Min dur* of 1 second would stretch its subtitle over the next line
+  anyway. A gap of 1 to 2 seconds still gives a line that fills it, and a longer one 2 seconds.
+- **The made-room line is 1 second long, and a moved line keeps at least 1 second**: the same
+  constant, so one number to change.
+- **The next line** is chosen as before: the first line of any speaker starting at or after the new
+  line's start, wherever it sits in the list. Only that one line moves; a line already under way is
+  left alone, as is a second line starting at exactly the same moment.
+- **A moved line is treated as a time changed by hand**: it loses its safe cut times (`safe_start`,
+  `safe_end`) and its unsafe cut marks, so Export with safe cut times writes it at its own times.
+  Its words and other flags stay as they are, as with a hand edit.
+- **Undo**: the editor has no undo, so there is nothing to undo as one step. Escape in a row's text
+  still puts back only that row.
+
+`edit-lines --add-after N` (`add_after` for MCP) follows the same rule with `--no-room refuse|make-room`
+(`no_room`, default `refuse`). **This changes its default**: where it used to add an overlapping
+2-second line, it now refuses, in one sentence that names the option: "no room for a new line after
+line 5: line 6 starts less than 1 second after it would start (14 s); to add one anyway, set
+no_room to make-room (--no-room make-room) and the lines around it are moved apart". With
+`make-room`, the result's `moved_lines` gives each moved line's number (as `get-transcript` now
+numbers it) and its new start and end. A `--start` given is kept: only the next line moves. A
+`--start` and `--end` given are used as given, room or not. The rule sits side by side in
+`newLineEnd` / `makeRoom` (page) and `_new_line_end` / `_make_room` (`actions.py`), in the same
+order of arithmetic, so they give the same times; a test runs the page's own code in Node against
+`edit_lines` for each case.
+
+Found, not changed: SRT writes a line with word timings at its words' times, not its line times,
+so a line end moved by hand or by *Make room* still ends at its last word in an SRT (TXT, CSV and
+JSON use the line times). A made-room line can therefore still overlap the line before in an SRT
+by up to the time that line gave.
+
+**Exports always in start order.** Before, every export wrote the lines in list order, and the
+editor can leave the list out of order: an added line goes straight after the line it follows even
+where another speaker's line started earlier, and a start changed by hand doesn't move its row.
+Confirmed with a list out of order: the page's download (each format, and the zip of several),
+Export into a folder, the CLI and MCP `export`, and a Batch project's files all came out in list
+order, in SRT, TXT, CSV and JSON alike. Label Track uses the same editor and export.
+
+Now `export_times` in `backend/app/export.py`, which every one of those paths already goes
+through, also puts the lines in start order, ties by end, as the merge does. It sorts what is
+written, not the editor's list: rows don't jump while editing, and the line numbers `edit-lines`
+takes (`--line N`, `--add-after N`) still count the list as `get-transcript` shows it. The order is
+by the times written, so with safe cut times chosen, by those. A line with no timing stays after the
+line before it instead of going to the top at 0. The JSON export is sorted too, so a JSON opened
+again later has the same order as the SRT made with it; the `.json` that `edit-lines` writes is the
+edited list, not an export, and keeps the list's order. SRT numbering counts up in the written
+order, and *Name only on speaker change* now compares each subtitle with the one before it in time:
+with a list out of order it used to compare with the row above, which was wrong. Padding, safe cut
+times and *Min dur* look at one line at a time, so no other export step depended on the order.
+
+Checked: 482 tests pass (29 new: refuse, make room with both lines giving, one that can't, the next
+line that can't, too short to give, a tiny gap, a 1-second gap, the last line, a line under way,
+the next line earlier in the list, before the first line, a given start, flags and safe cut times
+of moved lines, the page and `edit_lines` agreeing, the CLI and MCP option and refusal; exports in
+start order through every path and format). `app.js` passes `node --check`. In the page (Edge,
+headless, muted, own server on its own port): the refusal under the row and beside the toolbar
+button, the setting kept after a reload, a made-room add (0 to 4.5, 4.5 to 5.5, 5.5 to 9), and an
+Export into a folder after it, in SRT, TXT, CSV and JSON, in start order although the list was not.
+Page tag `app.js?v=68`.
 
 ## Partial / outstanding (v1 polish)
 
@@ -2879,6 +3013,53 @@ Checked: 305 tests pass; `app.js` and `labeltrack.js` pass `node --check`. Not c
 or resizing a region while zoomed (the lanes redraw on each change as before), very long files
 (over an hour), touch scrolling, a real transcript in Transcribe & Merge (checked in Edit
 Transcript with a pasted transcript and its source attached, the same component).
+
+
+## No console window when the server runs in the background (2026-11-30)
+
+**Seen:** when another program drives WhisperMerger through the CLI or the MCP server and no server
+is running yet, a black console window appeared on the desktop and stayed open for as long as the
+server ran. Started from `Startup.bat` (or any console), no window appeared.
+
+**Cause:** `ensure_server()` in `actions.py` started the server with `DETACHED_PROCESS`, which
+leaves it with no console at all (Windows ignores `CREATE_NO_WINDOW` next to it). The venv's
+`python.exe` is a small launcher that starts the real interpreter as a child, and a console program
+started by a process with no console gets a new, visible console of its own. So the window was the
+server's own interpreter, and ffmpeg and ffprobe then ran inside that visible console. Had the
+server been started without the launcher, each ffmpeg and ffprobe run would have opened its own
+window instead.
+
+**Fix:** `ensure_server()` now starts the server with `CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP`:
+a console of its own that is never shown, which everything it starts shares. It still outlives the
+CLI, is not reached by Ctrl+C in the caller's console, and writes `backend/tmp/server.log`. Every
+program the server starts also passes `creationflags=NO_WINDOW` (`app/__init__.py`;
+`CREATE_NO_WINDOW` on Windows, 0 elsewhere): ffmpeg (`extract.py`), ffprobe (`probe.py`), the model
+download process (`modelstore.py`), the file and folder pickers (`routes/api.py`, whose dialogs
+still show) and the benchmark's speech synthesis (`benchmark.py`). "Open folder" still opens
+Explorer. `tests/test_no_console_window.py` fails if a new process start in `app/` or `actions.py`
+leaves out `creationflags`, or if `ensure_server()` uses `DETACHED_PROCESS` again.
+
+**Measured** with a counter that logged every new visible top-level window and its process, own
+server on its own port, a 10 s two-track test file: `add-files` through a hidden CLI (ffprobe), a
+track sample, a preview clip and a track's waveform (ffmpeg), then shutdown.
+
+| | console windows from WhisperMerger |
+|---|---|
+| before, server started by the CLI | 1, the server's interpreter, open until shutdown |
+| before, server started from a console | 0 |
+| after, server started by the CLI (also the folder picker and a short transcription) | 0 |
+| after, server started from a console | 0 |
+
+The folder picker's dialog still appeared. The MCP server starts the server through the same
+`ensure_server()`.
+
+**Still able to open a window:** WhisperX's own `load_audio` runs ffmpeg without the flag (each
+transcription, and the benchmark). It shares the server's hidden console, so it shows nothing, but
+it would open a window if the server were ever started with no console at all again.
+
+Checked: 455 tests pass. Not checked: the benchmark run itself, a model download, the file picker
+(same code path as the folder picker), and Ctrl+C in the caller's console (by construction: the
+server has its own console and process group).
 
 
 ## Not started / deferred
