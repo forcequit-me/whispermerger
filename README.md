@@ -106,7 +106,7 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   destructively — toggle them back anytime) alongside the destructive **remove a speaker and all
   their lines**, add/remove lines (a row's **+** adds a line after it, starting where it ends and
   2 seconds long, or shorter to end where the next line starts; *+ Add line* adds one after the
-  last line; where the next line starts less than 1 second later, **When there's no room** either
+  last line; where the next line starts less than 0.25 seconds later, **When there's no room** either
   refuses, the default, or makes room by moving that line's end and the next line's start apart,
   half each, to open 1 second, neither left under 1 second), keyboard shortcuts, conflict highlighting (review tags in an
   auto-hiding **Notes** column — present only when a line is flagged), a **Show** switch above the
@@ -162,7 +162,9 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   ends on a number ("$4,000", "10%") is the exception, since word timing can't place digits: that
   edge reaches out to the silence around the number (at most 1.5 s, never past the same speaker's
   neighbouring line), in every format and with either choice. Pad and the minimum
-  duration come on top of it; SRT splits inside a line stay on word timing. Every transcribed line
+  duration come on top of it; SRT splits inside a line stay on word timing. A line whose start or
+  end you changed (or that *Make room* moved) is written at its new times in SRT too: its words are
+  stretched or squeezed evenly to fit them. Every transcribed line
   carries both pairs (`start`/`end` and `safe_start`/`safe_end` in the JSON); where no silence lies
   within reach (sentences run together, people talking at once) the safe cut time is the line's own.
   A line whose start, end or speaker you change, an added line, and older or imported transcripts
@@ -373,7 +375,7 @@ place, so edits in a row go `--out talk-edited.json` once, then `edit-lines talk
 `--add-after N` (`add_after` for MCP) adds a line after line N, placed as Edit Transcript places
 it: it starts where line N ends and lasts 2 seconds, or less to end where the next line starts
 (the first line of any speaker starting at or after that point; a line already under way doesn't
-count). Where that line starts less than 1 second later there is no room: by default nothing is
+count). Where that line starts less than 0.25 seconds later there is no room: by default nothing is
 added and the answer says so; `--no-room make-room` (`no_room` for MCP) moves line N's end and the
 next line's start apart, half each, to open 1 second (neither left under 1 second), and the
 result's `moved_lines` gives their numbers and new times. After a line with no timing, the new line has none either. `--text` and `--speaker` (default: line N's

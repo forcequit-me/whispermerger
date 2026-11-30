@@ -1326,13 +1326,9 @@ def test_edit_lines_adds_a_line_after_another(api, tmp_path, capsys):
     assert r == {"changed_lines": 1, "lines": 6, "added_line": 1, "file": str(copy.resolve())}
     assert lines()[1] == {"line": 1, "start": 5.0, "end": 7.0, "speaker": "Ana", "text": "", "flags": []}
     assert lines()[2]["text"] == "b"                                        # later lines move down one
-    # a gap under 1 s is no room: Ana's 10-12 is now line 3, Bo starts at 12.5. Refused by default;
-    # make-room takes a quarter second from each side
-    with pytest.raises(actions.ActionError, match="^no room for a new line after line 3: line 4 starts"):
-        actions.edit_lines(str(copy), add_after=3)
-    actions.edit_lines(str(copy), add_after=3, text="hm", speaker="Bo", no_room="make-room")
-    assert times(4) == (11.75, 12.75) and lines()[4]["speaker"] == "Bo" and lines()[4]["text"] == "hm"
-    assert times(3) == (10.0, 11.75) and times(5) == (12.75, 14.0)
+    # a small gap fills exactly: Ana's 10-12 is now line 3, Bo starts at 12.5
+    actions.edit_lines(str(copy), add_after=3, text="hm", speaker="Bo")
+    assert times(4) == (12.0, 12.5) and lines()[4]["speaker"] == "Bo" and lines()[4]["text"] == "hm"
     # no room: Bo's line ends at 14, Ana starts at 14; given times are used as given, overlapping her
     with pytest.raises(actions.ActionError, match="no room"):
         actions.edit_lines(str(copy), add_after=5)
