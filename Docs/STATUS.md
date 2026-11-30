@@ -12,7 +12,7 @@ large-v3 + wav2vec2) → merge with conflict flags → edit → export. **Valida
 1h51m / 4-track recording** — full transcription in ~10 min (beats NFR-1). **103 GPU-independent
 tests pass**; the GPU path passes the §11.3 smoke gate. The Edit tab now imports all of our
 export formats (JSON/SRT/TXT/CSV); remaining work is optional polish (some `FR-UI-*` toggles)
-and the other proprietary formats (the Descript, Premiere and Resolve plain-text transcripts open since 2026-11-28).
+and the other proprietary formats (the DaVinci Resolve plain-text transcript opens since 2026-11-28; Descript and Premiere Pro were dropped on 2026-11-30).
 
 ## Built ✅
 
@@ -2801,6 +2801,70 @@ button, the setting kept after a reload, a made-room add (0 to 4.5, 4.5 to 5.5, 
 Export into a folder after it, in SRT, TXT, CSV and JSON, in start order although the list was not.
 Page tag `app.js?v=68`.
 
+## Descript and Premiere Pro dropped; Resolve gets "CC" and a timeline start (2026-11-30)
+
+The owner decided that Descript and Premiere Pro transcripts are no longer supported, and that
+the DaVinci Resolve one stays, with two improvements. The section of 2026-11-28 above is the
+history of all three.
+
+**Removed.** On the page and in the backend alike: telling the Descript and Premiere layouts apart,
+their parsers, the Descript last-line length (`LAST_LINE_PER_WORD` / `_LAST_LINE_PER_WORD`), their
+tests, and their mentions in the README, the start screen, `--help` and the MCP tool
+descriptions. The frame-time code, the Frame rate setting and drop-frame reading stay, for Resolve.
+
+**A Descript or Premiere file now** opens the way it did before 2026-11-28, and the way any other
+`.txt` without WhisperMerger's `[start --> end]` times does: every non-empty line becomes a line at
+0 with the flag `no_timing` (*no timing* in the page), its text as written (a Premiere time line
+such as `00:00:01:06 - 00:00:03:08` is a line of its own). No error and no Frame rate setting; the
+times can be typed in by hand. `get-transcript` gives the same lines.
+
+**Sound labels get the speaker `CC`** (closed caption): a Resolve entry without a speaker line,
+such as `(Phone Ringing)`, was given `Speaker` (`SOUND_LABEL_SPEAKER` on both sides). Which entries
+count is unchanged. The Resolve sample checked carries no placeholder entries such as `(Silence)`
+or `(Blank Audio)`; if a file has one, it is a line like any sound label (speaker `CC`, its text as
+written). An entry with no text at all is skipped, as before.
+
+**Timeline start.** A Resolve timeline usually starts at 01:00:00:00, so its times are an hour
+ahead of the audio file. Before, the whole hours of the first entry were removed silently. Now
+that guess is shown and can be changed:
+- **Page:** a **Timeline starts at** box beside Frame rate, shown only for a Resolve file,
+  pre-filled with the guess as a timecode (`01:00:00:00`, or `00:00:00:00` when the first entry is
+  under an hour; written with `;` when the file's times are drop-frame). Any timecode
+  `HH:MM:SS:FF` (or `;` before the frames) is taken; the times are then read again from the frame
+  counts kept per line, as a new Frame rate does, and a time changed by hand since is kept. A
+  value that is not a timecode is refused with "Couldn't change the timeline start: it must be a
+  timecode such as 01:00:00:00 (hours:minutes:seconds:frames)."; one later than the earliest line
+  with "Couldn't change the timeline start: it is later than the first line, which starts at
+  01:00:00:23." The times then stay as they were.
+- **Frame rate and start together:** the start is kept as a timecode, so its length in seconds
+  follows the rate. A new rate re-reads every line from the same start timecode; a new start
+  re-reads every line at the same rate.
+- **CLI and MCP:** `get-transcript`, `export` and `edit-lines` take `--timeline-start` /
+  `timeline_start` (a string), with the same guess as the default and the refusals
+  "timeline_start must be a timecode such as 01:00:00:00 (hours:minutes:seconds:frames)" and
+  "timeline_start 02:00:00:00 is later than the first line, which starts at 01:00:01:06". Other
+  files ignore it, but a value that isn't a timecode is refused for any SRT, TXT or CSV, as a bad
+  `frame_rate` is.
+- **`get-transcript` result:** for a Resolve file, one more key after `lines`:
+  `"timeline_start": "01:00:00:00"`, the start used (also with `full`). Other files don't have it.
+  The `.json` copy `edit-lines` writes doesn't keep it, as its times are already counted from it.
+
+The rule, on both sides: a line's time is (its frame count minus the start's frame count) divided
+by the rate, the start counted the way the line is (drop-frame or not); "later than the first
+line" compares hours, minutes, seconds and frames in that order, so it doesn't depend on the rate.
+`_frame_seconds` / `frameSeconds` now take the start as (h, m, s, f) in place of an hour.
+
+Checked: tests for the `CC` speaker, the default start, changed starts at 23.976, 29.97 and 30, each
+refusal through the actions, the CLI and MCP, export and edit-lines with a start, and a Descript and
+a Premiere snippet opening as untimed text. The page's parser, run in Node, against the backend's
+on four Resolve files (one sample, and copies moved to start at 00:59 and 00:00 and made
+drop-frame) at eight rates and five starts: 160 comparisons, the same lines, speakers, times to the
+millisecond and refusals. With the start left at its guess, both give every Resolve file exactly
+the times they gave before. 455 tests pass before merging `main` (453 before: the Descript and
+Premiere assertions went from two tests, which now cover Resolve only, and two tests are new).
+Page tag `app.js?v=70`. In the page (Edge, headless, muted): a Resolve file, a changed start, both
+refusals, a WhisperMerger TXT and a Descript and a Premiere file, each as described here.
+
 ## Saying which track picks up bleed, and from which (2026-11-30)
 
 **What it does.** Each track can now say which other tracks of the same recording its microphone
@@ -2873,7 +2937,7 @@ transcriptions with different statements. 504 tests pass (11 new). In Edge, head
 server and port: the control on a two-track and a three-track file and its absence on a one-track
 file, ticking two sources, a rename updating the summary, a click outside and Escape folding it,
 what the page sends, the same in Batch, the window at 700 px wide with the list open (nothing
-scrolls sideways), and the editor showing the declared run. Page tags `app.js?v=70`,
+scrolls sideways), and the editor showing the declared run. Page tags `app.js?v=71`,
 `styles.css?v=44`.
 
 **Not checked.** A real recording with a real microphone (only the simulation above), the MCP
@@ -2944,8 +3008,9 @@ folded control.
   (auto-detected by extension, with a content sniff fallback; parsers in `app.js` mirror
   `export.py`). JSON round-trips word-level timing; SRT/TXT/CSV import as plain segments
   (`words:[]`). Generic third-party SRT loads too (the parser isn't WhisperMerger-specific);
-  the plain-text transcripts of Descript, Premiere Pro and DaVinci Resolve open too (2026-11-28);
-  their other formats (Descript JSON, Premiere/Resolve XML) are still unsupported.
+  the plain-text transcript of DaVinci Resolve opens too (2026-11-28, with a timeline start since
+  2026-11-30); its XML is still unsupported. Descript and Premiere Pro transcripts are not
+  supported (dropped 2026-11-30): they open as untimed text like any other.
 
 - **TXT without timestamps opens in Edit Transcript as lines with no timing (2026-11-25):** Export
   has a *Timestamps in TXT* option (on by default). With it off, TXT lines have no

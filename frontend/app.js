@@ -991,7 +991,7 @@ function transcriptName(base) {
 }
 
 // Base name from the loaded transcript's first source (stem), else the opened file's own name
-// (a Descript, Premiere or Resolve file, or an SRT, TXT or CSV), stripping any prior
+// (a Resolve file, or an SRT, TXT or CSV), stripping any prior
 // " Transcript (…)" so re-exporting an exported file doesn't compound the label.
 function exportBase(merged) {
   const src = (merged.sources && merged.sources[0] && merged.sources[0].filename) || openedName.get(merged);
@@ -1619,9 +1619,10 @@ function setProgress(frac, msg, failed = false, look = "run") {
 // =======================================================================================
 let editMerged = null, editPreview = null;
 const openedName = new WeakMap();   // transcript -> the name of the file it was opened from
-// Frame rate for a Premiere / Resolve file's times (see parseLayout) until one is picked, and the menu's rates.
+// Frame rate for a Resolve file's times (see parseLayout) until one is picked, and the menu's rates.
 const FRAME_RATE = 30;
 let editFrameRate = FRAME_RATE;   // the rate the loaded file's times are read at now
+let editTimeline = null;          // a loaded Resolve file's { start, tc, first, firstText } (see parseLayout), else null
 const FRAME_RATES = [23.976, 24, 25, 29.97, 30, 50, 59.94, 60];
 (function initEditTab() {
   const dz = $("#dropzone-edit"), input = $("#file-input-edit");
@@ -1643,6 +1644,7 @@ const FRAME_RATES = [23.976, 24, 25, 29.97, 30, 50, 59.94, 60];
     else setEditFrameRate(+fps.value);
   };
   custom.onchange = () => setEditFrameRate(+custom.value);
+  $("#edit-start").onchange = () => setEditTimelineStart($("#edit-start").value);
 })();
 
 // Collapse the editor back to the loader so another transcript can be dropped in.
@@ -1703,10 +1705,12 @@ function loadEdit(text, name, folder) {
   editMerged = merged; editPreview = null;
   $("#edit-attach-name").textContent = "attach the source file to scrub the waveform & play lines";
   showError($("#edit-attach"), "");
-  // The frame rate setting, for a file whose times carry frames (Premiere, Resolve); each file starts at FRAME_RATE.
-  $("#edit-fps-wrap").style.display = merged.segments.some((s) => segTimecode.has(s)) ? "" : "none";
+  // The frame rate and timeline start settings, for a Resolve file; each file starts at FRAME_RATE and the guessed start.
+  editTimeline = resolveTimeline.get(merged) || null;
+  $("#edit-fps-wrap").style.display = editTimeline ? "" : "none";
   editFrameRate = FRAME_RATE;
   $("#edit-fps").value = FRAME_RATE; $("#edit-fps-custom").style.display = "none"; $("#edit-fps-err").textContent = "";
+  $("#edit-start").value = editTimeline ? editTimeline.start : ""; $("#edit-start-err").textContent = "";
   $("#dropzone-edit").style.display = "none";
   $("#paste-details").style.display = "none";
   $("#edit-panel").style.display = "";
@@ -1722,7 +1726,11 @@ function parseTranscript(text, name) {
   if (fmt === "json") merged = parseJsonTranscript(text);
   else if (fmt === "csv") merged = { segments: parseCsv(text) };
   else if (fmt === "srt") merged = { segments: parseSrt(text) };
-  else if (txtLayout(text)) merged = { segments: parseLayout(text, txtLayout(text)) };
+  else if (txtLayout(text)) {
+    const r = parseLayout(text);
+    merged = { segments: r.segments };
+    resolveTimeline.set(merged, r);
+  }
   else merged = { segments: parseTxt(text) };
   if (!merged || !Array.isArray(merged.segments) || !merged.segments.length)
     throw new Error("No transcript lines found in this file");
@@ -1824,20 +1832,21 @@ function parseCsv(text) {
   }));
 }
 
-// --- .txt transcripts from Descript, Premiere Pro and DaVinci Resolve (FR-UI-6) ---
+// --- .txt transcripts from DaVinci Resolve (FR-UI-6) ---
 // Mirrored by _txt_layout / _parse_layout in backend/actions.py, so both give the same lines and
 // times. The layout is told apart by content: the first line that looks like a time decides.
 const LAYOUTS = {                      // checked in this order; "own" is WhisperMerger's own TXT
   own: /^\[.+?-->.+?\].*$/,
   resolve: /^\[(\d+):(\d\d):(\d\d)([:;])(\d+)\s*-\s*(\d+):(\d\d):(\d\d)([:;])(\d+)\]?$/,   // "]" may be missing (hand edits)
-  premiere: /^(\d+):(\d\d):(\d\d)([:;])(\d+)\s*-\s*(\d+):(\d\d):(\d\d)([:;])(\d+)$/,
-  descript: /^\[(\d+):(\d\d):(\d\d)\]\s*(.*)$/,
 };
-const LAST_LINE_PER_WORD = 0.4;        // Descript has no end times: its last line lasts 0.4 s a word, at least 1 s
-// Line -> its frame timecodes as read, so a new frame rate re-reads them, not rounded seconds.
+const TIMECODE = /^(\d+):([0-5]\d):([0-5]\d)([:;])(\d+)$/;   // a timeline start, HH:MM:SS:FF (or ";" before the frames)
+const SOUND_LABEL_SPEAKER = "CC";      // the speaker of a Resolve entry without one, such as "(Phone Ringing)": closed caption
+// Line -> its frame timecodes as read, so a new frame rate or timeline start re-reads them, not rounded seconds.
 const segTimecode = new WeakMap();
+// Transcript -> parseLayout's result for a Resolve file (its timeline start and first line).
+const resolveTimeline = new WeakMap();
 
-// "descript", "premiere" or "resolve" for a .txt in one of those layouts, else null (WhisperMerger's own).
+// "resolve" for a .txt in DaVinci Resolve's layout, else null (WhisperMerger's own, or any other text).
 function txtLayout(text) {
   for (const raw of text.replace(/\r/g, "").split("\n")) {
     const line = raw.trim();
@@ -1859,66 +1868,83 @@ function tcFrames([h, m, s, f, drop], nominal) {
   return n;
 }
 
-// A frame timecode in seconds at `rate` frames a second, counted from the start of `hour`.
-function frameSeconds(tc, rate, hour) {
+// A frame timecode in seconds at `rate` frames a second, counted from the timeline start
+// [h, m, s, f], which is counted the way the timecode is (drop-frame or not).
+function frameSeconds(tc, rate, start) {
   const nominal = Math.floor(rate + 0.5);   // 23.976 counts 24 frames a labelled second, 29.97 counts 30
-  return toMs((tcFrames(tc, nominal) - tcFrames([hour, 0, 0, 0, tc[4]], nominal)) / rate);
+  return toMs((tcFrames(tc, nominal) - tcFrames([...start, tc[4]], nominal)) / rate);
 }
 
-// Lines of a Descript, Premiere or Resolve .txt. Premiere / Resolve: a time line, then the speaker,
-// then the text; a block with one line (a sound label, or speaker detection off) has no speaker, as
-// has one whose first line starts with a space (Resolve indents text). Times start from the hour the
-// first line is in (a Resolve timeline starts at 01:00:00:00). Descript: a line ends where the next
-// one starts.
-function parseLayout(text, layout, rate = FRAME_RATE) {
-  const rx = LAYOUTS[layout], entries = [];
+// [h, m, s, f] a before b, element by element.
+const tcBefore = (a, b) => { const i = a.findIndex((v, k) => v !== b[k]); return i >= 0 && a[i] < b[i]; };
+
+// Lines of a Resolve .txt, with the timeline start they are counted from. Each entry is a time
+// line, then the speaker, then the text; a block with one line (a sound label, or speaker
+// detection off) has no speaker and gets SOUND_LABEL_SPEAKER, as has one whose first line starts
+// with a space (Resolve indents text). The start is the start of the hour the first entry is in (a
+// Resolve timeline usually starts at 01:00:00:00); setEditTimelineStart changes it.
+// -> { segments, start (as a timecode), tc ([h, m, s, f]), first ([h, m, s, f] of the earliest line), firstText }.
+function parseLayout(text, rate = FRAME_RATE) {
+  const rx = LAYOUTS.resolve, entries = [];
   for (const raw of text.replace(/\r/g, "").split("\n")) {
     const m = raw.trim().match(rx);
-    if (m) entries.push({ m, body: layout === "descript" ? [m[4]] : [] });
+    if (m) entries.push({ m, body: [] });
     else if (entries.length && raw.trim()) entries[entries.length - 1].body.push(raw);
   }
+  const g0 = entries.length ? entries[0].m : null;
+  const start = `${String(g0 ? +g0[1] : 0).padStart(2, "0")}:00:00${g0 ? g0[4] : ":"}00`;
+  const tc = [g0 ? +g0[1] : 0, 0, 0, 0];
   const join = (lines) => lines.map((b) => b.trim()).filter(Boolean).join(" ");
   const segs = [];
-  if (layout === "descript") {
-    for (const { m, body } of entries) {
-      const { speaker, text: t } = splitSpeaker(join(body));
-      segs.push({ speaker, start: +m[1] * 3600 + +m[2] * 60 + +m[3], end: 0, text: t, words: [], flags: [] });
-    }
-    segs.forEach((s, i) => {
-      s.end = segs[i + 1] ? segs[i + 1].start
-        : toMs(s.start + Math.max(1, s.text.split(/\s+/).filter(Boolean).length * LAST_LINE_PER_WORD));
-    });
-    return segs;
-  }
-  const hour = entries.length ? +entries[0].m[1] : 0;
+  let first = null, firstText = "";
   for (const { m: g, body } of entries) {
     const named = body.length >= 2 && !/^\s/.test(body[0]);
     const words = join(body.slice(named ? 1 : 0));
     if (!words) continue;
     const a = [+g[1], +g[2], +g[3], +g[5], g[4] === ";"], b = [+g[6], +g[7], +g[8], +g[10], g[9] === ";"];
-    const seg = { speaker: named ? body[0].trim() : "Speaker", start: frameSeconds(a, rate, hour),
-      end: frameSeconds(b, rate, hour), text: words, words: [], flags: [] };
-    segTimecode.set(seg, { a, b, hour, start: seg.start, end: seg.end });
+    if (!first || tcBefore(a.slice(0, 4), first)) { first = a.slice(0, 4); firstText = `${g[1]}:${g[2]}:${g[3]}${g[4]}${g[5]}`; }
+    const seg = { speaker: named ? body[0].trim() : SOUND_LABEL_SPEAKER, start: frameSeconds(a, rate, tc),
+      end: frameSeconds(b, rate, tc), text: words, words: [], flags: [] };
+    segTimecode.set(seg, { a, b, start: seg.start, end: seg.end });
     segs.push(seg);
   }
-  return segs;
+  return { segments: segs, start, tc, first, firstText };
 }
 
-// A new frame rate for the loaded Premiere / Resolve file: each line's times are read again from
-// its frame counts. A time changed by hand since is kept. A refused rate says which rate is still in use.
+// Every line's times of the loaded Resolve file read again from its frame counts, at the frame
+// rate and from the timeline start in use. A time changed by hand since is kept.
+function rereadFrameTimes() {
+  for (const s of editMerged.segments) {
+    const tc = segTimecode.get(s);
+    if (!tc) continue;
+    if (s.start === tc.start) s.start = tc.start = frameSeconds(tc.a, editFrameRate, editTimeline.tc);
+    if (s.end === tc.end) s.end = tc.end = frameSeconds(tc.b, editFrameRate, editTimeline.tc);
+  }
+  renderEditor($("#editor-edit"), editMerged);
+}
+
+// A new frame rate for the loaded Resolve file. The timeline start stays the same timecode, so
+// its length in seconds follows the rate. A refused rate says which rate is still in use.
 function setEditFrameRate(rate) {
   const ok = rate > 0 && isFinite(rate);
   $("#edit-fps-err").textContent = ok ? "" : failText("change the frame rate",
     "it must be a number above 0, such as 24, 25 or 29.97") + ` The times are still read at ${editFrameRate} fps.`;
-  if (!ok || !editMerged) return;
+  if (!ok || !editMerged || !editTimeline) return;
   editFrameRate = rate;
-  for (const s of editMerged.segments) {
-    const tc = segTimecode.get(s);
-    if (!tc) continue;
-    if (s.start === tc.start) s.start = tc.start = frameSeconds(tc.a, rate, tc.hour);
-    if (s.end === tc.end) s.end = tc.end = frameSeconds(tc.b, rate, tc.hour);
-  }
-  renderEditor($("#editor-edit"), editMerged);
+  rereadFrameTimes();
+}
+
+// A new timeline start (a timecode) for the loaded Resolve file: the times count from it. A value
+// that isn't a timecode, or is later than the first line, is refused and the times stay as they are.
+function setEditTimelineStart(value) {
+  if (!editMerged || !editTimeline) return;
+  const v = String(value).trim(), m = v.match(TIMECODE), tc = m && [+m[1], +m[2], +m[3], +m[5]];
+  const why = !tc ? "it must be a timecode such as 01:00:00:00 (hours:minutes:seconds:frames)"
+    : editTimeline.first && tcBefore(editTimeline.first, tc) ? `it is later than the first line, which starts at ${editTimeline.firstText}` : "";
+  $("#edit-start-err").textContent = why ? failText("change the timeline start", why) : "";
+  if (why) return;
+  editTimeline.start = v; editTimeline.tc = tc;
+  rereadFrameTimes();
 }
 
 // =======================================================================================
