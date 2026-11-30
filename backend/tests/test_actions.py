@@ -760,6 +760,16 @@ def test_the_bleed_window_defaults_to_two_seconds_everywhere():
         assert cli.build_parser().parse_args(cmd).bleed_window_seconds == 2.0
 
 
+def test_the_bleed_loudness_ratio_defaults_to_one_and_a_half_everywhere():
+    import inspect
+    from app.merge import MergeOptions
+    assert MergeOptions().bleed_prefer_ratio == routes.api.MergeOptionsIn().bleed_prefer_ratio == 1.5
+    for fn in (actions.transcribe, actions.run_batch):
+        assert inspect.signature(fn).parameters["bleed_prefer_ratio"].default == 1.5
+    for cmd in (["transcribe", "a.mov"], ["run-batch", "d"]):
+        assert cli.build_parser().parse_args(cmd).bleed_prefer_ratio == 1.5
+
+
 def test_a_batch_carries_every_export_option(api, two_stream_file, tmp_path, monkeypatch):
     """The two newest export options too: for the batch, and for one project."""
     f, sent, real = str(two_stream_file), [], actions._api
