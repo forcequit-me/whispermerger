@@ -266,6 +266,16 @@ split also prints to the server console as a scrollback record (`[timing] <file>
   *Merge & subtitle settings*; they are remembered and used whether it is open or closed. Both
   places remember only values you changed, so the rest follow the app's defaults (for bleed: window
   2 s, similarity 0.7, loudness ratio 1.5, in the CLI and MCP too).
+  On a file with two or more tracks, each track row ends in a folded **Picks up bleed from**
+  (*none* by default): tick the other tracks, by the names you gave them, whose voices this track's
+  microphone also hears (a person near it, or speakers playing the desktop or call audio); several
+  can be ticked. Where such a pair is flagged as a possible bleed, the source track's line is then
+  marked *preferred* whatever the loudness, instead of the louder one (a mic with its gain set high
+  can make the bleed copy the louder line). Flag only: both lines stay. Two tracks that tick each
+  other, or nothing ticked, are left to the *Bleed loudness ratio* as before. Batch has the same
+  control on each file's track rows, since files in a batch can have different track layouts. The
+  transcript's JSON records it on the track, as `"bleed_from": [0]` (the other track's
+  `track_index`), and leaves it out when nothing was ticked.
 - **Label Track** — single-track files: add one (or several to sequence), auto-detected speech
   appears on a waveform, label regions per speaker, then transcribe into one transcript.
 - **Edit Transcript** — load a WhisperMerger transcript in any export format (`.json` / `.srt` /
@@ -311,6 +321,7 @@ whispermerger transcript talk.srt                       :: an .srt, .txt or .csv
 whispermerger transcript cut.txt --frame-rate 23.976 --timeline-start 00:58:30:00   :: a DaVinci Resolve .txt
 whispermerger transcribe ep1.mov --no-word-timing       :: about twice as fast, same words, no word-level times; run-batch takes it too
 whispermerger transcribe ep1.mov --no-detect-conflicts   :: merge options: also --backchannel-render skip, --overlap-min-seconds 3, --bleed-...
+whispermerger transcribe ep1.mov --names "Desk,Mic" --bleed-from 2:1   :: track 2's mic also hears track 1: on a bleed, track 1's line is preferred
 whispermerger run-batch D:\rec --out D:\subs --formats srt,txt --wait
 whispermerger run-batch D:\rec\ep1 --name "Episode 1" --names "Host,Ana" --tracks 1,2 --max-chars 37 --out D:\subs
 whispermerger run-batch --projects batch.json --out D:\subs   :: several projects in one run, see below
@@ -330,6 +341,13 @@ whispermerger status                                    :: is the server up, and
 whispermerger release-gpu                               :: an idle server unloads its models for another program; they load again at the next run
 whispermerger --help                                    :: every command; add --json for machine-readable output
 ```
+
+`--bleed-from` (MCP: `bleed_from`, a list of strings) says which track's microphone picks up another
+track's voice, as `TRACK:SOURCE` with tracks numbered from 1 as in `--tracks`: `2:1` means track 2
+also hears track 1; `3:1,3:2` gives track 3 two sources. On a pair flagged as bleed, the source's
+line is marked preferred and the loudness ratio isn't used for that pair; both lines stay. Refused,
+in one sentence: a track the file doesn't have (`bleed_from 3:1 names track 3, but ep1.mov has 2
+tracks`), a track naming itself, and anything not shaped `TRACK:SOURCE`.
 
 Paths go after the command; lists are comma-separated (`--names "Host,Guest"`). Progress prints to
 stderr. With no `--language`, a run can stop to ask before a big word-timing download (see
@@ -384,9 +402,11 @@ with `--line` or `--delete` is refused: one command adds a line or changes one, 
 
 **Batches.** `run-batch` makes one project from the paths you give, with `--names`, `--tracks`,
 `--per-file` (on by default; `--no-per-file` joins the files into one transcript), the export
-options of `export` and the merge options of `transcribe`. `--projects` adds more projects to the
+options of `export` and the merge options of `transcribe`, `--bleed-from` included (it applies to
+every file of the project, and a file without one of the tracks it names is refused, so files with
+another track layout go in a project of their own). `--projects` adds more projects to the
 same run: a list of objects, each with `"paths"` and whatever differs from the command's own
-settings (`"name"`, `"names"`, `"tracks"`, `"per_file"`, `"formats"`, any export or merge option).
+settings (`"name"`, `"names"`, `"tracks"`, `"bleed_from"`, `"per_file"`, `"formats"`, any export or merge option).
 Give it as JSON text or, easier on a command line, the path of a `.json` file:
 
 ```json

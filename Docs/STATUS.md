@@ -2865,6 +2865,85 @@ Premiere assertions went from two tests, which now cover Resolve only, and two t
 Page tag `app.js?v=70`. In the page (Edge, headless, muted): a Resolve file, a changed start, both
 refusals, a WhisperMerger TXT and a Descript and a Premiere file, each as described here.
 
+## Saying which track picks up bleed, and from which (2026-11-30)
+
+**What it does.** Each track can now say which other tracks of the same recording its microphone
+also hears ("Picks up bleed from", none by default). For a pair of lines the merge flags as
+`bleed_suspected` where one line's track names the other line's track (and not the other way
+round), the source track's line gets `preferred`, whatever the loudness; `bleed_prefer_ratio` isn't
+consulted for that pair. Two tracks that name each other, or nothing named, fall back to the
+loudness rule unchanged. Which pairs are flagged doesn't change (window, similarity and overlap are
+as before), and nothing is removed: the bleed copy stays, flagged as before. With nothing declared
+the result is the same as before, line for line. Label Track is not affected.
+
+**Why.** Loudness is plain sample level, so a microphone with its gain set high makes the bleed copy
+the louder line and the wrong one is preferred. The user often knows the answer ("the mic picks up
+the desktop audio").
+
+**Choices.**
+- **Several sources per track.** A mic can hear both the desktop audio and the call audio, so a track
+  takes a list. Three microphones in one room that all hear each other name each other, which
+  leaves them to loudness, as intended.
+- **Tracks, not speakers.** It is stored per track (`track_index`), since two tracks may share a name.
+- **Page.** Transcribe & Merge: on a file with two or more tracks, each track row ends in a folded,
+  muted "Picks up bleed from: none". It opens a small list of the file's other tracks by the names
+  given to them (with their track number), to tick; the summary then reads, for example, "Picks up
+  bleed from Desktop audio, Call" in normal text. A click elsewhere or Escape folds it. A one-track
+  file has no control. Batch has the same control on each file's track rows: Batch already names
+  speakers per file, and files in a batch can have different track layouts, so a per-file statement
+  is the honest one there; nothing batch-wide was added to the page.
+- **CLI and MCP.** `transcribe` and `run-batch` (MCP `transcribe`, `run_batch` and its per-project
+  form) take `bleed_from`: a list of `TRACK:SOURCE`, tracks numbered from 1 as in `--tracks`
+  (`--bleed-from 2:1`, several as `3:1,3:2`). In `run-batch` it applies to every file of the project,
+  like `--names` and `--tracks`; a project's own `"bleed_from"` goes over it. A file without a named
+  track is refused rather than skipped, so files with another layout go in their own project.
+  Refusals, one sentence each: `bleed_from 3:1 names track 3, but ep1.mov has 2 tracks`,
+  `bleed_from 2:2 names one track twice: a track can't pick up bleed from itself`, and
+  `bleed_from '2-1' isn't TRACK:SOURCE, such as 2:1 for track 2 picking up bleed from track 1`. The
+  server refuses the same two cases from the page (`track 2 can't pick up bleed from itself`;
+  `track 2 can't pick up bleed from track 5: ep1.mov has no track 5`). A named track that is left
+  out of the run (unticked, or not in `--tracks`) has no lines, so naming it does nothing.
+- **The transcript.** The declaration is recorded where the tracks already are: the JSON's
+  `sources[].tracks[]` entry of the track that picks up bleed gets `"bleed_from": [0]` (the other
+  tracks' `track_index`, from 0 as everywhere in the JSON). It is left out when empty, so a
+  transcript made with nothing declared is unchanged.
+- **The cache.** Only each track's transcription is cached, never a merged result, and the merge runs
+  again on every run, so a changed statement is never served stale. The cache key didn't need it.
+  A batch retry or a file restart reuses the project's tracks as they were sent, statement
+  included.
+- **Wording.** The *Bleed loudness ratio* hover text (Transcribe & Merge and Batch) now ends "Where a
+  track says which track it picks up bleed from, that decides instead." In the editor a line
+  preferred by declaration shows the same "possible bleed" and "preferred" chips as before; no
+  editor text says "louder".
+
+**Live check.** One simulated two-track recording from `bleed_sim.py`'s voices and filters (2 min
+11 s, 28 lines): track 1 "Desk" carries only the first voice, at a quarter of the usual level;
+track 2 "Mic" carries the second voice plus the first as bleed at 50% (3 kHz low-pass, 8 ms), with
+the mic's gain raised 1.5 times, so the bleed copy is about 3 times louder than its source. Through
+the real CLI on its own server, port and cache, large-v3, English: 43 lines, 15 bleed copies
+transcribed, 13 pairs flagged in both runs. With nothing declared, 0 of the 13 were preferred
+rightly and 13 wrongly (the bleed copy on the mic each time). With `--bleed-from 2:1`, 13 rightly and
+0 wrongly; that second run took both tracks from the cache. The runs used a loudness ratio of 2.0, the default
+then; at 1.5 the plain run picks the same way, since the copy is about 3 times louder.
+
+**Checked.** New tests: in the merge engine, a declared source preferred while its bleed copy is 4
+times louder (and the loudness hook not called), without a loudness hook, declared both ways,
+nothing declared (identical result, with bleed, overlap and backchannel flags present), three
+tracks with one mic hearing two sources (and with only one of them named), pairs that are not
+bleed untouched, and same-named tracks; the pipeline's mapping with a track left out and two files
+joined; through the API (page path, batch, refusals, the written JSON), the actions, the CLI and
+MCP (refusals, a batch with a project's own statement, a retry), and two runs from cached
+transcriptions with different statements. 504 tests pass (11 new). In Edge, headless and muted, on its own
+server and port: the control on a two-track and a three-track file and its absence on a one-track
+file, ticking two sources, a rename updating the summary, a click outside and Escape folding it,
+what the page sends, the same in Batch, the window at 700 px wide with the list open (nothing
+scrolls sideways), and the editor showing the declared run. Page tags `app.js?v=71`,
+`styles.css?v=44`.
+
+**Not checked.** A real recording with a real microphone (only the simulation above), the MCP
+server from a real MCP client (the tests call its tools in process), and screen readers on the
+folded control.
+
 ## The Shutdown confirm box says what stopping would cut off (2026-11-30)
 
 The owner decided that the page's Shutdown box should say what is in progress. Page only; the CLI
@@ -2898,7 +2977,8 @@ registries, so the real `/api/gpu` reported them; no run or download took place.
 the endpoint answering 500 or after 3 s, intercepted answers (dropped, 503, 404, not JSON, without
 `downloading`), and a second tab after the server had stopped (the plain box after about 1.3 s). At
 700 px and 360 px the box stays inside the window and its text wraps. `app.js` passes
-`node --check`. Page tag `app.js?v=72`.
+`node --check`. Page tag `app.js?v=72`. 506 tests pass after merging `main` (none new: the change
+is page only).
 
 ## Partial / outstanding (v1 polish)
 

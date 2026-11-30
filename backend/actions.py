@@ -130,12 +130,33 @@ def _register(paths: list[str]) -> list[dict]:
     return items
 
 
-def _selection(item: dict, names: Optional[list[str]], tracks: Optional[list[int]], seq: int) -> dict:
+def _bleed_pairs(bleed_from: Optional[list[str]]) -> dict[int, list[int]]:
+    """bleed_from ("2:1": track 2 picks up bleed from track 1, numbered from 1) as {track: [sources]}."""
+    pairs: dict[int, list[int]] = {}
+    for entry in bleed_from or []:
+        m = re.fullmatch(r"\s*(\d+)\s*:\s*(\d+)\s*", str(entry))
+        if not m:
+            raise ActionError(f"bleed_from {entry!r} isn't TRACK:SOURCE, such as 2:1 for track 2 picking up bleed from track 1")
+        if int(m[1]) == int(m[2]):
+            raise ActionError(f"bleed_from {m[1]}:{m[2]} names one track twice: a track can't pick up bleed from itself")
+        pairs.setdefault(int(m[1]), []).append(int(m[2]))
+    return pairs
+
+
+def _selection(item: dict, names: Optional[list[str]], tracks: Optional[list[int]], seq: int,
+               bleed: Optional[dict[int, list[int]]] = None) -> dict:
+    have = [t["track_index"] + 1 for t in item["source"]["tracks"]]
+    for t, srcs in (bleed or {}).items():
+        for s in srcs:
+            if (n := s if t in have else t) not in have:
+                raise ActionError(f"bleed_from {t}:{s} names track {n}, but {item['source']['filename']} "
+                                  f"has {len(have)} track{'' if len(have) == 1 else 's'}")
     sel = []
     for k, t in enumerate(item["source"]["tracks"]):
         sel.append({"track_index": t["track_index"],
                     "speaker": names[k] if names and k < len(names) and names[k] else t["speaker"],
-                    "selected": tracks is None or (t["track_index"] + 1) in tracks})
+                    "selected": tracks is None or (t["track_index"] + 1) in tracks,
+                    "bleed_from": [s - 1 for s in (bleed or {}).get(t["track_index"] + 1, [])]})
     return {"file_id": item["file_id"], "sequence": seq, "tracks": sel}
 
 
@@ -438,6 +459,7 @@ def add_files(paths: list[str]) -> list[dict]:
 def transcribe(paths: list[str], names: Optional[list[str]] = None, tracks: Optional[list[int]] = None,
                language: Optional[str] = None, out: Optional[str] = None,
                formats: list[str] = ["srt", "json"], wait: bool = False,
+               bleed_from: Optional[list[str]] = None,
                detect_conflicts: bool = True, backchannel_render: str = "parenthetical",
                backchannel_max_words: int = 4, overlap_min_seconds: float = 2.0,
                bleed_window_seconds: float = 2.0, bleed_similarity: float = 0.7,
@@ -447,6 +469,7 @@ def transcribe(paths: list[str], names: Optional[list[str]] = None, tracks: Opti
     paths: files to transcribe; several are joined in that order on one timeline.
     names: speaker name for each audio track, in track order (default "Speaker 1", "Speaker 2", ...).
     tracks: which tracks to use, numbered from 1 (default: all).
+    bleed_from: which track's microphone also picks up another track's voice (bleed), each as TRACK:SOURCE with tracks numbered as in tracks, e.g. 2:1 when track 2 also hears track 1 (a person near that mic, or speakers playing that track's audio); several for several sources (3:1,3:2). Where the two give the same words at about the same time, the source track's line is then marked preferred whatever the loudness (bleed_prefer_ratio isn't used for that pair); both lines stay in the transcript, flagged as bleed. Two tracks that name each other, or none named (the default), are left to the loudness rule.
     language: language code such as "en", "pt-PT" or "pt-BR" (default: detect it).
     out: folder to write the transcript files to; implies waiting for the result.
     formats: what to write to `out`: srt, txt, csv, json.
@@ -467,7 +490,8 @@ def transcribe(paths: list[str], names: Optional[list[str]] = None, tracks: Opti
     to `out` yet (export it once the job is done)."""
     options = _merge_options(locals())
     items = _register(paths)
-    sources = [_selection(it, names, tracks, k) for k, it in enumerate(items)]
+    bleed = _bleed_pairs(bleed_from)
+    sources = [_selection(it, names, tracks, k, bleed) for k, it in enumerate(items)]
     job_id = _api("POST", "/api/transcribe",
                   {"sources": sources, "language": language, "options": options,
                    "word_timing": word_timing})["job_id"]
@@ -862,6 +886,7 @@ def run_batch(paths: list[str], out: Optional[str] = None, per_file: bool = True
               formats: list[str] = ["srt", "txt", "csv", "json"], language: Optional[str] = None,
               name: str = "Batch", wait: bool = False, names: Optional[list[str]] = None,
               tracks: Optional[list[int]] = None, projects: Optional[list[dict]] = None,
+              bleed_from: Optional[list[str]] = None,
               max_chars: int = 42, max_lines: int = 2, pad: float = 0.0, subtitle_limits: bool = True,
               show_speakers: bool = True, name_on_change: bool = False, txt_timestamps: bool = True,
               min_duration: float = 1.0, edited_timing: str = "align", safe_cut: bool = False,
@@ -876,7 +901,8 @@ def run_batch(paths: list[str], out: Optional[str] = None, per_file: bool = True
     per_file: one transcript per file; off joins everything into one transcript.
     names: speaker name for each audio track, in track order, used for every file.
     tracks: which tracks to use, numbered from 1 (default: all).
-    projects: more projects for the same run. Each is an object with "paths" and, where it differs from what is given here, "name" (default "Project 2", ...), "names", "tracks", "per_file", "formats" or any of the options below. On the command line: JSON text, or the path of a .json file holding the list.
+    bleed_from: which track picks up another track's voice (bleed), as TRACK:SOURCE (e.g. 2:1), for every file, as in transcribe; a file without one of those tracks is refused, so put files with another layout in a project of their own.
+    projects: more projects for the same run. Each is an object with "paths" and, where it differs from what is given here, "name" (default "Project 2", ...), "names", "tracks", "bleed_from", "per_file", "formats" or any of the options below. On the command line: JSON text, or the path of a .json file holding the list.
     max_chars, max_lines, pad, subtitle_limits, show_speakers, name_on_change, txt_timestamps,
     min_duration, edited_timing, safe_cut: how the files are written, as in export.
     detect_conflicts, backchannel_render, backchannel_max_words, overlap_min_seconds,
@@ -894,7 +920,8 @@ def run_batch(paths: list[str], out: Optional[str] = None, per_file: bool = True
         items = _register(p["paths"])
         files += len(items)
         batch.append({"name": p["name"], "per_file": p["per_file"], "formats": p["formats"],
-                      "sources": [_selection(it, p["names"], p["tracks"], k) for k, it in enumerate(items)],
+                      "sources": [_selection(it, p["names"], p["tracks"], k, _bleed_pairs(p["bleed_from"]))
+                                  for k, it in enumerate(items)],
                       "export": _export_options(**{k: p[k] for k in _EXPORT_KEYS}),
                       "options": _merge_options(p), "word_timing": p["word_timing"]})
     if not batch:
