@@ -23,7 +23,7 @@ from app.silence import INSIDE, TrackSilence
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import actions  # noqa: E402
 import cli  # noqa: E402
-from tests.test_actions import DESCRIPT, _mcp, api  # noqa: E402,F401  (the in-process server fixture)
+from tests.test_actions import RESOLVE, _mcp, api  # noqa: E402,F401  (the in-process server fixture)
 from tests.test_safe_cut import _sil, _tone_track  # noqa: E402
 
 SR = 16000
@@ -221,7 +221,7 @@ def test_an_older_or_imported_transcript_has_no_marks(api, tmp_path):
     old.write_text(json.dumps({"version": "1.0", "sources": [], "segments": [
         {"speaker": "A", "start": 1.0, "end": 2.0, "text": "x", "words": [], "flags": []}]}), "utf-8")
     d = tmp_path / "talk.txt"
-    d.write_text(DESCRIPT, "utf-8")
+    d.write_text(RESOLVE, "utf-8")
     for f in (old, d):
         lines = actions.get_transcript(str(f))["lines"]
         assert all("safe_start" not in ln and not set(ln["flags"]) & {START, END} for ln in lines)

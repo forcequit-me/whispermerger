@@ -376,7 +376,7 @@
         <ol class="entry-steps">
           <li><b>1</b> Drop or choose</li><li><b>2</b> Edit</li><li><b>3</b> Export</li>
         </ol>
-        <p class="entry-note muted">WhisperMerger, Descript, Premiere Pro or DaVinci Resolve · .json .srt .txt .csv</p>
+        <p class="entry-note muted">WhisperMerger or DaVinci Resolve · .json .srt .txt .csv</p>
         <input id="file-input-edit" type="file" accept=".json,.srt,.txt,.csv" class="hidden" />
       </div>
       <div id="edit-file-err" class="err" style="margin-top:8px"></div>
@@ -402,6 +402,10 @@
                      style="display:none; width:90px" />
             </div></label>
           <span id="edit-fps-err" class="err field-note"></span>
+          <label class="field" title="The timecode this file's timeline starts at (HH:MM:SS:FF). The times count from it, so the first line's time matches the audio file.">
+            <span>Timeline starts at</span>
+            <input id="edit-start" type="text" spellcheck="false" placeholder="01:00:00:00" style="width:120px" /></label>
+          <span id="edit-start-err" class="err field-note"></span>
         </div>
         <div id="editor-edit"></div>
       </div>
@@ -459,7 +463,7 @@
     </section>
   </main>
 
-  <script src="app.js?v=69"></script>
+  <script src="app.js?v=70"></script>
   <script type="module" src="labeltrack.js?v=23"></script>
 </body>
 </html>
