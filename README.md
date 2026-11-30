@@ -168,8 +168,9 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   neighbouring line), in every format and with either choice. Pad and the minimum
   duration come on top of it; SRT splits inside a line stay on word timing. A line whose start or
   end you changed (or that *Make room* moved) is written at its new times in SRT too: the word at
-  that edge reaches out to it or is cut back to it, and the other words keep their real times (only
-  a word left wholly outside the new times makes the line's words fit evenly instead). Every transcribed line
+  that edge reaches out to it or is cut back to it, and the other words keep their real times (a
+  word left wholly outside the new times is drawn in at that edge, sharing the time of the nearest
+  word that still fits; only a line moved off all its words fits them evenly). Every transcribed line
   carries both pairs (`start`/`end` and `safe_start`/`safe_end` in the JSON); where no silence lies
   within reach (sentences run together, people talking at once) the safe cut time is the line's own.
   A line whose start, end or speaker you change, an added line, and older or imported transcripts

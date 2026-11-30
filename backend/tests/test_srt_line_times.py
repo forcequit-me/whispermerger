@@ -110,16 +110,86 @@ def test_a_moved_edge_moves_only_the_word_at_that_edge():
     assert _fit(0.6, 4.95)[0] == (0.6, 1.0)
 
 
-def test_a_word_left_with_no_time_falls_back_to_an_even_fit():
-    # the end pulled in past the whole last word, or past several: those words would get no time
-    for end in (3.05, 1.5):
-        fit = _fit(0.2, end)
-        assert fit[0][0] == 0.2 and fit[-1][1] == end
-        assert all(a < b for a, b in fit) and all(fit[k][1] <= fit[k + 1][0] for k in range(3))
-        assert fit != [(min(max(a, 0.2), end), min(max(b, 0.2), end)) for a, b in REAL]   # not a clip
-    # the start moved past the first word
-    fit = _fit(1.05, 4.95)
-    assert fit[0][0] == 1.05 and fit[-1][1] == 4.95 and all(a < b for a, b in fit)
+def _near(got, want):
+    return len(got) == len(want) and all(abs(g - w) < 1e-9 for a, b in zip(got, want) for g, w in zip(a, b))
+
+
+def test_a_stray_word_at_the_end_shares_with_the_last_word_that_fits():
+    # the end pulled in past the whole last word: "three" (0.9 s) and "four" (1.85 s) share 2.1..3.05
+    assert _near(_fit(0.2, 3.05), REAL[:2] + [(2.1, 2.1 + 0.95 * 0.9 / 2.75), (2.1 + 0.95 * 0.9 / 2.75, 3.05)])
+    # past several: "two", "three" and "four" share 1.1..1.5; "one" keeps its real times
+    t1, t2 = 1.1 + 0.4 * 0.9 / 3.65, 1.1 + 0.4 * 1.8 / 3.65
+    assert _near(_fit(0.2, 1.5), REAL[:1] + [(1.1, t1), (t1, t2), (t2, 1.5)])
+
+
+def test_a_stray_word_at_the_start_shares_with_the_first_word_that_fits():
+    # the start moved past the whole first word: "one" (0.8 s) and "two" (0.9 s) share 1.05..2.0
+    t = 1.05 + 0.95 * 0.8 / 1.7
+    assert _near(_fit(1.05, 4.95), [(1.05, t), (t, 2.0)] + REAL[2:])
+
+
+def test_strays_at_both_ends_leave_the_words_between_alone():
+    words = [_w(t, 2.0 + 0.4 * i, 2.3 + 0.4 * i) for i, t in enumerate("a b c d e f".split())]   # 2.0 to 4.3
+    real = [(x["start"], x["end"]) for x in words]
+    fit = _fit(2.35, 3.95, words)            # "a" and "f" wholly outside
+    assert fit[2:4] == real[2:4]             # "c" and "d": not reached
+    assert _near(fit[:2], [(2.35, 2.525), (2.525, 2.7)])    # equal lengths share 2.35..2.7 equally
+    assert _near(fit[4:], [(3.6, 3.775), (3.775, 3.95)])
+    # only one word still fits ("two"), strays on both sides: the whole line is shared, in order
+    fit = _fit(1.05, 2.05)
+    lens, at = [0.8, 0.9, 0.9, 1.85], [1.05]
+    for n in lens:
+        at.append(at[-1] + 1.0 * n / sum(lens))
+    assert _near(fit, list(zip(at, at[1:-1] + [2.05])))
+
+
+def test_a_line_moved_wholly_off_its_words_fits_them_evenly():
+    scale = 2.0 / 4.75
+    even = [(6.0 + (a - 0.2) * scale, 6.0 + (b - 0.2) * scale) for a, b in REAL[:3]] + [(6.0 + 2.9 * scale, 8.0)]
+    assert _near(_fit(6.0, 8.0), even)
+
+
+def test_a_line_of_one_word():
+    one = [_w("hi", 1.0, 2.0)]
+    assert _fit(1.5, 3.0, one) == [(1.5, 3.0)]      # cut at the start, pushed out at the end
+    assert _fit(0.5, 1.2, one) == [(0.5, 1.2)]
+    assert _fit(2.5, 3.0, one) == [(2.5, 3.0)]      # wholly outside: the even fit
+    assert _fit(0.0, 1.0, one) == [(0.0, 1.0)]
+
+
+def test_random_lines_and_new_times_keep_every_promise():
+    import random
+    rnd = random.Random(7)
+    for _ in range(4000):
+        words, t = [], rnd.uniform(0, 5)
+        for k in range(rnd.randint(1, 20)):
+            t += rnd.choice([0.0, rnd.uniform(0, 0.5)])
+            n = rnd.uniform(0.01, 1.0)
+            words.append(_w(f"w{k}", t, t + n))
+            t += n
+        a, b = words[0]["start"], words[-1]["end"]
+        pick = lambda: rnd.choice([a, b, rnd.uniform(a - 3, b + 3), rnd.uniform(a, b),
+                                   rnd.choice(words)[rnd.choice(["start", "end"])]])
+        lo, hi = sorted((pick(), pick()))
+        m = MergedOutput.model_validate({"segments": [_line(lo, hi, words=words)]})
+        out = words_in_line_times(m).segments[0]
+        if (lo, hi) == (a, b):
+            assert out is m.segments[0]
+            continue
+        fit = [(x.start, x.end) for x in out.words]
+        real = [(x["start"], x["end"]) for x in words]
+        assert [x.word for x in out.words] == [x["word"] for x in words]           # order kept
+        assert fit[0][0] == lo and fit[-1][1] == hi                                # exact edges
+        flat = [v for p in fit for v in p]
+        assert all(flat[k] <= flat[k + 1] for k in range(len(flat) - 1))           # never backwards
+        assert all(lo <= v <= hi for v in flat)                                    # never outside
+        if hi > lo:
+            assert all(e > s for s, e in fit), (real, lo, hi, fit)                 # every word gets time
+        ins = [k for k, (s, e) in enumerate(real) if e > lo and s < hi]
+        if len(ins) > 1:                                                           # not reached: exact
+            f, l = ins[0], ins[-1]
+            assert fit[f + 1:l] == real[f + 1:l]
+            assert fit[f][1] == real[f][1] and fit[l][0] == real[l][0]
 
 
 LONG_TEXT = "this is a much longer line that will not fit on one subtitle and so it splits on word timing"

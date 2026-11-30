@@ -3718,6 +3718,66 @@ console, its screen read back afterwards:
 visible console window; a second Ctrl+C while the message is being printed.
 
 
+## A retimed line's stray words, and a memory limit on waveform values (2026-11-30)
+
+### A word wholly outside a retimed line no longer re-times the whole line
+
+**Was.** `words_in_line_times` (in `backend/app/export.py`) kept every word's real times on a
+retimed line only while every word still had some time inside the line. One word left wholly
+outside (an end pulled in past a whole word, a start moved past one) made it stretch or squeeze
+the line's whole run of words evenly, so shortening a 20-word line past its last word moved all
+20 words and every SRT split inside the line.
+
+**Now.** Only what the moved edge forces changes. Words that still have time in the line keep
+their real times, clipped at its edges, as before. The rule for the strays: at each end with
+words wholly outside, those words and the nearest word that still fits share the time from that
+word's start to the line's end (at the start: from the line's start to that word's end), one after
+another in their order, each in proportion to its own length (counted as at least 1 ms, so a word
+of no length still gets some). When only one word still fits and there are strays on both sides,
+all the words share the whole line that way. When no word has any time in the line (it was moved
+somewhere else entirely) the even stretch is kept, as is the "words of no length" case; a line
+nobody retimed is still passed through untouched.
+
+Example, a line "we should probably head out before it gets dark" (words 10.0 to 14.4 s) with its
+end pulled in to 13.9 s, past the whole of "dark", exported as SRT at 20 characters, one line:
+before, every subtitle moved (10.000 to 10.798, 10.886 to 11.684, 11.773 to 13.014, 13.102 to
+13.900); now the first three keep the words' real times (10.000 to 10.900, 11.000 to 11.900,
+12.000 to 13.400) and only the last changes (13.500 to 13.900, "gets" and "dark" sharing it).
+
+There is one copy of this fitting: the page's download and Export into a folder, the command line,
+the MCP tools and the batch all write through `export_times` on the server. The page has none.
+
+**Checked.** `test_srt_line_times.py`: a stray run at the end (one word, several), at the start, at
+both ends (the words between keep their real times exactly), one word fitting with strays on both
+sides, all words outside, a line of one word, and 4,000 random lines with random new times
+checking order kept, never backwards, never outside the line, every word some time when the line
+has length, exact first start and last end, untouched words exact, and an untouched line the same
+object. The fingerprint test of untouched lines passes with its stored value unchanged.
+
+### The editor's detailed waveform values have a memory limit
+
+**Was.** The first time the editor asks for a file's waveform (`/peaks/{file_id}`), the server
+makes a downmix and keeps the file's fine values (about 5 ms each: about 2 MB a file up to 83
+minutes, 4.3 MB for 3 hours) with that file until the server restarts. Nothing ever dropped them,
+so a long session over many files only grew.
+
+**Now.** The most recently used files' values are kept up to 256 MB in all (`_FINE_PEAKS_KEEP` in
+`backend/app/routes/api.py`, a constant, not a setting); beyond that the least recently used are
+dropped, and a dropped file's values are made again the next time its waveform is asked for. 256
+MB keeps over a hundred typical files (or about 60 three-hour ones) instant, so in normal use
+nothing is remade, while capping the memory at a small part of a working machine's. The file being
+asked for is never the one dropped, even when it alone is over the limit. One file is still
+computed once however many ask at once (its own lock, as before); the bookkeeping has one short
+lock of its own that is never held while waiting for a file, so dropping one file can't deadlock
+with computing another, and an answer being worked out keeps its own reference to the values, so
+dropping them meanwhile can't affect it. What `/peaks` returns is unchanged.
+
+**Checked.** `test_api.py`: with the limit lowered to two files, the least recently used is dropped,
+a file used again survives, the dropped one asked for again gives the same values; a file alone
+over the limit is kept; 16 requests at once for one file make one downmix; 12 requests at once over
+three files with room for one all get the right values and finish.
+
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.

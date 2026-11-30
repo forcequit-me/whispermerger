@@ -67,9 +67,13 @@ def words_in_line_times(merged: MergedOutput) -> MergedOutput:
     changes. Made longer at an end, the first word's start (or the last word's end) moves out to the
     line's edge. Made shorter, what lies beyond the new edge is brought to it: a word cut by the edge
     ends (or starts) there. So the first subtitle starts at the line's start and the last ends at its
-    end. Only where a word lies wholly outside the new times, and would be left with no time at all,
-    is the line's whole run of words stretched or squeezed evenly onto its times instead: its text is
-    still the line's, so it is drawn in, not dropped. Every other line is left exactly as it is."""
+    end. Words left wholly outside the new times (a run at the start, at the end, or both) are drawn
+    in at that edge, not dropped, since their text is still the line's: they and the nearest word
+    that still fits share the time from that word's start to the line's end (or from the line's start
+    to that word's end), in their order and in proportion to their lengths; every other word keeps its
+    real times. Only when no word has any time left in the line (it was moved somewhere else
+    entirely) is its run of words stretched or squeezed evenly onto its times. Every other line is
+    left exactly as it is."""
     segs = []
     for seg in merged.segments:
         w = seg.words
@@ -78,10 +82,20 @@ def words_in_line_times(merged: MergedOutput) -> MergedOutput:
             segs.append(seg)
             continue
         lo, hi = seg.start, seg.end
-        if all(x.end > lo and x.start < hi for x in w):     # every word still has some time in the line
+        ins = [x.end > lo and x.start < hi for x in w]     # the words that still have some time in the line
+        f = ins.index(True) if any(ins) else -1
+        l = len(w) - 1 - ins[::-1].index(True) if any(ins) else -1
+        if f >= 0 and all(ins[f:l + 1]):                    # they are one run: clip them, draw strays in
             clip = lambda t: min(max(t, lo), hi)
             fit = [Word(word=x.word, start=clip(x.start), end=clip(x.end)) for x in w]
             fit[0].start, fit[-1].end = lo, hi              # the moved edges, exactly
+            if f == l and 0 < f < len(w) - 1:               # one word fits, strays on both sides: all share the line
+                fit = _share(w, lo, hi)
+            else:
+                if f > 0:                                   # strays before the start, with the first word that fits
+                    fit[:f + 1] = _share(w[:f + 1], lo, fit[f].end)
+                if l < len(w) - 1:                          # strays after the end, with the last word that fits
+                    fit[l:] = _share(w[l:], fit[l].start, hi)
         elif b <= a:   # words of no length at all: each takes the whole line
             fit = [Word(word=x.word, start=lo, end=hi) for x in w]
         else:          # even stretch; exact at both ends (no rounding in between), never outside the line
@@ -90,6 +104,20 @@ def words_in_line_times(merged: MergedOutput) -> MergedOutput:
             fit = [Word(word=x.word, start=at(x.start), end=at(x.end)) for x in w]
         segs.append(seg.model_copy(update={"words": fit}))
     return merged.model_copy(update={"segments": segs})
+
+
+def _share(words: list[Word], start: float, end: float) -> list[Word]:
+    """`words` laid one after another over start..end, in their order, each taking a part in proportion
+    to its own length (counted as at least 1 ms, so a word of no length still gets some); exact at
+    both ends."""
+    lens = [max(x.end - x.start, 0.001) for x in words]
+    total, acc, t, out = sum(lens), 0.0, start, []
+    for k, x in enumerate(words):
+        acc += lens[k]
+        u = end if k == len(words) - 1 else min(start + (end - start) * acc / total, end)
+        out.append(Word(word=x.word, start=t, end=u))
+        t = u
+    return out
 
 
 def in_start_order(merged: MergedOutput) -> MergedOutput:
