@@ -3077,7 +3077,8 @@ are kept for a retry.", which rarely helps with such a run.
 
 - `GET /api/gpu`, and so `status` in the CLI and MCP, gives a Label Track run the kind
   `label_track` in `busy_with` (before: `transcription`). Its `id` and `state` are as before, and so
-  are `busy`, `gpu_busy` and `release-gpu`, whose refusal still reads "a transcription is running".
+  are `busy` and `gpu_busy`. `release-gpu` is refused as before, and its sentence now names the run:
+  "a Label Track run is running" (before: "a transcription is running").
 - The box counts it on its own ("1 Label Track run", "2 Label Track runs"). "Tracks already
   transcribed are kept for a retry." appears only with a transcription or a batch.
 - Nothing is promised for a Label Track run alone. Its finished speakers are in the cache, but the

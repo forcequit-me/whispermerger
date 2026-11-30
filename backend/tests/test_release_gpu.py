@@ -165,7 +165,7 @@ def test_a_real_label_track_run_has_its_own_kind_and_holds_the_gpu(api, two_stre
         assert s["busy"] is True and s["gpu_busy"] is True
         with pytest.raises(actions.ActionError) as e:
             actions.release_gpu()
-        assert str(e.value) == f"409: a transcription is running{BUSY_SENTENCE}"    # worded as before
+        assert str(e.value) == f"409: a Label Track run is running{BUSY_SENTENCE}"
     finally:
         gate.set()
     assert _until(lambda: actions.get_progress(job_id)["status"] == "done")
@@ -236,7 +236,7 @@ def test_release_is_refused_while_a_run_holds_the_gpu(api, rig, make, kind, stat
     make(api)
     with pytest.raises(actions.ActionError) as e:
         actions.release_gpu()
-    what = "transcription" if kind == "label_track" else kind    # the refusal calls it a transcription
+    what = "Label Track run" if kind == "label_track" else kind
     assert str(e.value) == f"409: a {what} is {state}{BUSY_SENTENCE}"
     assert pipe.model.model.loaded and actions.status()["models_on_gpu"]["speech"]   # left alone
 

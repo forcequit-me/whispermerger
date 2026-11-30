@@ -113,8 +113,8 @@ def release_gpu(request: Request) -> dict:
     stays up; the models load again at the next run."""
     runs = _gpu_runs(request.app.state)
     if runs:
-        # a Label Track run is a transcription here: "a label_track" is no wording for a person
-        what = [f"a {'transcription' if r['kind'] == 'label_track' else r['kind']} is {r['state']}" for r in runs]
+        # "a label_track" is no wording for a person
+        what = [f"a {'Label Track run' if r['kind'] == 'label_track' else r['kind']} is {r['state']}" for r in runs]
         listed = what[0] if len(what) == 1 else f"{', '.join(what[:-1])} and {what[-1]}"
         it = "it" if len(runs) == 1 else "them"
         raise HTTPException(409, f"{listed}; nothing was released: cancel {it} or let {it} finish first")
