@@ -2667,6 +2667,13 @@ Tests: the ratio is 1.5 in the merge engine, the API, both actions and both CLI 
 suspected bleed with one side 1.7 times louder is marked by default and not at 2.0. Page tag
 `app.js?v=67`.
 
+**Export panels too (added 2026-11-30).** Each tab's Export panel saved all its values on any
+change. It now saves, per tab, only what differs from the panel's defaults (`EXPORT_DEFAULTS` in
+`app.js`), the ticked formats included: they are stored as one list, only when it is not SRT alone.
+A copy saved before is cut down the same way when the page loads; no export default changed, so
+every field shows what it did and no one-time mark is needed. The same one difference applies as in
+Batch. The folder last exported into is stored as before. Page tag `app.js?v=69`.
+
 ## Partial / outstanding (v1 polish)
 
 - **FR-MG-4 bleed (P1):** detection flags `bleed_suspected`; the louder mic's line is marked
