@@ -626,14 +626,25 @@ function buildToolbar(container, merged) {
   addBtn.onclick = () => {
     const last = merged.segments[merged.segments.length - 1];
     const seg = addLineAfter(merged, merged.segments.length - 1, last ? last.speaker : "Speaker");
+    if (typeof seg === "string") { refuseAdd(container, addBtn, seg); return; }
     container._keep.add(seg);
     renderEditor(container, merged);
     focusLine(container, seg);
   };
 
+  // What an added line does where the next line starts too soon (both the row "+" and this button).
+  const noRoom = el("select", { title: "When the next line starts less than 1 second after a new line would start. " +
+      "Refuse adds nothing; Make room moves the end of the line before and the start of the next line apart." },
+    el("option", { value: "refuse", textContent: "Refuse" }),
+    el("option", { value: "make-room", textContent: "Make room" }));
+  noRoom.value = noRoomMode();
+  noRoom.onchange = () => { SAVED[NO_ROOM_KEY] = noRoom.value; saveSettings(); refuseAdd(container, null, ""); };
+
   return el("div", { className: "row", style: "margin-bottom:12px" },
     el("span", { className: "muted", textContent: "Speaker:" }), from, to, renameBtn, removeBtn,
-    el("div", { className: "spacer" }), buildShowSwitch(container, merged), addBtn);
+    el("div", { className: "spacer" }), buildShowSwitch(container, merged),
+    el("div", { className: "row" }, el("span", { className: "muted", textContent: "When there's no room:" }), noRoom),
+    addBtn);
 }
 
 // The two unsafe cut flags (#40): that end's safe cut time still sits inside sound. Shown as a small
@@ -674,27 +685,86 @@ function buildShowSwitch(container, merged) {
 }
 
 const NEW_LINE_SECONDS = 2;  // how long an added line is, at most (as NEW_LINE_SECONDS in actions.py)
+// The shortest added line, and the least "Make room" leaves a line it shortens: the default shortest
+// subtitle (as MIN_LINE_SECONDS in actions.py). A gap shorter than this is no room.
+const MIN_LINE_SECONDS = 1;
+const NO_ROOM_KEY = "edit-no-room";   // the "When there's no room" setting, in SAVED once changed
+const noRoomMode = () => SAVED[NO_ROOM_KEY] || "refuse";
+
+// The first line of any speaker to start at or after `start`, or null (as _next_line in actions.py).
+// A line already under way at start doesn't count, as speakers overlap.
+function nextLine(segments, start) {
+  let next = null;
+  for (const s of segments) if (s.start >= start && (next === null || s.start < next.start)) next = s;
+  return next;
+}
 
 // Where a line added at `start` ends (as _new_line_end in actions.py): NEW_LINE_SECONDS later, or
-// sooner to end where the next line begins. The next line is the first of any speaker to start at
-// or after start; a line already under way at start doesn't count, as speakers overlap.
+// sooner to end where the next line begins. null when there's no room: the next line starts less
+// than MIN_LINE_SECONDS after start.
 function newLineEnd(segments, start) {
-  const later = segments.map((s) => s.start).filter((t) => t >= start);
-  const next = later.length ? Math.min(...later) : null;
-  if (next === null || next - start >= NEW_LINE_SECONDS) return start + NEW_LINE_SECONDS;
-  return next > start ? next : start + NEW_LINE_SECONDS;   // no room: the full length, overlapping it
+  const next = nextLine(segments, start);
+  if (next === null || next.start - start >= NEW_LINE_SECONDS) return start + NEW_LINE_SECONDS;
+  return next.start - start >= MIN_LINE_SECONDS ? next.start : null;
+}
+
+// "Make room" where there's no room after `start` (as _make_room in actions.py): the line before
+// (`prev`, the one the new line follows, or null) gives the end of its time and the next line the
+// start of its, half each, so the new line gets MIN_LINE_SECONDS. Neither is left shorter than
+// MIN_LINE_SECONDS; where one can't give its half, the other gives more. Returns the new line's
+// { start, end } and the next line, or null when the two together can't give enough.
+function makeRoom(segments, prev, start) {
+  const next = nextLine(segments, start);
+  const need = MIN_LINE_SECONDS - (next.start - start), half = need / 2;
+  const spare = (s) => s ? Math.max(0, s.end - s.start - MIN_LINE_SECONDS) : 0;
+  let a = Math.min(half, spare(prev)), b = Math.min(half, spare(next));
+  if (a < half) b = Math.min(need - a, spare(next));
+  else if (b < half) a = Math.min(need - b, spare(prev));
+  if (a + b < need - 1e-9) return null;
+  return { start: start - a, end: next.start + b, next };
+}
+
+// A line whose start or end "Make room" moves is treated as changed by hand: it loses its safe cut
+// times and unsafe cut marks (as handEdited in buildRow, and edit_lines); its words stay as they are.
+function timedByHand(seg) {
+  delete seg.safe_start; delete seg.safe_end;
+  seg.flags = (seg.flags || []).filter((f) => !CUT_FLAGS.includes(f));
 }
 
 // Add an empty line after line i (as edit_lines with add_after): it starts where line i ends,
-// or has no timing when line i has none. Returns the new line.
+// or has no timing when line i has none. Returns the new line, or the sentence saying why there is
+// none (no room, under "When there's no room": Refuse, or Make room that can't).
 function addLineAfter(merged, i, speaker) {
   const after = merged.segments[i];
   const untimed = (after?.flags || []).includes("no_timing");
-  const start = untimed || !after ? 0 : after.end;
-  const seg = { speaker, start, end: untimed ? 0 : newLineEnd(merged.segments, start),
-    text: "", words: [], flags: untimed ? ["no_timing"] : [] };
+  let start = untimed || !after ? 0 : after.end;
+  let end = untimed ? 0 : newLineEnd(merged.segments, start);
+  if (end === null) {
+    if (noRoomMode() !== "make-room")
+      return "No room for a new line here: the next line starts less than 1 second after this one ends. " +
+        "To add one anyway, set \"When there's no room\" to \"Make room\", and the lines around it will be moved apart.";
+    const room = makeRoom(merged.segments, after || null, start);
+    if (!room)
+      return "No room for a new line here, even with \"Make room\": the lines around it are too short to open " +
+        "1 second between them (each keeps at least 1 second).";
+    if (after && room.start < after.end) { after.end = room.start; timedByHand(after); }
+    if (room.end > room.next.start) { room.next.start = room.end; timedByHand(room.next); }
+    ({ start, end } = room);
+  }
+  const seg = { speaker, start, end, text: "", words: [], flags: untimed ? ["no_timing"] : [] };
   merged.segments.splice(i + 1, 0, seg);
   return seg;
+}
+
+// A refused add says why, in red: under the row whose "+" was pressed (a `tr`), or beside the toolbar's
+// button. Any earlier refusal in this editor goes; "" just clears them.
+function refuseAdd(container, where, msg) {
+  container.querySelectorAll("tr.add-refused").forEach((r) => r.remove());
+  container.querySelectorAll(".add-btn-err").forEach((n) => { n.textContent = ""; });
+  if (!msg) return;
+  if (where.tagName === "TR")
+    where.after(el("tr", { className: "add-refused" }, el("td", { colSpan: 6, className: "err", textContent: msg })));
+  else { showError(where, msg); where.nextElementSibling.classList.add("add-btn-err"); }
 }
 
 // The typing cursor into a line's text box, once the table is drawn again; the line is scrolled into
@@ -836,6 +906,7 @@ function buildRow(container, merged, seg, i, preview) {
   const add = el("button", { className: "ghost icon-only", title: "Add a line after this one" }, icon("plus"));
   add.onclick = () => {
     const added = addLineAfter(merged, i, seg.speaker);
+    if (typeof added === "string") { refuseAdd(container, tr, added); return; }
     container._keep.add(added);
     renderEditor(container, merged); focusLine(container, added);
   };
