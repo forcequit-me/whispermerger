@@ -130,12 +130,33 @@ def _register(paths: list[str]) -> list[dict]:
     return items
 
 
-def _selection(item: dict, names: Optional[list[str]], tracks: Optional[list[int]], seq: int) -> dict:
+def _bleed_pairs(bleed_from: Optional[list[str]]) -> dict[int, list[int]]:
+    """bleed_from ("2:1": track 2 picks up bleed from track 1, numbered from 1) as {track: [sources]}."""
+    pairs: dict[int, list[int]] = {}
+    for entry in bleed_from or []:
+        m = re.fullmatch(r"\s*(\d+)\s*:\s*(\d+)\s*", str(entry))
+        if not m:
+            raise ActionError(f"bleed_from {entry!r} isn't TRACK:SOURCE, such as 2:1 for track 2 picking up bleed from track 1")
+        if int(m[1]) == int(m[2]):
+            raise ActionError(f"bleed_from {m[1]}:{m[2]} names one track twice: a track can't pick up bleed from itself")
+        pairs.setdefault(int(m[1]), []).append(int(m[2]))
+    return pairs
+
+
+def _selection(item: dict, names: Optional[list[str]], tracks: Optional[list[int]], seq: int,
+               bleed: Optional[dict[int, list[int]]] = None) -> dict:
+    have = [t["track_index"] + 1 for t in item["source"]["tracks"]]
+    for t, srcs in (bleed or {}).items():
+        for s in srcs:
+            if (n := s if t in have else t) not in have:
+                raise ActionError(f"bleed_from {t}:{s} names track {n}, but {item['source']['filename']} "
+                                  f"has {len(have)} track{'' if len(have) == 1 else 's'}")
     sel = []
     for k, t in enumerate(item["source"]["tracks"]):
         sel.append({"track_index": t["track_index"],
                     "speaker": names[k] if names and k < len(names) and names[k] else t["speaker"],
-                    "selected": tracks is None or (t["track_index"] + 1) in tracks})
+                    "selected": tracks is None or (t["track_index"] + 1) in tracks,
+                    "bleed_from": [s - 1 for s in (bleed or {}).get(t["track_index"] + 1, [])]})
     return {"file_id": item["file_id"], "sequence": seq, "tracks": sel}
 
 
@@ -268,22 +289,22 @@ def _parse_csv(text: str) -> list[dict]:
 _PARSERS = {".srt": _parse_srt, ".txt": _parse_txt, ".csv": _parse_csv}
 
 
-# Reading .txt transcripts from Descript, Premiere Pro and DaVinci Resolve (FR-UI-6): the same rules
-# as txtLayout / parseLayout in frontend/app.js, so both give the same lines and times. The layout
-# is told apart by content: the first line that looks like a time decides.
-FRAME_RATE = 30.0       # frames per second for Premiere / Resolve times when none is given
+# Reading .txt transcripts from DaVinci Resolve (FR-UI-6): the same rules as txtLayout / parseLayout
+# in frontend/app.js, so both give the same lines and times. The layout is told apart by content:
+# the first line that looks like a time decides.
+FRAME_RATE = 30.0       # frames per second for Resolve times when none is given
 _LAYOUTS = {            # checked in this order; "own" is WhisperMerger's own TXT ("[start --> end] ...")
     "own": re.compile(r"\[.+?-->.+?\].*"),
     "resolve": re.compile(r"\[(\d+):(\d\d):(\d\d)([:;])(\d+)\s*-\s*(\d+):(\d\d):(\d\d)([:;])(\d+)\]?"),   # "]" may be missing (hand edits)
-    "premiere": re.compile(r"(\d+):(\d\d):(\d\d)([:;])(\d+)\s*-\s*(\d+):(\d\d):(\d\d)([:;])(\d+)"),
-    "descript": re.compile(r"\[(\d+):(\d\d):(\d\d)\]\s*(.*)"),
 }
+_TIMECODE = re.compile(r"(\d+):([0-5]\d):([0-5]\d)([:;])(\d+)")   # a timeline start, HH:MM:SS:FF (or ";" before the frames)
 FRAME_RATE_REFUSED = "frame_rate must be a number above 0, such as 24, 25 or 29.97"
-_LAST_LINE_PER_WORD = 0.4   # Descript has no end times: its last line lasts 0.4 s a word, at least 1 s
+TIMELINE_START_REFUSED = "timeline_start must be a timecode such as 01:00:00:00 (hours:minutes:seconds:frames)"
+SOUND_LABEL_SPEAKER = "CC"   # the speaker of a Resolve entry without one, such as "(Phone Ringing)": closed caption
 
 
 def _txt_layout(text: str) -> Optional[str]:
-    """"descript", "premiere" or "resolve" for a .txt in one of those layouts, else None (WhisperMerger's own)."""
+    """"resolve" for a .txt in DaVinci Resolve's layout, else None (WhisperMerger's own, or any other text)."""
     for line in text.replace("\r", "").split("\n"):
         hit = next((k for k, rx in _LAYOUTS.items() if rx.fullmatch(line.strip())), None)
         if hit:
@@ -307,34 +328,34 @@ def _tc_frames(tc: tuple, nominal: int) -> int:
     return n
 
 
-def _frame_seconds(tc: tuple, rate: float, hour: int) -> float:
-    """A frame timecode in seconds at `rate` frames a second, counted from the start of `hour`."""
+def _frame_seconds(tc: tuple, rate: float, start: tuple) -> float:
+    """A frame timecode in seconds at `rate` frames a second, counted from the timeline start
+    (h, m, s, f), which is counted the way the timecode is (drop-frame or not)."""
     nominal = math.floor(rate + 0.5)          # 23.976 counts 24 frames a labelled second, 29.97 counts 30
-    return _ms((_tc_frames(tc, nominal) - _tc_frames((hour, 0, 0, 0, tc[4]), nominal)) / rate)
+    return _ms((_tc_frames(tc, nominal) - _tc_frames((*start, tc[4]), nominal)) / rate)
 
 
-def _parse_layout(text: str, layout: str, frame_rate: float = FRAME_RATE) -> list[dict]:
-    """Lines of a Descript, Premiere or Resolve .txt. Premiere / Resolve: a time line, then the speaker,
-    then the text; a block with one line (a sound label, or speaker detection off) has no speaker, as
-    has one whose first line starts with a space (Resolve indents text). Times start from the hour the
-    first line is in (a Resolve timeline starts at 01:00:00:00). Descript: a line ends where the next
-    one starts."""
-    rx, entries = _LAYOUTS[layout], []
+def _parse_layout(text: str, frame_rate: float = FRAME_RATE,
+                  timeline_start: Optional[str] = None) -> tuple[list[dict], str]:
+    """Lines of a Resolve .txt, and the timeline start they are counted from as a timecode. Each entry
+    is a time line, then the speaker, then the text; a block with one line (a sound label, or
+    speaker detection off) has no speaker and gets SOUND_LABEL_SPEAKER, as has one whose first line
+    starts with a space (Resolve indents text). timeline_start (a timecode) is where the times count
+    from; by default the start of the hour the first entry is in (a Resolve timeline usually starts
+    at 01:00:00:00). A start later than the first line is refused."""
+    rx, entries = _LAYOUTS["resolve"], []
     for raw in text.replace("\r", "").split("\n"):
         m = rx.fullmatch(raw.strip())
         if m:
-            entries.append({"m": m, "body": [m[4]] if layout == "descript" else []})
+            entries.append({"m": m, "body": []})
         elif entries and raw.strip():
             entries[-1]["body"].append(raw)
-    segs = []
-    if layout == "descript":
-        for e in entries:
-            segs.append(_line(float(int(e["m"][1]) * 3600 + int(e["m"][2]) * 60 + int(e["m"][3])), 0.0,
-                              " ".join(b.strip() for b in e["body"] if b.strip())))
-        for a, b in zip(segs, segs[1:] + [None]):
-            a["end"] = b["start"] if b else _ms(a["start"] + max(1.0, len(a["text"].split()) * _LAST_LINE_PER_WORD))
-        return segs
-    hour = int(entries[0]["m"][1]) if entries else 0
+    if timeline_start is None:
+        g = entries[0]["m"] if entries else None
+        timeline_start = f"{int(g[1]) if g else 0:02d}:00:00{g[4] if g else ':'}00"
+    t = _TIMECODE.fullmatch(timeline_start)
+    start = (int(t[1]), int(t[2]), int(t[3]), int(t[5]))
+    segs, first = [], None
     for e in entries:
         body, g = e["body"], e["m"]
         named = len(body) >= 2 and not body[0][:1].isspace()
@@ -343,17 +364,22 @@ def _parse_layout(text: str, layout: str, frame_rate: float = FRAME_RATE) -> lis
             continue
         a = (int(g[1]), int(g[2]), int(g[3]), int(g[5]), g[4] == ";")
         b = (int(g[6]), int(g[7]), int(g[8]), int(g[10]), g[9] == ";")
-        segs.append({"speaker": body[0].strip() if named else "Speaker",
-                     "start": _frame_seconds(a, frame_rate, hour), "end": _frame_seconds(b, frame_rate, hour),
+        if first is None or a[:4] < first[0]:
+            first = (a[:4], f"{g[1]}:{g[2]}:{g[3]}{g[4]}{g[5]}")
+        segs.append({"speaker": body[0].strip() if named else SOUND_LABEL_SPEAKER,
+                     "start": _frame_seconds(a, frame_rate, start), "end": _frame_seconds(b, frame_rate, start),
                      "text": words, "words": [], "flags": []})
-    return segs
+    if first and start > first[0]:
+        raise ActionError(f"timeline_start {timeline_start} is later than the first line, which starts at {first[1]}")
+    return segs, timeline_start
 
 
 def _merged(source: str, project: Optional[int] = None, file: Optional[int] = None,
-            frame_rate: float = FRAME_RATE) -> tuple[dict, str]:
+            frame_rate: float = FRAME_RATE, timeline_start: Optional[str] = None) -> tuple[dict, str]:
     """A transcript from a job id, a batch id with a project / file number, or a transcript file (a
-    WhisperMerger .json, or an .srt, .txt or .csv; a .txt may be Descript, Premiere or Resolve, whose
-    frame times are read at frame_rate), plus a default export name."""
+    WhisperMerger .json, or an .srt, .txt or .csv; a .txt may be a DaVinci Resolve transcript, whose
+    frame times are read at frame_rate from timeline_start, kept in the result's "timeline_start"),
+    plus a default export name."""
     path = Path(source).expanduser()
     ext = path.suffix.lower()
     if ext == ".json" and path.is_file():
@@ -361,12 +387,19 @@ def _merged(source: str, project: Optional[int] = None, file: Optional[int] = No
     if ext in _PARSERS and path.is_file():
         if not (math.isfinite(frame_rate) and frame_rate > 0):
             raise ActionError(FRAME_RATE_REFUSED)
+        if timeline_start is not None:
+            timeline_start = timeline_start.strip()
+            if not _TIMECODE.fullmatch(timeline_start):
+                raise ActionError(TIMELINE_START_REFUSED)
         text = path.read_text("utf-8-sig", errors="replace")
         layout = _txt_layout(text) if ext == ".txt" else None
-        segs = _parse_layout(text, layout, frame_rate) if layout else _PARSERS[ext](text)
+        if layout:
+            segs, used = _parse_layout(text, frame_rate, timeline_start)
+        else:
+            segs = _PARSERS[ext](text)
         if not segs:
             raise ActionError(f"no transcript lines found in {path.name}")
-        return {"segments": segs}, path.stem
+        return {"segments": segs, **({"timeline_start": used} if layout else {})}, path.stem
     merged, _ = _result(source, project, file)
     name = Path(merged["sources"][0]["filename"]).stem if merged.get("sources") else "transcript"
     return merged, f"{name} Transcript"
@@ -426,6 +459,7 @@ def add_files(paths: list[str]) -> list[dict]:
 def transcribe(paths: list[str], names: Optional[list[str]] = None, tracks: Optional[list[int]] = None,
                language: Optional[str] = None, out: Optional[str] = None,
                formats: list[str] = ["srt", "json"], wait: bool = False,
+               bleed_from: Optional[list[str]] = None,
                detect_conflicts: bool = True, backchannel_render: str = "parenthetical",
                backchannel_max_words: int = 4, overlap_min_seconds: float = 2.0,
                bleed_window_seconds: float = 2.0, bleed_similarity: float = 0.7,
@@ -435,6 +469,7 @@ def transcribe(paths: list[str], names: Optional[list[str]] = None, tracks: Opti
     paths: files to transcribe; several are joined in that order on one timeline.
     names: speaker name for each audio track, in track order (default "Speaker 1", "Speaker 2", ...).
     tracks: which tracks to use, numbered from 1 (default: all).
+    bleed_from: which track's microphone also picks up another track's voice (bleed), each as TRACK:SOURCE with tracks numbered as in tracks, e.g. 2:1 when track 2 also hears track 1 (a person near that mic, or speakers playing that track's audio); several for several sources (3:1,3:2). Where the two give the same words at about the same time, the source track's line is then marked preferred whatever the loudness (bleed_prefer_ratio isn't used for that pair); both lines stay in the transcript, flagged as bleed. Two tracks that name each other, or none named (the default), are left to the loudness rule.
     language: language code such as "en", "pt-PT" or "pt-BR" (default: detect it).
     out: folder to write the transcript files to; implies waiting for the result.
     formats: what to write to `out`: srt, txt, csv, json.
@@ -455,7 +490,8 @@ def transcribe(paths: list[str], names: Optional[list[str]] = None, tracks: Opti
     to `out` yet (export it once the job is done)."""
     options = _merge_options(locals())
     items = _register(paths)
-    sources = [_selection(it, names, tracks, k) for k, it in enumerate(items)]
+    bleed = _bleed_pairs(bleed_from)
+    sources = [_selection(it, names, tracks, k, bleed) for k, it in enumerate(items)]
     job_id = _api("POST", "/api/transcribe",
                   {"sources": sources, "language": language, "options": options,
                    "word_timing": word_timing})["job_id"]
@@ -562,10 +598,11 @@ def retry_batch(batch_id: str, projects: Optional[list[int]] = None, file: Optio
 
 
 def get_transcript(source: str, full: bool = False, project: Optional[int] = None,
-                   file: Optional[int] = None, frame_rate: float = FRAME_RATE) -> dict:
+                   file: Optional[int] = None, frame_rate: float = FRAME_RATE,
+                   timeline_start: Optional[str] = None) -> dict:
     """A finished transcript, from a job id, a batch id (with project or file) or a transcript file
-    (a WhisperMerger .json, or an .srt, .txt or .csv; a .txt may also be a Descript, Premiere Pro or
-    DaVinci Resolve transcript): lines numbered from 0 (the numbers edit_lines takes), with start and
+    (a WhisperMerger .json, or an .srt, .txt or .csv; a .txt may also be a DaVinci Resolve
+    transcript): lines numbered from 0 (the numbers edit_lines takes), with start and
     end (seconds), speaker, text and flags (overlap, backchannel, bleed_suspected, preferred, edited,
     no_timing, unsafe_cut_start, unsafe_cut_end). Only a job, a batch
     result or a .json has word-level timings; a TXT line without a timestamp starts at 0 with the
@@ -582,15 +619,18 @@ def get_transcript(source: str, full: bool = False, project: Optional[int] = Non
     full: the complete transcript including word-level timings.
     project: with a batch id: the project's number in get_batch.
     file: with a batch id: the file's number in get_batch, when the project wrote one transcript per file (project defaults to 1).
-    frame_rate: frames per second of a Premiere Pro or DaVinci Resolve transcript's times (HH:MM:SS:FF), e.g. 23.976, 24, 25, 29.97, 30; other files ignore it."""
-    merged, _ = _merged(source, project, file, frame_rate)
+    frame_rate: frames per second of a DaVinci Resolve transcript's times (HH:MM:SS:FF), e.g. 23.976, 24, 25, 29.97, 30; other files ignore it.
+    timeline_start: the timecode a DaVinci Resolve transcript's times count from, e.g. 01:00:00:00 (default: the start of the hour its first line is in); not later than the first line; other files ignore it. The result's timeline_start says which start was used.
+    A Resolve entry without a speaker (a sound label such as "(Phone Ringing)") has the speaker CC."""
+    merged, _ = _merged(source, project, file, frame_rate, timeline_start)
     if full:
         return merged
     return {"speakers": sorted({s["speaker"] for s in merged["segments"]}),
             "lines": [{"line": i, "start": round(s["start"], 2), "end": round(s["end"], 2),
                        **{k: round(s[k], 2) for k in _SAFE_CUT if s.get(k) is not None},
                        "speaker": s["speaker"], "text": s["text"], "flags": s.get("flags", [])}
-                      for i, s in enumerate(merged["segments"])]}
+                      for i, s in enumerate(merged["segments"])],
+            **({"timeline_start": merged["timeline_start"]} if "timeline_start" in merged else {})}
 
 
 # A line's safe cut times (#40). A line whose start, end or speaker is changed by hand loses them and its
@@ -654,10 +694,10 @@ def edit_lines(source: str, rename_from: Optional[str] = None, rename_to: Option
                start: Optional[float] = None, end: Optional[float] = None,
                delete: bool = False, add_after: Optional[int] = None, no_room: str = "refuse",
                out: Optional[str] = None, project: Optional[int] = None, file: Optional[int] = None,
-               frame_rate: float = FRAME_RATE) -> dict:
+               frame_rate: float = FRAME_RATE, timeline_start: Optional[str] = None) -> dict:
     """Edit a finished transcript of a job, of a batch (with project or file), or a transcript file
-    (a WhisperMerger .json, or an .srt, .txt or .csv; a .txt may also be a Descript, Premiere Pro
-    or DaVinci Resolve transcript). A job's or batch's transcript is edited in
+    (a WhisperMerger .json, or an .srt, .txt or .csv; a .txt may also be a DaVinci Resolve
+    transcript). A job's or batch's transcript is edited in
     place: later reads and exports of it use the edits, the files a batch already wrote don't
     change. A transcript file is never written over: the edited copy goes to out, always a
     WhisperMerger .json (export turns it into SRT, TXT or CSV). A .json that edit_lines wrote can
@@ -676,7 +716,8 @@ def edit_lines(source: str, rename_from: Optional[str] = None, rename_to: Option
     (at least 1 second: see no_room); text, speaker (default: that line's speaker), start and end set
     it instead. Added after a line with no timing, it has none either. The result's added_line is its number.
     no_room: with add_after, when the next line starts less than 1 second after the new line would: "refuse" (the default) adds nothing and says so; "make-room" moves the end of the line before and the start of the next line apart (half each, neither left under 1 second) to open 1 second for the new line, and the result's moved_lines gives their numbers and new times.
-    frame_rate: frames per second of a Premiere Pro or DaVinci Resolve transcript's times (as get_transcript).
+    frame_rate: frames per second of a DaVinci Resolve transcript's times (as get_transcript).
+    timeline_start: the timecode a DaVinci Resolve transcript's times count from (as get_transcript).
     A changed text is marked edited, so subtitle timing treats it like an edit made in the app.
     A line whose speaker, start or end changes loses its safe_start and safe_end and its flags
     unsafe_cut_start and unsafe_cut_end, and an added line has none: export with safe_cut then
@@ -686,7 +727,8 @@ def edit_lines(source: str, rename_from: Optional[str] = None, rename_to: Option
     src = Path(source).expanduser()
     dest = where = None
     if src.suffix.lower() in (".json", *_PARSERS) and src.is_file():
-        merged, _ = _merged(source, frame_rate=frame_rate)
+        merged, _ = _merged(source, frame_rate=frame_rate, timeline_start=timeline_start)
+        merged.pop("timeline_start", None)   # the times in the copy are already counted from it
         mine = merged.get(_EDITED_COPY) is True
         if out is None and not mine:
             raise ActionError(f"{src.name} is a transcript file: add out, the .json file to write the edited copy to")
@@ -802,15 +844,17 @@ def export(source: str, out: Optional[str] = None, formats: list[str] = ["srt"],
            max_chars: int = 42, max_lines: int = 2, pad: float = 0.0, subtitle_limits: bool = True,
            show_speakers: bool = True, name_on_change: bool = False, txt_timestamps: bool = True,
            min_duration: float = 1.0, edited_timing: str = "align", safe_cut: bool = False,
-           project: Optional[int] = None, file: Optional[int] = None, frame_rate: float = FRAME_RATE) -> dict:
+           project: Optional[int] = None, file: Optional[int] = None, frame_rate: float = FRAME_RATE,
+           timeline_start: Optional[str] = None) -> dict:
     """Write a transcript (a job id, a batch id with project or file, or a transcript file: a
-    WhisperMerger .json, or an .srt, .txt or .csv; a .txt may also be a Descript, Premiere Pro or
-    DaVinci Resolve transcript) to files in WhisperMerger's formats. It never writes over the file it is reading.
+    WhisperMerger .json, or an .srt, .txt or .csv; a .txt may also be a DaVinci Resolve
+    transcript) to files in WhisperMerger's formats. It never writes over the file it is reading.
 
     out: folder to write to (default: the transcript file's folder, or the current folder for a job or batch).
     project: with a batch id: the project's number in get_batch.
     file: with a batch id: the file's number in get_batch (project defaults to 1).
-    frame_rate: frames per second of a Premiere Pro or DaVinci Resolve transcript's times (as get_transcript).
+    frame_rate: frames per second of a DaVinci Resolve transcript's times (as get_transcript).
+    timeline_start: the timecode a DaVinci Resolve transcript's times count from (as get_transcript).
 
     formats: srt, txt, csv, json. max_chars / max_lines: SRT subtitle limits (subtitle_limits turns
     them on or off). pad: seconds added to each line's start and end. name_on_change: in SRT, name
@@ -820,7 +864,7 @@ def export(source: str, out: Optional[str] = None, formats: list[str] = ["srt"],
     min_duration: shortest time an SRT subtitle stays on screen, in seconds (part of the subtitle limits).
     edited_timing: SRT timing for a line whose text was edited: "align" (keep word timing for unchanged words), "even" (spread the text evenly over the line) or "whole" (one subtitle per line).
     safe_cut: write each line's safe cut times (safe_start and safe_end, see get_transcript) in place of its start and end, in every format, for cutting video; off (the default) writes the tight times, for subtitles. pad is added on top, and the SRT min_duration still applies. Lines without safe cut times keep their own; the result's "note" then says how many."""
-    merged, name = _merged(source, project, file, frame_rate)
+    merged, name = _merged(source, project, file, frame_rate, timeline_start)
     opts = _export_options(max_chars, max_lines, pad, subtitle_limits, show_speakers, name_on_change,
                            txt_timestamps, min_duration, edited_timing, safe_cut)
     src, name = Path(source).expanduser(), filename or name
@@ -842,6 +886,7 @@ def run_batch(paths: list[str], out: Optional[str] = None, per_file: bool = True
               formats: list[str] = ["srt", "txt", "csv", "json"], language: Optional[str] = None,
               name: str = "Batch", wait: bool = False, names: Optional[list[str]] = None,
               tracks: Optional[list[int]] = None, projects: Optional[list[dict]] = None,
+              bleed_from: Optional[list[str]] = None,
               max_chars: int = 42, max_lines: int = 2, pad: float = 0.0, subtitle_limits: bool = True,
               show_speakers: bool = True, name_on_change: bool = False, txt_timestamps: bool = True,
               min_duration: float = 1.0, edited_timing: str = "align", safe_cut: bool = False,
@@ -856,7 +901,8 @@ def run_batch(paths: list[str], out: Optional[str] = None, per_file: bool = True
     per_file: one transcript per file; off joins everything into one transcript.
     names: speaker name for each audio track, in track order, used for every file.
     tracks: which tracks to use, numbered from 1 (default: all).
-    projects: more projects for the same run. Each is an object with "paths" and, where it differs from what is given here, "name" (default "Project 2", ...), "names", "tracks", "per_file", "formats" or any of the options below. On the command line: JSON text, or the path of a .json file holding the list.
+    bleed_from: which track picks up another track's voice (bleed), as TRACK:SOURCE (e.g. 2:1), for every file, as in transcribe; a file without one of those tracks is refused, so put files with another layout in a project of their own.
+    projects: more projects for the same run. Each is an object with "paths" and, where it differs from what is given here, "name" (default "Project 2", ...), "names", "tracks", "bleed_from", "per_file", "formats" or any of the options below. On the command line: JSON text, or the path of a .json file holding the list.
     max_chars, max_lines, pad, subtitle_limits, show_speakers, name_on_change, txt_timestamps,
     min_duration, edited_timing, safe_cut: how the files are written, as in export.
     detect_conflicts, backchannel_render, backchannel_max_words, overlap_min_seconds,
@@ -874,7 +920,8 @@ def run_batch(paths: list[str], out: Optional[str] = None, per_file: bool = True
         items = _register(p["paths"])
         files += len(items)
         batch.append({"name": p["name"], "per_file": p["per_file"], "formats": p["formats"],
-                      "sources": [_selection(it, p["names"], p["tracks"], k) for k, it in enumerate(items)],
+                      "sources": [_selection(it, p["names"], p["tracks"], k, _bleed_pairs(p["bleed_from"]))
+                                  for k, it in enumerate(items)],
                       "export": _export_options(**{k: p[k] for k in _EXPORT_KEYS}),
                       "options": _merge_options(p), "word_timing": p["word_timing"]})
     if not batch:

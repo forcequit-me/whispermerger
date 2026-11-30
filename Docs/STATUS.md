@@ -12,7 +12,7 @@ large-v3 + wav2vec2) → merge with conflict flags → edit → export. **Valida
 1h51m / 4-track recording** — full transcription in ~10 min (beats NFR-1). **103 GPU-independent
 tests pass**; the GPU path passes the §11.3 smoke gate. The Edit tab now imports all of our
 export formats (JSON/SRT/TXT/CSV); remaining work is optional polish (some `FR-UI-*` toggles)
-and the other proprietary formats (the Descript, Premiere and Resolve plain-text transcripts open since 2026-11-28).
+and the other proprietary formats (the DaVinci Resolve plain-text transcript opens since 2026-11-28; Descript and Premiere Pro were dropped on 2026-11-30).
 
 ## Built ✅
 
@@ -2725,7 +2725,7 @@ change. It now saves, per tab, only what differs from the panel's defaults (`EXP
 `app.js`), the ticked formats included: they are stored as one list, only when it is not SRT alone.
 A copy saved before is cut down the same way when the page loads; no export default changed, so
 every field shows what it did and no one-time mark is needed. The same one difference applies as in
-Batch. The folder last exported into is stored as before. Page tag `app.js?v=70`.
+Batch. The folder last exported into is stored as before. Page tag `app.js?v=72`.
 
 ## No room for an added line, and exports always in start order (2026-11-30)
 
@@ -2808,6 +2808,149 @@ button, the setting kept after a reload, a made-room add (0 to 4.5, 4.5 to 5.5, 
 Export into a folder after it, in SRT, TXT, CSV and JSON, in start order although the list was not.
 Page tag `app.js?v=68`.
 
+## Descript and Premiere Pro dropped; Resolve gets "CC" and a timeline start (2026-11-30)
+
+The owner decided that Descript and Premiere Pro transcripts are no longer supported, and that
+the DaVinci Resolve one stays, with two improvements. The section of 2026-11-28 above is the
+history of all three.
+
+**Removed.** On the page and in the backend alike: telling the Descript and Premiere layouts apart,
+their parsers, the Descript last-line length (`LAST_LINE_PER_WORD` / `_LAST_LINE_PER_WORD`), their
+tests, and their mentions in the README, the start screen, `--help` and the MCP tool
+descriptions. The frame-time code, the Frame rate setting and drop-frame reading stay, for Resolve.
+
+**A Descript or Premiere file now** opens the way it did before 2026-11-28, and the way any other
+`.txt` without WhisperMerger's `[start --> end]` times does: every non-empty line becomes a line at
+0 with the flag `no_timing` (*no timing* in the page), its text as written (a Premiere time line
+such as `00:00:01:06 - 00:00:03:08` is a line of its own). No error and no Frame rate setting; the
+times can be typed in by hand. `get-transcript` gives the same lines.
+
+**Sound labels get the speaker `CC`** (closed caption): a Resolve entry without a speaker line,
+such as `(Phone Ringing)`, was given `Speaker` (`SOUND_LABEL_SPEAKER` on both sides). Which entries
+count is unchanged. The Resolve sample checked carries no placeholder entries such as `(Silence)`
+or `(Blank Audio)`; if a file has one, it is a line like any sound label (speaker `CC`, its text as
+written). An entry with no text at all is skipped, as before.
+
+**Timeline start.** A Resolve timeline usually starts at 01:00:00:00, so its times are an hour
+ahead of the audio file. Before, the whole hours of the first entry were removed silently. Now
+that guess is shown and can be changed:
+- **Page:** a **Timeline starts at** box beside Frame rate, shown only for a Resolve file,
+  pre-filled with the guess as a timecode (`01:00:00:00`, or `00:00:00:00` when the first entry is
+  under an hour; written with `;` when the file's times are drop-frame). Any timecode
+  `HH:MM:SS:FF` (or `;` before the frames) is taken; the times are then read again from the frame
+  counts kept per line, as a new Frame rate does, and a time changed by hand since is kept. A
+  value that is not a timecode is refused with "Couldn't change the timeline start: it must be a
+  timecode such as 01:00:00:00 (hours:minutes:seconds:frames)."; one later than the earliest line
+  with "Couldn't change the timeline start: it is later than the first line, which starts at
+  01:00:00:23." The times then stay as they were.
+- **Frame rate and start together:** the start is kept as a timecode, so its length in seconds
+  follows the rate. A new rate re-reads every line from the same start timecode; a new start
+  re-reads every line at the same rate.
+- **CLI and MCP:** `get-transcript`, `export` and `edit-lines` take `--timeline-start` /
+  `timeline_start` (a string), with the same guess as the default and the refusals
+  "timeline_start must be a timecode such as 01:00:00:00 (hours:minutes:seconds:frames)" and
+  "timeline_start 02:00:00:00 is later than the first line, which starts at 01:00:01:06". Other
+  files ignore it, but a value that isn't a timecode is refused for any SRT, TXT or CSV, as a bad
+  `frame_rate` is.
+- **`get-transcript` result:** for a Resolve file, one more key after `lines`:
+  `"timeline_start": "01:00:00:00"`, the start used (also with `full`). Other files don't have it.
+  The `.json` copy `edit-lines` writes doesn't keep it, as its times are already counted from it.
+
+The rule, on both sides: a line's time is (its frame count minus the start's frame count) divided
+by the rate, the start counted the way the line is (drop-frame or not); "later than the first
+line" compares hours, minutes, seconds and frames in that order, so it doesn't depend on the rate.
+`_frame_seconds` / `frameSeconds` now take the start as (h, m, s, f) in place of an hour.
+
+Checked: tests for the `CC` speaker, the default start, changed starts at 23.976, 29.97 and 30, each
+refusal through the actions, the CLI and MCP, export and edit-lines with a start, and a Descript and
+a Premiere snippet opening as untimed text. The page's parser, run in Node, against the backend's
+on four Resolve files (one sample, and copies moved to start at 00:59 and 00:00 and made
+drop-frame) at eight rates and five starts: 160 comparisons, the same lines, speakers, times to the
+millisecond and refusals. With the start left at its guess, both give every Resolve file exactly
+the times they gave before. 455 tests pass before merging `main` (453 before: the Descript and
+Premiere assertions went from two tests, which now cover Resolve only, and two tests are new).
+Page tag `app.js?v=70`. In the page (Edge, headless, muted): a Resolve file, a changed start, both
+refusals, a WhisperMerger TXT and a Descript and a Premiere file, each as described here.
+
+## Saying which track picks up bleed, and from which (2026-11-30)
+
+**What it does.** Each track can now say which other tracks of the same recording its microphone
+also hears ("Picks up bleed from", none by default). For a pair of lines the merge flags as
+`bleed_suspected` where one line's track names the other line's track (and not the other way
+round), the source track's line gets `preferred`, whatever the loudness; `bleed_prefer_ratio` isn't
+consulted for that pair. Two tracks that name each other, or nothing named, fall back to the
+loudness rule unchanged. Which pairs are flagged doesn't change (window, similarity and overlap are
+as before), and nothing is removed: the bleed copy stays, flagged as before. With nothing declared
+the result is the same as before, line for line. Label Track is not affected.
+
+**Why.** Loudness is plain sample level, so a microphone with its gain set high makes the bleed copy
+the louder line and the wrong one is preferred. The user often knows the answer ("the mic picks up
+the desktop audio").
+
+**Choices.**
+- **Several sources per track.** A mic can hear both the desktop audio and the call audio, so a track
+  takes a list. Three microphones in one room that all hear each other name each other, which
+  leaves them to loudness, as intended.
+- **Tracks, not speakers.** It is stored per track (`track_index`), since two tracks may share a name.
+- **Page.** Transcribe & Merge: on a file with two or more tracks, each track row ends in a folded,
+  muted "Picks up bleed from: none". It opens a small list of the file's other tracks by the names
+  given to them (with their track number), to tick; the summary then reads, for example, "Picks up
+  bleed from Desktop audio, Call" in normal text. A click elsewhere or Escape folds it. A one-track
+  file has no control. Batch has the same control on each file's track rows: Batch already names
+  speakers per file, and files in a batch can have different track layouts, so a per-file statement
+  is the honest one there; nothing batch-wide was added to the page.
+- **CLI and MCP.** `transcribe` and `run-batch` (MCP `transcribe`, `run_batch` and its per-project
+  form) take `bleed_from`: a list of `TRACK:SOURCE`, tracks numbered from 1 as in `--tracks`
+  (`--bleed-from 2:1`, several as `3:1,3:2`). In `run-batch` it applies to every file of the project,
+  like `--names` and `--tracks`; a project's own `"bleed_from"` goes over it. A file without a named
+  track is refused rather than skipped, so files with another layout go in their own project.
+  Refusals, one sentence each: `bleed_from 3:1 names track 3, but ep1.mov has 2 tracks`,
+  `bleed_from 2:2 names one track twice: a track can't pick up bleed from itself`, and
+  `bleed_from '2-1' isn't TRACK:SOURCE, such as 2:1 for track 2 picking up bleed from track 1`. The
+  server refuses the same two cases from the page (`track 2 can't pick up bleed from itself`;
+  `track 2 can't pick up bleed from track 5: ep1.mov has no track 5`). A named track that is left
+  out of the run (unticked, or not in `--tracks`) has no lines, so naming it does nothing.
+- **The transcript.** The declaration is recorded where the tracks already are: the JSON's
+  `sources[].tracks[]` entry of the track that picks up bleed gets `"bleed_from": [0]` (the other
+  tracks' `track_index`, from 0 as everywhere in the JSON). It is left out when empty, so a
+  transcript made with nothing declared is unchanged.
+- **The cache.** Only each track's transcription is cached, never a merged result, and the merge runs
+  again on every run, so a changed statement is never served stale. The cache key didn't need it.
+  A batch retry or a file restart reuses the project's tracks as they were sent, statement
+  included.
+- **Wording.** The *Bleed loudness ratio* hover text (Transcribe & Merge and Batch) now ends "Where a
+  track says which track it picks up bleed from, that decides instead." In the editor a line
+  preferred by declaration shows the same "possible bleed" and "preferred" chips as before; no
+  editor text says "louder".
+
+**Live check.** One simulated two-track recording from `bleed_sim.py`'s voices and filters (2 min
+11 s, 28 lines): track 1 "Desk" carries only the first voice, at a quarter of the usual level;
+track 2 "Mic" carries the second voice plus the first as bleed at 50% (3 kHz low-pass, 8 ms), with
+the mic's gain raised 1.5 times, so the bleed copy is about 3 times louder than its source. Through
+the real CLI on its own server, port and cache, large-v3, English: 43 lines, 15 bleed copies
+transcribed, 13 pairs flagged in both runs. With nothing declared, 0 of the 13 were preferred
+rightly and 13 wrongly (the bleed copy on the mic each time). With `--bleed-from 2:1`, 13 rightly and
+0 wrongly; that second run took both tracks from the cache. The runs used a loudness ratio of 2.0, the default
+then; at 1.5 the plain run picks the same way, since the copy is about 3 times louder.
+
+**Checked.** New tests: in the merge engine, a declared source preferred while its bleed copy is 4
+times louder (and the loudness hook not called), without a loudness hook, declared both ways,
+nothing declared (identical result, with bleed, overlap and backchannel flags present), three
+tracks with one mic hearing two sources (and with only one of them named), pairs that are not
+bleed untouched, and same-named tracks; the pipeline's mapping with a track left out and two files
+joined; through the API (page path, batch, refusals, the written JSON), the actions, the CLI and
+MCP (refusals, a batch with a project's own statement, a retry), and two runs from cached
+transcriptions with different statements. 504 tests pass (11 new). In Edge, headless and muted, on its own
+server and port: the control on a two-track and a three-track file and its absence on a one-track
+file, ticking two sources, a rename updating the summary, a click outside and Escape folding it,
+what the page sends, the same in Batch, the window at 700 px wide with the list open (nothing
+scrolls sideways), and the editor showing the declared run. Page tags `app.js?v=71`,
+`styles.css?v=44`.
+
+**Not checked.** A real recording with a real microphone (only the simulation above), the MCP
+server from a real MCP client (the tests call its tools in process), and screen readers on the
+folded control.
+
 ## Partial / outstanding (v1 polish)
 
 - **FR-MG-4 bleed (P1):** detection flags `bleed_suspected`; the louder mic's line is marked
@@ -2872,8 +3015,9 @@ Page tag `app.js?v=68`.
   (auto-detected by extension, with a content sniff fallback; parsers in `app.js` mirror
   `export.py`). JSON round-trips word-level timing; SRT/TXT/CSV import as plain segments
   (`words:[]`). Generic third-party SRT loads too (the parser isn't WhisperMerger-specific);
-  the plain-text transcripts of Descript, Premiere Pro and DaVinci Resolve open too (2026-11-28);
-  their other formats (Descript JSON, Premiere/Resolve XML) are still unsupported.
+  the plain-text transcript of DaVinci Resolve opens too (2026-11-28, with a timeline start since
+  2026-11-30); its XML is still unsupported. Descript and Premiere Pro transcripts are not
+  supported (dropped 2026-11-30): they open as untimed text like any other.
 
 - **TXT without timestamps opens in Edit Transcript as lines with no timing (2026-11-25):** Export
   has a *Timestamps in TXT* option (on by default). With it off, TXT lines have no
