@@ -2667,6 +2667,87 @@ Tests: the ratio is 1.5 in the merge engine, the API, both actions and both CLI 
 suspected bleed with one side 1.7 times louder is marked by default and not at 2.0. Page tag
 `app.js?v=67`.
 
+## No room for an added line, and exports always in start order (2026-11-30)
+
+**No room for an added line.** Before, a line added where the next line starts at once still got
+2 seconds and overlapped it (the decision in "An added line lands in the gap after its line",
+2026-11-28). That is no longer the default. Edit Transcript's toolbar has a setting beside
+*+ Add line at end*, **When there's no room**, used by every row's **+** and by *+ Add line at end*
+on every tab with the editor, and remembered with the page's other settings once changed:
+
+- **Refuse** (the default): nothing is added, and a red line says why and how to switch, under the
+  row whose **+** was pressed or beside the toolbar's button: "No room for a new line here: the
+  next line starts less than 1 second after this one ends. To add one anyway, set "When there's no
+  room" to "Make room", and the lines around it will be moved apart."
+- **Make room**: the end of the line it follows and the start of the next line are moved apart,
+  half each, to open 1 second for the new line. Neither is left shorter than 1 second; where one
+  can't give its half, the other gives more. After 0 to 5 s with the next line at 5 to 9 s:
+  0 to 4.5, the new line 4.5 to 5.5, the next 5.5 to 9. When the two together can't open 1 second
+  (both are short), nothing is added, and a red line says so.
+
+Settled:
+
+- **No room means a gap under 1 second** (`MIN_LINE_SECONDS`, one constant per side, in
+  `frontend/app.js` and `backend/actions.py`), not just a gap of zero. A shorter line is of little
+  use, and Export's default *Min dur* of 1 second would stretch its subtitle over the next line
+  anyway. A gap of 1 to 2 seconds still gives a line that fills it, and a longer one 2 seconds.
+- **The made-room line is 1 second long, and a moved line keeps at least 1 second**: the same
+  constant, so one number to change.
+- **The next line** is chosen as before: the first line of any speaker starting at or after the new
+  line's start, wherever it sits in the list. Only that one line moves; a line already under way is
+  left alone, as is a second line starting at exactly the same moment.
+- **A moved line is treated as a time changed by hand**: it loses its safe cut times (`safe_start`,
+  `safe_end`) and its unsafe cut marks, so Export with safe cut times writes it at its own times.
+  Its words and other flags stay as they are, as with a hand edit.
+- **Undo**: the editor has no undo, so there is nothing to undo as one step. Escape in a row's text
+  still puts back only that row.
+
+`edit-lines --add-after N` (`add_after` for MCP) follows the same rule with `--no-room refuse|make-room`
+(`no_room`, default `refuse`). **This changes its default**: where it used to add an overlapping
+2-second line, it now refuses, in one sentence that names the option: "no room for a new line after
+line 5: line 6 starts less than 1 second after it would start (14 s); to add one anyway, set
+no_room to make-room (--no-room make-room) and the lines around it are moved apart". With
+`make-room`, the result's `moved_lines` gives each moved line's number (as `get-transcript` now
+numbers it) and its new start and end. A `--start` given is kept: only the next line moves. A
+`--start` and `--end` given are used as given, room or not. The rule sits side by side in
+`newLineEnd` / `makeRoom` (page) and `_new_line_end` / `_make_room` (`actions.py`), in the same
+order of arithmetic, so they give the same times; a test runs the page's own code in Node against
+`edit_lines` for each case.
+
+Found, not changed: SRT writes a line with word timings at its words' times, not its line times,
+so a line end moved by hand or by *Make room* still ends at its last word in an SRT (TXT, CSV and
+JSON use the line times). A made-room line can therefore still overlap the line before in an SRT
+by up to the time that line gave.
+
+**Exports always in start order.** Before, every export wrote the lines in list order, and the
+editor can leave the list out of order: an added line goes straight after the line it follows even
+where another speaker's line started earlier, and a start changed by hand doesn't move its row.
+Confirmed with a list out of order: the page's download (each format, and the zip of several),
+Export into a folder, the CLI and MCP `export`, and a Batch project's files all came out in list
+order, in SRT, TXT, CSV and JSON alike. Label Track uses the same editor and export.
+
+Now `export_times` in `backend/app/export.py`, which every one of those paths already goes
+through, also puts the lines in start order, ties by end, as the merge does. It sorts what is
+written, not the editor's list: rows don't jump while editing, and the line numbers `edit-lines`
+takes (`--line N`, `--add-after N`) still count the list as `get-transcript` shows it. The order is
+by the times written, so with safe cut times chosen, by those. A line with no timing stays after the
+line before it instead of going to the top at 0. The JSON export is sorted too, so a JSON opened
+again later has the same order as the SRT made with it; the `.json` that `edit-lines` writes is the
+edited list, not an export, and keeps the list's order. SRT numbering counts up in the written
+order, and *Name only on speaker change* now compares each subtitle with the one before it in time:
+with a list out of order it used to compare with the row above, which was wrong. Padding, safe cut
+times and *Min dur* look at one line at a time, so no other export step depended on the order.
+
+Checked: 482 tests pass (29 new: refuse, make room with both lines giving, one that can't, the next
+line that can't, too short to give, a tiny gap, a 1-second gap, the last line, a line under way,
+the next line earlier in the list, before the first line, a given start, flags and safe cut times
+of moved lines, the page and `edit_lines` agreeing, the CLI and MCP option and refusal; exports in
+start order through every path and format). `app.js` passes `node --check`. In the page (Edge,
+headless, muted, own server on its own port): the refusal under the row and beside the toolbar
+button, the setting kept after a reload, a made-room add (0 to 4.5, 4.5 to 5.5, 5.5 to 9), and an
+Export into a folder after it, in SRT, TXT, CSV and JSON, in start order although the list was not.
+Page tag `app.js?v=68`.
+
 ## Partial / outstanding (v1 polish)
 
 - **FR-MG-4 bleed (P1):** detection flags `bleed_suspected`; the louder mic's line is marked

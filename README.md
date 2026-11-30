@@ -106,7 +106,9 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   destructively — toggle them back anytime) alongside the destructive **remove a speaker and all
   their lines**, add/remove lines (a row's **+** adds a line after it, starting where it ends and
   2 seconds long, or shorter to end where the next line starts; *+ Add line* adds one after the
-  last line), keyboard shortcuts, conflict highlighting (review tags in an
+  last line; where the next line starts less than 1 second later, **When there's no room** either
+  refuses, the default, or makes room by moving that line's end and the next line's start apart,
+  half each, to open 1 second, neither left under 1 second), keyboard shortcuts, conflict highlighting (review tags in an
   auto-hiding **Notes** column — present only when a line is flagged), a **Show** switch above the
   table (*All lines*, *Flagged lines* — overlap, possible bleed, backchannel — or *Can't cut in
   silence*, each with its count; a view only: edits, added and deleted lines work as usual, lines
@@ -179,7 +181,8 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   words keep their exact times, changed ones are estimated from their neighbours; a heavy rewrite
   falls back to even spacing), *spread evenly*, or *one subtitle per line* (exact start/end, may
   exceed Max lines). Backchannels keep their parentheses in SRT.
-  Speakers toggled off in the editor are dropped from whichever format you export. Files are named
+  Speakers toggled off in the editor are dropped from whichever format you export. Every format
+  writes the lines in start order (ties by end), whatever their order in the editor. Files are named
   **`<name> Transcript (M-D-YYYY h-mm AMPM)`** so they're self-describing (batch auto-exports use it;
   the interactive Export filename is pre-filled with it and editable).
 - **Caching** — WhisperX output is cached by file hash + model + alignment + language, so re-runs
@@ -367,8 +370,10 @@ place, so edits in a row go `--out talk-edited.json` once, then `edit-lines talk
 `--add-after N` (`add_after` for MCP) adds a line after line N, placed as Edit Transcript places
 it: it starts where line N ends and lasts 2 seconds, or less to end where the next line starts
 (the first line of any speaker starting at or after that point; a line already under way doesn't
-count). When a line starts exactly there, it still gets 2 seconds and overlaps it. After a line
-with no timing, the new line has none either. `--text` and `--speaker` (default: line N's
+count). Where that line starts less than 1 second later there is no room: by default nothing is
+added and the answer says so; `--no-room make-room` (`no_room` for MCP) moves line N's end and the
+next line's start apart, half each, to open 1 second (neither left under 1 second), and the
+result's `moved_lines` gives their numbers and new times. After a line with no timing, the new line has none either. `--text` and `--speaker` (default: line N's
 speaker) fill it in; `--start` and `--end` set its times instead (a `--start` alone is placed by
 the same rule from there). `--add-after -1` adds it before the first line, starting at 0. The
 result's `added_line` is the new line's number; every later line moves down one. `--add-after`

@@ -1262,11 +1262,17 @@ def test_edit_lines_adds_a_line_after_another(api, tmp_path, capsys):
     assert r == {"changed_lines": 1, "lines": 6, "added_line": 1, "file": str(copy.resolve())}
     assert lines()[1] == {"line": 1, "start": 5.0, "end": 7.0, "speaker": "Ana", "text": "", "flags": []}
     assert lines()[2]["text"] == "b"                                        # later lines move down one
-    # a small gap fills exactly: Ana's 10-12 is now line 3, Bo starts at 12.5
-    actions.edit_lines(str(copy), add_after=3, text="hm", speaker="Bo")
-    assert times(4) == (12.0, 12.5) and lines()[4]["speaker"] == "Bo" and lines()[4]["text"] == "hm"
-    # no room: Bo's line ends at 14, Ana starts at 14: still 2 s, overlapping her
-    actions.edit_lines(str(copy), add_after=5)
+    # a gap under 1 s is no room: Ana's 10-12 is now line 3, Bo starts at 12.5. Refused by default;
+    # make-room takes a quarter second from each side
+    with pytest.raises(actions.ActionError, match="^no room for a new line after line 3: line 4 starts"):
+        actions.edit_lines(str(copy), add_after=3)
+    actions.edit_lines(str(copy), add_after=3, text="hm", speaker="Bo", no_room="make-room")
+    assert times(4) == (11.75, 12.75) and lines()[4]["speaker"] == "Bo" and lines()[4]["text"] == "hm"
+    assert times(3) == (10.0, 11.75) and times(5) == (12.75, 14.0)
+    # no room: Bo's line ends at 14, Ana starts at 14; given times are used as given, overlapping her
+    with pytest.raises(actions.ActionError, match="no room"):
+        actions.edit_lines(str(copy), add_after=5)
+    actions.edit_lines(str(copy), add_after=5, start=14.0, end=16.0)
     assert times(6) == (14.0, 16.0) and lines()[6]["speaker"] == "Bo"
     # after the last line: 2 s
     r = actions.edit_lines(str(copy), add_after=7)
@@ -1276,9 +1282,10 @@ def test_edit_lines_adds_a_line_after_another(api, tmp_path, capsys):
     assert times(1) == (1.0, 1.5)
     actions.edit_lines(str(copy), add_after=0, start=3.0)
     assert times(1) == (3.0, 4.0)                                           # Bo starts at 4
-    # before the first line
-    r = actions.edit_lines(str(copy), add_after=-1, text="intro")
-    assert r["added_line"] == 0 and lines()[0]["text"] == "intro" and times(0) == (0.0, 2.0)
+    # before the first line: Ana starts at 0, so no room; make-room moves her start (there is no line before)
+    r = actions.edit_lines(str(copy), add_after=-1, text="intro", no_room="make-room")
+    assert r["added_line"] == 0 and lines()[0]["text"] == "intro" and times(0) == (0.0, 1.0)
+    assert r["moved_lines"] == [{"line": 1, "start": 1.0, "end": 5.0}]
     assert lines()[0]["speaker"] == "Ana" and len(lines()) == 12
 
     # refusals
@@ -1306,7 +1313,8 @@ def test_edit_lines_adds_a_line_after_another(api, tmp_path, capsys):
     assert actions._new_line_end([], 0.0) == 2.0 and actions.NEW_LINE_SECONDS == 2.0
 
     # the CLI and the MCP server
-    assert cli.main(["--json", "edit-lines", str(copy), "--add-after", "-1", "--text", "cli", "--speaker", "Cy"]) == 0
+    assert cli.main(["--json", "edit-lines", str(copy), "--add-after", "-1", "--text", "cli", "--speaker", "Cy",
+                     "--start", "0", "--end", "1"]) == 0
     assert json.loads(capsys.readouterr().out)["added_line"] == 0
     assert lines()[0]["text"] == "cli" and lines()[0]["speaker"] == "Cy"
     a = cli.build_parser().parse_args(["edit-lines", "x", "--add-after", "3", "--start", "1.5", "--end", "2"])
