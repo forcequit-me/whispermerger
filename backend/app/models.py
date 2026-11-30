@@ -55,6 +55,17 @@ class Track(BaseModel):
     track_index: int
     speaker: str
     selected: bool = True
+    # The other tracks of the same file (their track_index) whose voices this track's microphone picks
+    # up as bleed, as the user said. On a suspected bleed between them the merge prefers the source
+    # track's line instead of the louder one. Left out of the JSON when empty, the default.
+    bleed_from: list[int] = Field(default_factory=list)
+
+    @model_serializer(mode="wrap")
+    def _leave_out_no_bleed_from(self, handler):
+        data = handler(self)
+        if not data.get("bleed_from"):
+            data.pop("bleed_from", None)
+        return data
 
 
 class InputSource(BaseModel):

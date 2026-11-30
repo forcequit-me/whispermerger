@@ -1307,3 +1307,92 @@ def test_edit_lines_adds_a_line_after_another(api, tmp_path, capsys):
         _mcp("edit_lines", {"source": str(copy), "add_after": 0, "line": 1})
     assert cli.main(["edit-lines", str(copy), "--add-after", "0", "--delete"]) == 1
     assert "not both" in capsys.readouterr().err
+
+
+def test_a_declared_bleed_source_reaches_the_merge_on_every_path(api, two_stream_file, tmp_path, capsys):
+    """Both tracks say "hello" at once (a bleed) and are about as loud: by loudness neither line is
+    preferred; told that track 2 picks up track 1, track 1's line is."""
+    from mcp.server.mcpserver.exceptions import ToolError
+    f = str(two_stream_file)
+    pref = lambda t: [ln["speaker"] for ln in t["lines"] if "preferred" in ln["flags"]]
+    run = lambda **kw: actions.get_transcript(actions.transcribe([f], wait=True, **kw)["job_id"])
+    plain = run()
+    assert pref(plain) == [] and all("bleed_suspected" in ln["flags"] for ln in plain["lines"])
+    assert pref(run(bleed_from=["2:1"])) == ["Speaker 1"]
+    assert pref(run(bleed_from=["1:2"], names=["Host", "Guest"])) == ["Guest"]
+    assert pref(run(bleed_from=["1:2", "2:1"])) == []                     # both ways: loudness decides
+    assert len(run(bleed_from=["2:1"])["lines"]) == 2                     # flag only, nothing removed
+
+    # the transcript records it on the track, in the file's own track numbers (track_index), and only there
+    full = actions.get_transcript(actions.transcribe([f], wait=True, bleed_from=["2:1"])["job_id"], full=True)
+    assert [t.get("bleed_from") for t in full["sources"][0]["tracks"]] == [None, [0]]
+    full = actions.get_transcript(actions.transcribe([f], wait=True)["job_id"], full=True)
+    assert all("bleed_from" not in t for t in full["sources"][0]["tracks"])
+
+    # refusals, in one sentence each, before anything starts
+    for bad, msg in ((["2:2"], "bleed_from 2:2 names one track twice: a track can't pick up bleed from itself"),
+                     (["3:1"], "bleed_from 3:1 names track 3, but two_stream.mkv has 2 tracks"),
+                     (["2:3"], "bleed_from 2:3 names track 3, but two_stream.mkv has 2 tracks"),
+                     (["2-1"], "bleed_from '2-1' isn't TRACK:SOURCE")):
+        with pytest.raises(actions.ActionError, match=msg):
+            actions.transcribe([f], bleed_from=bad)
+        with pytest.raises(actions.ActionError, match=msg):
+            actions.run_batch([f], projects=[{"paths": [f], "bleed_from": bad}])
+        with pytest.raises(ToolError, match=msg):
+            _mcp("transcribe", {"paths": [f], "bleed_from": bad})
+        with pytest.raises(ToolError, match=msg):
+            _mcp("run_batch", {"paths": [f], "bleed_from": bad})
+    assert cli.main(["transcribe", f, "--bleed-from", "3:1"]) == 1
+    assert "bleed_from 3:1 names track 3" in capsys.readouterr().err
+    assert not api.app.state.batches._batches
+
+    # the batch-wide statement, a project's own over it, and the projects without
+    b = actions.run_batch([f], out=str(tmp_path), formats=["json"], bleed_from=["2:1"], wait=True,
+                          projects=[{"paths": [f], "bleed_from": ["1:2"]}, {"paths": [f], "per_file": False},
+                                    {"paths": [f], "bleed_from": None}])
+    assert [pref(actions.get_transcript(b["batch_id"], project=1, file=1)),
+            pref(actions.get_transcript(b["batch_id"], project=2, file=1)),
+            pref(actions.get_transcript(b["batch_id"], project=3)),
+            pref(actions.get_transcript(b["batch_id"], project=4, file=1))] == [
+        ["Speaker 1"], ["Speaker 2"], ["Speaker 1"], []]
+    written = json.loads(next(tmp_path.rglob("*.json")).read_text("utf-8"))
+    assert any(t.get("bleed_from") for t in written["sources"][0]["tracks"])
+    # a retry runs the merge again with the same statement
+    actions.retry_batch(b["batch_id"], projects=[2], file=1)
+    _until(lambda: actions.get_batch(b["batch_id"])["status"] == "done")
+    assert pref(actions.get_transcript(b["batch_id"], project=2, file=1)) == ["Speaker 2"]
+
+    # MCP and the CLI take the same thing
+    job = _mcp("transcribe", {"paths": [f], "bleed_from": ["2:1"], "wait": True})
+    assert pref(actions.get_transcript(json.loads(job.content[0].text)["job_id"])) == ["Speaker 1"]
+    parser = cli.build_parser()
+    assert parser.parse_args(["transcribe", f, "--bleed-from", "2:1,3:1"]).bleed_from == ["2:1", "3:1"]
+    assert parser.parse_args(["transcribe", f]).bleed_from is None
+    assert parser.parse_args(["run-batch", "d", "--bleed-from", "2:1"]).bleed_from == ["2:1"]
+    assert "TRACK:SOURCE" in parser._subparsers._group_actions[0].choices["transcribe"].format_help()
+
+
+def test_a_changed_bleed_source_is_merged_again_from_cached_transcriptions(api, two_stream_file, tmp_path,
+                                                                           monkeypatch):
+    """Only the transcriptions are cached, never the merged result, so a changed statement is never stale."""
+    from app.cache import Cache, cache_key
+    api.app.state.cache = Cache(tmp_path / "cache")
+    fresh = []
+
+    def cached(wav, cache=None, **_kw):
+        key = cache_key(wav, "stub", "stub")
+        if (hit := cache.get(key)) is not None:
+            return hit
+        fresh.append(wav)
+        cache.put(key, _stub_transcribe(wav))
+        return _stub_transcribe(wav)
+
+    monkeypatch.setattr(routes.api, "transcribe_track", cached)
+    f = str(two_stream_file)
+    pref = lambda **kw: [ln["speaker"] for ln in actions.get_transcript(
+        actions.transcribe([f], wait=True, **kw)["job_id"])["lines"] if "preferred" in ln["flags"]]
+    assert pref() == [] and len(fresh) == 2
+    assert pref(bleed_from=["2:1"]) == ["Speaker 1"]
+    assert pref(bleed_from=["1:2"]) == ["Speaker 2"]
+    assert pref() == []
+    assert len(fresh) == 2                                     # every later run came from the cache
