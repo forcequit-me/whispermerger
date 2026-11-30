@@ -262,7 +262,9 @@ split also prints to the server console as a scrollback record (`[timing] <file>
 - **Transcribe & Merge** — one-off: pick files, label tracks, run, edit, export. The five conflict
   thresholds (backchannel max words, overlap minimum, bleed window, similarity and loudness ratio)
   sit in a closed **Merge settings** section under *Detect conflicts*, as Batch keeps them in its
-  *Merge & subtitle settings*; they are remembered and used whether it is open or closed.
+  *Merge & subtitle settings*; they are remembered and used whether it is open or closed. Both
+  places remember only values you changed, so the rest follow the app's defaults (for bleed: window
+  2 s, similarity 0.7, loudness ratio 1.5, in the CLI and MCP too).
 - **Label Track** — single-track files: add one (or several to sequence), auto-detected speech
   appears on a waveform, label regions per speaker, then transcribe into one transcript.
 - **Edit Transcript** — load a WhisperMerger transcript in any export format (`.json` / `.srt` /

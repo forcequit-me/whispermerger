@@ -137,8 +137,19 @@ def test_bleed_preferred_uses_rms_hook():
 def test_bleed_too_close_to_call_marks_neither():
     text = "lets go ahead and merge this branch now"
     a, b = wx(seg(0.0, 3.0, text)), wx(seg(0.1, 3.1, text))
-    out = merge([a, b], ["A", "B"], rms_fn=lambda i, s, e: [0.5, 0.3][i])   # 1.7x < 2x
+    out = merge([a, b], ["A", "B"], rms_fn=lambda i, s, e: [0.5, 0.4][i])   # 1.25x < 1.5x
     assert all("bleed_suspected" in s.flags and "preferred" not in s.flags for s in out.segments)
+
+
+def test_bleed_prefer_ratio_defaults_to_one_and_a_half():
+    text = "lets go ahead and merge this branch now"
+    a, b = wx(seg(0.0, 3.0, text)), wx(seg(0.1, 3.1, text))
+    rms = lambda i, s, e: [0.51, 0.3][i]                                     # 1.7x louder
+    assert MergeOptions().bleed_prefer_ratio == 1.5
+    out = merge([a, b], ["A", "B"], rms_fn=rms)
+    assert [s.flags for s in out.segments] == [["bleed_suspected", "preferred"], ["bleed_suspected"]]
+    out = merge([a, b], ["A", "B"], options=MergeOptions(bleed_prefer_ratio=2.0), rms_fn=rms)
+    assert [s.flags for s in out.segments] == [["bleed_suspected"], ["bleed_suspected"]]
 
 
 def test_bleed_rms_hook_gets_track_local_time_and_overlap_span():
