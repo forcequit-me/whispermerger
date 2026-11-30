@@ -3404,6 +3404,20 @@ Track recording frees them on release). The line-edge marks are still drawn at C
 before, so on a high-density screen they are a little softer than the waveform.
 
 
+## Clear cache shows the cache's size only (2026-11-30)
+
+The readout under Clear cache in the page header now shows only how much space the cache takes
+("1.2 GB", "340 MB"), and "empty" when nothing is cached; it no longer counts the transcriptions
+(was "42 transcripts · 1.2 GB"). The button's hover text reads "Cached transcriptions: 1.2 GB.
+Delete them so the next run transcribes cold (for benchmarking).", or "Nothing cached". The button
+is still greyed out when nothing is cached. The server's `/api/cache/stats`, the CLI's
+`cache-stats` and the MCP tool `cache_stats` are unchanged: they still give both the count
+(`entries`) and the size in bytes (`bytes`).
+
+**Checked in headless, muted Edge** at 1400 px with an empty cache, one in MB and one in GB (the
+numbers answered inside the browser): the header keeps one line and the tabs don't wrap.
+
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.
