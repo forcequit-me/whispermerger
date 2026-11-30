@@ -677,7 +677,10 @@ function buildToolbar(container, merged) {
     el("option", { value: "refuse", textContent: "Refuse" }),
     el("option", { value: "make-room", textContent: "Make room" }));
   noRoom.value = noRoomMode();
-  noRoom.onchange = () => { SAVED[NO_ROOM_KEY] = noRoom.value; saveSettings(); refuseAdd(container, null, ""); };
+  noRoom.onchange = () => {            // only a choice that differs from the default is remembered
+    if (noRoom.value === "refuse") delete SAVED[NO_ROOM_KEY]; else SAVED[NO_ROOM_KEY] = noRoom.value;
+    saveSettings(); refuseAdd(container, null, "");
+  };
 
   return el("div", { className: "row", style: "margin-bottom:12px" },
     el("span", { className: "muted", textContent: "Speaker:" }), from, to, renameBtn, removeBtn,
