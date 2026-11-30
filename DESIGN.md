@@ -287,6 +287,8 @@ is wrong.
   a capital and a full stop, in conflict red at 12px, beside the control that was pressed: after the
   button in its row, or on a line under a list row that has no room beside its buttons. It stays
   until the next try or a tab switch; it never fades on a timer and never goes in a pop-up.
+- **One exception, Clear cache:** the header has no room for the sentence, so the size under the
+  button reads "couldn't clear" in conflict red and the sentence is the button's hover text.
 - **Endings:** a run the server lost reads "The server no longer knows this run (…), probably because
   it restarted. Press … to run it again." Done reads "Done in 8s · 2 tracks · English 97%" (green),
   canceled reads "Canceled · …" (grey), on every tab.

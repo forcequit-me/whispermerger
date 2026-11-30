@@ -284,6 +284,10 @@ $("#shutdown-btn").onclick = async () => {
 // Wipes the WhisperX-output cache so the next run transcribes cold (e.g. to benchmark real
 // GPU time). Confirm first — afterwards re-runs of the same files are no longer instant.
 // The button shows the cache's size ("1.2 GB", "340 MB") and greys out when there's nothing to clear.
+// A refused clear takes the size's place in red ("couldn't clear", the whole sentence on hover)
+// until the next try or a tab switch, so the header never grows for it.
+let cacheRefusal = "";
+const cacheHint = $("#clear-cache-btn").title;   // the page's own hover text, for when there is no size
 async function refreshCacheStats() {
   const btn = $("#clear-cache-btn"), stat = $("#cache-stat");
   try {
@@ -295,26 +299,27 @@ async function refreshCacheStats() {
     btn.disabled = !s.entries;
     btn.title = s.entries ? `Cached transcriptions: ${size}. `
       + "Delete them so the next run transcribes cold (for benchmarking)." : "Nothing cached";
-  } catch { stat.textContent = ""; btn.disabled = false; }
+  } catch { stat.textContent = ""; btn.disabled = false; btn.title = cacheHint; }
+  stat.classList.toggle("refused", !!cacheRefusal);
+  if (cacheRefusal) { stat.textContent = "couldn't clear"; btn.title = cacheRefusal; }
 }
 refreshCacheStats();
 
 $("#clear-cache-btn").onclick = async (e) => {
   const btn = e.currentTarget;
-  showError(btn, "");
-  if (!(await confirmBox("Delete all cached transcriptions? The next run will transcribe from scratch.", "Clear cache", true))) return;
+  cacheRefusal = "";
+  if (!(await confirmBox("Delete all cached transcriptions? The next run will transcribe from scratch.", "Clear cache", true))) return refreshCacheStats();
   const stat = $("#cache-stat");
-  btn.disabled = true; stat.textContent = "clearing…";
+  btn.disabled = true; stat.textContent = "clearing…"; stat.classList.remove("refused");
   let reason = "";
   try {
     const r = await fetch("/api/cache/clear", { method: "POST" });
     if (!r.ok) reason = await errorText(r);
   } catch (_) { reason = "the server didn't answer"; }
-  // A refusal stays beside the button until the next try or a tab switch.
-  if (reason) showError(btn, failText("clear the cache", reason));
+  cacheRefusal = reason ? failText("clear the cache", reason) : "";
   refreshCacheStats();
 };
-document.querySelectorAll(".tab-btn").forEach((b) => b.addEventListener("click", () => showError($("#clear-cache-btn"), "")));
+document.querySelectorAll(".tab-btn").forEach((b) => b.addEventListener("click", () => { cacheRefusal = ""; }));
 
 // --- tab switching ---------------------------------------------------------------------
 document.querySelectorAll(".tab-btn").forEach((btn) => {

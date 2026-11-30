@@ -3628,6 +3628,45 @@ in actual use put their servers in such a job, and in which console they start t
 console window rather than a hidden one (the same console and the same event).
 
 
+## A refused Clear cache shows under the button (2026-11-30)
+
+A refused clear no longer puts a red sentence in a box under the header. The size under Clear cache
+turns red and reads "couldn't clear", and the whole sentence ("Couldn't clear the cache: the server
+is shutting down.") is the button's hover text. A tab switch or the next press brings the size back,
+also when that press is canceled in the confirm box. When the size can't be read either, as during a
+real shutdown, the readout goes empty and the hover text returns to the page's own. DESIGN.md
+records this as the one exception to its error-sentence rule.
+
+**Checked in headless, muted Edge** at 1400, 1000 and 700 px, the refusal answered inside the
+browser: the header keeps its height, the tab names stay on one line, the red readout and the hover
+text are as above, and after a tab switch the size is back; at 1400 px also Cancel, an accepted
+second try, the size request refused too, and no answer at all. While "couldn't clear" shows, the
+button is 6 px wider (it is longer than "Clear cache"), so the tabs sit that much further left.
+
+**Not checked:** the hover bubble itself (headless Edge draws none; the pointer over the readout does
+land on the button that carries the sentence); a real server shutting down mid-clear; other browsers.
+
+
+## `--json` is accepted after the command name too (2026-11-30)
+
+`cli.py status --json` now works like `cli.py --json status`, for every command and alias and for
+`start`; before, it stopped with "unrecognized arguments: --json" and exit code 2. Both at once is
+fine. `--json` before the name is unchanged. Each command's `--help` now lists the option. The MCP
+server doesn't use the CLI's parser, and no command has a parameter called `json`.
+
+**Checked, without the GPU:** `test_cli_json.py` (every command parsed with it before, after, both
+and neither; same output and same refusal text and exit code from each place; one help line per
+parser); 576 tests pass. The old and the new `cli.py` against a test server on its own port: the same
+exit code, output and error text with `--json` before the name (old) and in either place (new) for
+status, list-models, add-files (file ids aside), the two settings, release-gpu with nothing loaded,
+get-transcript of a file, refusals, and status, shutdown and release-gpu with the server stopped (a
+running server was shut down once, with `--json` after). The parsed request is also the same for
+transcribe, answer, get-progress and get-transcript of a job.
+
+**Not checked:** a real `transcribe`, and a real job's progress, question and transcript (they need
+the GPU).
+
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.
