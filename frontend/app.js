@@ -283,17 +283,17 @@ $("#shutdown-btn").onclick = async () => {
 // --- clear cache -----------------------------------------------------------------------
 // Wipes the WhisperX-output cache so the next run transcribes cold (e.g. to benchmark real
 // GPU time). Confirm first — afterwards re-runs of the same files are no longer instant.
-// The button shows what's cached ("42 transcripts · 1.2 GB") and greys out when there's nothing to clear.
+// The button shows the cache's size ("1.2 GB", "340 MB") and greys out when there's nothing to clear.
 async function refreshCacheStats() {
   const btn = $("#clear-cache-btn"), stat = $("#cache-stat");
   try {
     const r = await fetch("/api/cache/stats");
-    if (!r.ok) throw new Error();   // refused (e.g. shutting down): not a count, so don't say "empty"
+    if (!r.ok) throw new Error();   // refused (e.g. shutting down): not a size, so don't say "empty"
     const s = await r.json();
     const size = s.bytes >= 1e9 ? `${(s.bytes / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(s.bytes / 1e6))} MB`;
-    stat.textContent = s.entries ? `${s.entries} transcript${s.entries === 1 ? "" : "s"} · ${size}` : "empty";
+    stat.textContent = s.entries ? size : "empty";
     btn.disabled = !s.entries;
-    btn.title = s.entries ? `${s.entries} cached transcription${s.entries === 1 ? "" : "s"} (${size}). `
+    btn.title = s.entries ? `Cached transcriptions: ${size}. `
       + "Delete them so the next run transcribes cold (for benchmarking)." : "Nothing cached";
   } catch { stat.textContent = ""; btn.disabled = false; }
 }
@@ -1642,7 +1642,7 @@ function pollJob(jobId, runBtn) {
     } catch (e) {
       // Server briefly unresponsive (first-run model load ties it up) — keep waiting, never freeze.
       $("#progress-msg").textContent = (++fails > 5)
-        ? "still working… first-run model load can take a few minutes (watch the server window)"
+        ? "still working… first-run model load can take a few minutes (server log: backend\\tmp\\server.log)"
         : "working… waiting for the server";
       setTimeout(tick, 1200);
       return;
@@ -3240,7 +3240,7 @@ $("#bench-run").onclick = async () => {
       } catch {
         // Server briefly unresponsive (first-run model load ties it up) — keep waiting, never freeze.
         status.textContent = (++fails > 5)
-          ? "still working… first-run model load can take a few minutes (watch the server window)"
+          ? "still working… first-run model load can take a few minutes (server log: backend\\tmp\\server.log)"
           : "working… waiting for the server";
         await new Promise((res) => setTimeout(res, 1200));
       }

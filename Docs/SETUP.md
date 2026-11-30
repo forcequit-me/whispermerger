@@ -36,6 +36,15 @@ pip install torch==2.6.0 torchaudio==2.6.0 --index-url https://download.pytorch.
 pip install -r backend/requirements.txt -c backend/constraints.txt
 ```
 
+## Start and stop
+
+Double-click `Startup.bat`. Its window closes at once; the server runs in the background with no
+window (it is `whispermerger start`: the same hidden start the CLI and the MCP server use), writes
+its output to `backend\tmp\server.log`, and the page opens in the browser once the server answers.
+If a server is already running, it only opens the page. If the start fails (the `.venv` missing,
+the port taken by another program, no answer within a minute), a message stays up and says why.
+Stop it with `Shutdown.bat` or the **Shutdown** button in the page's header.
+
 ## Dependencies of note
 
 - `ctranslate2 4.4.x` (whisperx caps `<4.5.0`) ships its own CUDA libs.
