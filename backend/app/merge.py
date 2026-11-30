@@ -8,7 +8,9 @@ Conflict hierarchy applied per pair of time-overlapping segments from *different
   FR-MG-1  no overlap          -> interleave by start time (the default; nothing flagged)
   FR-MG-4  bleed               -> near-duplicate text in a small window (mic catching the
                                   other stream); flag `bleed_suspected`, prefer the louder
-                                  source via an optional RMS hook (`preferred`)
+                                  source via an optional RMS hook (`preferred`), or the
+                                  declared source when one track says it picks up the
+                                  other's voice (`bleed_from`)
   FR-MG-2  backchannel         -> short segment fully inside another ("yeah", "right");
                                   flag `backchannel`, render per `BackchannelRender`
   FR-MG-3  genuine overlap     -> multi-second simultaneous speech; flag `overlap`
@@ -125,8 +127,11 @@ def _add_flag(seg: Segment, flag: str) -> None:
 
 
 def _classify_pair(a: Segment, b: Segment, opts: MergeOptions,
-                   loudness: Optional[Callable[[Segment, float, float], float]]) -> None:
-    """Flag a pair of overlapping, different-speaker segments in place per the hierarchy."""
+                   loudness: Optional[Callable[[Segment, float, float], float]],
+                   source: Optional[Segment] = None) -> None:
+    """Flag a pair of overlapping, different-speaker segments in place per the hierarchy.
+    `source`: a or b, when the other one's track is declared to pick up this one's track as bleed
+    (and not the other way round); on a bleed it is then the preferred line, whatever the loudness."""
     # FR-MG-4 bleed: near-duplicate text within a small window.
     if (
         abs(a.start - b.start) <= opts.bleed_window_seconds
@@ -134,7 +139,9 @@ def _classify_pair(a: Segment, b: Segment, opts: MergeOptions,
     ):
         _add_flag(a, "bleed_suspected")
         _add_flag(b, "bleed_suspected")
-        if loudness is not None:
+        if source is not None:
+            _add_flag(source, "preferred")
+        elif loudness is not None:
             # Compare both mics over the same moment: the stretch where the two lines overlap.
             s, e = max(a.start, b.start), min(a.end, b.end)
             ra, rb = loudness(a, s, e), loudness(b, s, e)
@@ -280,6 +287,7 @@ def merge(
     silence_fn: Optional[SilenceFn] = None,
     sound_fn: Optional[SoundFn] = None,
     sound_end_fn: Optional[SoundEndFn] = None,
+    bleed_from: Optional[Sequence[Sequence[int]]] = None,
 ) -> MergedOutput:
     """Merge per-track WhisperX outputs into one conflict-flagged transcript.
 
@@ -301,6 +309,10 @@ def merge(
                that edge gives way to silence, within silence.NUMBER_REACH; with it, lines that start
                or end on a number are widened to cover it (extend_number_edges), before anything else
                looks at their times.
+    bleed_from: optional, per output, the outputs (indices) whose voices that track's microphone is
+               declared to pick up as bleed. On a pair flagged bleed_suspected where one line's track
+               declares the other's and not the reverse, the other (the source) is preferred and
+               rms_fn isn't consulted; declared both ways, or not at all, loudness decides as usual.
     """
     if len(outputs) != len(labels):
         raise ValueError("outputs and labels must be the same length")
@@ -308,6 +320,8 @@ def merge(
     offs = list(offsets) if offsets is not None else [0.0] * len(outputs)
     if len(offs) != len(outputs):
         raise ValueError("offsets must match outputs length")
+    if bleed_from is not None and len(bleed_from) != len(outputs):
+        raise ValueError("bleed_from must match outputs length")
 
     # Parse + offset every track, tagging each segment with its source index so we never
     # compare two segments from the same track against each other.
@@ -338,7 +352,10 @@ def merge(
                 if ix == iy:
                     continue
                 if _overlap_seconds(a, b) > 0:
-                    _classify_pair(a, b, opts, loudness)
+                    picks_b = bool(bleed_from) and iy in bleed_from[ix]    # a's mic hears b's track
+                    picks_a = bool(bleed_from) and ix in bleed_from[iy]
+                    source = (b if picks_b else a) if picks_a != picks_b else None
+                    _classify_pair(a, b, opts, loudness, source)
 
     segments = [seg for _, seg in tagged]
     segments = _apply_backchannel_render(segments, opts.backchannel_render)

@@ -136,6 +136,7 @@ class TrackSelection(BaseModel):
     track_index: int
     speaker: str
     selected: bool = True
+    bleed_from: list[int] = []               # other tracks of this file (track_index) it picks up as bleed
 
 
 class SourceSelection(BaseModel):
@@ -654,11 +655,20 @@ def _prepare_sources(app_state, sources: list[SourceSelection]) -> list[Prepared
         if entry is None:
             raise HTTPException(404, f"unknown file_id {sel.file_id}")
         base: InputSource = entry["source"]
+        have = {t.track_index for t in base.tracks}
+        for t in sel.tracks:
+            for j in t.bleed_from:
+                if j == t.track_index:
+                    raise HTTPException(400, f"track {j + 1} can't pick up bleed from itself")
+                if j not in have:
+                    raise HTTPException(400, f"track {t.track_index + 1} can't pick up bleed from track {j + 1}: "
+                                             f"{base.filename} has no track {j + 1}")
         source = InputSource(
             filename=base.filename,
             duration=base.duration,
             sequence=sel.sequence,
-            tracks=[Track(track_index=t.track_index, speaker=t.speaker, selected=t.selected)
+            tracks=[Track(track_index=t.track_index, speaker=t.speaker, selected=t.selected,
+                          bleed_from=sorted(set(t.bleed_from)))
                     for t in sel.tracks],
         )
         prepared.append(PreparedSource(path=entry["path"], input=source))

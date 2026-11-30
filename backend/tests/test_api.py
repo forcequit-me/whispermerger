@@ -134,6 +134,47 @@ def test_transcribe_flow(client, two_stream_file, monkeypatch):
     assert {s["speaker"] for s in res["segments"]} == {"Speaker 1", "Speaker 2"}
 
 
+def test_a_track_says_which_track_it_picks_up_bleed_from(client, two_stream_file, monkeypatch, tmp_path):
+    """The page's per-track choice: the source's line is preferred, the transcript records it, and the
+    batch carries it too. A track that doesn't exist, or the track itself, is refused in a sentence."""
+    monkeypatch.setattr(routes.api, "transcribe_track", _stub_transcribe)
+    file_id = _add(client, two_stream_file)[0]["file_id"]
+    src = lambda second: [{"file_id": file_id, "tracks": [
+        {"track_index": 0, "speaker": "Desk"}, {"track_index": 1, "speaker": "Mic", "bleed_from": second}]}]
+
+    def result(job_id):
+        deadline = time.time() + 5
+        while client.get(f"/api/progress/{job_id}").json()["status"] not in ("done", "error") and time.time() < deadline:
+            time.sleep(0.02)
+        return client.get(f"/api/result/{job_id}").json()
+
+    res = result(client.post("/api/transcribe", json={"sources": src([0])}).json()["job_id"])
+    assert [(s["speaker"], "preferred" in s["flags"]) for s in res["segments"]] == [("Desk", True), ("Mic", False)]
+    assert [t.get("bleed_from") for t in res["sources"][0]["tracks"]] == [None, [0]]
+    res = result(client.post("/api/transcribe", json={"sources": src([])}).json()["job_id"])
+    assert not any("preferred" in s["flags"] for s in res["segments"])
+    assert all("bleed_from" not in t for t in res["sources"][0]["tracks"])
+
+    for bad, msg in (([1], "track 2 can't pick up bleed from itself"),
+                     ([4], "track 2 can't pick up bleed from track 5: two_stream.mkv has no track 5")):
+        r = client.post("/api/transcribe", json={"sources": src(bad)})
+        assert (r.status_code, r.json()["detail"]) == (400, msg)
+        r = client.post("/api/batch", json={"output_mode": "folder", "output_folder": str(tmp_path),
+                                            "projects": [{"name": "P", "sources": src(bad)}]})
+        assert (r.status_code, r.json()["detail"]) == (400, msg)
+
+    bid = client.post("/api/batch", json={"output_mode": "folder", "output_folder": str(tmp_path), "formats": None,
+                                          "projects": [{"name": "P", "per_file": True, "formats": ["json"],
+                                                        "sources": src([0])}]}).json()["batch_id"]
+    deadline = time.time() + 5
+    while client.get(f"/api/batch/{bid}").json()["status"] != "done" and time.time() < deadline:
+        time.sleep(0.02)
+    import json
+    written = json.loads(next(tmp_path.rglob("*.json")).read_text("utf-8"))
+    assert [("preferred" in s["flags"]) for s in written["segments"]] == [True, False]
+    assert written["sources"][0]["tracks"][1]["bleed_from"] == [0]
+
+
 def test_audition_returns_audio(client, two_stream_file):
     file_id = _add(client, two_stream_file)[0]["file_id"]
     r = client.get(f"/api/audition/{file_id}/0")

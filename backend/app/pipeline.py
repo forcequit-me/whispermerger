@@ -59,6 +59,16 @@ def _sound_end_from(silences: list[TrackSilence]):
     return lambda i, t, side: silences[i].safe_time(t, side, NUMBER_REACH)
 
 
+def _bleed_from(sources: list[InputSource]) -> list[list[int]]:
+    """merge()'s bleed_from: for each selected track, in the order they're transcribed (by source,
+    then track), the outputs of the same file it picks up bleed from. A track not selected has no
+    output, so a declaration naming one does nothing."""
+    at = {(n, t.track_index): k for k, (n, t) in enumerate(
+        (n, t) for n, src in enumerate(sources) for t in src.tracks if t.selected)}
+    return [[at[n, j] for j in t.bleed_from if (n, j) in at]
+            for n, src in enumerate(sources) for t in src.tracks if t.selected]
+
+
 def _extract_into(tmpdir: Path, p: "PreparedSource") -> dict:
     """Extract a source's selected tracks (one ffmpeg pass) into a fresh subdir of `tmpdir`.
     A unique subdir per file keeps prefetched files (which coexist on disk) from colliding on
@@ -136,7 +146,8 @@ def run_merge_pipeline(
         report(0.99, "Merging tracks…")
         return merge(outputs, labels, offsets, options=options, sources=sources,
                      rms_fn=_rms_from(profiles), silence_fn=_silence_from(silences),
-                     sound_fn=_sound_from(silences), sound_end_fn=_sound_end_from(silences))
+                     sound_fn=_sound_from(silences), sound_end_fn=_sound_end_from(silences),
+                     bleed_from=_bleed_from(sources))
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
 
@@ -224,7 +235,8 @@ def run_per_file_pipeline(
                     merged = merge(outputs, labels, [0.0] * len(outputs),
                                    options=options, sources=[p.input], rms_fn=_rms_from(profiles),
                                    silence_fn=_silence_from(silences), sound_fn=_sound_from(silences),
-                                   sound_end_fn=_sound_end_from(silences))
+                                   sound_end_fn=_sound_end_from(silences),
+                                   bleed_from=_bleed_from([p.input]))
                     on_done(i, p, merged)
             except _FileCancelled:
                 on_skip(i, p)
