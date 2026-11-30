@@ -63,6 +63,7 @@ class Job:
     result: Optional[MergedOutput] = None
     error: Optional[str] = None
     reused: bool = False                          # every track came from the cache
+    label_track: bool = False                     # a Label Track run (GET /api/gpu names its kind)
     language: str = ""                            # what Auto-detect chose, e.g. "English 97%"
     question: Optional[dict] = None               # what the job is waiting for the user to answer
     started_at: float = 0.0
