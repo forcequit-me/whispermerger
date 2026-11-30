@@ -584,23 +584,59 @@ _UNSAFE_CUT = ("unsafe_cut_start", "unsafe_cut_end")
 # Top-level key edit_lines puts in the .json files it writes: such a file may be edited in place.
 _EDITED_COPY = "edit_lines_copy"
 NEW_LINE_SECONDS = 2.0  # how long an added line is, at most (as NEW_LINE_SECONDS in the page)
+# The shortest added line, and the least no_room "make-room" leaves a line it shortens: the default
+# shortest subtitle (as MIN_LINE_SECONDS in the page). A gap shorter than this is no room.
+MIN_LINE_SECONDS = 1.0
+NO_ROOM = ("refuse", "make-room")
 
 
-def _new_line_end(segs: list[dict], start: float) -> float:
+def _next_line(segs: list[dict], start: float) -> Optional[int]:
+    """The number of the first line of any speaker to start at or after start (the first in the list
+    on a tie), or None (as nextLine in the page). A line already under way at start doesn't count, as
+    speakers overlap."""
+    nxt = None
+    for k, s in enumerate(segs):
+        if s["start"] >= start and (nxt is None or s["start"] < segs[nxt]["start"]):
+            nxt = k
+    return nxt
+
+
+def _new_line_end(segs: list[dict], start: float) -> Optional[float]:
     """Where a line added at start ends (as newLineEnd in the page): NEW_LINE_SECONDS later, or
-    sooner to end where the next line begins. The next line is the first of any speaker to start at
-    or after start; a line already under way at start doesn't count, as speakers overlap."""
-    nxt = min((s["start"] for s in segs if s["start"] >= start), default=None)
-    if nxt is None or nxt - start >= NEW_LINE_SECONDS:
+    sooner to end where the next line begins. None when there's no room: the next line starts less
+    than MIN_LINE_SECONDS after start."""
+    k = _next_line(segs, start)
+    if k is None or segs[k]["start"] - start >= NEW_LINE_SECONDS:
         return start + NEW_LINE_SECONDS
-    return nxt if nxt > start else start + NEW_LINE_SECONDS   # no room: the full length, overlapping it
+    return segs[k]["start"] if segs[k]["start"] - start >= MIN_LINE_SECONDS else None
+
+
+def _make_room(segs: list[dict], prev: Optional[dict], start: float) -> Optional[tuple[float, float, int]]:
+    """no_room "make-room" where there's no room after start (as makeRoom in the page): the line
+    before (prev, the one the new line follows, or None) gives the end of its time and the next line
+    the start of its, half each, so the new line gets MIN_LINE_SECONDS. Neither is left shorter than
+    MIN_LINE_SECONDS; where one can't give its half, the other gives more. Returns the new line's
+    start and end and the next line's number, or None when the two together can't give enough."""
+    k = _next_line(segs, start)
+    nxt = segs[k]
+    need = MIN_LINE_SECONDS - (nxt["start"] - start)
+    half = need / 2
+    spare = lambda s: max(0, s["end"] - s["start"] - MIN_LINE_SECONDS) if s else 0
+    a, b = min(half, spare(prev)), min(half, spare(nxt))
+    if a < half:
+        b = min(need - a, spare(nxt))
+    elif b < half:
+        a = min(need - b, spare(prev))
+    if a + b < need - 1e-9:
+        return None
+    return start - a, nxt["start"] + b, k
 
 
 def edit_lines(source: str, rename_from: Optional[str] = None, rename_to: Optional[str] = None,
                line: Optional[int] = None, text: Optional[str] = None, speaker: Optional[str] = None,
                start: Optional[float] = None, end: Optional[float] = None,
-               delete: bool = False, add_after: Optional[int] = None, out: Optional[str] = None,
-               project: Optional[int] = None, file: Optional[int] = None,
+               delete: bool = False, add_after: Optional[int] = None, no_room: str = "refuse",
+               out: Optional[str] = None, project: Optional[int] = None, file: Optional[int] = None,
                frame_rate: float = FRAME_RATE) -> dict:
     """Edit a finished transcript of a job, of a batch (with project or file), or a transcript file
     (a WhisperMerger .json, or an .srt, .txt or .csv; a .txt may also be a Descript, Premiere Pro
@@ -619,14 +655,17 @@ def edit_lines(source: str, rename_from: Optional[str] = None, rename_to: Option
     rename_to: the new name for rename_from.
     line: line number from get_transcript (counted from 0) to change with text / speaker / start / end, or delete.
     add_after: line number to add a new line after (-1: before the first line); the lines after it move down one.
-    The new line starts where that line ends and lasts 2 seconds, less if the next line starts sooner;
-    text, speaker (default: that line's speaker), start and end set it instead. Added after a line
-    with no timing, it has none either. The result's added_line is its number.
+    The new line starts where that line ends and lasts 2 seconds, less if the next line starts sooner
+    (at least 1 second: see no_room); text, speaker (default: that line's speaker), start and end set
+    it instead. Added after a line with no timing, it has none either. The result's added_line is its number.
+    no_room: with add_after, when the next line starts less than 1 second after the new line would: "refuse" (the default) adds nothing and says so; "make-room" moves the end of the line before and the start of the next line apart (half each, neither left under 1 second) to open 1 second for the new line, and the result's moved_lines gives their numbers and new times.
     frame_rate: frames per second of a Premiere Pro or DaVinci Resolve transcript's times (as get_transcript).
     A changed text is marked edited, so subtitle timing treats it like an edit made in the app.
     A line whose speaker, start or end changes loses its safe_start and safe_end and its flags
     unsafe_cut_start and unsafe_cut_end, and an added line has none: export with safe_cut then
-    writes that line at its own times."""
+    writes that line at its own times. A line that make-room moves is treated the same way."""
+    if no_room not in NO_ROOM:
+        raise ActionError(f"no_room is one of {', '.join(NO_ROOM)}")
     src = Path(source).expanduser()
     dest = where = None
     if src.suffix.lower() in (".json", *_PARSERS) and src.is_file():
@@ -646,6 +685,7 @@ def edit_lines(source: str, rename_from: Optional[str] = None, rename_to: Option
         merged, where = _result(source, project, file)
     segs = merged["segments"]
     changed = 0
+    moved = []
     if rename_from is not None or rename_to is not None:
         if not (rename_from and rename_to):
             raise ActionError("a rename needs both rename_from and rename_to")
@@ -672,8 +712,28 @@ def edit_lines(source: str, rename_from: Optional[str] = None, rename_to: Option
         else:
             t0 = start if start is not None else (segs[add_after]["end"] if add_after >= 0 else 0.0)
             new = {"start": t0, "end": end if end is not None else _new_line_end(segs, t0), "flags": []}
-            if new["end"] <= t0:
-                raise ActionError(f"the new line's end ({new['end']}) must come after its start ({t0})")
+            if new["end"] is None:
+                k = _next_line(segs, t0)
+                place = f"after line {add_after}" if add_after >= 0 else "before the first line"
+                if no_room != "make-room":
+                    raise ActionError(f"no room for a new line {place}: line {k} starts less than 1 second after "
+                                      f"it would start ({t0:g} s); to add one anyway, set no_room to make-room "
+                                      "(--no-room make-room) and the lines around it are moved apart")
+                prev = segs[add_after] if add_after >= 0 and start is None else None
+                room = _make_room(segs, prev, t0)
+                if room is None:
+                    raise ActionError(f"no room for a new line {place}, even with no_room make-room: the lines around "
+                                      "it are too short to open 1 second between them (each keeps at least 1 second)")
+                new["start"], new["end"], k = room
+                for n, s, side, t in ((add_after, prev, "end", new["start"]), (k, segs[k], "start", new["end"])):
+                    if s is not None and s[side] != t:
+                        s[side] = t
+                        for key in _SAFE_CUT:   # as a time changed by hand (line below)
+                            s.pop(key, None)
+                        s["flags"] = [f for f in s.get("flags", []) if f not in _UNSAFE_CUT]
+                        moved.append((n, s))
+            if new["end"] <= new["start"]:
+                raise ActionError(f"the new line's end ({new['end']}) must come after its start ({new['start']})")
         speaker = speaker if speaker is not None else (ref["speaker"] if ref else "Speaker")
         segs.insert(add_after + 1, {"speaker": speaker, "start": new["start"], "end": new["end"],
                                     "text": text or "", "words": [], "flags": new["flags"]})
@@ -709,6 +769,9 @@ def edit_lines(source: str, rename_from: Optional[str] = None, rename_to: Option
     result = {"changed_lines": changed, "lines": len(segs)}
     if add_after is not None:
         result["added_line"] = add_after + 1
+    if moved:   # numbered as get_transcript now numbers them: those after the new line moved down one
+        result["moved_lines"] = [{"line": n + (n > add_after), "start": round(s["start"], 3), "end": round(s["end"], 3)}
+                                 for n, s in moved]
     if dest is None:
         _api("PUT", where, merged)
         return result
