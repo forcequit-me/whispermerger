@@ -163,6 +163,46 @@ def compute_peaks(wav_path: str | Path, buckets: int = 2000, start: float | None
     return [round(p / scale, 4) for p in peaks]
 
 
+def fine_peaks(wav_path: str | Path, max_values: int = 1_000_000, max_hop: int = 80):
+    """Loudest sample (absolute, 16-bit) per `hop` samples of a mono 16-bit wav, read in blocks so
+    a multi-hour file never lands fully in memory. hop is 80 samples (5 ms at 16 kHz), finer for a
+    file under about 83 minutes so it still gets about `max_values` values (down to one sample a
+    value), and a short file can be zoomed in without steps. 2 bytes a value: 2 MB up to 83
+    minutes, about 4 MB for 3 hours. Returns the uint16
+    array and the seconds per value; peaks_window answers any stretch of it."""
+    import numpy as np
+    import soundfile as sf
+
+    parts = []
+    with sf.SoundFile(str(wav_path)) as f:
+        hop = max(1, min(max_hop, len(f) // max_values))
+        for block in f.blocks(blocksize=hop * 20000, dtype="int16", always_2d=False):
+            a = np.abs(block.astype(np.int32))
+            if a.ndim > 1:
+                a = a.max(axis=1)
+            parts.append(np.maximum.reduceat(a, np.arange(0, len(a), hop)).astype(np.uint16))
+        grain = hop / f.samplerate
+    return (np.concatenate(parts) if parts else np.zeros(0, np.uint16)), grain
+
+
+def peaks_window(fine, grain: float, start: float | None, end: float | None, buckets: int):
+    """`buckets` loudest values (0..1, scaled by the whole file's loudest) for start..end seconds
+    of a fine_peaks array; fewer when the stretch holds fewer values. Returns them with the
+    stretch they really cover, which snaps to the values' grain."""
+    import math
+    import numpy as np
+
+    n = len(fine)
+    i0 = max(0, min(n, int((start or 0) / grain)))
+    i1 = n if end is None else max(i0, min(n, math.ceil(end / grain)))
+    if i1 <= i0:
+        return [], i0 * grain, i0 * grain
+    k = max(1, min(buckets, i1 - i0))
+    vals = np.maximum.reduceat(fine[i0:i1], np.arange(k) * (i1 - i0) // k)
+    scale = float(fine.max()) or 1.0
+    return np.round(vals / scale, 4).tolist(), i0 * grain, i1 * grain
+
+
 LOUDNESS_HOP = 0.05   # seconds per loudness frame
 
 

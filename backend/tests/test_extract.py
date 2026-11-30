@@ -63,6 +63,24 @@ def test_compute_peaks_shape_and_range(tmp_path):
     assert len(first) == 50 and max(first) < 0.6   # quiet first half of the ramp
 
 
+def test_fine_peaks_and_windows(tmp_path):
+    import numpy as np
+    import soundfile as sf
+    from app.extract import fine_peaks, peaks_window
+    # 3 s: loud 0-1 s, silent 1-1.2 s (a 0.2 s gap), quiet after
+    x = np.zeros(16000 * 3, dtype="float32")
+    x[:16000] = 0.8
+    x[int(16000 * 1.2):] = 0.2
+    sf.write(str(tmp_path / "g.wav"), x, 16000, subtype="PCM_16")
+    fine, grain = fine_peaks(tmp_path / "g.wav", max_values=1000)
+    assert grain == 48 / 16000 and len(fine) == 1000 and fine.dtype == np.uint16   # finer than 5 ms: a short file
+    assert fine_peaks(tmp_path / "g.wav", max_values=10)[1] == 0.005                # never coarser than 5 ms
+    vals, a, b = peaks_window(fine, grain, 0.9, 1.4, 50)
+    assert a <= 0.9 and b >= 1.4 and len(vals) == 50
+    assert vals[0] == 1.0 and 0.2 < vals[-1] < 0.3 and min(vals) == 0.0               # the gap shows
+    assert len(peaks_window(fine, grain, None, None, 7)[0]) == 7
+
+
 def test_extracted_audio_context_cleans_up(two_stream_file):
     with extracted_audio(two_stream_file, [0, 1]) as paths:
         assert len(paths) == 2
