@@ -3754,6 +3754,29 @@ checking order kept, never backwards, never outside the line, every word some ti
 has length, exact first start and last end, untouched words exact, and an untouched line the same
 object. The fingerprint test of untouched lines passes with its stored value unchanged.
 
+### The editor's detailed waveform values have a memory limit
+
+**Was.** The first time the editor asks for a file's waveform (`/peaks/{file_id}`), the server
+makes a downmix and keeps the file's fine values (about 5 ms each: about 2 MB a file up to 83
+minutes, 4.3 MB for 3 hours) with that file until the server restarts. Nothing ever dropped them,
+so a long session over many files only grew.
+
+**Now.** The most recently used files' values are kept up to 256 MB in all (`_FINE_PEAKS_KEEP` in
+`backend/app/routes/api.py`, a constant, not a setting); beyond that the least recently used are
+dropped, and a dropped file's values are made again the next time its waveform is asked for. 256
+MB keeps over a hundred typical files (or about 60 three-hour ones) instant, so in normal use
+nothing is remade, while capping the memory at a small part of a working machine's. The file being
+asked for is never the one dropped, even when it alone is over the limit. One file is still
+computed once however many ask at once (its own lock, as before); the bookkeeping has one short
+lock of its own that is never held while waiting for a file, so dropping one file can't deadlock
+with computing another, and an answer being worked out keeps its own reference to the values, so
+dropping them meanwhile can't affect it. What `/peaks` returns is unchanged.
+
+**Checked.** `test_api.py`: with the limit lowered to two files, the least recently used is dropped,
+a file used again survives, the dropped one asked for again gives the same values; a file alone
+over the limit is kept; 16 requests at once for one file make one downmix; 12 requests at once over
+three files with room for one all get the right values and finish.
+
 
 ## Not started / deferred
 

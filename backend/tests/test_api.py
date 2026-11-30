@@ -238,6 +238,56 @@ def test_combined_peaks_are_freed_with_the_file(client, two_stream_file):
     assert client.get(f"/api/peaks/{cid}?buckets=10").status_code == 404
 
 
+def test_fine_peaks_keep_only_the_most_recently_used_files(client, two_stream_file, monkeypatch):
+    """The editor's fine waveform values are kept for the most recently used files up to a total; the
+    oldest beyond it are dropped and simply made again when next asked for."""
+    calls = []
+    real = routes.api.extract_clip
+    monkeypatch.setattr(routes.api, "extract_clip", lambda *a, **k: calls.append(1) or real(*a, **k))
+    ids = [_add(client, two_stream_file)[0]["file_id"] for _ in range(4)]
+    uploads = client.app.state.uploads
+    get = lambda f: client.get(f"/api/peaks/{f}?buckets=500").json()
+    held = lambda: [f for f in ids if "fine_peaks" in uploads[f]]
+    first = [get(ids[0]), get(ids[1])]
+    size = uploads[ids[0]]["fine_peaks"][0].nbytes
+    monkeypatch.setattr(routes.api, "_FINE_PEAKS_KEEP", 2 * size)    # room for two files
+    assert get(ids[0]) == first[0]          # used again: ids[1] is now the oldest
+    get(ids[2])
+    assert held() == [ids[0], ids[2]] and len(calls) == 3
+    assert get(ids[1]) == first[1]          # dropped, made again: the same values
+    assert held() == [ids[1], ids[2]] and len(calls) == 4
+    monkeypatch.setattr(routes.api, "_FINE_PEAKS_KEEP", size // 2)   # one file alone is over
+    get(ids[3])
+    assert held() == [ids[3]]               # the file asked for is never the one dropped
+
+
+def test_fine_peaks_under_many_requests_at_once(client, two_stream_file, monkeypatch):
+    """Many requests at once for one file make its values once; requests for several files at once,
+    with the limit dropping values all the time, all get the right answer and none waits forever."""
+    from concurrent.futures import ThreadPoolExecutor
+    from types import SimpleNamespace
+    calls, delay = [], [0.3]
+    real = routes.api.extract_clip
+    def slow(*a, **k):
+        calls.append(a[0])
+        time.sleep(delay[0])                # every request arrives while the first is still working
+        return real(*a, **k)
+    monkeypatch.setattr(routes.api, "extract_clip", slow)
+    ids = [_add(client, two_stream_file)[0]["file_id"] for _ in range(3)]
+    req = SimpleNamespace(app=client.app)
+    ask = lambda f: routes.api.peaks(req, f, buckets=300, track=None, start=None, end=None)
+    with ThreadPoolExecutor(16) as pool:
+        answers = [r.result(timeout=60) for r in [pool.submit(ask, ids[0]) for _ in range(16)]]
+    assert len(calls) == 1 and all(a == answers[0] for a in answers)
+    size = client.app.state.uploads[ids[0]]["fine_peaks"][0].nbytes
+    monkeypatch.setattr(routes.api, "_FINE_PEAKS_KEEP", size)        # room for one file only
+    delay[0] = 0.0
+    with ThreadPoolExecutor(6) as pool:
+        mixed = [r.result(timeout=60) for r in [pool.submit(ask, ids[k % 3]) for k in range(12)]]
+    assert all(a == answers[0] for a in mixed)     # same recording under each id: the same values
+    assert sum("fine_peaks" in client.app.state.uploads[f] for f in ids) <= 1
+
+
 def test_peaks_for_one_track(client, two_stream_file):
     """Label Track's stacked view: peaks of each stream on its own (440 Hz vs 880 Hz sines)."""
     file_id = _add(client, two_stream_file)[0]["file_id"]
