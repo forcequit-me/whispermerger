@@ -367,6 +367,12 @@ Language above): `get-progress` / `get-batch` then say "waiting for your answer"
 question and its choices, a `--wait` returns with them instead of hanging, and `answer` lets the
 run carry on.
 
+Ctrl+C while a command waits (`transcribe --wait` or `--out`, `run-batch --wait`, `run-benchmark
+--wait`) stops only the waiting: the run carries on on the server. The CLI says so on stderr with
+the run's id and the commands to follow it (`get-progress` / `get-batch`), cancel it (`cancel`) and
+read or write its result once it is done (`get-transcript`; after `--out`, whose files are then not
+written, the `export` command that writes them). Stdout stays empty and the exit code is 130.
+
 `--no-word-timing` (`word_timing: false` for MCP and the API; `transcribe`, `run-batch` and each
 project of a batch) skips the step that times every word. That step takes about as long as the
 transcription itself, so a file is done in roughly half the time, and no per-language word-timing
