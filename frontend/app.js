@@ -1642,7 +1642,7 @@ function pollJob(jobId, runBtn) {
     } catch (e) {
       // Server briefly unresponsive (first-run model load ties it up) — keep waiting, never freeze.
       $("#progress-msg").textContent = (++fails > 5)
-        ? "still working… first-run model load can take a few minutes (watch the server window)"
+        ? "still working… first-run model load can take a few minutes (server log: backend\\tmp\\server.log)"
         : "working… waiting for the server";
       setTimeout(tick, 1200);
       return;
@@ -3240,7 +3240,7 @@ $("#bench-run").onclick = async () => {
       } catch {
         // Server briefly unresponsive (first-run model load ties it up) — keep waiting, never freeze.
         status.textContent = (++fails > 5)
-          ? "still working… first-run model load can take a few minutes (watch the server window)"
+          ? "still working… first-run model load can take a few minutes (server log: backend\\tmp\\server.log)"
           : "working… waiting for the server";
         await new Promise((res) => setTimeout(res, 1200));
       }
