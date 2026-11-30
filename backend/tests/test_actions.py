@@ -525,6 +525,13 @@ def test_benchmark_runs_and_reports(api, monkeypatch, capsys):
     assert json.loads(capsys.readouterr().out)["results"][0]["speed_x"] == 22.0
 
 
+def test_get_benchmark_refuses_the_id_of_a_transcription(api, two_stream_file):
+    """A transcription job's id isn't read as a Benchmark run (its transcript as the "results")."""
+    job = actions.transcribe([str(two_stream_file)], wait=True)["job_id"]
+    with pytest.raises(actions.ActionError, match=f"404: {job} isn't a Benchmark run"):
+        actions.get_benchmark(job)
+
+
 def test_a_benchmark_canceled_or_failed_part_way_keeps_what_it_timed(api, monkeypatch, capsys):
     """The real benchmark.run with a fake model: the first model is timed, then the run is canceled
     (or the next model fails). get_benchmark has that first model and the run's status; --wait

@@ -1284,6 +1284,8 @@ def benchmark_result(request: Request, job_id: str) -> dict:
     job = request.app.state.jobs.get(job_id)
     if job is None:
         raise HTTPException(404, "unknown job")
+    if job_id not in request.app.state.benchmarks:      # a transcription's or Label Track's job
+        raise HTTPException(404, f"{job_id} isn't a Benchmark run")
     return {"status": job.status,
             "expected": {"English": benchmark.SENTENCE, "European Portuguese": benchmark.PT_SENTENCE},
             "results": job.result or request.app.state.benchmarks.get(job_id, [])}

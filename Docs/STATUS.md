@@ -3404,6 +3404,140 @@ Track recording frees them on release). The line-edge marks are still drawn at C
 before, so on a high-density screen they are a little softer than the waveform.
 
 
+## The MCP server from a real client, and Ctrl+C in the caller's console (2026-11-30)
+
+A checking pass, no new features. Own server on its own port (8763), its own cache and settings (the
+server keeps both under `backend/tmp` of the checkout it runs from, so a separate checkout has its
+own; uploads too), the smallest model on disk (`tiny`, set with `use_model` and put back to
+`large-v3` afterwards), and two-track test files of 18 to 29 s made with `bleed_sim.py`'s voices
+(written to files, never played). Nothing was downloaded or removed.
+
+### Check 1: `mcp_server.py` driven by the official `mcp` client (2.3.0, already in the venv)
+
+The MCP server was started as a client starts it, `.venv\Scripts\python.exe backend\mcp_server.py`,
+with the port in its environment, and spoken to over stdio by `ClientSession` / `stdio_client`.
+Initialize took 1.5 s; 28 tools listed, each with its docstring as description and annotations
+(read-only for the 8 readers, destructive for `remove_model`, `clear_cache`, `shutdown`).
+
+**Schemas.** Every parameter has a type (lists with their item type, `projects` as a list of
+objects) and the right default; required means required. No parameter carries a `description` of
+its own: their explanations are in the tool description, from the docstring's `name: text` lines
+(the CLI's help reads the same lines). Left unexplained there are only the self-evident ones (an id,
+`paths`, `source` in a few tools) and `run_batch`'s `formats` and `wait`, `export`'s `filename`.
+
+**Per tool** (time is the tool call as the client saw it; everything ran against the same server
+as the CLI comparison):
+
+| tool | calls | result | time |
+|---|---|---|---|
+| status | down, idle, paused job, before/after shutdown | right fields; `running: false` when down | 0.0 to 0.5 s |
+| list_models | speech, word-timing, installed only, settings before/after, wrong `kind` | as CLI; wrong kind refused in words | 12.4 s when it started the server, then 0.1 s |
+| use_model | `whisper:tiny` (on disk), back, unknown id | switched; unknown refused (404 unknown model) | 0.2 s |
+| add_files | one file, a missing file | tracks listed; missing: "404: not a file: ..." | 0.3 s |
+| transcribe | plain, `wait`, `out`, auto-detect, missing file, wrong types, no paths | job id at once; waiting ones "done" with elapsed, files, "English 100%" | 0.1 s; waiting 1 to 12 s |
+| get_progress | polled to done, paused, canceled, unknown id | right states; "paused · GPU released" | under 0.2 s |
+| get_transcript | job, job full, batch file, .json file, .srt file, edited copy, canceled job, batch id alone, unknown | right lines; refusals in words | under 0.1 s |
+| edit_lines | job: rename, change line 1, add after 0, delete last, line 999; file: no out, rename to out, three edits in place on the copy, .srt to out, out = source | all as documented; refusals in words | under 0.05 s |
+| export | job to SRT/TXT/CSV/JSON, edited copy to SRT/TXT/CSV, onto its own source, format doc | files byte-identical to the CLI's; refusals in words | under 0.05 s |
+| cache_stats, clear_cache | before/after runs, own cache only | counts right | under 0.05 s (2.6 s when it started the server) |
+| run_batch, get_batch | two files; three files; `wait` with `out` | done, counts and rows right | 0.2 s; waiting 4.2 s |
+| pause, resume, cancel | a job and a batch while running; unknown id | paused (GPU released), resumed, canceled | under 0.1 s |
+| retry_batch | nothing failed; right after a cancel; after it settled | "nothing failed or canceled to retry"; "still stopping; try again"; reran and finished | under 0.1 s |
+| release_gpu | idle twice, job running, job paused, batch pausing, server down | released then nothing to release; refused in words 3 times; "nothing to release" when down | under 0.2 s |
+| set_my_languages, set_auto_portuguese, set_pt_punctuation | set, read back, wrong value, put back | read back right; `fr` refused; all three back to empty / none / off | under 0.05 s |
+| get_benchmark | unknown id; a transcription job's id | unknown refused; the job id was taken for a benchmark (fixed, below) | under 0.05 s |
+| answer | a job that asks nothing | "409: that job isn't waiting for an answer" | 0.02 s |
+| shutdown | running, again when down | `stopped: true`, then `running: false` | 0.03 s |
+
+Wrong calls all came back as a tool error with one readable reason, never a hang or a stack trace:
+unknown job / batch ids, a missing file, `line` 999, out = source, export onto its source, format
+`doc`, `kind` foo, variant `fr`, an unknown tool name. Badly typed or missing parameters (`paths` as
+a string, `tracks: ["one"]`, `line: "abc"`, no `paths`) are refused by the SDK before the tool runs,
+with Pydantic's text: one line naming the field and the problem, then a line with the error type
+and a link to pydantic.dev. Readable, but not WhisperMerger's own wording.
+
+**MCP against the CLI** (`cli.py --json <command>`, same server, same moment): 36 requests
+compared. The answers are the same JSON in every case: status, list-models, cache-stats, add-files
+(file ids aside), get-progress, get-transcript (job, full, after edits, .json and .srt files, edited
+copy, batch file), release-gpu, get-batch (done, paused, after retry), the settings, and all
+exported files byte for byte. The differences:
+
+- MCP returns that JSON as text. Only `add_files` also has structured content (`{"result": [...]}`,
+  with an output schema); the 27 others return a plain `dict`, for which the SDK makes no structured
+  content, so a client reads the text as JSON.
+- A refusal is a tool error reading "Error executing tool <name>: <reason>"; the CLI prints
+  "error: <reason>" on stderr, nothing on stdout, exit code 1. The reason is the same text.
+- Badly typed values: Pydantic's text over MCP, argparse's over the CLI ("argument --line: invalid
+  int value: 'abc'"; for a list option "invalid <lambda> value: 'one'", since its type is a lambda);
+  exit code 2. `transcribe` with no file is "Field required" over MCP and "no audio or video files
+  found in those paths" from the CLI.
+- The CLI prints progress lines on stderr while it waits; over MCP a waiting call says nothing
+  until it ends (no progress notifications).
+- `--json` goes before the command: `cli.py --json status`. After it (`cli.py status --json`) the
+  CLI stops with "unrecognized arguments: --json" and exit code 2.
+
+**Nothing else reaches the protocol stream.** Over every session above, the client's parser saw
+no line that wasn't a protocol message. The SDK moves the process's standard output to standard
+error while it serves; tried on purpose inside a tool call, a warning and a child process's output
+went to the error log, and a `print()` stayed in its buffer until the process ended, after the last
+message. The MCP path itself prints nothing (`progress_out` is left off), and the server it starts
+writes to `backend/tmp/server.log`.
+
+### A client that goes away
+
+- **Official Python client: the server it started dies with it.** That client puts the MCP server
+  in a Windows job object that kills every member when the client closes, and the WhisperMerger
+  server that `mcp_server.py` starts (`ensure_server()`) is born inside that job. Seen: the server's
+  process and its own children were members of the client's job; when the session closed, port 8763
+  stopped answering and the server log ended without a shutdown. A run in progress is lost with it
+  (a `transcribe` that waited, cut off: server gone). A server that was already running, started by
+  the CLI or the app, is not in the job and stays up. Started the way Node-based clients start a
+  server (`child_process.spawn`, whose job lets grandchildren leave it), the server outlived the
+  client. Not fixed: `CREATE_BREAKAWAY_FROM_JOB` in `ensure_server()` doesn't help, since this job
+  doesn't allow leaving it; the way out would be starting the server through something outside
+  the job, a change of its own.
+- **A client that just closes the pipe** (server already running): the run carries on, and the MCP
+  server process stays until the call it was serving ends (20 s and more with the job paused), then
+  exits within a second. Nothing is canceled.
+
+### Check 2: Ctrl+C and closing the console
+
+Each case ran in a real console of its own (`CREATE_NEW_CONSOLE`, window hidden, closed afterwards).
+The event was delivered by a helper that attaches to that console: `GenerateConsoleCtrlEvent(CTRL_C_EVENT, 0)`,
+which every process in the console receives, as when Ctrl+C is typed; for the close, `WM_CLOSE` to
+the console window, as its X button (Windows then sends the close event and ends the console's
+processes). The console's first process turns Ctrl+C handling on, as a console the user opens has
+it, and logged each Ctrl+C it got, so delivery is seen, not assumed. Survival: the server's process
+id on the port before and after, and an answered `status`. The run was four test files joined into
+one job (about 88 s of audio, 8 tracks), the event sent while it said "Transcribing track 1/8".
+
+| case | event | caller afterwards | server process id before / after | `status` | the job |
+|---|---|---|---|---|---|
+| a: `cache-stats` started the server and ended | Ctrl+C in that console (received there) | had ended, exit 0 | 30384 / 30384 | running | none |
+| b: `transcribe ... --wait` waiting | Ctrl+C | CLI ended at once, exit code 130, printed nothing more | 35868 / 35868 | running, the job listed | kept running, done in 19 s |
+| c: `transcribe ... --wait` waiting | console window closed | CLI and the console's processes ended | 32532 / 32532 | running, the job listed | kept running, done in 20 s |
+| d: the MCP server in that console, its `transcribe` (wait) running | Ctrl+C (the MCP server got it: `KeyboardInterrupt` on its stderr) | MCP server stopped answering, neither the waiting call nor a new `status`; it exited only when its input pipe was used or closed, code 0xC000013A, with a traceback on stderr | 8820 / 8820 | running | kept running, done in 19 s; its answer never reached the client |
+
+In case b the CLI prints no job id (`--json` prints only at the end) and no word about the run
+carrying on, so the person who pressed Ctrl+C has a job still using the GPU that only `status`
+shows; with `--out`, the files are never written (the CLI writes them after the wait).
+
+### Fixed
+
+- `get_benchmark` (`GET /api/benchmark/{id}`) took any job id: a transcription's id came back as a
+  benchmark with that job's status and its transcript as the "results". It now answers
+  "404: <id> isn't a Benchmark run" for a job that isn't one. The page reads only its own benchmark
+  ids. Test: `test_get_benchmark_refuses_the_id_of_a_transcription`. 526 tests pass.
+
+### Not checked
+
+`download_model`, `cancel_download` and `remove_model` (they download or delete); `run_benchmark`
+(it times all 17 speech models on disk from cold, well over a few minutes); `answer` to a real
+question (it needs a language whose word-timing model is a big download). Whether the MCP clients
+in actual use put their servers in such a job, and in which console they start them; Ctrl+C in a visible
+console window rather than a hidden one (the same console and the same event).
+
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.
