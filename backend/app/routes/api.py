@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import itertools
 import os
 import re
 import subprocess
@@ -504,6 +505,29 @@ def _prune_oldest(folder: Path, keep: int) -> None:
             pass
 
 
+# The editor's fine waveform values (2 bytes a value: about 2 MB a file up to 83 minutes, 4.3 MB for
+# 3 hours) are kept for the most recently used files up to this total, so well over a hundred
+# typical files stay instant while a long session can't grow without end; remaking a dropped file's
+# values is one downmix. Tests lower it.
+_FINE_PEAKS_KEEP = 256 * 2**20
+# _fine_lock guards every entry's "fine_peaks" and "peaks_used". It is only held briefly and taken
+# last, never while waiting for a file's peaks_lock, so dropping one file can't deadlock with another.
+_fine_lock = threading.Lock()
+_fine_clock = itertools.count()    # "peaks_used": higher is more recent
+
+
+def _drop_fine_peaks(uploads: dict, keep: dict) -> None:
+    """Drop the least recently used files' fine peaks until those kept fit in _FINE_PEAKS_KEEP; never
+    `keep`'s (the file just asked for), even when it alone is over. Call with _fine_lock held."""
+    held = sorted((e for e in list(uploads.values()) if "fine_peaks" in e), key=lambda e: e["peaks_used"])
+    total = sum(e["fine_peaks"][0].nbytes for e in held)
+    for e in held:
+        if total <= _FINE_PEAKS_KEEP:
+            break
+        if e is not keep:
+            total -= e.pop("fine_peaks")[0].nbytes
+
+
 @router.get("/peaks/{file_id}")
 def peaks(request: Request, file_id: str, buckets: int = 2000, track: int | None = None,
           start: float | None = None, end: float | None = None) -> dict:
@@ -512,7 +536,9 @@ def peaks(request: Request, file_id: str, buckets: int = 2000, track: int | None
     makes a full-length downmix, keeps its fine peaks (about 5 ms a value, see fine_peaks) with
     the file and deletes the wav; every call, whole file or a `start`/`end` window (zoomed in),
     is then answered from those values, scaled by the file's loudest point, with the `start` and
-    `end` they really cover and their `grain` (seconds a value).
+    `end` they really cover and their `grain` (seconds a value). The most recently used files'
+    values are kept up to _FINE_PEAKS_KEEP in all (see _drop_fine_peaks); a dropped file's are
+    made again when next asked for.
     `track`: one stream only (Label Track's stacked view), from the same full-track wav Label
     Track already extracts, so it's freed with the file (/release). With `start`/`end` it's just
     that window (zoomed in), scaled by the whole track's loudest point so it matches; not cached."""
@@ -530,17 +556,23 @@ def peaks(request: Request, file_id: str, buckets: int = 2000, track: int | None
         scale = max(cache[whole], default=0.0) or 1.0
         return {"duration": entry["source"].duration, "peaks": [round(p / scale, 4) for p in raw]}
     with entry.setdefault("peaks_lock", threading.Lock()):   # one downmix per file, however many ask
-        if "fine_peaks" not in entry:
+        with _fine_lock:
+            got = entry.get("fine_peaks")
+            entry["peaks_used"] = next(_fine_clock)
+        if got is None:
             out_dir = request.app.state.upload_dir / "peaks"
             out_dir.mkdir(exist_ok=True)
             dest = out_dir / f"{file_id}.wav"
             extract_clip(entry["path"], dest, 0.0, entry["source"].duration,
                          len(entry["source"].tracks))
             try:
-                entry["fine_peaks"] = fine_peaks(dest)
+                got = fine_peaks(dest)
             finally:
                 dest.unlink(missing_ok=True)   # the downmix is only needed for its peaks
-    fine, grain = entry["fine_peaks"]
+            with _fine_lock:
+                entry["fine_peaks"] = got
+                _drop_fine_peaks(request.app.state.uploads, entry)
+    fine, grain = got   # this answer's own reference: dropping the file's values meanwhile can't touch it
     vals, a, b = peaks_window(fine, grain, start, end, buckets)
     return {"duration": entry["source"].duration, "peaks": vals, "start": a, "end": b, "grain": grain}
 
