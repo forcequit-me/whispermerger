@@ -18,6 +18,7 @@ import inspect
 import json
 import os
 import re
+import subprocess
 import sys
 import typing
 import webbrowser
@@ -125,6 +126,35 @@ def _human(x, pad: str = "") -> None:
         print(f"{pad}{x}")
 
 
+def _interrupted(fn, args: dict) -> None:
+    """Ctrl+C while a command waits for its run: the run carries on on the server (nothing cancels
+    it), so say so on stderr, with its id and the commands that follow, cancel or finish it."""
+    waits = args.get("wait") or (fn is actions.transcribe and args.get("out"))
+    if fn not in (actions.transcribe, actions.run_batch, actions.run_benchmark) or not waits:
+        return
+    run, wm = actions.started, "whispermerger"
+    if run is None:
+        lines = ["Stopped before anything was started on the server."]
+    elif run == "sent":
+        lines = [f"Stopped while the server was being asked to start the run, so it may be running: {wm} status lists what is."]
+    elif fn is actions.run_batch:
+        lines = [f"Stopped waiting, but batch {run} is still running on the server; it writes each transcript as its file finishes.",
+                 f"Follow it with: {wm} get-batch {run}    Cancel it with: {wm} cancel {run}"]
+    else:
+        what = "job" if fn is actions.transcribe else "benchmark"
+        lines = [f"Stopped waiting, but {what} {run} is still running on the server"
+                 + ("; its transcript files were not written." if args.get("out") else "."),
+                 f"Follow it with: {wm} get-progress {run}    Cancel it with: {wm} cancel {run}"]
+        if fn is actions.run_benchmark:
+            lines.append(f"Once it is done, read the results with: {wm} get-benchmark {run}")
+        elif args.get("out"):
+            folder = subprocess.list2cmdline([str(Path(args["out"]).expanduser().resolve())])
+            lines.append(f"Once it is done, write them with: {wm} export {run} --out {folder} --formats {','.join(args['formats'])}")
+        else:
+            lines.append(f"Once it is done, read it with: {wm} get-transcript {run}")
+    print("\n".join(lines), file=sys.stderr, flush=True)
+
+
 def main(argv=None) -> int:
     args = vars(build_parser().parse_args(argv))
     fn, as_json = args.pop("_fn"), args.pop("json")
@@ -133,12 +163,14 @@ def main(argv=None) -> int:
         if stream:                             # None under pythonw.exe (Startup.bat)
             stream.reconfigure(encoding="utf-8")
     actions.progress_out = lambda m: print(m, file=sys.stderr, flush=True)
+    actions.started = None
     try:
         result = fn(**args)
     except actions.ActionError as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:
+        _interrupted(fn, args)
         return 130
     if as_json:
         print(json.dumps(result, indent=2, ensure_ascii=False))

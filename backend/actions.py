@@ -36,6 +36,10 @@ BACKCHANNEL_RENDER = ("parenthetical", "separate", "skip")
 # Where long-running actions report progress (the CLI prints it to stderr; MCP leaves it off,
 # since stdout carries the protocol).
 progress_out: Optional[Callable[[str], None]] = None
+# The run the last transcribe / run_batch / run_benchmark started, so a CLI interrupted while it
+# waits can say what is still running: None before the request is sent, "sent" until the server
+# answers it (the run may then exist), then the run's id.
+started: Optional[str] = None
 
 
 class ActionError(Exception):
@@ -129,6 +133,16 @@ def _say(msg: str) -> None:
 def _api(method: str, path: str, body=None, **kw):
     ensure_server()
     return _request(method, path, body, **kw)
+
+
+def _start(path: str, body: Optional[dict], **kw) -> dict:
+    """POST that starts a run (a job, a batch, a benchmark), keeping track of it in `started`."""
+    global started
+    ensure_server()                    # a server still starting hasn't been sent the run yet
+    started = "sent"
+    r = _api("POST", path, body, **kw)
+    started = r.get("job_id") or r.get("batch_id")
+    return r
 
 
 def _register(paths: list[str]) -> list[dict]:
@@ -507,9 +521,9 @@ def transcribe(paths: list[str], names: Optional[list[str]] = None, tracks: Opti
     items = _register(paths)
     bleed = _bleed_pairs(bleed_from)
     sources = [_selection(it, names, tracks, k, bleed) for k, it in enumerate(items)]
-    job_id = _api("POST", "/api/transcribe",
-                  {"sources": sources, "language": language, "options": options,
-                   "word_timing": word_timing})["job_id"]
+    job_id = _start("/api/transcribe",
+                    {"sources": sources, "language": language, "options": options,
+                     "word_timing": word_timing})["job_id"]
     result = {"job_id": job_id}
     if out or wait:
         p = _wait_job(job_id)
@@ -947,7 +961,7 @@ def run_batch(paths: list[str], out: Optional[str] = None, per_file: bool = True
     body = {"projects": batch, "language": language,
             "output_mode": "folder" if out else "source",
             "output_folder": str(Path(out).expanduser().resolve()) if out else None}
-    batch_id = _api("POST", "/api/batch", body, timeout=120)["batch_id"]
+    batch_id = _start("/api/batch", body, timeout=120)["batch_id"]
     if not wait:
         return {"batch_id": batch_id, "files": files}
     last = None
@@ -1056,7 +1070,7 @@ def run_benchmark(wait: bool = False) -> dict:
     is an error (exit code 1 on the command line) that gives its job id: get_benchmark then has
     the models timed before it stopped.
     Returns {job_id} at once otherwise; follow it with get_progress, then read get_benchmark."""
-    job_id = _api("POST", "/api/benchmark")["job_id"]
+    job_id = _start("/api/benchmark", None)["job_id"]
     if not wait:
         return {"job_id": job_id}
     try:
