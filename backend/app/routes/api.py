@@ -23,7 +23,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
-from .. import benchmark, modelstore
+from .. import NO_WINDOW, benchmark, modelstore
 from ..batch import STOPPING, ProjectInput, Status, _RunSpec, run_batch, source_counts, stopping
 from ..diarize import detect_speech, transcribe_regions
 from ..export import ExportOptions, export_times, to_csv, to_json, to_srt, to_txt
@@ -379,7 +379,7 @@ _PICKER = (
 
 def _native_pick() -> list[str]:
     out = subprocess.run([sys.executable, "-c", _PICKER],
-                         capture_output=True, text=True, timeout=600)
+                         capture_output=True, text=True, timeout=600, creationflags=NO_WINDOW)
     return [p for p in out.stdout.splitlines() if p.strip()]
 
 
@@ -411,7 +411,7 @@ _DIR_PICKER = (
 
 def _native_pick_dir() -> str:
     out = subprocess.run([sys.executable, "-c", _DIR_PICKER],
-                         capture_output=True, text=True, timeout=600)
+                         capture_output=True, text=True, timeout=600, creationflags=NO_WINDOW)
     return out.stdout.strip()
 
 
@@ -1047,7 +1047,7 @@ def _open_in_explorer(folder: str) -> None:
     if sys.platform == "win32":
         os.startfile(folder)
     else:
-        subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", folder])
+        subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", folder], creationflags=NO_WINDOW)
 
 
 @router.post("/batch/{batch_id}/project/{pidx}/open-folder")

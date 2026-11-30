@@ -16,7 +16,7 @@ import time
 from pathlib import Path
 from typing import Callable, Optional
 
-from . import modelstore
+from . import NO_WINDOW, modelstore
 from .transcribe import BATCH_SIZE, COMPUTE_TYPE, DEVICE, _gpu_turn, _load_model, chunk_progress, unload_models
 
 SENTENCE = ("Let's move the quarterly review to Thursday afternoon, and make sure the budget numbers "
@@ -59,14 +59,14 @@ def synthesize(dest: Path, text: str = SENTENCE) -> Path:
     """Speak `text` with the default Windows voice into a 16 kHz mono wav."""
     import os
     subprocess.run(["powershell", "-NoProfile", "-Command", _SPEAK], check=True, capture_output=True,
-                   timeout=60, env={**os.environ, "WM_BENCH_WAV": str(dest), "WM_BENCH_TEXT": text})
+                   timeout=60, creationflags=NO_WINDOW, env={**os.environ, "WM_BENCH_WAV": str(dest), "WM_BENCH_TEXT": text})
     return dest
 
 
 def synthesize_onecore(dest: Path, text: str, lang: str) -> Optional[Path]:
     """Speak `text` with an installed Windows voice for `lang` (e.g. "pt-PT"); None if there isn't one."""
     import os
-    r = subprocess.run(["powershell", "-NoProfile", "-Command", _SPEAK_ONECORE], capture_output=True, timeout=60,
+    r = subprocess.run(["powershell", "-NoProfile", "-Command", _SPEAK_ONECORE], capture_output=True, timeout=60, creationflags=NO_WINDOW,
                        env={**os.environ, "WM_BENCH_WAV": str(dest), "WM_BENCH_TEXT": text, "WM_BENCH_LANG": lang})
     return dest if r.returncode == 0 and dest.exists() else None
 
