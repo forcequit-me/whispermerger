@@ -2639,6 +2639,59 @@ Tests: the default is 2.0 in the merge engine, the API, both actions and the CLI
 that overlap with starts 1.5 s apart are flagged by default and not with the window at 1. Page tag
 `app.js?v=66`. 452 tests pass (450 before, 2 new).
 
+## A stopped server is noticed in half a second; a lone download counts as busy (2026-11-30)
+
+**A stopped server is noticed quickly.** The CLI and MCP actions now first make a plain connection
+to the server's port with a 0.5 s limit, and only then ask the server (with the 2 s limit as
+before). The 0.5 s limit is on the connection only: a running server takes a connection at once
+however busy it is (the system accepts it for the server), so a server that is up but slow to
+answer still reads as running and no second one is started against it (a test checks a server
+that takes 1 s to answer). `Shutdown.bat` gets the same limit (`curl --connect-timeout 0.5`). The
+page has no such check of its own. Measured on a server of its own, before and after:
+
+| | before | after |
+|---|---|---|
+| `status`, server stopped (5 tries) | 2.0 s each | 0.5 s each |
+| first command, has to start the server (3 tries) | 3.5 s | 2.5 s |
+| `status` during a Benchmark (about 135 calls over 50 s) | running every time, at most 354 ms | running every time, at most 336 ms |
+| `Shutdown.bat`, nothing running | 2.3 s (its `curl`) | 0.7 s |
+
+A plain connection to the server during the Benchmark took at most 11 ms. `status` against a
+stopped server still answers `running: false` with exit code 0.
+
+**A model download on its own counts as busy.** `status` (and the `/api/gpu` answer behind it)
+gains two fields; nothing it had changes:
+- `busy`: true while anything is in progress that `shutdown` would cut off, a run (as in
+  `gpu_busy`) or a model download, queued or running.
+- `downloading`: each download queued or running, as `model` (id, e.g. `whisper:tiny`), `state`
+  (`queued`, `connecting`, `downloading`, `retrying`) and `progress` (e.g. `40% of 78 MB`).
+
+`gpu_busy` and `busy_with` still mean "the GPU is not free for another program", and a download
+uses no GPU, so it isn't in them: a program that releases the GPU when `gpu_busy` is false does so
+during a download, `release-gpu` goes ahead, and the download carries on (tested). The page's
+Models tab already shows each download's progress; nothing was added there.
+
+**A download cut off by `shutdown`** (live, the smallest speech model, 78 MB, into a model folder of
+its own): before, `status` said `busy: false`; during, `busy: true`, `gpu_busy: false`,
+`downloading: [whisper:tiny, downloading]`. `shutdown` stopped it with 10 MB fetched. Afterwards no
+server and no download process was left running, the partial file stayed on disk and stopped
+growing, the next server listed the model as partial (not installed, no download running), and
+downloading it again carried on from the partial file (its first reading was 26%, not 0%) and
+finished, with the model installed and nothing partial left. The test files were deleted.
+
+**The page's Shutdown button** (Edge, headless and muted, own server, three tabs): the confirm box
+says "Stop the WhisperMerger server?"; afterwards the tab shows "Server stopped — you can close
+this tab." A second tab that confirmed Clear cache inside the 0.3 s showed "Couldn't clear the
+cache: the server is shutting down." beside the button, and the cache was not cleared; a third tab
+reloaded in that moment loaded normally. No script error and no browser pop-up in any tab. Fixed:
+the cache counter beside Clear cache read "empty" after a refused answer, though the cache was not
+empty; it now stays blank, as when the server doesn't answer. Page tag `app.js?v=68`.
+
+461 tests pass after merging the bleed-ratio change (455 before, 6 new: `tests/test_server_up.py`, `tests/test_status_downloads.py`).
+Not checked: Mac or Linux (the connection limit is the same there, the 2 s refusal is Windows
+behaviour), a server so busy that the system stops accepting connections for it, and the Shutdown
+confirm box saying what is in progress (it doesn't today, for runs or downloads).
+
 ## Bleed loudness ratio defaults to 1.5, and Batch remembers only what was changed (2026-11-30)
 
 **New default.** The merge setting `bleed_prefer_ratio` (on a suspected bleed, how many times
