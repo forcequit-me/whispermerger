@@ -1327,6 +1327,48 @@ function speakerInput(t) {
   return spk;
 }
 
+// "Picks up bleed from" on a track row of a file with two or more tracks (Transcribe & Merge and Batch):
+// the other tracks of the file whose voices this track's microphone also hears, kept in t.bleed_from
+// (their track_index). Where such a pair reads as a possible bleed, the merge marks the source track's
+// line preferred instead of the louder one. Folded: a short summary that opens a small list of the other
+// tracks by name; `refresh()` on it re-reads the names after one is typed.
+function bleedFromControl(tracks, t) {
+  const name = (o) => o.speaker.trim() || `track ${o.track_index + 1}`;
+  const sum = el("summary", { title: "Say so when this track's microphone also hears another track: a person "
+    + "sitting near it, or speakers playing the desktop or call audio. Where the two give the same words at "
+    + "once, the line on the track chosen here is marked preferred, however loud each one is. Nothing is removed." });
+  const list = el("div", { className: "bleed-list" });
+  const box = el("details", { className: "bleed-from" }, sum, list);
+  box.refresh = () => {
+    const from = tracks.filter((o) => o !== t && (t.bleed_from || []).includes(o.track_index));
+    sum.textContent = from.length ? `Picks up bleed from ${from.map(name).join(", ")}` : "Picks up bleed from: none";
+    sum.classList.toggle("muted", !from.length);
+  };
+  box.ontoggle = () => {
+    if (!box.open) return;
+    list.replaceChildren(...tracks.filter((o) => o !== t).map((o) => {
+      const cb = el("input", { type: "checkbox", checked: (t.bleed_from || []).includes(o.track_index) });
+      cb.onchange = () => {
+        const rest = (t.bleed_from || []).filter((k) => k !== o.track_index);
+        t.bleed_from = cb.checked ? [...rest, o.track_index] : rest;
+        box.refresh();
+      };
+      return el("label", { className: "opt" }, cb, name(o),
+        el("span", { className: "muted", textContent: `track ${o.track_index + 1}` }));
+    }));
+  };
+  box.refresh();
+  return box;
+}
+// A click outside an open "Picks up bleed from" list, or Escape, folds it again.
+document.addEventListener("click", (e) => document.querySelectorAll("details.bleed-from[open]")
+  .forEach((d) => { if (!d.contains(e.target)) d.open = false; }));
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") document.querySelectorAll("details.bleed-from[open]").forEach((d) => { d.open = false; });
+});
+const refreshBleedNames = (box) => box.addEventListener("input",
+  () => box.querySelectorAll("details.bleed-from").forEach((d) => d.refresh()));
+
 // Rename a speaker in the finished Transcribe & Merge result: every line, the Include toggles and
 // the speaker dropdown (via re-render), merged.sources (exports), and the speaker -> track map that
 // per-line playback stamps new lines from. Lines already stamped keep their track (segTrack).
@@ -1373,8 +1415,9 @@ function renderSources() {
         sel.onchange = () => { t.selected = sel.checked; };
         box.append(el("div", { className: "track-row" },
           sel, el("span", { className: "ti", textContent: `track ${t.track_index + 1}` }),
-          speakerInput(t), auditionBtn(it.file_id, t.track_index)));
+          speakerInput(t), auditionBtn(it.file_id, t.track_index), bleedFromControl(it.source.tracks, t)));
       });
+      refreshBleedNames(box);
     } else {
       const t = it.source.tracks[0];
       box.append(el("div", { className: "track-row" },
@@ -1412,6 +1455,7 @@ async function runPipeline() {
     sequence: it.source.sequence || 0,
     tracks: it.source.tracks.map((t) => ({
       track_index: t.track_index, speaker: t.speaker, selected: t.selected !== false,
+      bleed_from: t.bleed_from || [],
     })),
   }));
   const runBtn = $("#run-btn");
@@ -1980,7 +2024,7 @@ function buildSettingsBlock(s) {
       field("Backchannel", thresholds[0]), field("Backchannel max words", thresholds[1], "", HELP.bcWords),
       field("Overlap min (s)", thresholds[2], "", HELP.overlap), field("Bleed window (s)", thresholds[3], "", HELP.bleedWin),
       field("Bleed similarity", thresholds[4], "", HELP.bleedSim),
-      field("Bleed loudness ratio", thresholds[5], "On a suspected bleed, mark the louder mic's line 'preferred' only if it is at least this many times louder.", HELP.bleedRatio)),
+      field("Bleed loudness ratio", thresholds[5], "On a suspected bleed, mark the louder mic's line 'preferred' only if it is at least this many times louder. Where a track says which track it picks up bleed from, that decides instead.", HELP.bleedRatio)),
     el("div", { className: "row", style: "margin-top:8px" },
       check(x, "apply_limits", "Subtitle limits"), field("Chars/line", limits[0], "", HELP.cpl), field("Max lines", limits[1], "", HELP.maxLines),
       field("Min dur (s)", limits[2], "", HELP.minDur),
@@ -2123,8 +2167,10 @@ function buildFileRow(proj, fi) {
     const sel = el("input", { type: "checkbox", checked: t.selected !== false });
     sel.onchange = () => { t.selected = sel.checked; };
     wrap.append(el("div", { className: "track-row" },
-      sel, el("span", { className: "ti", textContent: `track ${t.track_index + 1}` }), speakerBox(t)));
+      sel, el("span", { className: "ti", textContent: `track ${t.track_index + 1}` }), speakerBox(t),
+      bleedFromControl(f.source.tracks, t)));
   });
+  if (!one) refreshBleedNames(wrap);
   return wrap;
 }
 
@@ -2232,6 +2278,7 @@ function runBatch() {
         sequence: i,
         tracks: f.source.tracks.map((t) => ({
           track_index: t.track_index, speaker: t.speaker, selected: t.selected !== false,
+          bleed_from: t.bleed_from || [],
         })),
       })),
     })),
