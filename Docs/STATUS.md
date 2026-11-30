@@ -2955,6 +2955,53 @@ or resizing a region while zoomed (the lanes redraw on each change as before), v
 Transcript with a pasted transcript and its source attached, the same component).
 
 
+## No console window when the server runs in the background (2026-11-30)
+
+**Seen:** when another program drives WhisperMerger through the CLI or the MCP server and no server
+is running yet, a black console window appeared on the desktop and stayed open for as long as the
+server ran. Started from `Startup.bat` (or any console), no window appeared.
+
+**Cause:** `ensure_server()` in `actions.py` started the server with `DETACHED_PROCESS`, which
+leaves it with no console at all (Windows ignores `CREATE_NO_WINDOW` next to it). The venv's
+`python.exe` is a small launcher that starts the real interpreter as a child, and a console program
+started by a process with no console gets a new, visible console of its own. So the window was the
+server's own interpreter, and ffmpeg and ffprobe then ran inside that visible console. Had the
+server been started without the launcher, each ffmpeg and ffprobe run would have opened its own
+window instead.
+
+**Fix:** `ensure_server()` now starts the server with `CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP`:
+a console of its own that is never shown, which everything it starts shares. It still outlives the
+CLI, is not reached by Ctrl+C in the caller's console, and writes `backend/tmp/server.log`. Every
+program the server starts also passes `creationflags=NO_WINDOW` (`app/__init__.py`;
+`CREATE_NO_WINDOW` on Windows, 0 elsewhere): ffmpeg (`extract.py`), ffprobe (`probe.py`), the model
+download process (`modelstore.py`), the file and folder pickers (`routes/api.py`, whose dialogs
+still show) and the benchmark's speech synthesis (`benchmark.py`). "Open folder" still opens
+Explorer. `tests/test_no_console_window.py` fails if a new process start in `app/` or `actions.py`
+leaves out `creationflags`, or if `ensure_server()` uses `DETACHED_PROCESS` again.
+
+**Measured** with a counter that logged every new visible top-level window and its process, own
+server on its own port, a 10 s two-track test file: `add-files` through a hidden CLI (ffprobe), a
+track sample, a preview clip and a track's waveform (ffmpeg), then shutdown.
+
+| | console windows from WhisperMerger |
+|---|---|
+| before, server started by the CLI | 1, the server's interpreter, open until shutdown |
+| before, server started from a console | 0 |
+| after, server started by the CLI (also the folder picker and a short transcription) | 0 |
+| after, server started from a console | 0 |
+
+The folder picker's dialog still appeared. The MCP server starts the server through the same
+`ensure_server()`.
+
+**Still able to open a window:** WhisperX's own `load_audio` runs ffmpeg without the flag (each
+transcription, and the benchmark). It shares the server's hidden console, so it shows nothing, but
+it would open a window if the server were ever started with no console at all again.
+
+Checked: 455 tests pass. Not checked: the benchmark run itself, a model download, the file picker
+(same code path as the folder picker), and Ctrl+C in the caller's console (by construction: the
+server has its own console and process group).
+
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.
