@@ -264,8 +264,9 @@ split also prints to the server console as a scrollback record (`[timing] <file>
   thresholds (backchannel max words, overlap minimum, bleed window, similarity and loudness ratio)
   sit in a closed **Merge settings** section under *Detect conflicts*, as Batch keeps them in its
   *Merge & subtitle settings*; they are remembered and used whether it is open or closed. Both
-  places remember only values you changed, so the rest follow the app's defaults (for bleed: window
-  2 s, similarity 0.7, loudness ratio 1.5, in the CLI and MCP too).
+  places, and each tab's Export panel, remember only values you changed, so the rest follow the
+  app's defaults (for bleed: window 2 s, similarity 0.7, loudness ratio 1.5, in the CLI and MCP
+  too).
   On a file with two or more tracks, each track row ends in a folded **Picks up bleed from**
   (*none* by default): tick the other tracks, by the names you gave them, whose voices this track's
   microphone also hears (a person near it, or speakers playing the desktop or call audio); several
