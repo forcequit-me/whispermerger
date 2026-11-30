@@ -16,6 +16,7 @@ import json
 import math
 import os
 import re
+import socket
 import subprocess
 import sys
 import time
@@ -60,7 +61,20 @@ def _request(method: str, path: str, body=None, timeout: float = 120, raw: bool 
     return payload if raw else json.loads(payload or b"null")
 
 
+def _listening() -> bool:
+    """Whether the port takes a connection within half a second. Only making the connection is
+    timed here: a running server takes one at once however busy it is (the system accepts it for
+    the server), while Windows takes 2 s to report a refused local connection."""
+    try:
+        socket.create_connection(("127.0.0.1", PORT), timeout=0.5).close()
+        return True
+    except OSError:
+        return False
+
+
 def _up() -> bool:
+    if not _listening():
+        return False
     try:
         _request("GET", "/api/cache/stats", timeout=2)
         return True
@@ -1037,8 +1051,10 @@ def clear_cache() -> dict:
 def status() -> dict:
     """Whether the WhisperMerger server is running (it starts on first use), and its address.
 
-    Never starts the server. While it runs, also whether its GPU is free for another program:
-    gpu_busy is true while any transcription, batch or Benchmark is running, queued, pausing,
+    Never starts the server. While it runs, also busy: true while anything is in progress that
+    shutdown would cut off, a run (as in gpu_busy) or a model download; downloading lists the
+    downloads queued or running (model id, state, progress such as "40% of 78 MB"). And whether
+    its GPU is free for another program (a download uses no GPU): gpu_busy is true while any transcription, batch or Benchmark is running, queued, pausing,
     paused or waiting for an answer, and busy_with lists them (kind, id, state); models_on_gpu
     says whether the speech and word-timing models are loaded; gpu_memory_mb is the GPU memory
     the server process holds (its models, working memory and CUDA context, not the whole card),
@@ -1057,7 +1073,8 @@ def release_gpu() -> dict:
     """Unload the speech and word-timing models from the GPU and hand their memory back, for
     another program that wants the GPU. The server stays up, and the models load again by
     themselves at the next run, which then takes a few seconds longer to start. Refused while a
-    transcription, batch or Benchmark is running, queued, pausing, paused or waiting for an answer.
+    transcription, batch or Benchmark is running, queued, pausing, paused or waiting for an answer;
+    a model download uses no GPU, so it doesn't stand in the way and carries on.
     Never starts the server: when it isn't running, there is nothing to release.
     Returns released, unloaded (the models it unloaded), gpu_memory_mb_before and
     gpu_memory_mb_after (held by the server process, null when unknown) and message."""
@@ -1068,7 +1085,8 @@ def release_gpu() -> dict:
 
 
 def shutdown() -> dict:
-    """Stop the WhisperMerger server (unloads the models from the GPU). Running jobs are lost.
+    """Stop the WhisperMerger server (unloads the models from the GPU). Running jobs are lost and
+    model downloads stop (status says busy while either is in progress).
     From its answer on, the server takes no more requests and status reads it as not running."""
     if not _up():
         return {"running": False}

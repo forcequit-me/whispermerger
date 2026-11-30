@@ -246,7 +246,9 @@ $("#shutdown-btn").onclick = async () => {
 async function refreshCacheStats() {
   const btn = $("#clear-cache-btn"), stat = $("#cache-stat");
   try {
-    const s = await (await fetch("/api/cache/stats")).json();
+    const r = await fetch("/api/cache/stats");
+    if (!r.ok) throw new Error();   // refused (e.g. shutting down): not a count, so don't say "empty"
+    const s = await r.json();
     const size = s.bytes >= 1e9 ? `${(s.bytes / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(s.bytes / 1e6))} MB`;
     stat.textContent = s.entries ? `${s.entries} transcript${s.entries === 1 ? "" : "s"} · ${size}` : "empty";
     btn.disabled = !s.entries;
