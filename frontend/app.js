@@ -231,8 +231,41 @@ function showQuestion(anchor, q, url) {
 window.showQuestion = showQuestion;   // labeltrack.js (module) reuses it
 
 // --- shutdown --------------------------------------------------------------------------
+// What stopping the server would cut off, as the lines the confirm box shows above its question; ""
+// when nothing is in progress. Also "" when the server can't say within a second: Shutdown is never
+// held up. Runs live only in the server's memory; each transcribed track is cached, a batch writes
+// each transcript as it finishes, and a download keeps its partial file.
+async function cutOffByShutdown() {
+  try {
+    const r = await fetch("/api/gpu", { signal: AbortSignal.timeout(1000) });
+    if (!r.ok) return "";
+    const { busy_with: runs, downloading } = await r.json();
+    const of = (kind) => runs.filter((x) => x.kind === kind).length;
+    const parts = [[of("transcription"), "transcription"], [of("batch"), "batch", "batches"],
+      [of("benchmark"), "Benchmark"], [downloading.length, "download"]]
+      .filter(([n]) => n).map(([n, one, many = `${one}s`]) => `${n} ${n === 1 ? one : many}`);
+    if (!parts.length) return "";
+    const one = downloading.length === 1;
+    // A lone download is named, with how far it got (not its speed or why it is retrying).
+    if (one) parts[parts.length - 1] += ` (${downloading[0].model}, ${downloading[0].progress.split(" · ")[0]})`;
+    const last = parts.pop();
+    const lines = [`Not finished yet: ${parts.length ? `${parts.join(", ")} and ${last}` : last}.`];
+    if (runs.length) lines.push(`The run${runs.length === 1 ? "" : "s"} will be lost and can't be resumed.`
+      + (of("transcription") || of("batch") ? " Tracks already transcribed are kept for a retry." : "")
+      + (of("batch") ? " Transcripts a batch has already written stay." : ""));
+    if (downloading.length) lines.push(one
+      ? "The download will stop, but what it has fetched is kept: downloading it again carries on from there."
+      : "The downloads will stop, but what they have fetched is kept: downloading them again carries on from there.");
+    return `${lines.join("\n")}\n\n`;
+  } catch { return ""; }
+}
+let askingBeforeShutdown = false;   // a second click while the server is asked opens no second box
 $("#shutdown-btn").onclick = async () => {
-  if (!(await confirmBox("Stop the WhisperMerger server?", "Stop the server", true))) return;
+  if (askingBeforeShutdown) return;
+  askingBeforeShutdown = true;
+  const cutOff = await cutOffByShutdown();
+  askingBeforeShutdown = false;
+  if (!(await confirmBox(`${cutOff}Stop the WhisperMerger server?`, "Stop the server", true))) return;
   try { await fetch("/api/shutdown", { method: "POST" }); } catch (_) { /* server is going down */ }
   document.body.innerHTML =
     '<div style="display:flex;height:100vh;align-items:center;justify-content:center;color:#8a93a3;font:15px sans-serif">' +
