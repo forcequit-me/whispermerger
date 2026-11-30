@@ -516,23 +516,6 @@ async function fetchDetail(r, from, to, vw) {
   if (ok) drawStack();
 }
 
-// Draw peaks covering pFrom..pTo seconds into the canvas for from..to seconds, one column per pixel.
-function drawPeaks(canvas, peaks, pFrom, pTo, from, to, gain) {
-  const ctx = canvas.getContext("2d"), w = canvas.width, h = canvas.height;
-  ctx.clearRect(0, 0, w, h);
-  ctx.fillStyle = "#566";
-  const per = peaks.length / ((pTo - pFrom) || 1);         // peaks per second
-  const idx = (x) => Math.floor((from + (to - from) * x / w - pFrom) * per);
-  for (let x = 0; x < w; x++) {
-    const i0 = idx(x), i1 = Math.max(i0 + 1, idx(x + 1));
-    if (i0 >= peaks.length || i1 <= 0) continue;           // past the end of the audio
-    let p = 0;
-    for (let i = Math.max(0, i0); i < Math.min(peaks.length, i1); i++) if (peaks[i] > p) p = peaks[i];
-    const ph = Math.min(h, Math.max(1, p * h * 0.9 * gain));
-    ctx.fillRect(x, (h - ph) / 2, 1, ph);
-  }
-}
-
 // --- speakers + assignment -------------------------------------------------------------
 
 function renderSpeakers() {
