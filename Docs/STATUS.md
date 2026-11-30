@@ -2685,18 +2685,46 @@ this tab." A second tab that confirmed Clear cache inside the 0.3 s showed "Coul
 cache: the server is shutting down." beside the button, and the cache was not cleared; a third tab
 reloaded in that moment loaded normally. No script error and no browser pop-up in any tab. Fixed:
 the cache counter beside Clear cache read "empty" after a refused answer, though the cache was not
-empty; it now stays blank, as when the server doesn't answer. Page tag `app.js?v=67`.
+empty; it now stays blank, as when the server doesn't answer. Page tag `app.js?v=68`.
 
-459 tests pass (453 before, 6 new: `tests/test_server_up.py`, `tests/test_status_downloads.py`).
+461 tests pass after merging the bleed-ratio change (455 before, 6 new: `tests/test_server_up.py`, `tests/test_status_downloads.py`).
 Not checked: Mac or Linux (the connection limit is the same there, the 2 s refusal is Windows
 behaviour), a server so busy that the system stops accepting connections for it, and the Shutdown
 confirm box saying what is in progress (it doesn't today, for runs or downloads).
+
+## Bleed loudness ratio defaults to 1.5, and Batch remembers only what was changed (2026-11-30)
+
+**New default.** The merge setting `bleed_prefer_ratio` (on a suspected bleed, how many times
+louder one microphone must be for its line to be marked `preferred`) now defaults to 1.5 instead of
+2.0: in the merge engine, the server's API, the CLI (`--bleed-prefer-ratio`), the MCP tools
+`transcribe` and `run_batch`, and the page's *Bleed loudness ratio* fields on Transcribe & Merge
+and in Batch. `bleed_window_seconds` (2.0) and `bleed_similarity` (0.7) are unchanged.
+
+**Why.** In the simulated-bleed measurement above (2026-11-28), at the heaviest bleed tested 1.5
+marked the right line in 84 of 96 flagged pairs against 43 at 2.0, with no wrong pick at any ratio.
+That test gave both microphones the same gain; a microphone set louder than the other needs less of
+a gain difference to mislead the pick at 1.5 than at 2.0.
+
+**How Batch remembers settings now.** On a change in Batch the page saves only the merge and
+subtitle values that differ from the defaults (before, it saved all of them), so a value nobody
+changed follows a later default, as on Transcribe & Merge. One difference: a value set equal to the
+current default is not stored, so it would follow a later change of that default. Per-project
+settings work as before.
+
+**Settings saved before.** On the first load after the update, once, the page drops a remembered
+Batch ratio of 2 (the old default), drops a remembered window of 1 if the 2026-11-29 step had not
+already run, and stops storing every value that equals today's default. Other values are kept, and a
+2 or a 1 chosen afterwards is kept. A Transcribe & Merge field saved before is kept as it was.
+
+Tests: the ratio is 1.5 in the merge engine, the API, both actions and both CLI commands; a
+suspected bleed with one side 1.7 times louder is marked by default and not at 2.0. Page tag
+`app.js?v=67`.
 
 ## Partial / outstanding (v1 polish)
 
 - **FR-MG-4 bleed (P1):** detection flags `bleed_suspected`; the louder mic's line is marked
   `preferred` from per-track loudness measured before each temp wav is deleted, only when it is at
-  least *Bleed loudness ratio* (default 2×) louder. Verified on a synthetic 15% cross-bleed
+  least *Bleed loudness ratio* (default 1.5×) louder. Verified on a synthetic 15% cross-bleed
   recording; the default is still untuned on real bleed footage (OQ-3). Measured on simulated
   bleed at 3 to 50% (2026-11-28, "Bleed loudness ratio on simulated bleed" above): no wrong pick at
   any ratio from 1.2 to 4; the 1-second window misses more pairs than the ratio does.
