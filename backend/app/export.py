@@ -51,9 +51,37 @@ def safe_cut_times(merged: MergedOutput) -> MergedOutput:
 
 
 def export_times(merged: MergedOutput, opts: "ExportOptions") -> MergedOutput:
-    """The line times every format writes: the safe cut times when chosen, then the padding, with the
-    lines in the order of those times (start, then end), as the merge sorts them."""
-    return in_start_order(pad_segments(safe_cut_times(merged) if opts.safe_cut else merged, opts.pad_seconds))
+    """The line times every format writes: each retimed line's words fitted to its own times, the safe
+    cut times when chosen, then the padding, with the lines in the order of those times (start, then
+    end), as the merge sorts them."""
+    timed = words_in_line_times(merged)
+    return in_start_order(pad_segments(safe_cut_times(timed) if opts.safe_cut else timed, opts.pad_seconds))
+
+
+def words_in_line_times(merged: MergedOutput) -> MergedOutput:
+    """Return a copy of `merged` where a line whose start or end was changed (by hand, or moved to make
+    room for an added line) has its words fitted to its own times, so SRT, which times its subtitles by
+    the words, writes it where the line now is. A transcribed line starts where its words start and
+    ends where they end (the merge and Label Track both make it so); one that no longer does was
+    retimed. Its words are stretched or squeezed evenly from their old span onto the line's, so they
+    start at the line's start and end at its end, and each keeps its place and share of the time in
+    between: a word that fell outside the line's new times is drawn in, not dropped, as its text is
+    still the line's. Every other line is left exactly as it is."""
+    segs = []
+    for seg in merged.segments:
+        w = seg.words
+        a, b = (min(x.start for x in w), max(x.end for x in w)) if w else (seg.start, seg.end)
+        if (a, b) == (seg.start, seg.end):
+            segs.append(seg)
+            continue
+        if b <= a:   # words of no length at all: each takes the whole line
+            fit = [Word(word=x.word, start=seg.start, end=seg.end) for x in w]
+        else:        # exact at both ends (no rounding in between), and never outside the line
+            scale = (seg.end - seg.start) / (b - a)
+            at = lambda t: seg.end if t == b else min(max(seg.start + (t - a) * scale, seg.start), seg.end)
+            fit = [Word(word=x.word, start=at(x.start), end=at(x.end)) for x in w]
+        segs.append(seg.model_copy(update={"words": fit}))
+    return merged.model_copy(update={"segments": segs})
 
 
 def in_start_order(merged: MergedOutput) -> MergedOutput:
