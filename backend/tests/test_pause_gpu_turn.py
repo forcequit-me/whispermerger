@@ -105,6 +105,8 @@ def rig(monkeypatch, tmp_path):
     monkeypatch.setattr(whisperx, "load_audio", lambda p: np.zeros(16000, dtype=np.float32))
     import torch
     monkeypatch.setattr(torch.cuda, "is_available", lambda: False)   # unload_models: no empty_cache
+    transcribe.has_align_model("is")     # its first call imports whisperx.alignment: many seconds on a
+    #                                      cold or busy machine, so here, not inside a test's waits
     r = SimpleNamespace(gate=_Gate(), chunks=3, batch=16, pipes=[], tmp=tmp_path)
 
     def build(model_name, compute_type, device):           # what _load_model builds, kept in _loaded
@@ -659,9 +661,11 @@ def test_a_per_file_project_paused_mid_track_still_waits_for_the_end_of_the_trac
         _finish_batch(reg, batch)
 
 
-def test_a_file_canceled_mid_track_while_the_batch_is_pausing_reads_canceled_at_once(rig, two_stream_file):
+def test_a_file_canceled_mid_track_while_the_batch_is_pausing_reads_canceled_at_once(rig, two_stream_file,
+                                                                                    audio_extracted_up_front):
     """The file stops at the next chunk and says so; then the batch parks for its pause, before the
-    next file, and that file runs after resume."""
+    next file, and that file runs after resume. (The pause parks only once the next file's audio is
+    extracted, so the extraction is done up front: the waits here would time ffmpeg otherwise.)"""
     rig.gate = _Gate(8)
     reg, batch, cache = _per_file_batch(rig, two_stream_file)
     ps = batch.projects[0]
