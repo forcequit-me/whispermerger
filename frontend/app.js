@@ -40,8 +40,14 @@ for (const id of ["batch-language", "batch-perfile", "batch-word-timing", "opt-d
                   "opt-backchannel", "opt-bc-words", "opt-overlap", "opt-bleed-win", "opt-bleed-sim", "opt-bleed-ratio",
                   "label-pad", "label-language", "label-bridge"]) {
   const n = $(`#${id}`), k = n.type === "checkbox" ? "checked" : "value";
+  // The default is what index.html gives the field, read from its markup so that a value the browser might
+  // put back by itself isn't taken for it. Only a value that differs from it is remembered.
+  const def = n.options ? ([...n.options].find((o) => o.defaultSelected) || n.options[0]).value
+    : k === "checked" ? n.defaultChecked : n.defaultValue;
+  const isDefault = (v) => (n.type === "number" ? v !== "" && +v === +def : v === def);   // "2.0" is 2
+  if (isDefault(SAVED[id])) { delete SAVED[id]; saveSettings(); }       // saved before: stop storing it
   if (SAVED[id] !== undefined) n[k] = SAVED[id];
-  n.addEventListener("change", () => { SAVED[id] = n[k]; saveSettings(); });
+  n.addEventListener("change", () => { if (isDefault(n[k])) delete SAVED[id]; else SAVED[id] = n[k]; saveSettings(); });
 }
 
 // Inline SVG icons — no emoji (Phosphor/Radix-style). currentColor inherits the button's color.
