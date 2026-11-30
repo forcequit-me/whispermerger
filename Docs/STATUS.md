@@ -2849,7 +2849,7 @@ changing, a *Make room* add with no overlapping subtitles, and the unchanged-out
 no-room tests were moved to the 0.25 s rule). In the page (Edge, headless, muted, own server on its
 own port): a 0.3 s gap got a 0.3 s line, a 0.1 s gap was refused with the new sentence, and after a
 *Make room* add and an End changed by hand the exported SRT had the moved times (4.200, 8.550,
-9.550). Page tag `app.js?v=71`.
+9.550). Page tag `app.js?v=74`.
 
 ## Descript and Premiere Pro dropped; Resolve gets "CC" and a timeline start (2026-11-30)
 
