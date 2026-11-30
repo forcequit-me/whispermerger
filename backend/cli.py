@@ -8,7 +8,7 @@ function's signature and docstring, so the CLI and the MCP server always offer t
 
 Lists are comma-separated for options (--names "Host,Guest"); file paths are plain arguments.
 A list of objects (run-batch --projects) is JSON text, or the path of a .json file holding it.
-Progress goes to stderr; --json prints machine-readable results on stdout.
+Progress goes to stderr; --json (before or after the command) prints machine-readable results on stdout.
 """
 
 from __future__ import annotations
@@ -68,7 +68,7 @@ def _json(s: str):
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="whispermerger", description=__doc__.split("\n\n")[0],
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--json", action="store_true", help="print results as JSON")
+    ap.add_argument("--json", action="store_true", help="print results as JSON (before or after the command)")
     sub = ap.add_subparsers(dest="command", required=True, metavar="command")
     for fn in [*actions.ACTIONS, start]:          # start is for a person, so not an MCP tool
         name = fn.__name__.replace("_", "-")
@@ -95,6 +95,8 @@ def build_parser() -> argparse.ArgumentParser:
                                default=prm.default,
                                help=(h or "") + (f" (default: {','.join(map(str, prm.default))})" if is_list and prm.default
                                                  else f" (default: {prm.default})" if prm.default is not None else ""))
+        # SUPPRESS: when it isn't given after the command, it mustn't undo one given before it
+        p.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="print results as JSON")
         p.set_defaults(_fn=fn)
     return ap
 

@@ -351,7 +351,7 @@ whispermerger set-auto-portuguese --variant pt-PT       :: what Auto-detect trea
 whispermerger set-pt-punctuation --on                   :: Portugal punctuation (also run large-v3); without --on it turns off
 whispermerger status                                    :: is the server up, and is its GPU in use (never starts it)
 whispermerger release-gpu                               :: an idle server unloads its models for another program; they load again at the next run
-whispermerger --help                                    :: every command; add --json for machine-readable output
+whispermerger --help                                    :: every command; --json (before or after it) for machine-readable output
 ```
 
 `--bleed-from` (MCP: `bleed_from`, a list of strings) says which track's microphone picks up another
