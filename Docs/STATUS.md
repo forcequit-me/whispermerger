@@ -3718,6 +3718,43 @@ console, its screen read back afterwards:
 visible console window; a second Ctrl+C while the message is being printed.
 
 
+## A retimed line's stray words, and a memory limit on waveform values (2026-11-30)
+
+### A word wholly outside a retimed line no longer re-times the whole line
+
+**Was.** `words_in_line_times` (in `backend/app/export.py`) kept every word's real times on a
+retimed line only while every word still had some time inside the line. One word left wholly
+outside (an end pulled in past a whole word, a start moved past one) made it stretch or squeeze
+the line's whole run of words evenly, so shortening a 20-word line past its last word moved all
+20 words and every SRT split inside the line.
+
+**Now.** Only what the moved edge forces changes. Words that still have time in the line keep
+their real times, clipped at its edges, as before. The rule for the strays: at each end with
+words wholly outside, those words and the nearest word that still fits share the time from that
+word's start to the line's end (at the start: from the line's start to that word's end), one after
+another in their order, each in proportion to its own length (counted as at least 1 ms, so a word
+of no length still gets some). When only one word still fits and there are strays on both sides,
+all the words share the whole line that way. When no word has any time in the line (it was moved
+somewhere else entirely) the even stretch is kept, as is the "words of no length" case; a line
+nobody retimed is still passed through untouched.
+
+Example, a line "we should probably head out before it gets dark" (words 10.0 to 14.4 s) with its
+end pulled in to 13.9 s, past the whole of "dark", exported as SRT at 20 characters, one line:
+before, every subtitle moved (10.000 to 10.798, 10.886 to 11.684, 11.773 to 13.014, 13.102 to
+13.900); now the first three keep the words' real times (10.000 to 10.900, 11.000 to 11.900,
+12.000 to 13.400) and only the last changes (13.500 to 13.900, "gets" and "dark" sharing it).
+
+There is one copy of this fitting: the page's download and Export into a folder, the command line,
+the MCP tools and the batch all write through `export_times` on the server. The page has none.
+
+**Checked.** `test_srt_line_times.py`: a stray run at the end (one word, several), at the start, at
+both ends (the words between keep their real times exactly), one word fitting with strays on both
+sides, all words outside, a line of one word, and 4,000 random lines with random new times
+checking order kept, never backwards, never outside the line, every word some time when the line
+has length, exact first start and last end, untouched words exact, and an untouched line the same
+object. The fingerprint test of untouched lines passes with its stored value unchanged.
+
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.
