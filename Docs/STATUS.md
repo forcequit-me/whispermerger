@@ -1487,7 +1487,8 @@ For another program that wants the GPU and drives WhisperMerger through the CLI 
 - **`status`** keeps `running` and `url` as they were, and with the server down answers exactly as
   before (it never starts it). While it runs it also reads `GET /api/gpu` with a 2 s timeout;
   slow, failing, garbled or an older server: the two fields alone. New fields: `gpu_busy`,
-  `busy_with` (a list of `{kind, id, state}`, kind `transcription` / `batch` / `benchmark`),
+  `busy_with` (a list of `{kind, id, state}`, kind `transcription` / `batch` / `benchmark`, and
+  since 2026-11-30 `label_track`, see the section on Label Track runs),
   `models_on_gpu` (`{speech, word_timing}`) and `gpu_memory_mb`. The endpoint answered in 2 ms.
 - **Busy** means a run that uses the GPU or holds a place for it: a job (Transcribe, Label Track,
   Benchmark) that is `pending` or `running`, or a batch that is `queued` or `running`. Its `state`
@@ -3068,6 +3069,20 @@ the endpoint answering 500 or after 3 s, intercepted answers (dropped, 503, 404,
 700 px and 360 px the box stays inside the window and its text wraps. `app.js` passes
 `node --check`. Page tag `app.js?v=73`. 506 tests pass after merging `main` (none new: the change
 is page only).
+
+## A Label Track run counts as its own kind (2026-11-30)
+
+The Shutdown box called a Label Track run a "transcription" and added "Tracks already transcribed
+are kept for a retry.", which rarely helps with such a run.
+
+- `GET /api/gpu`, and so `status` in the CLI and MCP, gives a Label Track run the kind
+  `label_track` in `busy_with` (before: `transcription`). Its `id` and `state` are as before, and so
+  are `busy`, `gpu_busy` and `release-gpu`, whose refusal still reads "a transcription is running".
+- The box counts it on its own ("1 Label Track run", "2 Label Track runs"). "Tracks already
+  transcribed are kept for a retry." appears only with a transcription or a batch.
+- Nothing is promised for a Label Track run alone. Its finished speakers are in the cache, but the
+  regions and speaker labels are only on the page, and a speaker is reused only when exactly the
+  same regions are marked again.
 
 ## Partial / outstanding (v1 polish)
 
