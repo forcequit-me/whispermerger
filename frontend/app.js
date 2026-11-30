@@ -672,7 +672,7 @@ function buildToolbar(container, merged) {
   };
 
   // What an added line does where the next line starts too soon (both the row "+" and this button).
-  const noRoom = el("select", { title: "When the next line starts less than 1 second after a new line would start. " +
+  const noRoom = el("select", { title: "When the next line starts less than 0.25 seconds after a new line would start. " +
       "Refuse adds nothing; Make room moves the end of the line before and the start of the next line apart." },
     el("option", { value: "refuse", textContent: "Refuse" }),
     el("option", { value: "make-room", textContent: "Make room" }));
@@ -724,8 +724,11 @@ function buildShowSwitch(container, merged) {
 }
 
 const NEW_LINE_SECONDS = 2;  // how long an added line is, at most (as NEW_LINE_SECONDS in actions.py)
-// The shortest added line, and the least "Make room" leaves a line it shortens: the default shortest
-// subtitle (as MIN_LINE_SECONDS in actions.py). A gap shorter than this is no room.
+// The smallest gap that counts as room for an added line, which then fills it (as MIN_ROOM_SECONDS in
+// actions.py). A shorter gap is no room.
+const MIN_ROOM_SECONDS = 0.25;
+// How long a line "Make room" opens is, and the least it leaves a line it shortens: the default
+// shortest subtitle (as MIN_LINE_SECONDS in actions.py).
 const MIN_LINE_SECONDS = 1;
 const NO_ROOM_KEY = "edit-no-room";   // the "When there's no room" setting, in SAVED once changed
 const noRoomMode = () => SAVED[NO_ROOM_KEY] || "refuse";
@@ -740,11 +743,11 @@ function nextLine(segments, start) {
 
 // Where a line added at `start` ends (as _new_line_end in actions.py): NEW_LINE_SECONDS later, or
 // sooner to end where the next line begins. null when there's no room: the next line starts less
-// than MIN_LINE_SECONDS after start.
+// than MIN_ROOM_SECONDS after start.
 function newLineEnd(segments, start) {
   const next = nextLine(segments, start);
   if (next === null || next.start - start >= NEW_LINE_SECONDS) return start + NEW_LINE_SECONDS;
-  return next.start - start >= MIN_LINE_SECONDS ? next.start : null;
+  return next.start - start >= MIN_ROOM_SECONDS ? next.start : null;
 }
 
 // "Make room" where there's no room after `start` (as _make_room in actions.py): the line before
@@ -780,7 +783,7 @@ function addLineAfter(merged, i, speaker) {
   let end = untimed ? 0 : newLineEnd(merged.segments, start);
   if (end === null) {
     if (noRoomMode() !== "make-room")
-      return "No room for a new line here: the next line starts less than 1 second after this one ends. " +
+      return "No room for a new line here: the next line starts less than 0.25 seconds after this one ends. " +
         "To add one anyway, set \"When there's no room\" to \"Make room\", and the lines around it will be moved apart.";
     const room = makeRoom(merged.segments, after || null, start);
     if (!room)

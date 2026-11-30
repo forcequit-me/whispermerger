@@ -641,8 +641,11 @@ _UNSAFE_CUT = ("unsafe_cut_start", "unsafe_cut_end")
 # Top-level key edit_lines puts in the .json files it writes: such a file may be edited in place.
 _EDITED_COPY = "edit_lines_copy"
 NEW_LINE_SECONDS = 2.0  # how long an added line is, at most (as NEW_LINE_SECONDS in the page)
-# The shortest added line, and the least no_room "make-room" leaves a line it shortens: the default
-# shortest subtitle (as MIN_LINE_SECONDS in the page). A gap shorter than this is no room.
+# The smallest gap that counts as room for an added line, which then fills it (as MIN_ROOM_SECONDS in
+# the page). A shorter gap is no room.
+MIN_ROOM_SECONDS = 0.25
+# How long a line no_room "make-room" opens is, and the least it leaves a line it shortens: the
+# default shortest subtitle (as MIN_LINE_SECONDS in the page).
 MIN_LINE_SECONDS = 1.0
 NO_ROOM = ("refuse", "make-room")
 
@@ -661,11 +664,11 @@ def _next_line(segs: list[dict], start: float) -> Optional[int]:
 def _new_line_end(segs: list[dict], start: float) -> Optional[float]:
     """Where a line added at start ends (as newLineEnd in the page): NEW_LINE_SECONDS later, or
     sooner to end where the next line begins. None when there's no room: the next line starts less
-    than MIN_LINE_SECONDS after start."""
+    than MIN_ROOM_SECONDS after start."""
     k = _next_line(segs, start)
     if k is None or segs[k]["start"] - start >= NEW_LINE_SECONDS:
         return start + NEW_LINE_SECONDS
-    return segs[k]["start"] if segs[k]["start"] - start >= MIN_LINE_SECONDS else None
+    return segs[k]["start"] if segs[k]["start"] - start >= MIN_ROOM_SECONDS else None
 
 
 def _make_room(segs: list[dict], prev: Optional[dict], start: float) -> Optional[tuple[float, float, int]]:
@@ -713,9 +716,9 @@ def edit_lines(source: str, rename_from: Optional[str] = None, rename_to: Option
     line: line number from get_transcript (counted from 0) to change with text / speaker / start / end, or delete.
     add_after: line number to add a new line after (-1: before the first line); the lines after it move down one.
     The new line starts where that line ends and lasts 2 seconds, less if the next line starts sooner
-    (at least 1 second: see no_room); text, speaker (default: that line's speaker), start and end set
+    (at least 0.25 seconds: see no_room); text, speaker (default: that line's speaker), start and end set
     it instead. Added after a line with no timing, it has none either. The result's added_line is its number.
-    no_room: with add_after, when the next line starts less than 1 second after the new line would: "refuse" (the default) adds nothing and says so; "make-room" moves the end of the line before and the start of the next line apart (half each, neither left under 1 second) to open 1 second for the new line, and the result's moved_lines gives their numbers and new times.
+    no_room: with add_after, when the next line starts less than 0.25 seconds after the new line would: "refuse" (the default) adds nothing and says so; "make-room" moves the end of the line before and the start of the next line apart (half each, neither left under 1 second) to open 1 second for the new line, and the result's moved_lines gives their numbers and new times.
     frame_rate: frames per second of a DaVinci Resolve transcript's times (as get_transcript).
     timeline_start: the timecode a DaVinci Resolve transcript's times count from (as get_transcript).
     A changed text is marked edited, so subtitle timing treats it like an edit made in the app.
@@ -775,7 +778,7 @@ def edit_lines(source: str, rename_from: Optional[str] = None, rename_to: Option
                 k = _next_line(segs, t0)
                 place = f"after line {add_after}" if add_after >= 0 else "before the first line"
                 if no_room != "make-room":
-                    raise ActionError(f"no room for a new line {place}: line {k} starts less than 1 second after "
+                    raise ActionError(f"no room for a new line {place}: line {k} starts less than 0.25 seconds after "
                                       f"it would start ({t0:g} s); to add one anyway, set no_room to make-room "
                                       "(--no-room make-room) and the lines around it are moved apart")
                 prev = segs[add_after] if add_after >= 0 and start is None else None
