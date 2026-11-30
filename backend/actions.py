@@ -424,7 +424,7 @@ def transcribe(paths: list[str], names: Optional[list[str]] = None, tracks: Opti
                detect_conflicts: bool = True, backchannel_render: str = "parenthetical",
                backchannel_max_words: int = 4, overlap_min_seconds: float = 2.0,
                bleed_window_seconds: float = 2.0, bleed_similarity: float = 0.7,
-               bleed_prefer_ratio: float = 2.0, word_timing: bool = True) -> dict:
+               bleed_prefer_ratio: float = 1.5, word_timing: bool = True) -> dict:
     """Transcribe audio/video files into one merged, speaker-labeled transcript.
 
     paths: files to transcribe; several are joined in that order on one timeline.
@@ -788,7 +788,7 @@ def run_batch(paths: list[str], out: Optional[str] = None, per_file: bool = True
               detect_conflicts: bool = True, backchannel_render: str = "parenthetical",
               backchannel_max_words: int = 4, overlap_min_seconds: float = 2.0,
               bleed_window_seconds: float = 2.0, bleed_similarity: float = 0.7,
-              bleed_prefer_ratio: float = 2.0, word_timing: bool = True) -> dict:
+              bleed_prefer_ratio: float = 1.5, word_timing: bool = True) -> dict:
     """Transcribe many files (or whole folders) in the background, writing transcripts as each finishes.
 
     paths: files or folders, which make one project called `name`; none when `projects` lists everything.

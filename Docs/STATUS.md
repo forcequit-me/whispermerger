@@ -2639,6 +2639,34 @@ Tests: the default is 2.0 in the merge engine, the API, both actions and the CLI
 that overlap with starts 1.5 s apart are flagged by default and not with the window at 1. Page tag
 `app.js?v=66`. 452 tests pass (450 before, 2 new).
 
+## Bleed loudness ratio defaults to 1.5, and Batch remembers only what was changed (2026-11-30)
+
+**New default.** The merge setting `bleed_prefer_ratio` (on a suspected bleed, how many times
+louder one microphone must be for its line to be marked `preferred`) now defaults to 1.5 instead of
+2.0: in the merge engine, the server's API, the CLI (`--bleed-prefer-ratio`), the MCP tools
+`transcribe` and `run_batch`, and the page's *Bleed loudness ratio* fields on Transcribe & Merge
+and in Batch. `bleed_window_seconds` (2.0) and `bleed_similarity` (0.7) are unchanged.
+
+**Why.** In the simulated-bleed measurement above (2026-11-28), at the heaviest bleed tested 1.5
+marked the right line in 84 of 96 flagged pairs against 43 at 2.0, with no wrong pick at any ratio.
+That test gave both microphones the same gain; a microphone set louder than the other needs less of
+a gain difference to mislead the pick at 1.5 than at 2.0.
+
+**How Batch remembers settings now.** On a change in Batch the page saves only the merge and
+subtitle values that differ from the defaults (before, it saved all of them), so a value nobody
+changed follows a later default, as on Transcribe & Merge. One difference: a value set equal to the
+current default is not stored, so it would follow a later change of that default. Per-project
+settings work as before.
+
+**Settings saved before.** On the first load after the update, once, the page drops a remembered
+Batch ratio of 2 (the old default), drops a remembered window of 1 if the 2026-11-29 step had not
+already run, and stops storing every value that equals today's default. Other values are kept, and a
+2 or a 1 chosen afterwards is kept. A Transcribe & Merge field saved before is kept as it was.
+
+Tests: the ratio is 1.5 in the merge engine, the API, both actions and both CLI commands; a
+suspected bleed with one side 1.7 times louder is marked by default and not at 2.0. Page tag
+`app.js?v=67`.
+
 ## Descript and Premiere Pro dropped; Resolve gets "CC" and a timeline start (2026-11-30)
 
 The owner decided that Descript and Premiere Pro transcripts are no longer supported, and that
@@ -2698,13 +2726,16 @@ a Premiere snippet opening as untimed text. The page's parser, run in Node, agai
 on four Resolve files (one sample, and copies moved to start at 00:59 and 00:00 and made
 drop-frame) at eight rates and five starts: 160 comparisons, the same lines, speakers, times to the
 millisecond and refusals. With the start left at its guess, both give every Resolve file exactly
-the times they gave before.
+the times they gave before. 455 tests pass before merging `main` (453 before: the Descript and
+Premiere assertions went from two tests, which now cover Resolve only, and two tests are new).
+Page tag `app.js?v=68`. In the page (Edge, headless, muted): a Resolve file, a changed start, both
+refusals, a WhisperMerger TXT and a Descript and a Premiere file, each as described here.
 
 ## Partial / outstanding (v1 polish)
 
 - **FR-MG-4 bleed (P1):** detection flags `bleed_suspected`; the louder mic's line is marked
   `preferred` from per-track loudness measured before each temp wav is deleted, only when it is at
-  least *Bleed loudness ratio* (default 2×) louder. Verified on a synthetic 15% cross-bleed
+  least *Bleed loudness ratio* (default 1.5×) louder. Verified on a synthetic 15% cross-bleed
   recording; the default is still untuned on real bleed footage (OQ-3). Measured on simulated
   bleed at 3 to 50% (2026-11-28, "Bleed loudness ratio on simulated bleed" above): no wrong pick at
   any ratio from 1.2 to 4; the 1-second window misses more pairs than the ratio does.

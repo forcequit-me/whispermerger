@@ -1841,21 +1841,31 @@ let projectCounter = 0;
 // Batch-wide in batchSettings; a project can carry its own copy (proj.settings) that overrides it.
 const DEFAULT_BATCH_SETTINGS = {
   options: { detect_conflicts: true, backchannel_render: "parenthetical", backchannel_max_words: 4,
-             overlap_min_seconds: 2, bleed_window_seconds: 2, bleed_similarity: 0.7, bleed_prefer_ratio: 2 },
+             overlap_min_seconds: 2, bleed_window_seconds: 2, bleed_similarity: 0.7, bleed_prefer_ratio: 1.5 },
   export: { apply_limits: true, chars_per_line: 42, max_lines: 2, min_duration: 1, pad_seconds: 0,
             show_speakers: true, edited_timing: "align", label_on_change: false, txt_timestamps: true,
             safe_cut: false },
 };
 const batchSettings = structuredClone(DEFAULT_BATCH_SETTINGS);
-// The bleed window's default went from 1 s to 2 s. Batch saves every value, so a saved 1 is most likely
-// the old default: drop it once, and mark that done so a 1 chosen afterwards is kept.
-if (!SAVED.bleed_window_2s) {
-  if (SAVED.batch?.options?.bleed_window_seconds === 1) delete SAVED.batch.options.bleed_window_seconds;
-  SAVED.bleed_window_2s = true; saveSettings();
+// Only what differs from the defaults is remembered, so a value nobody changed follows a later default.
+function saveBatchSettings() {
+  SAVED.batch = {};
+  for (const k of ["options", "export"]) SAVED.batch[k] = Object.fromEntries(
+    Object.entries(batchSettings[k]).filter(([name, v]) => v !== DEFAULT_BATCH_SETTINGS[k][name]));
+  saveSettings();
 }
+// A copy saved before that holds every value, so the old bleed defaults in it (window 1 s, ratio 2) are
+// most likely nobody's choice: drop each once, so a 1 or a 2 chosen afterwards is kept.
+const oldBleed = SAVED.batch?.options || {};
+if (!SAVED.bleed_window_2s && oldBleed.bleed_window_seconds === 1) delete oldBleed.bleed_window_seconds;
+if (!SAVED.bleed_ratio_1_5 && oldBleed.bleed_prefer_ratio === 2) delete oldBleed.bleed_prefer_ratio;
 if (SAVED.batch) for (const k of ["options", "export"]) Object.assign(batchSettings[k], SAVED.batch[k]);
+if (!SAVED.bleed_ratio_1_5) {            // once: mark both done, and cut an old full copy down
+  SAVED.bleed_window_2s = SAVED.bleed_ratio_1_5 = true;
+  if (SAVED.batch) saveBatchSettings(); else saveSettings();
+}
 // Fields write into batchSettings on change before this (bubbling) listener runs.
-$("#tab-batch").addEventListener("change", () => { SAVED.batch = batchSettings; saveSettings(); });
+$("#tab-batch").addEventListener("change", saveBatchSettings);
 
 // Editable fields bound to a settings object `s` (writes go straight into it, so re-renders keep them).
 function buildSettingsBlock(s) {
