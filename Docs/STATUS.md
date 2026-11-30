@@ -2984,7 +2984,7 @@ registries, so the real `/api/gpu` reported them; no run or download took place.
 the endpoint answering 500 or after 3 s, intercepted answers (dropped, 503, 404, not JSON, without
 `downloading`), and a second tab after the server had stopped (the plain box after about 1.3 s). At
 700 px and 360 px the box stays inside the window and its text wraps. `app.js` passes
-`node --check`. Page tag `app.js?v=72`. 506 tests pass after merging `main` (none new: the change
+`node --check`. Page tag `app.js?v=73`. 506 tests pass after merging `main` (none new: the change
 is page only).
 
 ## Partial / outstanding (v1 polish)
