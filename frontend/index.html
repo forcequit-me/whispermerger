@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>WhisperMerger</title>
   <link rel="icon" type="image/svg+xml" href="favicon.svg" />
-  <link rel="stylesheet" href="styles.css?v=43" />
+  <link rel="stylesheet" href="styles.css?v=44" />
 </head>
 <body>
   <header>
@@ -204,7 +204,7 @@
             <label class="field"><span>Bleed similarity</span>
               <input id="opt-bleed-sim" type="number" value="0.7" step="0.05" min="0" max="1" />
               <small class="field-help">How alike, 0 to 1</small></label>
-            <label class="field" title="On a suspected bleed, mark the louder mic's line 'preferred' only if it is at least this many times louder. Closer than that, neither is marked."><span>Bleed loudness ratio</span>
+            <label class="field" title="On a suspected bleed, mark the louder mic's line 'preferred' only if it is at least this many times louder. Closer than that, neither is marked. Where a track says which track it picks up bleed from, that decides instead."><span>Bleed loudness ratio</span>
               <input id="opt-bleed-ratio" type="number" value="1.5" step="0.5" min="1" />
               <small class="field-help">Times louder to mark preferred</small></label>
           </div>
@@ -376,7 +376,7 @@
         <ol class="entry-steps">
           <li><b>1</b> Drop or choose</li><li><b>2</b> Edit</li><li><b>3</b> Export</li>
         </ol>
-        <p class="entry-note muted">WhisperMerger, Descript, Premiere Pro or DaVinci Resolve · .json .srt .txt .csv</p>
+        <p class="entry-note muted">WhisperMerger or DaVinci Resolve · .json .srt .txt .csv</p>
         <input id="file-input-edit" type="file" accept=".json,.srt,.txt,.csv" class="hidden" />
       </div>
       <div id="edit-file-err" class="err" style="margin-top:8px"></div>
@@ -402,6 +402,10 @@
                      style="display:none; width:90px" />
             </div></label>
           <span id="edit-fps-err" class="err field-note"></span>
+          <label class="field" title="The timecode this file's timeline starts at (HH:MM:SS:FF). The times count from it, so the first line's time matches the audio file.">
+            <span>Timeline starts at</span>
+            <input id="edit-start" type="text" spellcheck="false" placeholder="01:00:00:00" style="width:120px" /></label>
+          <span id="edit-start-err" class="err field-note"></span>
         </div>
         <div id="editor-edit"></div>
       </div>
@@ -459,7 +463,7 @@
     </section>
   </main>
 
-  <script src="app.js?v=70"></script>
+  <script src="app.js?v=72"></script>
   <script type="module" src="labeltrack.js?v=23"></script>
 </body>
 </html>

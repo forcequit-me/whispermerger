@@ -133,6 +133,14 @@ main:has(#tab-label.active) { max-width: none; }
 @media (max-width: 800px) {
   .track-row.one-track .one-spk { order: 1; flex-basis: 100%; padding-left: 74px; }
 }
+/* "Picks up bleed from" at the end of a track row: a folded summary; open, the other tracks drop down in
+   a small list under it, right-aligned so it never pushes the page wider. */
+.bleed-from { position: relative; margin-left: auto; min-width: 0; font-size: 12px; }
+.bleed-from > summary { cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 260px; }
+.bleed-list { position: absolute; right: 0; top: calc(100% + 4px); z-index: 5; display: flex; flex-direction: column;
+  gap: 4px; padding: 8px 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; white-space: nowrap; }
+.bleed-list label.opt { margin-right: 0; color: var(--text); }
+.bleed-list .muted { margin-left: 6px; }
 
 input, select, button, textarea {
   font: inherit; color: var(--text); background: var(--panel-2);

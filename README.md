@@ -126,13 +126,14 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   plain segments. Standard SRT from other tools loads too (the parser is generic). A TXT without
   timestamps (or any plain text, one line per row) loads too: each line starts at 0 and is marked
   *no timing* in the Notes column until you type its Start and End.
-- **Descript, Premiere Pro and DaVinci Resolve transcripts open too** — their plain-text `.txt`
-  exports, told apart by content. Premiere and Resolve times end in frames (`HH:MM:SS:FF`), so
-  such a file gets a **Frame rate** setting (23.976, 24, 25, 29.97, 30, 50, 59.94, 60 or any
-  custom number above 0; default 30); changing it re-reads every time from its frames. A Resolve
-  timeline's one-hour start is removed, a line without a speaker (a sound label such as
-  `(Phone Ringing)`) gets the speaker *Speaker*, and a Descript line ends where the next starts.
-  Exports are in WhisperMerger's own formats.
+- **DaVinci Resolve transcripts open too** — its plain-text `.txt` export, told apart by
+  content. Its times end in frames (`HH:MM:SS:FF`), so such a file gets a **Frame rate** setting
+  (23.976, 24, 25, 29.97, 30, 50, 59.94, 60 or any custom number above 0; default 30) and a
+  **Timeline starts at** box: the timecode the times count from, guessed as the start of the hour
+  the first line is in (`01:00:00:00` for a timeline that starts at one hour) and changeable to any
+  timecode not later than the first line. Changing either re-reads every time from its frames. A
+  line without a speaker (a sound label such as `(Phone Ringing)`) gets the speaker *CC*. Exports
+  are in WhisperMerger's own formats.
 - **Export** — SRT / TXT / CSV / JSON, all carrying start+end timing (untick **Timestamps in TXT**
   for TXT without them; with *Show speakers* off too, it's the text alone). **Folder** says where the
   files go: the server writes them straight into it, one file per ticked format, and the page then
@@ -266,12 +267,22 @@ split also prints to the server console as a scrollback record (`[timing] <file>
   places, and each tab's Export panel, remember only values you changed, so the rest follow the
   app's defaults (for bleed: window 2 s, similarity 0.7, loudness ratio 1.5, in the CLI and MCP
   too).
+  On a file with two or more tracks, each track row ends in a folded **Picks up bleed from**
+  (*none* by default): tick the other tracks, by the names you gave them, whose voices this track's
+  microphone also hears (a person near it, or speakers playing the desktop or call audio); several
+  can be ticked. Where such a pair is flagged as a possible bleed, the source track's line is then
+  marked *preferred* whatever the loudness, instead of the louder one (a mic with its gain set high
+  can make the bleed copy the louder line). Flag only: both lines stay. Two tracks that tick each
+  other, or nothing ticked, are left to the *Bleed loudness ratio* as before. Batch has the same
+  control on each file's track rows, since files in a batch can have different track layouts. The
+  transcript's JSON records it on the track, as `"bleed_from": [0]` (the other track's
+  `track_index`), and leaves it out when nothing was ticked.
 - **Label Track** — single-track files: add one (or several to sequence), auto-detected speech
   appears on a waveform, label regions per speaker, then transcribe into one transcript.
 - **Edit Transcript** — load a WhisperMerger transcript in any export format (`.json` / `.srt` /
   `.txt` / `.csv`, or paste it) to tweak and re-export (e.g. a batch result). A TXT without
-  timestamps loads as lines with no timing, which you can type back in. A Descript, Premiere Pro or
-  DaVinci Resolve `.txt` transcript opens too, with a frame rate setting for the two with frames.
+  timestamps loads as lines with no timing, which you can type back in. A DaVinci Resolve `.txt`
+  transcript opens too, with a frame rate and a timeline start setting.
 - **Models** — every speech and word-timing model, whether it's on disk, its size, Download /
   Remove, on two tabs: **Speech models** (one line each, grouped Multilingual / English only / One
   language) and **Word-timing models** (a compact grid by language, with its code). Downloads show progress, can be canceled, and resume where they stopped (also after a
@@ -308,9 +319,10 @@ whispermerger export <job id or transcript.json> --format txt --no-txt-timestamp
 whispermerger export <job id or transcript.json> --min-duration 1.5 --edited-timing whole   :: edited lines: align | even | whole
 whispermerger export <job id or transcript.json> --formats srt,csv --safe-cut   :: cut points in silence, for video editing
 whispermerger transcript talk.srt                       :: an .srt, .txt or .csv opens too; so does export talk.srt --formats csv
-whispermerger transcript cut.txt --frame-rate 23.976    :: a Premiere Pro / DaVinci Resolve .txt: frames at that rate (default 30)
+whispermerger transcript cut.txt --frame-rate 23.976 --timeline-start 00:58:30:00   :: a DaVinci Resolve .txt
 whispermerger transcribe ep1.mov --no-word-timing       :: about twice as fast, same words, no word-level times; run-batch takes it too
 whispermerger transcribe ep1.mov --no-detect-conflicts   :: merge options: also --backchannel-render skip, --overlap-min-seconds 3, --bleed-...
+whispermerger transcribe ep1.mov --names "Desk,Mic" --bleed-from 2:1   :: track 2's mic also hears track 1: on a bleed, track 1's line is preferred
 whispermerger run-batch D:\rec --out D:\subs --formats srt,txt --wait
 whispermerger run-batch D:\rec\ep1 --name "Episode 1" --names "Host,Ana" --tracks 1,2 --max-chars 37 --out D:\subs
 whispermerger run-batch --projects batch.json --out D:\subs   :: several projects in one run, see below
@@ -331,6 +343,13 @@ whispermerger release-gpu                               :: an idle server unload
 whispermerger --help                                    :: every command; add --json for machine-readable output
 ```
 
+`--bleed-from` (MCP: `bleed_from`, a list of strings) says which track's microphone picks up another
+track's voice, as `TRACK:SOURCE` with tracks numbered from 1 as in `--tracks`: `2:1` means track 2
+also hears track 1; `3:1,3:2` gives track 3 two sources. On a pair flagged as bleed, the source's
+line is marked preferred and the loudness ratio isn't used for that pair; both lines stay. Refused,
+in one sentence: a track the file doesn't have (`bleed_from 3:1 names track 3, but ep1.mov has 2
+tracks`), a track naming itself, and anything not shaped `TRACK:SOURCE`.
+
 Paths go after the command; lists are comma-separated (`--names "Host,Guest"`). Progress prints to
 stderr. With no `--language`, a run can stop to ask before a big word-timing download (see
 Language above): `get-progress` / `get-batch` then say "waiting for your answer" and carry the
@@ -350,10 +369,12 @@ Track always times words.
 
 `get-transcript` and `export` take a job id or a transcript file: a WhisperMerger `.json`, or an
 `.srt`, `.txt` or `.csv`, read the way Edit Transcript opens them (no word timings; a TXT line
-without a timestamp gets the `no_timing` flag). A `.txt` may also be a Descript, Premiere Pro or
-DaVinci Resolve transcript; `get-transcript`, `export` and `edit-lines` take `--frame-rate`
-(`frame_rate` for MCP: any number above 0, default 30) for the frames at the end of Premiere and
-Resolve times, and other files ignore it. `export` never writes over the file it is reading;
+without a timestamp gets the `no_timing` flag). A `.txt` may also be a DaVinci Resolve
+transcript; `get-transcript`, `export` and `edit-lines` take `--frame-rate` (`frame_rate` for MCP:
+any number above 0, default 30) for the frames at the end of its times, and `--timeline-start`
+(`timeline_start`: a timecode such as `01:00:00:00`, not later than the first line; default the
+start of the hour the first line is in) for where its times count from. `get-transcript` names
+the start it used in `timeline_start`. Other files ignore both. `export` never writes over the file it is reading;
 give another `--out` folder or `--filename`. Its files are written by the server, as the page's
 Export into a folder is, so they are the same bytes; unlike the page, `export` makes a missing
 `--out` folder and writes over a file of the same name. With no `--out` it writes beside the
@@ -382,9 +403,11 @@ with `--line` or `--delete` is refused: one command adds a line or changes one, 
 
 **Batches.** `run-batch` makes one project from the paths you give, with `--names`, `--tracks`,
 `--per-file` (on by default; `--no-per-file` joins the files into one transcript), the export
-options of `export` and the merge options of `transcribe`. `--projects` adds more projects to the
+options of `export` and the merge options of `transcribe`, `--bleed-from` included (it applies to
+every file of the project, and a file without one of the tracks it names is refused, so files with
+another track layout go in a project of their own). `--projects` adds more projects to the
 same run: a list of objects, each with `"paths"` and whatever differs from the command's own
-settings (`"name"`, `"names"`, `"tracks"`, `"per_file"`, `"formats"`, any export or merge option).
+settings (`"name"`, `"names"`, `"tracks"`, `"bleed_from"`, `"per_file"`, `"formats"`, any export or merge option).
 Give it as JSON text or, easier on a command line, the path of a `.json` file:
 
 ```json

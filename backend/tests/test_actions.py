@@ -219,77 +219,84 @@ def test_hand_written_srt_txt_csv_parse_like_the_app():
         "speaker": "Ana", "start": 0.0, "end": 1.0, "text": "hi", "words": [], "flags": ["overlap", "edited"]}
 
 
-# Made-up snippets in the layouts Descript, Premiere Pro and DaVinci Resolve write (FR-UI-6).
-DESCRIPT = "A Title\n===\n\n[00:00:01] Ana: Hi there.\n\n[00:00:04] Bo: Hello, Ana. How are\nyou?\n[00:00:09] no name here\n"
-PREMIERE = ("00:00:01:06 - 00:00:03:12\r\nSpeaker 1\r\nHello there.\r\n\r\n"
-            "00:00:04:00 - 00:00:05:15\r\nUnknown\r\nSecond line\r\ngoes on.\r\n")
+# Made-up snippets in the layout DaVinci Resolve writes (FR-UI-6), and in the Descript and Premiere Pro
+# layouts, which are no longer read as transcripts with times (2026-11-30).
 RESOLVE = ("[01:00:00:00 - 01:00:00:20]\n (Door Opens)\n\n[01:00:00:20 - 01:00:02:10]\nSpeaker 1\n Morning, all.\n\n"
            "[01:00:03:00 - 01:00:04:00]\n No speaker on this one.\n")
+RESOLVE_CUT = ("[01:00:01:06 - 01:00:03:12]\r\nSpeaker 1\r\n Hello there.\r\n\r\n"
+               "[01:00:04:00 - 01:00:05:15]\r\nUnknown\r\n Second line\r\n goes on.\r\n")
+DESCRIPT = "A Title\n===\n\n[00:00:01] Ana: Hi there.\n\n[00:00:04] Bo: Hello, Ana. How are\nyou?\n"
+PREMIERE = "00:00:01:06 - 00:00:03:12\nSpeaker 1\nHello there.\n\n00:00:04:00 - 00:00:05:15\nUnknown\nSecond line.\n"
 
 
 def _rows(segs):
     return [(s["speaker"], s["start"], s["end"], s["text"]) for s in segs]
 
 
-def test_descript_premiere_resolve_are_told_from_our_own_txt():
-    assert actions._txt_layout(DESCRIPT) == "descript"
-    assert actions._txt_layout(PREMIERE) == "premiere"
+def test_resolve_is_told_from_our_own_txt():
     assert actions._txt_layout(RESOLVE) == "resolve"
     for own in ("[00:00:01,000 --> 00:00:02,000] Ana: hi\n[00:00:02,000 --> 00:00:03,000] Bo: yo\n",
-                "Ana: hi\nBo: no timestamps\n", "just text\n", ""):
+                "Ana: hi\nBo: no timestamps\n", "just text\n", "", DESCRIPT, PREMIERE):
         assert actions._txt_layout(own) is None
     # our own TXT export is read as before, whatever the layouts
     assert _rows(actions._parse_txt("[00:00:01.000 --> 00:00:02.500] Ana: hi\n")) == [("Ana", 1.0, 2.5, "hi")]
 
 
-def test_descript_premiere_resolve_lines_and_times():
-    # Descript: a line ends where the next starts; the last lasts 0.4 s a word (at least 1 s); title lines skipped
-    assert _rows(actions._parse_layout(DESCRIPT, "descript")) == [
-        ("Ana", 1.0, 4.0, "Hi there."), ("Bo", 4.0, 9.0, "Hello, Ana. How are you?"), ("Speaker", 9.0, 10.2, "no name here")]
-    assert actions._parse_layout("[00:00:02] Ana: one\n", "descript")[0]["end"] == 3.0
-    # Premiere: time line, speaker, text (over more lines too); frames at the given rate
-    assert _rows(actions._parse_layout(PREMIERE, "premiere", 24)) == [
-        ("Speaker 1", 1.25, 3.5, "Hello there."), ("Unknown", 4.0, 5.625, "Second line goes on.")]
-    assert _rows(actions._parse_layout(PREMIERE, "premiere", 25))[0][1:3] == (1.24, 3.48)
-    # Resolve: the hour the first line is in is removed; a one-line block (a sound label) has no speaker
-    assert _rows(actions._parse_layout(RESOLVE, "resolve", 24)) == [
-        ("Speaker", 0.0, 0.833, "(Door Opens)"), ("Speaker 1", 0.833, 2.417, "Morning, all."),
-        ("Speaker", 3.0, 4.0, "No speaker on this one.")]
-    later = actions._parse_layout("[01:00:05:00 - 01:00:06:00]\nSpeaker 2\n Hi.\n", "resolve", 24)
-    assert _rows(later) == [("Speaker 2", 5.0, 6.0, "Hi.")]                    # the hour, not the first line's start
-    at_zero = actions._parse_layout("[00:00:05:12 - 00:00:06:00]\nSpeaker 2\n Hi.\n", "resolve", 24)
-    assert at_zero[0]["start"] == 5.5
-    no_bracket = actions._parse_layout("[00:00:01:00 - 00:00:02:00\nAna\n hi\n\n[00:00:03:00 - 00:00:04:00]\nBo\n yo\n",
-                                       "resolve", 24)
+def test_descript_and_premiere_files_open_as_untimed_text(tmp_path):
+    # like any other text without WhisperMerger's timestamps: each line at 0, flagged no_timing
+    for name, text in (("d.txt", DESCRIPT), ("p.txt", PREMIERE)):
+        f = tmp_path / name
+        f.write_text(text, "utf-8")
+        r = actions.get_transcript(str(f))
+        want = [ln.strip() for ln in text.split("\n") if ln.strip()]
+        assert [ln["text"] for ln in r["lines"]] == want
+        assert all(ln["start"] == ln["end"] == 0 and ln["flags"] == ["no_timing"] for ln in r["lines"])
+        assert "timeline_start" not in r
+
+
+def test_resolve_lines_and_times():
+    # the hour the first line is in is removed; a one-line block (a sound label) gets the speaker CC
+    segs, start = actions._parse_layout(RESOLVE, 24)
+    assert start == "01:00:00:00"
+    assert _rows(segs) == [
+        ("CC", 0.0, 0.833, "(Door Opens)"), ("Speaker 1", 0.833, 2.417, "Morning, all."),
+        ("CC", 3.0, 4.0, "No speaker on this one.")]
+    later, start = actions._parse_layout("[01:00:05:00 - 01:00:06:00]\nSpeaker 2\n Hi.\n", 24)
+    assert _rows(later) == [("Speaker 2", 5.0, 6.0, "Hi.")] and start == "01:00:00:00"   # the hour, not the first line's start
+    at_zero, start = actions._parse_layout("[00:00:05:12 - 00:00:06:00]\nSpeaker 2\n Hi.\n", 24)
+    assert at_zero[0]["start"] == 5.5 and start == "00:00:00:00"
+    no_bracket, _ = actions._parse_layout("[00:00:01:00 - 00:00:02:00\nAna\n hi\n\n[00:00:03:00 - 00:00:04:00]\nBo\n yo\n", 24)
     assert _rows(no_bracket) == [("Ana", 1.0, 2.0, "hi"), ("Bo", 3.0, 4.0, "yo")]   # a "]" lost by hand
 
 
 def test_frame_times_at_several_rates():
-    sec = actions._frame_seconds
-    assert sec((0, 0, 1, 12, False), 24, 0) == 1.5
-    assert sec((0, 0, 1, 12, False), 25, 0) == 1.48
-    assert sec((0, 0, 1, 15, False), 30, 0) == 1.5
-    assert sec((0, 0, 1, 30, False), 60, 0) == 1.5
+    sec, zero = actions._frame_seconds, (0, 0, 0, 0)
+    assert sec((0, 0, 1, 12, False), 24, zero) == 1.5
+    assert sec((0, 0, 1, 12, False), 25, zero) == 1.48
+    assert sec((0, 0, 1, 15, False), 30, zero) == 1.5
+    assert sec((0, 0, 1, 30, False), 60, zero) == 1.5
     # 23.976 / 29.97 / 59.94 count 24 / 30 / 60 frames a labelled second, played slightly slower:
-    assert sec((0, 0, 1, 6, False), 23.976, 0) == 1.251                        # frame 30 / 23.976
-    assert sec((1, 0, 0, 0, False), 23.976, 0) == 3603.604                     # an hour of labels is 3.6 s longer
-    assert sec((1, 0, 0, 0, False), 29.97, 0) == 3603.604
-    assert sec((1, 0, 0, 0, False), 30, 0) == 3600.0
-    assert sec((1, 0, 0, 0, False), 59.94, 0) == 3603.604
+    assert sec((0, 0, 1, 6, False), 23.976, zero) == 1.251                     # frame 30 / 23.976
+    assert sec((1, 0, 0, 0, False), 23.976, zero) == 3603.604                  # an hour of labels is 3.6 s longer
+    assert sec((1, 0, 0, 0, False), 29.97, zero) == 3603.604
+    assert sec((1, 0, 0, 0, False), 30, zero) == 3600.0
+    assert sec((1, 0, 0, 0, False), 59.94, zero) == 3603.604
     # drop-frame (";") labels keep to the clock: frame numbers are skipped every minute but each tenth
-    assert sec((1, 0, 0, 0, True), 29.97, 0) == 3600.0                         # 107892 frames
-    assert sec((1, 0, 0, 0, True), 59.94, 0) == 3600.0                         # 215784 frames
-    assert sec((0, 1, 0, 2, True), 29.97, 0) == 60.06                          # 00:01:00;02 is frame 1800
-    assert sec((0, 10, 0, 0, True), 29.97, 0) == 600.0                         # frame 17982
-    assert sec((1, 0, 0, 12, False), 24, 1) == 0.5                             # counted from the hour given
-    dropped = actions._parse_layout("00:00:59;29 - 00:01:00;02\nAna\nhi\n", "premiere", 29.97)
+    assert sec((1, 0, 0, 0, True), 29.97, zero) == 3600.0                      # 107892 frames
+    assert sec((1, 0, 0, 0, True), 59.94, zero) == 3600.0                      # 215784 frames
+    assert sec((0, 1, 0, 2, True), 29.97, zero) == 60.06                       # 00:01:00;02 is frame 1800
+    assert sec((0, 10, 0, 0, True), 29.97, zero) == 600.0                      # frame 17982
+    assert sec((1, 0, 0, 12, False), 24, (1, 0, 0, 0)) == 0.5                  # counted from the start given
+    assert sec((1, 0, 0, 12, False), 24, (0, 59, 59, 12)) == 1.0
+    dropped, start = actions._parse_layout("[00:00:59;29 - 00:01:00;02]\nAna\n hi\n", 29.97)
     assert _rows(dropped) == [("Ana", 60.027, 60.06, "hi")]                    # frames 1799 and 1800
+    assert start == "00:00:00;00"                                              # the guess is written as the file counts
 
 
 def test_frame_rate_through_the_actions_cli_and_mcp(api, tmp_path, capsys):
     from mcp.server.mcpserver.exceptions import ToolError
     src = tmp_path / "cut.txt"
-    src.write_bytes(PREMIERE.encode("utf-8-sig"))
+    src.write_bytes(RESOLVE_CUT.encode("utf-8-sig"))
     starts = lambda r: [ln["start"] for ln in r["lines"]]
     assert starts(actions.get_transcript(str(src))) == [1.2, 4.0]               # the default, 30
     assert actions.FRAME_RATE == 30.0
@@ -316,11 +323,67 @@ def test_frame_rate_through_the_actions_cli_and_mcp(api, tmp_path, capsys):
     assert "00:00:01,250 --> 00:00:03,500" in Path(out[0]).read_text("utf-8")
     back = Path(out[1]).read_text("utf-8")
     assert actions._txt_layout(back) is None
-    assert _rows(actions._parse_txt(back)) == _rows(actions._parse_layout(PREMIERE, "premiere", 24))
+    assert _rows(actions._parse_txt(back)) == _rows(actions._parse_layout(RESOLVE_CUT, 24)[0])
     # edit_lines: the copy keeps the times read at the rate given
     copy = actions.edit_lines(str(src), line=1, text="Changed.", out=str(tmp_path / "e.json"), frame_rate=24)["file"]
     assert [(s["start"], s["end"]) for s in actions.get_transcript(copy, full=True)["segments"]] == [(1.25, 3.5), (4.0, 5.625)]
-    assert src.read_bytes() == PREMIERE.encode("utf-8-sig")
+    assert src.read_bytes() == RESOLVE_CUT.encode("utf-8-sig")
+
+
+# Times of RESOLVE_CUT's two lines (01:00:01:06 - 01:00:03:12 and 01:00:04:00 - 01:00:05:15) by rate and start.
+TIMELINE_TIMES = {
+    (30, None): [(1.2, 3.4), (4.0, 5.5)], (30, "00:59:30:00"): [(31.2, 33.4), (34.0, 35.5)],
+    (30, "01:00:01:06"): [(0.0, 2.2), (2.8, 4.3)], (30, "00:00:00:00"): [(3601.2, 3603.4), (3604.0, 3605.5)],
+    (23.976, None): [(1.251, 3.504), (4.004, 5.631)], (23.976, "00:59:30:00"): [(31.281, 33.534), (34.034, 35.661)],
+    (29.97, None): [(1.201, 3.403), (4.004, 5.506)], (29.97, "00:59:30:00"): [(31.231, 33.433), (34.034, 35.536)],
+}
+
+
+def test_timeline_start_through_the_actions_cli_and_mcp(api, tmp_path, capsys):
+    from mcp.server.mcpserver.exceptions import ToolError
+    src = tmp_path / "cut.txt"
+    src.write_text(RESOLVE_CUT, "utf-8")
+    times = lambda **kw: [(s["start"], s["end"]) for s in actions.get_transcript(str(src), full=True, **kw)["segments"]]
+    for (rate, start), want in TIMELINE_TIMES.items():
+        assert times(frame_rate=rate, timeline_start=start) == want, (rate, start)
+    # the result says which start was used: the guess by default, else the one given
+    assert actions.get_transcript(str(src))["timeline_start"] == "01:00:00:00"
+    assert actions.get_transcript(str(src), timeline_start=" 00:59:30:00 ")["timeline_start"] == "00:59:30:00"
+    assert actions.get_transcript(str(src), full=True)["timeline_start"] == "01:00:00:00"
+    assert cli.main(["--json", "get-transcript", str(src), "--timeline-start", "00:59:30:00", "--frame-rate", "29.97"]) == 0
+    r = json.loads(capsys.readouterr().out)
+    assert r["timeline_start"] == "00:59:30:00" and [ln["start"] for ln in r["lines"]] == [31.23, 34.03]
+    # refusals, one sentence each
+    for bad in ("1:00", "01:00:00", "01:60:00:00", "01:00:00:xx", "soon", ""):
+        with pytest.raises(actions.ActionError, match=r"^timeline_start must be a timecode such as 01:00:00:00 "
+                                                      r"\(hours:minutes:seconds:frames\)$"):
+            actions.get_transcript(str(src), timeline_start=bad)
+    with pytest.raises(actions.ActionError, match="^timeline_start 01:00:01:07 is later than the first line, "
+                                                  "which starts at 01:00:01:06$"):
+        actions.get_transcript(str(src), timeline_start="01:00:01:07")
+    with pytest.raises(ToolError, match="timeline_start must be a timecode"):
+        _mcp("get_transcript", {"source": str(src), "timeline_start": "noon"})
+    with pytest.raises(ToolError, match="is later than the first line"):
+        _mcp("get_transcript", {"source": str(src), "timeline_start": "02:00:00:00"})
+    assert cli.main(["get-transcript", str(src), "--timeline-start", "02:00:00:00"]) == 1
+    assert "timeline_start 02:00:00:00 is later than the first line" in capsys.readouterr().err
+    assert cli.main(["export", str(src), "--timeline-start", "x"]) == 1
+    assert "timeline_start must be a timecode" in capsys.readouterr().err
+    # through MCP, export and edit_lines
+    res = _mcp("get_transcript", {"source": str(src), "timeline_start": "00:59:30:00", "frame_rate": 23.976})
+    r = json.loads(res.content[0].text)
+    assert r["timeline_start"] == "00:59:30:00" and [ln["start"] for ln in r["lines"]] == [31.28, 34.03]
+    out = actions.export(str(src), out=str(tmp_path / "out"), formats=["srt"], timeline_start="00:59:30:00")["files"]
+    assert "00:00:31,200 --> 00:00:33,400" in Path(out[0]).read_text("utf-8")
+    copy = actions.edit_lines(str(src), line=0, text="Hi.", out=str(tmp_path / "e.json"),
+                              timeline_start="00:59:30:00", frame_rate=23.976)["file"]
+    edited = json.loads(Path(copy).read_text("utf-8"))
+    assert "timeline_start" not in edited                                     # the copy's times are already counted from it
+    assert [(s["start"], s["end"]) for s in edited["segments"]] == TIMELINE_TIMES[(23.976, "00:59:30:00")]
+    # other files have no timeline start
+    own = tmp_path / "own.txt"
+    own.write_text("[00:00:01.000 --> 00:00:02.500] Ana: hi\n", "utf-8")
+    assert "timeline_start" not in actions.get_transcript(str(own), timeline_start="01:00:00:00")
 
 
 def test_batch_on_a_folder(api, two_stream_file, tmp_path):
@@ -1326,3 +1389,92 @@ def test_edit_lines_adds_a_line_after_another(api, tmp_path, capsys):
         _mcp("edit_lines", {"source": str(copy), "add_after": 0, "line": 1})
     assert cli.main(["edit-lines", str(copy), "--add-after", "0", "--delete"]) == 1
     assert "not both" in capsys.readouterr().err
+
+
+def test_a_declared_bleed_source_reaches_the_merge_on_every_path(api, two_stream_file, tmp_path, capsys):
+    """Both tracks say "hello" at once (a bleed) and are about as loud: by loudness neither line is
+    preferred; told that track 2 picks up track 1, track 1's line is."""
+    from mcp.server.mcpserver.exceptions import ToolError
+    f = str(two_stream_file)
+    pref = lambda t: [ln["speaker"] for ln in t["lines"] if "preferred" in ln["flags"]]
+    run = lambda **kw: actions.get_transcript(actions.transcribe([f], wait=True, **kw)["job_id"])
+    plain = run()
+    assert pref(plain) == [] and all("bleed_suspected" in ln["flags"] for ln in plain["lines"])
+    assert pref(run(bleed_from=["2:1"])) == ["Speaker 1"]
+    assert pref(run(bleed_from=["1:2"], names=["Host", "Guest"])) == ["Guest"]
+    assert pref(run(bleed_from=["1:2", "2:1"])) == []                     # both ways: loudness decides
+    assert len(run(bleed_from=["2:1"])["lines"]) == 2                     # flag only, nothing removed
+
+    # the transcript records it on the track, in the file's own track numbers (track_index), and only there
+    full = actions.get_transcript(actions.transcribe([f], wait=True, bleed_from=["2:1"])["job_id"], full=True)
+    assert [t.get("bleed_from") for t in full["sources"][0]["tracks"]] == [None, [0]]
+    full = actions.get_transcript(actions.transcribe([f], wait=True)["job_id"], full=True)
+    assert all("bleed_from" not in t for t in full["sources"][0]["tracks"])
+
+    # refusals, in one sentence each, before anything starts
+    for bad, msg in ((["2:2"], "bleed_from 2:2 names one track twice: a track can't pick up bleed from itself"),
+                     (["3:1"], "bleed_from 3:1 names track 3, but two_stream.mkv has 2 tracks"),
+                     (["2:3"], "bleed_from 2:3 names track 3, but two_stream.mkv has 2 tracks"),
+                     (["2-1"], "bleed_from '2-1' isn't TRACK:SOURCE")):
+        with pytest.raises(actions.ActionError, match=msg):
+            actions.transcribe([f], bleed_from=bad)
+        with pytest.raises(actions.ActionError, match=msg):
+            actions.run_batch([f], projects=[{"paths": [f], "bleed_from": bad}])
+        with pytest.raises(ToolError, match=msg):
+            _mcp("transcribe", {"paths": [f], "bleed_from": bad})
+        with pytest.raises(ToolError, match=msg):
+            _mcp("run_batch", {"paths": [f], "bleed_from": bad})
+    assert cli.main(["transcribe", f, "--bleed-from", "3:1"]) == 1
+    assert "bleed_from 3:1 names track 3" in capsys.readouterr().err
+    assert not api.app.state.batches._batches
+
+    # the batch-wide statement, a project's own over it, and the projects without
+    b = actions.run_batch([f], out=str(tmp_path), formats=["json"], bleed_from=["2:1"], wait=True,
+                          projects=[{"paths": [f], "bleed_from": ["1:2"]}, {"paths": [f], "per_file": False},
+                                    {"paths": [f], "bleed_from": None}])
+    assert [pref(actions.get_transcript(b["batch_id"], project=1, file=1)),
+            pref(actions.get_transcript(b["batch_id"], project=2, file=1)),
+            pref(actions.get_transcript(b["batch_id"], project=3)),
+            pref(actions.get_transcript(b["batch_id"], project=4, file=1))] == [
+        ["Speaker 1"], ["Speaker 2"], ["Speaker 1"], []]
+    written = json.loads(next(tmp_path.rglob("*.json")).read_text("utf-8"))
+    assert any(t.get("bleed_from") for t in written["sources"][0]["tracks"])
+    # a retry runs the merge again with the same statement
+    actions.retry_batch(b["batch_id"], projects=[2], file=1)
+    _until(lambda: actions.get_batch(b["batch_id"])["status"] == "done")
+    assert pref(actions.get_transcript(b["batch_id"], project=2, file=1)) == ["Speaker 2"]
+
+    # MCP and the CLI take the same thing
+    job = _mcp("transcribe", {"paths": [f], "bleed_from": ["2:1"], "wait": True})
+    assert pref(actions.get_transcript(json.loads(job.content[0].text)["job_id"])) == ["Speaker 1"]
+    parser = cli.build_parser()
+    assert parser.parse_args(["transcribe", f, "--bleed-from", "2:1,3:1"]).bleed_from == ["2:1", "3:1"]
+    assert parser.parse_args(["transcribe", f]).bleed_from is None
+    assert parser.parse_args(["run-batch", "d", "--bleed-from", "2:1"]).bleed_from == ["2:1"]
+    assert "TRACK:SOURCE" in parser._subparsers._group_actions[0].choices["transcribe"].format_help()
+
+
+def test_a_changed_bleed_source_is_merged_again_from_cached_transcriptions(api, two_stream_file, tmp_path,
+                                                                           monkeypatch):
+    """Only the transcriptions are cached, never the merged result, so a changed statement is never stale."""
+    from app.cache import Cache, cache_key
+    api.app.state.cache = Cache(tmp_path / "cache")
+    fresh = []
+
+    def cached(wav, cache=None, **_kw):
+        key = cache_key(wav, "stub", "stub")
+        if (hit := cache.get(key)) is not None:
+            return hit
+        fresh.append(wav)
+        cache.put(key, _stub_transcribe(wav))
+        return _stub_transcribe(wav)
+
+    monkeypatch.setattr(routes.api, "transcribe_track", cached)
+    f = str(two_stream_file)
+    pref = lambda **kw: [ln["speaker"] for ln in actions.get_transcript(
+        actions.transcribe([f], wait=True, **kw)["job_id"])["lines"] if "preferred" in ln["flags"]]
+    assert pref() == [] and len(fresh) == 2
+    assert pref(bleed_from=["2:1"]) == ["Speaker 1"]
+    assert pref(bleed_from=["1:2"]) == ["Speaker 2"]
+    assert pref() == []
+    assert len(fresh) == 2                                     # every later run came from the cache

@@ -273,3 +273,17 @@ def test_detected_language_stays_on_the_track_line(tmp_path):
     assert out.languages[0].word_timing is False and out.language_note() == "English 97% (no word timing)"
     assert run({"language": "en", "word_timing": False, "segments": []}).language_note() == "English (no word timing)"
     assert run({"language": "en", "segments": []}).language_note() == ""
+
+
+def test_bleed_from_maps_each_files_tracks_to_merge_outputs():
+    """Per selected track, in transcription order, the outputs of the same file it picks up as bleed;
+    a track left out has no output, so naming it does nothing."""
+    from app.models import InputSource, Track
+    from app.pipeline import _bleed_from
+    a = InputSource(filename="a", duration=1, tracks=[
+        Track(track_index=0, speaker="Desk"), Track(track_index=1, speaker="Call", selected=False),
+        Track(track_index=2, speaker="Mic", bleed_from=[0, 1])])
+    b = InputSource(filename="b", duration=1, tracks=[
+        Track(track_index=0, speaker="Desk", bleed_from=[1]), Track(track_index=1, speaker="Mic")])
+    assert _bleed_from([a, b]) == [[], [0], [3], []]
+    assert _bleed_from([a]) == [[], [0]]
