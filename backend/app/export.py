@@ -63,10 +63,13 @@ def words_in_line_times(merged: MergedOutput) -> MergedOutput:
     room for an added line) has its words fitted to its own times, so SRT, which times its subtitles by
     the words, writes it where the line now is. A transcribed line starts where its words start and
     ends where they end (the merge and Label Track both make it so); one that no longer does was
-    retimed. Its words are stretched or squeezed evenly from their old span onto the line's, so they
-    start at the line's start and end at its end, and each keeps its place and share of the time in
-    between: a word that fell outside the line's new times is drawn in, not dropped, as its text is
-    still the line's. Every other line is left exactly as it is."""
+    retimed. Its words keep their real times wherever they still fit; only what a moved edge forces
+    changes. Made longer at an end, the first word's start (or the last word's end) moves out to the
+    line's edge. Made shorter, what lies beyond the new edge is brought to it: a word cut by the edge
+    ends (or starts) there. So the first subtitle starts at the line's start and the last ends at its
+    end. Only where a word lies wholly outside the new times, and would be left with no time at all,
+    is the line's whole run of words stretched or squeezed evenly onto its times instead: its text is
+    still the line's, so it is drawn in, not dropped. Every other line is left exactly as it is."""
     segs = []
     for seg in merged.segments:
         w = seg.words
@@ -74,11 +77,16 @@ def words_in_line_times(merged: MergedOutput) -> MergedOutput:
         if (a, b) == (seg.start, seg.end):
             segs.append(seg)
             continue
-        if b <= a:   # words of no length at all: each takes the whole line
-            fit = [Word(word=x.word, start=seg.start, end=seg.end) for x in w]
-        else:        # exact at both ends (no rounding in between), and never outside the line
-            scale = (seg.end - seg.start) / (b - a)
-            at = lambda t: seg.end if t == b else min(max(seg.start + (t - a) * scale, seg.start), seg.end)
+        lo, hi = seg.start, seg.end
+        if all(x.end > lo and x.start < hi for x in w):     # every word still has some time in the line
+            clip = lambda t: min(max(t, lo), hi)
+            fit = [Word(word=x.word, start=clip(x.start), end=clip(x.end)) for x in w]
+            fit[0].start, fit[-1].end = lo, hi              # the moved edges, exactly
+        elif b <= a:   # words of no length at all: each takes the whole line
+            fit = [Word(word=x.word, start=lo, end=hi) for x in w]
+        else:          # even stretch; exact at both ends (no rounding in between), never outside the line
+            scale = (hi - lo) / (b - a)
+            at = lambda t: hi if t == b else min(max(lo + (t - a) * scale, lo), hi)
             fit = [Word(word=x.word, start=at(x.start), end=at(x.end)) for x in w]
         segs.append(seg.model_copy(update={"words": fit}))
     return merged.model_copy(update={"segments": segs})

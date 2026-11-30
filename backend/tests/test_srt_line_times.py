@@ -88,6 +88,74 @@ def test_only_a_retimed_line_changes():
     assert json.loads(to_json(export_times(merged, ExportOptions())))["segments"][1]["words"][0]["start"] == 5.2
 
 
+FOUR = [_w("one", 0.2, 1.0), _w("two", 1.1, 2.0), _w("three", 2.1, 3.0), _w("four", 3.1, 4.95)]
+
+
+def _fit(start, end, words=FOUR):
+    """The word times words_in_line_times gives a line of `words` retimed to start..end."""
+    m = MergedOutput.model_validate({"segments": [_line(start, end, "one two three four", words=words)]})
+    return [(x.start, x.end) for x in words_in_line_times(m).segments[0].words]
+
+
+REAL = [(x["start"], x["end"]) for x in FOUR]
+
+
+def test_a_moved_edge_moves_only_the_word_at_that_edge():
+    assert _fit(0.2, 5.5) == REAL[:3] + [(3.1, 5.5)]             # end pushed out: only the last end
+    assert _fit(0.2, 4.0) == REAL[:3] + [(3.1, 4.0)]             # end pulled into the last word
+    assert _fit(0.0, 4.95) == [(0.0, 1.0)] + REAL[1:]            # start moved earlier: only the first start
+    assert _fit(0.5, 4.95) == [(0.5, 1.0)] + REAL[1:]            # start moved into the first word
+    assert _fit(0.0, 5.5) == [(0.0, 1.0)] + REAL[1:3] + [(3.1, 5.5)]
+    # a word cut by the new edge whose start is not the line's first: words keep the line's order
+    assert _fit(0.6, 4.95)[0] == (0.6, 1.0)
+
+
+def test_a_word_left_with_no_time_falls_back_to_an_even_fit():
+    # the end pulled in past the whole last word, or past several: those words would get no time
+    for end in (3.05, 1.5):
+        fit = _fit(0.2, end)
+        assert fit[0][0] == 0.2 and fit[-1][1] == end
+        assert all(a < b for a, b in fit) and all(fit[k][1] <= fit[k + 1][0] for k in range(3))
+        assert fit != [(min(max(a, 0.2), end), min(max(b, 0.2), end)) for a, b in REAL]   # not a clip
+    # the start moved past the first word
+    fit = _fit(1.05, 4.95)
+    assert fit[0][0] == 1.05 and fit[-1][1] == 4.95 and all(a < b for a, b in fit)
+
+
+LONG_TEXT = "this is a much longer line that will not fit on one subtitle and so it splits on word timing"
+LONG_WORDS = [_w(t, 2.0 + 0.4 * i, 2.3 + 0.4 * i) for i, t in enumerate(LONG_TEXT.split())]   # 2.0 to 9.9
+
+
+def test_a_split_line_with_its_end_pushed_out_changes_only_its_last_subtitle():
+    opts = dict(chars_per_line=20, max_lines=1, min_duration=0.0)
+    before = _times({"segments": [_line(2.0, 9.9, LONG_TEXT, words=LONG_WORDS)]}, **opts)
+    after = _times({"segments": [_line(2.0, 10.6, LONG_TEXT, words=LONG_WORDS)]}, **opts)
+    assert len(before) > 3 and after[:-1] == before[:-1]
+    assert after[-1] == (before[-1][0], "00:00:10,600")
+    # pulled in, into its last word: again only the last subtitle's end
+    pulled = _times({"segments": [_line(2.0, 9.8, LONG_TEXT, words=LONG_WORDS)]}, **opts)
+    assert pulled[:-1] == before[:-1] and pulled[-1] == (before[-1][0], "00:00:09,800")
+
+
+def test_a_json_exported_with_padding_or_safe_cut_opened_again():
+    """Such a JSON has its line times moved out while its words kept their real times, so every line in
+    it reads as retimed. Exported again, only the outer words reach out to the line's edges: the
+    subtitles inside stay on word timing, and the edges sit where the padding (or safe cut) put them."""
+    merged = MergedOutput.model_validate({"segments": [
+        _line(2.0, 9.9, LONG_TEXT, words=LONG_WORDS, safe_start=1.9, safe_end=10.05)]})
+    opts = dict(chars_per_line=20, max_lines=1, min_duration=0.0)
+    plain = _times(merged.model_dump(), **opts)
+    for first in ({"pad_seconds": 0.25}, {"safe_cut": True}):
+        saved = to_json(export_times(merged, ExportOptions(**first)))
+        again = _times(json.loads(saved), **opts)
+        lo, hi = json.loads(saved)["segments"][0]["start"], json.loads(saved)["segments"][0]["end"]
+        assert again[0][0] == actions_tc(lo) and again[-1][1] == actions_tc(hi), first
+        assert [again[0][1]] + [c for cue in again[1:-1] for c in cue] + [again[-1][0]] == \
+            [plain[0][1]] + [c for cue in plain[1:-1] for c in cue] + [plain[-1][0]], first
+        # the same as exporting the original with that option, as far as the subtitles go
+        assert again == _times(merged.model_dump(), **opts, **first), first
+
+
 def test_make_room_then_srt_has_no_overlapping_subtitles(tmp_path):
     words = lambda a, b: [_w("x", a, (a + b) / 2), _w("y", (a + b) / 2 + 0.05, b)]
     src = tmp_path / "t.json"
