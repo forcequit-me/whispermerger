@@ -51,8 +51,23 @@ def safe_cut_times(merged: MergedOutput) -> MergedOutput:
 
 
 def export_times(merged: MergedOutput, opts: "ExportOptions") -> MergedOutput:
-    """The line times every format writes: the safe cut times when chosen, then the padding."""
-    return pad_segments(safe_cut_times(merged) if opts.safe_cut else merged, opts.pad_seconds)
+    """The line times every format writes: the safe cut times when chosen, then the padding, with the
+    lines in the order of those times (start, then end), as the merge sorts them."""
+    return in_start_order(pad_segments(safe_cut_times(merged) if opts.safe_cut else merged, opts.pad_seconds))
+
+
+def in_start_order(merged: MergedOutput) -> MergedOutput:
+    """Return a copy of `merged` with its lines by start, ties by end. The editor's list can be out of
+    order (an added line goes straight after the line it follows; a start changed by hand stays put),
+    and is left so while editing; what is written never is. A line with no timing keeps its place
+    after the line before it, rather than going to the top at 0."""
+    key, keys = (float("-inf"), float("-inf")), []
+    for seg in merged.segments:
+        if "no_timing" not in seg.flags:
+            key = (seg.start, seg.end)
+        keys.append(key)
+    order = sorted(range(len(keys)), key=keys.__getitem__)   # stable: equal times keep the list's order
+    return merged.model_copy(update={"segments": [merged.segments[k] for k in order]})
 
 
 def pad_segments(merged: MergedOutput, pad: float) -> MergedOutput:
