@@ -2865,6 +2865,41 @@ Premiere assertions went from two tests, which now cover Resolve only, and two t
 Page tag `app.js?v=70`. In the page (Edge, headless, muted): a Resolve file, a changed start, both
 refusals, a WhisperMerger TXT and a Descript and a Premiere file, each as described here.
 
+## The Shutdown confirm box says what stopping would cut off (2026-11-30)
+
+The owner decided that the page's Shutdown box should say what is in progress. Page only; the CLI
+and MCP `shutdown` have no confirm step, and `status` already reports it.
+
+**The box.** On the click the page asks `GET /api/gpu`. With nothing in progress the box reads as
+before: "Stop the WhisperMerger server?". Otherwise these lines come above the question:
+- "Not finished yet: " and the counts, e.g. "1 transcription and 2 downloads." (kinds:
+  transcription, batch, Benchmark, download). A lone download is named with how far it got, e.g.
+  "1 download (whisper:tiny, 40% of 78 MB)".
+- For runs: "The run will be lost and can't be resumed." ("The runs" for several), then, with a
+  transcription or a batch, "Tracks already transcribed are kept for a retry.", and with a batch,
+  "Transcripts a batch has already written stay."
+- For downloads: "The download will stop, but what it has fetched is kept: downloading it again
+  carries on from there." ("The downloads", "they have", "them" for several).
+
+Queued, running, pausing, paused and waiting-for-an-answer runs all count and read the same: every
+run is held only in the server's memory, so none survives. A finished track is in the cache, which
+stays on disk (for Label Track it is a finished speaker, reused only if the same regions are marked
+again). A batch writes each transcript as it finishes. A Benchmark's timings are lost. A download
+keeps its partial file (tried live, see the section on a lone download counting as busy) and does
+not start again by itself.
+
+**Never in the way.** If `/api/gpu` fails, answers with something else, or takes more than 1 s, the
+box is the plain one. A second click while the page is asking opens no second box. Buttons, their
+style, Enter, Escape and what happens after *Stop the server* are unchanged.
+
+Checked in Edge (headless, muted) against an own server on its own port. The "in progress" states
+were made by a test-only launcher that put idle run and download records into the server's
+registries, so the real `/api/gpu` reported them; no run or download took place. The fallbacks:
+the endpoint answering 500 or after 3 s, intercepted answers (dropped, 503, 404, not JSON, without
+`downloading`), and a second tab after the server had stopped (the plain box after about 1.3 s). At
+700 px and 360 px the box stays inside the window and its text wraps. `app.js` passes
+`node --check`. Page tag `app.js?v=72`.
+
 ## Partial / outstanding (v1 polish)
 
 - **FR-MG-4 bleed (P1):** detection flags `bleed_suspected`; the louder mic's line is marked
