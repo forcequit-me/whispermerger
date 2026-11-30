@@ -2727,6 +2727,14 @@ A copy saved before is cut down the same way when the page loads; no export defa
 every field shows what it did and no one-time mark is needed. The same one difference applies as in
 Batch. The folder last exported into is stored as before. Page tag `app.js?v=72`.
 
+**The single fields too (added 2026-11-30).** The 15 fields saved one by one (Batch's language,
+one-transcript-per-file and word timing; Transcribe & Merge's language, tick boxes and merge fields;
+Label Track's region pad, language and sentence tick box) kept a value that was set back to its
+default. Such a value is no longer stored, and one saved before is dropped when the page loads. The
+default is what `index.html` gives the field; all 15, the language menus included, have it there. A
+number field compares as a number, so "2.0" is the default 2. Saved values that differ are shown as
+before. Page tag `app.js?v=75`.
+
 ## No room for an added line, and exports always in start order (2026-11-30)
 
 **No room for an added line.** Before, a line added where the next line starts at once still got
