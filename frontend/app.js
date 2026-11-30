@@ -967,13 +967,23 @@ async function pickFolder(btn) {
   return (await res.json()).path || "";
 }
 
+// The Export panel's defaults. As in Batch, only what differs from them is remembered, per tab, so a
+// value nobody changed follows a later default. A copy saved before that holds every value: cut down on load.
+const EXPORT_DEFAULTS = { formats: ["srt"], apply_limits: true, chars_per_line: 42, max_lines: 2, min_duration: 1,
+  pad_seconds: 0, show_speakers: true, edited_timing: "align", label_on_change: false, txt_timestamps: true,
+  safe_cut: false };
+const changedExport = (values) => Object.fromEntries(          // as text, so the formats list compares too
+  Object.entries(values).filter(([name, v]) => String(v) !== String(EXPORT_DEFAULTS[name])));
+for (const tab in SAVED.export) SAVED.export[tab] = changedExport(SAVED.export[tab]);
+if (SAVED.export) saveSettings();
+
 function buildExportPanel(container, merged) {
   // This tab's last export choices (FR-UI-9), else the defaults.
   const tabId = container.closest("section.tab")?.id || "tab";
-  const was = (SAVED.export || {})[tabId] || {};
+  const was = { ...EXPORT_DEFAULTS, ...(SAVED.export || {})[tabId] };
   // Into a folder: one file per format. Downloaded: one format as that file, several as one zip.
   const fmtBoxes = ["srt", "txt", "csv", "json"].map((f) => el("input", { type: "checkbox", value: f,
-    checked: was.formats ? was.formats.includes(f) : f === "srt" }));
+    checked: was.formats.includes(f) }));
   const formats = () => fmtBoxes.filter((c) => c.checked).map((c) => c.value);
   const name = transcriptName(exportBase(merged));
   // Wide enough to read the whole name (the 120px field width cut it off).
@@ -989,17 +999,17 @@ function buildExportPanel(container, merged) {
     const path = await pickFolder(choose);
     if (path) { folder.value = path; exportFolder.set(merged, path); }
   };
-  const applyLimits = el("input", { type: "checkbox", checked: was.apply_limits ?? true });
-  const cpl = el("input", { type: "number", value: was.chars_per_line ?? 42 });
-  const maxLines = el("input", { type: "number", value: was.max_lines ?? 2 });
-  const minDur = el("input", { type: "number", value: was.min_duration ?? 1, step: 0.5 });
-  const pad = el("input", { type: "number", value: was.pad_seconds ?? 0, step: 0.1, min: 0, title: "extend each segment start/end by N seconds (video-edit breathing room)" });
-  const showSpk = el("input", { type: "checkbox", checked: was.show_speakers ?? true });
-  const onChange = el("input", { type: "checkbox", checked: was.label_on_change ?? false,
+  const applyLimits = el("input", { type: "checkbox", checked: was.apply_limits });
+  const cpl = el("input", { type: "number", value: was.chars_per_line });
+  const maxLines = el("input", { type: "number", value: was.max_lines });
+  const minDur = el("input", { type: "number", value: was.min_duration, step: 0.5 });
+  const pad = el("input", { type: "number", value: was.pad_seconds, step: 0.1, min: 0, title: "extend each segment start/end by N seconds (video-edit breathing room)" });
+  const showSpk = el("input", { type: "checkbox", checked: was.show_speakers });
+  const onChange = el("input", { type: "checkbox", checked: was.label_on_change,
     title: "SRT: name the speaker on the first subtitle after a speaker change only" });
-  const txtTimes = el("input", { type: "checkbox", checked: was.txt_timestamps ?? true,
+  const txtTimes = el("input", { type: "checkbox", checked: was.txt_timestamps,
     title: "TXT: start each line with its start and end time. Off, with Show speakers off too, gives the text alone." });
-  const safeCut = el("input", { type: "checkbox", checked: was.safe_cut ?? false });
+  const safeCut = el("input", { type: "checkbox", checked: was.safe_cut });
   const warn = el("div", { className: "warn", style: "flex-basis:100%" });
   const checkNames = () => {
     const names = merged.segments.filter((s) => !container._disabled.has(s.speaker)).map((s) => s.speaker);
@@ -1009,7 +1019,7 @@ function buildExportPanel(container, merged) {
   // How SRT times a line whose text you changed (its word timings no longer match the words).
   const editedTiming = el("select", { title: "SRT timing for lines whose text you edited", style: "min-width:180px" });
   EDITED_TIMING.forEach(([v, t]) => editedTiming.append(el("option", { value: v, textContent: t })));
-  editedTiming.value = was.edited_timing ?? "align";
+  editedTiming.value = was.edited_timing;
 
   // Subtitle limits only apply to SRT; toggling off disables (and ignores) the limit fields.
   const syncLimits = () => [cpl, maxLines, minDur].forEach((n) => { n.disabled = !applyLimits.checked; });
@@ -1097,7 +1107,7 @@ function buildExportPanel(container, merged) {
     el("label", { className: "opt", title: SAFE_CUT_TITLE }, safeCut, "Safe cut times"),
     el("div", { className: "spacer" }), btn, fail, done, warn);
   panel.addEventListener("change", () => {
-    (SAVED.export ||= {})[tabId] = { formats: formats(), ...exportOptions() };
+    (SAVED.export ||= {})[tabId] = changedExport({ formats: formats(), ...exportOptions() });
     saveSettings();
   });
   return panel;
