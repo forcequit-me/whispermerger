@@ -3667,6 +3667,57 @@ transcribe, answer, get-progress and get-transcript of a job.
 the GPU).
 
 
+## Ctrl+C while the CLI waits says the run carries on (2026-11-30)
+
+**Seen** (case b of the Ctrl+C check above): Ctrl+C during `transcribe --wait` ended the CLI with
+exit code 130 and not a word, while the job kept running on the server and the GPU; after `--out`
+the files were never written. The run still keeps running (nothing cancels it); the CLI now says so.
+
+**Fix.** `transcribe`, `run_batch` and `run_benchmark` start their run through one helper that keeps
+the run's id in `actions.started` (empty before the start request is sent, "sent" while it is out,
+then the id). `cli.py`'s one Ctrl+C handler reads it and, only for a command that waits, prints on
+stderr (stdout stays empty, with or without `--json`; exit code still 130):
+
+- `transcribe --wait`: "Stopped waiting, but job ID is still running on the server." / "Follow it
+  with: whispermerger get-progress ID    Cancel it with: whispermerger cancel ID" / "Once it is
+  done, read it with: whispermerger get-transcript ID".
+- `transcribe --out`: the first line ends "; its transcript files were not written.", the last is
+  "Once it is done, write them with: whispermerger export ID --out FOLDER --formats srt,json"
+  (the formats given; the folder quoted when it has a space).
+- `run-batch --wait`: "Stopped waiting, but batch ID is still running on the server; it writes each
+  transcript as its file finishes." / "Follow it with: whispermerger get-batch ID    Cancel it with:
+  whispermerger cancel ID".
+- `run-benchmark --wait`: as `transcribe --wait`, "benchmark ID", last line "Once it is done, read
+  the results with: whispermerger get-benchmark ID".
+- Before the start request was sent (files being registered, or the server starting): "Stopped
+  before anything was started on the server." While it was out with no answer yet: "Stopped while
+  the server was being asked to start the run, so it may be running: whispermerger status lists
+  what is."
+
+No other command waits for a run (`retry-batch` and `download-model` return at once); Ctrl+C on any
+of them is unchanged: exit code 130 and nothing printed. The MCP tools return the same as before.
+
+**Checked.** `test_cli_ctrl_c.py`: each waiting command interrupted in its wait, with `--json`
+before, after and not at all (message, id, empty stdout, 130), the job or batch still running and
+the printed `get-transcript`, `export` and `cancel` working; Ctrl+C before and during the start
+request; five commands that don't wait print nothing. 597 tests pass. Live, on an own server on its
+own port (the one first planned was held by another program and left alone), `large-v3`, a real
+CTRL_C_EVENT to a hidden console of its own as in the check above, the CLI printing into that
+console, its screen read back afterwards:
+
+- `transcribe long_d.mkv --language en --out <folder> --wait` (29 s, two tracks), Ctrl+C at
+  "Transcribing track 1/2": exit code 130, the screen ended with the three lines above, the
+  server kept its process id, the job ran on and was done in 13 s, nothing was in the folder; the
+  printed `get-progress` (running, then done), `export` (wrote the .srt and .json) and
+  `get-transcript` worked as typed.
+- `transcribe` of four fresh files joined (8 tracks) `--wait --json`, stdout to a file, Ctrl+C at
+  track 1/8: exit code 130, stdout empty, the three lines on screen; the printed `cancel` answered
+  "canceling: True" and the job ended "canceled · 2 of 8 tracks transcribed, kept for a retry".
+
+**Not checked:** `run-batch --wait` and `run-benchmark --wait` live (tests only); Ctrl+C typed in a
+visible console window; a second Ctrl+C while the message is being printed.
+
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.
