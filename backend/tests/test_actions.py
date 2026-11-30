@@ -35,6 +35,7 @@ def api(monkeypatch):
         return r.content if raw else r.json()
 
     monkeypatch.setattr(actions, "_request", request)
+    monkeypatch.setattr(actions, "_listening", lambda: True)
     monkeypatch.setattr(actions, "ensure_server", lambda: None)
     monkeypatch.setattr(actions.time, "sleep", lambda s: None)
     return client
