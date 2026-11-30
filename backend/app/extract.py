@@ -14,6 +14,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable, Iterator, Optional
 
+from . import NO_WINDOW
+
 
 def extract_track(src: str | Path, track_index: int, dest: str | Path) -> Path:
     """Extract audio stream `track_index` (0-based among audio streams) to `dest` as
@@ -24,7 +26,7 @@ def extract_track(src: str | Path, track_index: int, dest: str | Path) -> Path:
          "-map", f"0:a:{track_index}",
          "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le",
          str(dest)],
-        check=True, capture_output=True,
+        check=True, capture_output=True, creationflags=NO_WINDOW,
     )
     return dest
 
@@ -39,7 +41,7 @@ def extract_sample(src: str | Path, track_index: int, dest: str | Path,
          "-map", f"0:a:{track_index}",
          "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le",
          str(dest)],
-        check=True, capture_output=True,
+        check=True, capture_output=True, creationflags=NO_WINDOW,
     )
     return dest
 
@@ -56,7 +58,7 @@ def extract_tracks(src: str | Path, track_indices: list[int], dest_dir: str | Pa
         dest = dest_dir / f"track_{ti}.wav"
         args += ["-map", f"0:a:{ti}", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(dest)]
         outs[ti] = dest
-    subprocess.run(args, check=True, capture_output=True)
+    subprocess.run(args, check=True, capture_output=True, creationflags=NO_WINDOW)
     return outs
 
 
@@ -124,7 +126,7 @@ def extract_clip(src: str | Path, dest: str | Path, start: float, duration: floa
     subprocess.run(
         ["ffmpeg", "-y", "-ss", str(start), "-t", str(duration), "-i", str(src),
          *amap, "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(dest)],
-        check=True, capture_output=True,
+        check=True, capture_output=True, creationflags=NO_WINDOW,
     )
     return dest
 
