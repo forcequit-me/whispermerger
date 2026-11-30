@@ -70,7 +70,7 @@ class MergeOptions:
     overlap_min_seconds: float = 2.0        # FR-MG-3: "several seconds"
     bleed_window_seconds: float = 2.0       # FR-MG-4: "small time window"
     bleed_similarity: float = 0.7           # difflib ratio threshold for "similar text"
-    bleed_prefer_ratio: float = 2.0         # mark `preferred` only if one side is >= this many times
+    bleed_prefer_ratio: float = 1.5         # mark `preferred` only if one side is >= this many times
                                             # louder (RMS); closer than that -> leave it to the user
 
 
