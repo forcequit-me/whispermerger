@@ -47,18 +47,27 @@ def test_pipeline_skips_unselected_tracks(two_stream_file):
     assert {s.speaker for s in out.segments} == {"Speaker 1"}
 
 
-def test_pipeline_cleans_temp_dirs(two_stream_file):
+def test_pipeline_cleans_temp_dirs(two_stream_file, monkeypatch):
     # Prefetch uses a per-run tmpdir with per-file subdirs — it must leave nothing behind.
-    import glob
+    # The folders this run makes are recorded as it makes them: the system temp folder is shared
+    # with every other run on the machine, so its contents say nothing about this one.
     import os
     import tempfile
-    root = tempfile.gettempdir()
-    before = set(glob.glob(os.path.join(root, "wm_pipe_*")))
+    import threading
+    made, me, real_mkdtemp = [], threading.get_ident(), tempfile.mkdtemp
+
+    def recording_mkdtemp(*a, **kw):
+        path = real_mkdtemp(*a, **kw)
+        if threading.get_ident() == me:         # this run's tmpdir (its subdirs sit inside it)
+            made.append(path)
+        return path
+
+    monkeypatch.setattr(tempfile, "mkdtemp", recording_mkdtemp)
     src = InputSource(filename="x.mkv", duration=2.0,
                       tracks=[Track(track_index=0, speaker="A"), Track(track_index=1, speaker="B")])
     run_merge_pipeline([PreparedSource(str(two_stream_file), src)], _stub_transcribe)
-    after = set(glob.glob(os.path.join(root, "wm_pipe_*")))
-    assert after <= before                      # no run tmpdir left behind
+    assert [os.path.basename(p)[:8] for p in made] == ["wm_pipe_"]
+    assert not any(os.path.exists(p) for p in made)   # no run tmpdir left behind
 
 
 def test_pipeline_sequential_offsets(two_stream_file):

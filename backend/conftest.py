@@ -27,3 +27,21 @@ def two_stream_file(tmp_path_factory) -> Path:
         check=True, capture_output=True,
     )
     return out
+
+
+@pytest.fixture
+def audio_extracted_up_front(two_stream_file, tmp_path, monkeypatch):
+    """Runs started in the test extract two_stream_file's tracks by copying wavs the real
+    extract_tracks made once, before the test starts. An ffmpeg process mid-run can take seconds
+    on a busy machine; a test that waits a fixed time for the run to get somewhere would be timing
+    that, not what it checks."""
+    import shutil
+    from app import pipeline
+    from app.extract import extract_tracks
+    made = extract_tracks(two_stream_file, [0, 1], tmp_path / "extracted_up_front")
+
+    def copy(src, indices, dest):
+        assert Path(src) == two_stream_file
+        return {ti: Path(shutil.copy(made[ti], Path(dest) / f"track_{ti}.wav")) for ti in indices}
+
+    monkeypatch.setattr(pipeline, "extract_tracks", copy)
