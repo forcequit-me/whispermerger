@@ -1002,7 +1002,8 @@ def release_gpu() -> dict:
 
 
 def shutdown() -> dict:
-    """Stop the WhisperMerger server (unloads the models from the GPU). Running jobs are lost."""
+    """Stop the WhisperMerger server (unloads the models from the GPU). Running jobs are lost.
+    From its answer on, the server takes no more requests and status reads it as not running."""
     if not _up():
         return {"running": False}
     _request("POST", "/api/shutdown")

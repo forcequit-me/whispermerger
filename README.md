@@ -427,6 +427,10 @@ more on a 12 GB card with large-v3 and English word timing. About 0.3 GB stays w
 until it stops (`shutdown` frees everything). It is refused while anything is in progress, with
 what is in the way (`a batch is paused; nothing was released: cancel it or let it finish first`),
 says so when no model was loaded, and with the server down says there is nothing to release.
+`shutdown` (like the page's Shutdown button) stops the server taking requests at once: from its
+answer on, `status` says it isn't running and anything else sent to it is refused with
+`503: the server is shutting down`, so nothing is accepted and then lost. The next command starts
+a fresh server as usual. The process itself exits about 0.3 s later, and its GPU memory is free within about half a second.
 
 **MCP server** (`backend/mcp_server.py`, stdio), for Claude Code, Claude Desktop or any MCP client.
 Tools: `add_files`, `transcribe`, `get_progress`, `answer`, `cancel`, `pause`, `resume`,

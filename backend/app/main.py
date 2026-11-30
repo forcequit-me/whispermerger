@@ -61,6 +61,7 @@ def create_app() -> FastAPI:
     app.state.benchmarks = {}       # job_id -> the Benchmark's results so far (kept on cancel or error)
     app.state.upload_dir = UPLOAD_DIR
     app.state.export_folders = {}   # id -> a folder this server wrote an export into (Open folder)
+    app.state.stopping = False      # set by Shutdown; from then on every API request is refused
 
     app.include_router(api_router, prefix="/api")
 
