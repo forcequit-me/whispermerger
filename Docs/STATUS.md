@@ -2862,7 +2862,7 @@ drop-frame) at eight rates and five starts: 160 comparisons, the same lines, spe
 millisecond and refusals. With the start left at its guess, both give every Resolve file exactly
 the times they gave before. 455 tests pass before merging `main` (453 before: the Descript and
 Premiere assertions went from two tests, which now cover Resolve only, and two tests are new).
-Page tag `app.js?v=69`. In the page (Edge, headless, muted): a Resolve file, a changed start, both
+Page tag `app.js?v=70`. In the page (Edge, headless, muted): a Resolve file, a changed start, both
 refusals, a WhisperMerger TXT and a Descript and a Premiere file, each as described here.
 
 ## Partial / outstanding (v1 polish)
