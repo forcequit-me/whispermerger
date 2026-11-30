@@ -78,7 +78,10 @@ def ensure_server() -> None:
     env = {**os.environ, "HF_HUB_DISABLE_XET": "1"}       # same as Startup.bat
     flags = 0
     if os.name == "nt":                                    # outlive this process, no console window
-        flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
+        # A console of its own that is never shown, not DETACHED_PROCESS (no console at all): the
+        # venv's python.exe starts the real interpreter, and ffmpeg and the rest start under that,
+        # and a console program started with no console to share opens a new visible one.
+        flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
     subprocess.Popen([sys.executable, "-m", "uvicorn", "app.main:app", "--port", str(PORT)],
                      cwd=str(BACKEND), env=env, stdin=subprocess.DEVNULL,
                      stdout=open(log, "ab"), stderr=subprocess.STDOUT, creationflags=flags)

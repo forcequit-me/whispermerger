@@ -26,6 +26,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Optional
 
+from . import NO_WINDOW
+
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 STALL_SECONDS = 90         # no new bytes for this long = dropped connection; restart and resume
 MAX_STALLS = 4             # give up after this many restarts in a row that gained nothing
@@ -445,7 +447,7 @@ class DownloadManager:
             log = tempfile.TemporaryFile()
             proc = subprocess.Popen([sys.executable, "-m", "app.fetch", json.dumps(spec)],
                                     cwd=str(BACKEND_DIR), env=env, stdout=subprocess.DEVNULL, stderr=log,
-                                    stdin=subprocess.PIPE)   # closes when the server dies: fetch quits
+                                    stdin=subprocess.PIPE, creationflags=NO_WINDOW)   # closes when the server dies: fetch quits
             last_bytes, last_t, prev = before, time.time(), (before, time.time())
             stalled = False
             while proc.poll() is None:
