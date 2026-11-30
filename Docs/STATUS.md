@@ -2572,6 +2572,50 @@ unticked over a reload, no sideways scroll at 700 px.
 the tick box (the run request was checked through the route's test, the transcription directly), a
 dropped or pasted file (same code path as the picker), and Mac or Linux.
 
+## Shutdown: the moment before the server exits, and status after it (2026-11-29)
+
+An earlier live test saw `status` still answer "running" for about 2 seconds after `shutdown`.
+Investigated on a server of its own (own port, cache and settings), four tries each:
+
+- **What happens.** `shutdown` (CLI, MCP, the page's button and `Shutdown.bat` all send the same
+  `POST /api/shutdown`) is answered in 4 to 22 ms. The server then waits 0.3 s, so the answer
+  reaches the caller, and exits hard; the process was gone 0.31 to 0.34 s after the call. In that
+  0.3 s the server was really up and answering everything: `status` asks the server itself
+  (nothing is cached on the asking side), so a `status` sent then said "running", truthfully.
+- **Where "about 2 seconds" comes from.** Once the process is gone, every connection attempt on
+  Windows takes 2.0 s to be refused (Windows retries a refused local connection before giving
+  up; measured with a plain socket too, not only through the app). So each `status` against a
+  stopped server takes 2 s to say "not running", every time, and so does the first command that
+  has to start the server. `status` never said "running" after the process had exited.
+- **Not new.** The 0.3 s delayed exit is in the first commit of the server (2026-06-10); `status`
+  and `shutdown` for scripts and AI came with the CLI and MCP server (2026-11-09) and have read
+  "running" from the same check since; the GPU fields added to `status` on 2026-11-28 did not
+  change it.
+- **The harm.** A `transcribe` sent within that 0.3 s was accepted with a job id and then lost
+  with the process; `get-progress` on it then quietly started a fresh server and answered
+  `404: unknown job` (2 of 2 tries). Any other command in the window reached the dying server the
+  same way. Not seen: a second server failing to take the port (one started 30 ms after
+  `shutdown` came up normally, since starting takes over a second), or the GPU held on: after
+  `shutdown` the card's memory went back to what it was before the server started within about
+  half a second (checked with the server holding its CUDA context but no model, so not with a
+  loaded model).
+
+**Fixed:** from the moment it accepts `shutdown`, the server refuses every request with
+`503: the server is shutting down`. So a `status` right after `shutdown` says "not running"
+within a millisecond (measured), a job can't be accepted and lost, and a command sent at once
+starts a fresh server as it would a second later (measured: `transcribe` then ran on the new
+server). The CLI and the MCP server get it from the same change; a second `shutdown` finds the
+server stopped. The page needs nothing: after Shutdown it already shows "Server stopped". The
+2 s `status` takes against a stopped server is Windows behaviour and unchanged.
+
+**GPU while idle after a release:** a speech model (large-v3, no word timing) loaded by a short
+run, then `release-gpu`: the server process kept about 0.3 GB (its CUDA context), and over 15 s of
+`nvidia-smi -l 1` with the server idle the card read 0 to 2 % busy, as it did before the server
+started, with browsers, a chat app and other desktop programs open. The server's process is
+listed among the card's users, as every process with a CUDA context is on Windows.
+
+453 tests pass after merging the bleed-window change (452 before, 1 new: `tests/test_shutdown.py`).
+
 ## Bleed window default is now 2 seconds (2026-11-29)
 
 **What changed.** The merge setting `bleed_window_seconds` (how far apart two lines from different

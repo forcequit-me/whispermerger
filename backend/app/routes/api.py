@@ -19,7 +19,7 @@ from functools import partial
 from pathlib import Path
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
@@ -35,15 +35,23 @@ from ..pipeline import PreparedSource, run_merge_pipeline
 from ..probe import probe
 from ..transcribe import gpu_memory_mb, models_on_gpu, release_models, transcribe_track, unload_models
 
-router = APIRouter()
+def _not_stopping(request: Request) -> None:
+    """Once Shutdown is accepted, every request is refused in the moment before the server exits,
+    so no job is accepted and then lost, and status (CLI / MCP) reads the server as stopped at once."""
+    if request.app.state.stopping:
+        raise HTTPException(503, "the server is shutting down")
+
+
+router = APIRouter(dependencies=[Depends(_not_stopping)])
 
 
 # --- server lifecycle ------------------------------------------------------------------
 
 @router.post("/shutdown")
-def shutdown() -> dict:
+def shutdown(request: Request) -> dict:
     """Stop the local server from the web UI / Shutdown.bat. Hard exit on a background thread
     after the response flushes — safe here because temp working files are wiped on next startup."""
+    request.app.state.stopping = True
     def _die() -> None:
         time.sleep(0.3)
         os._exit(0)
