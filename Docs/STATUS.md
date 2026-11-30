@@ -2837,14 +2837,11 @@ folder, the CLI and MCP `export`, Batch files and Label Track; the page has no S
   every one of the 59,773 lines with words in a set of cached transcription results, and the merge
   and Label Track keep it so. A line that no longer does was retimed; every other line, and a line
   without words, is passed through untouched.
-- **The rule.** The retimed line's words are stretched or squeezed evenly from their old span onto
-  the line's: the first subtitle starts at the line's start and the last ends at its end, whether the
-  line was made shorter or longer, and the split points in between keep their share of the time, so
-  a line's subtitles never overlap each other or come out of order. A word that falls wholly or
-  partly outside the new times is drawn in with the rest, not dropped or cut: its text is still the
-  line's, and dropping it would leave a subtitle without words the line has.
-- **Also in the JSON export.** The words a JSON export writes for a retimed line are the fitted ones,
-  so the file agrees with itself when opened again. TXT and CSV write no words and are unchanged.
+- **The rule.** Only the word at a moved edge moves; see the refinement below, which replaced
+  the even stretch first built here. The first subtitle starts at the line's start and the last
+  ends at its end, and a line's subtitles never overlap each other or come out of order.
+- **Also in the JSON export.** The words a JSON export writes for a retimed line are the adjusted
+  ones, so the file agrees with itself when opened again. TXT and CSV write no words and are unchanged.
 
 *Nothing else changed.* Checked by rendering SRT with the code before and after this change over 479 cached transcription results (23.9 million lines rendered in all, with text edited on some lines and safe cut times on half of them) and all 384 combinations of padding, safe cut times, *Min dur*, characters per line, lines per subtitle, *Edited lines* (keep word timing, spread evenly, one subtitle per line), *Name only on speaker change* and subtitle limits: 183,936 SRT files, every one byte for byte the same. A test keeps a smaller proof: a fixture of untouched lines (safe cut
 times, a long line that splits, edited and rewritten text, text beyond ASCII, a line with no words)
@@ -2858,6 +2855,40 @@ no-room tests were moved to the 0.25 s rule). In the page (Edge, headless, muted
 own port): a 0.3 s gap got a 0.3 s line, a 0.1 s gap was refused with the new sentence, and after a
 *Make room* add and an End changed by hand the exported SRT had the moved times (4.200, 8.550,
 9.550). Page tag `app.js?v=74`.
+
+**Refined the same day (2026-11-30): a moved edge moves only the word at that edge.** The even
+stretch above moved every word of a retimed line, though a hand edit says nothing new about when
+the inner words were said, and people cut video on those times. Now `words_in_line_times` keeps each
+word's real time wherever it still fits in the line, and changes only what a moved edge forces:
+
+- **Made longer at an end**: only the first word's start (or the last word's end) moves out to the
+  line's edge. Every other word time stays as transcribed.
+- **Made shorter at an end**: what lies beyond the new edge is brought to it, so a word cut by the
+  edge now ends (or starts) there; the words inside keep their real times.
+- **The fallback**: only when a word lies wholly outside the line's new times (an end pulled in past
+  a whole word or several, a start moved past a whole word), and so would be left with no time at
+  all, is that line's run of words stretched or squeezed evenly onto its times, as before. Its text
+  is still the line's, so the word is drawn in, not dropped.
+
+Still so: the first subtitle starts exactly at the line's start and the last ends exactly at its end
+(before *Min dur*, which may lengthen a short last subtitle as it always has), a line's subtitles
+never overlap or come out of order, and the test for "retimed" is unchanged, so a line nobody
+retimed is passed through untouched. Rerun on the final code against the code from before any of this: the same 479 cached transcription results and 384 option combinations, 183,936 SRT files, every one byte for byte the same; the fingerprint test passes with its stored value
+unchanged. The JSON export now carries a retimed line's real word times, with only the edge words
+adjusted (or, in the fallback, the evenly fitted ones).
+
+*A JSON exported earlier with padding or safe cut times on*, opened again and exported, reads as
+retimed on every line: its line times were moved out while its words kept their real times. With
+the new rule that is harmless. For a long line exported with 0.25 s padding and then to SRT without
+padding: before today the SRT lost the padding (2.000 to 9.900, the word times); with the even
+stretch it had the padded edges but every split point inside shifted (3.500 became 3.345, 9.200
+became 9.406); now it has the padded edges (1.750 to 10.150) and every split point on word timing,
+the same subtitles as exporting the original with that padding.
+
+Checked: 517 tests pass (4 new: an end pushed out and pulled into the last word, a
+start moved each way, the inner words unchanged to the millisecond, the fallback for an end pulled
+in past one word and past several and a start moved past the first word, a split line where only
+the last subtitle's end moves, and the reopened padded or safe-cut JSON). No page file changed.
 
 ## Descript and Premiere Pro dropped; Resolve gets "CC" and a timeline start (2026-11-30)
 
