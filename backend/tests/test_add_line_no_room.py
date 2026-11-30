@@ -1,4 +1,4 @@
-"""An added line where the next line starts less than 1 second later: refused by default, or room made
+"""An added line where the next line starts less than 0.25 seconds later: refused by default, or room made
 by moving the line before and the next line apart (no_room "make-room"). The page's rule (newLineEnd,
 makeRoom and addLineAfter in app.js, run in Node) and edit_lines give the same lines."""
 
@@ -32,10 +32,13 @@ CASES = {
     "tiny gap refused": ([_seg("Ana", 0.0, 5.0), _seg("Bo", 5.05, 9.0)], 0, "refuse"),
     "no gap refused": ([_seg("Ana", 0.0, 5.0), _seg("Bo", 5.0, 9.0)], 0, "refuse"),
     "a 1 s gap is room": ([_seg("Ana", 0.0, 5.0), _seg("Bo", 6.0, 9.0)], 0, "refuse"),
+    "a 0.25 s gap is room": ([_seg("Ana", 0.0, 5.0), _seg("Bo", 5.25, 9.0)], 0, "refuse"),
+    "a 0.2 s gap refused": ([_seg("Ana", 0.0, 5.0), _seg("Bo", 5.2, 9.0)], 0, "refuse"),
+    "a 0.2 s gap opened": ([_seg("Ana", 0.0, 5.0), _seg("Bo", 5.2, 9.0)], 0, "make-room"),
     "last line": ([_seg("Ana", 0.0, 5.0), _seg("Bo", 5.0, 9.0)], 1, "refuse"),
     "under way doesn't count": ([_seg("Ana", 0.0, 5.0), _seg("Bo", 4.0, 9.0), _seg("Cy", 5.2, 8.0)], 0, "make-room"),
-    "next is earlier in the list": ([_seg("Bo", 5.3, 9.0), _seg("Ana", 0.0, 5.0)], 1, "make-room"),
-    "before the first line": ([_seg("Ana", 0.3, 5.0)], -1, "make-room"),
+    "next is earlier in the list": ([_seg("Bo", 5.2, 9.0), _seg("Ana", 0.0, 5.0)], 1, "make-room"),
+    "before the first line": ([_seg("Ana", 0.2, 5.0)], -1, "make-room"),
 }
 
 
@@ -95,21 +98,24 @@ def test_make_room_splits_the_time_between_the_two_lines(tmp_path):
     assert t("under way doesn't count") == [("Ana", 0.0, 4.6), ("Ana", 4.6, 5.6), ("Bo", 4.0, 9.0), ("Cy", 5.6, 8.0)]
     # before the first line there is no line before: the first line gives it all
     assert t("before the first line") == [("Ana", 0.0, 1.0), ("Ana", 1.0, 5.0)]
-    # a 1 s gap is room, and the last line always has room
+    # a gap of 0.25 s or more is room, and the new line fills it; the last line always has room
     assert t("a 1 s gap is room") == [("Ana", 0.0, 5.0), ("Ana", 5.0, 6.0), ("Bo", 6.0, 9.0)]
+    assert t("a 0.25 s gap is room") == [("Ana", 0.0, 5.0), ("Ana", 5.0, 5.25), ("Bo", 5.25, 9.0)]
+    # under 0.25 s: make-room opens it to 1 second, 0.4 s from each side
+    assert t("a 0.2 s gap opened") == [("Ana", 0.0, 4.6), ("Ana", 4.6, 5.6), ("Bo", 5.6, 9.0)]
     assert t("last line") == [("Ana", 0.0, 5.0), ("Bo", 5.0, 9.0), ("Bo", 9.0, 11.0)]
 
 
 def test_the_next_line_earlier_in_the_list_is_moved_and_reported(tmp_path):
     back = _backend(*CASES["next is earlier in the list"], tmp_path)
-    assert _times(back["segments"]) == [("Bo", 5.65, 9.0), ("Ana", 0.0, 4.65), ("Ana", 4.65, 5.65)]
-    assert back["result"]["moved_lines"] == [{"line": 1, "start": 0.0, "end": 4.65}, {"line": 0, "start": 5.65, "end": 9.0}]
+    assert _times(back["segments"]) == [("Bo", 5.6, 9.0), ("Ana", 0.0, 4.6), ("Ana", 4.6, 5.6)]
+    assert back["result"]["moved_lines"] == [{"line": 1, "start": 0.0, "end": 4.6}, {"line": 0, "start": 5.6, "end": 9.0}]
 
 
 def test_refused_lines_say_how_to_make_room(tmp_path):
-    for name in ("no gap refused", "tiny gap refused"):
+    for name in ("no gap refused", "tiny gap refused", "a 0.2 s gap refused"):
         msg = _backend(*CASES[name], tmp_path)["refused"]
-        assert msg == ("no room for a new line after line 0: line 1 starts less than 1 second after it would start "
+        assert msg == ("no room for a new line after line 0: line 1 starts less than 0.25 seconds after it would start "
                        "(5 s); to add one anyway, set no_room to make-room (--no-room make-room) and the lines "
                        "around it are moved apart")
     assert _backend(*CASES["too short to give"], tmp_path)["refused"].startswith(
