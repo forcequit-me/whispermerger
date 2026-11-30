@@ -27,7 +27,8 @@ from .. import NO_WINDOW, benchmark, modelstore
 from ..batch import STOPPING, ProjectInput, Status, _RunSpec, run_batch, source_counts, stopping
 from ..diarize import detect_speech, transcribe_regions
 from ..export import ExportOptions, export_times, to_csv, to_json, to_srt, to_txt
-from ..extract import compute_peaks, concat_wavs, extract_clip, extract_sample, extract_track
+from ..extract import (compute_peaks, concat_wavs, extract_clip, extract_sample, extract_track,
+                       fine_peaks, peaks_window)
 from ..jobs import WAITING_ANSWER, JobCancelled, JobStatus, canceled_message
 from ..merge import BackchannelRender, MergeOptions
 from ..models import InputSource, MergedOutput, Track
@@ -504,7 +505,11 @@ def _prune_oldest(folder: Path, keep: int) -> None:
 def peaks(request: Request, file_id: str, buckets: int = 2000, track: int | None = None,
           start: float | None = None, end: float | None = None) -> dict:
     """Downsampled waveform peaks for the editor (downmix of all streams, matching /clip).
-    Browser draws these instead of downloading audio — scales to huge files. Cached per file.
+    Browser draws these instead of downloading audio — scales to huge files. The first call
+    makes a full-length downmix, keeps its fine peaks (about 5 ms a value, see fine_peaks) with
+    the file and deletes the wav; every call, whole file or a `start`/`end` window (zoomed in),
+    is then answered from those values, scaled by the file's loudest point, with the `start` and
+    `end` they really cover and their `grain` (seconds a value).
     `track`: one stream only (Label Track's stacked view), from the same full-track wav Label
     Track already extracts, so it's freed with the file (/release). With `start`/`end` it's just
     that window (zoomed in), scaled by the whole track's loudest point so it matches; not cached."""
@@ -521,19 +526,20 @@ def peaks(request: Request, file_id: str, buckets: int = 2000, track: int | None
             compute_peaks(wav, buckets, start, end, normalize=False)
         scale = max(cache[whole], default=0.0) or 1.0
         return {"duration": entry["source"].duration, "peaks": [round(p / scale, 4) for p in raw]}
-    cached = entry.get("peaks")
-    if cached and cached["buckets"] == buckets:
-        return {"duration": entry["source"].duration, "peaks": cached["peaks"]}
-    out_dir = request.app.state.upload_dir / "peaks"
-    out_dir.mkdir(exist_ok=True)
-    dest = out_dir / f"{file_id}.wav"
-    if not dest.exists():
-        extract_clip(entry["path"], dest, 0.0, entry["source"].duration,
-                     len(entry["source"].tracks))
-    vals = compute_peaks(dest, buckets)
-    dest.unlink(missing_ok=True)   # full-length downmix is only needed to compute peaks; values are cached
-    entry["peaks"] = {"buckets": buckets, "peaks": vals}
-    return {"duration": entry["source"].duration, "peaks": vals}
+    with entry.setdefault("peaks_lock", threading.Lock()):   # one downmix per file, however many ask
+        if "fine_peaks" not in entry:
+            out_dir = request.app.state.upload_dir / "peaks"
+            out_dir.mkdir(exist_ok=True)
+            dest = out_dir / f"{file_id}.wav"
+            extract_clip(entry["path"], dest, 0.0, entry["source"].duration,
+                         len(entry["source"].tracks))
+            try:
+                entry["fine_peaks"] = fine_peaks(dest)
+            finally:
+                dest.unlink(missing_ok=True)   # the downmix is only needed for its peaks
+    fine, grain = entry["fine_peaks"]
+    vals, a, b = peaks_window(fine, grain, start, end, buckets)
+    return {"duration": entry["source"].duration, "peaks": vals, "start": a, "end": b, "grain": grain}
 
 
 # --- v2 single-track diarization (PRD §11.4) -------------------------------------------

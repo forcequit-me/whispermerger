@@ -3324,6 +3324,70 @@ Checked: 455 tests pass. Not checked: the benchmark run itself, a model download
 server has its own console and process group).
 
 
+## A detailed editor waveform that stays detailed when zoomed in (2026-11-30)
+
+**What changed.** The editor's waveform (Transcribe & Merge, and Edit Transcript with the source
+file attached) used to be 2,000 bars for the whole file, stretched across a canvas the view's width
+times the zoom (1 to 20). On an 80-minute file one bar covered 2.4 seconds, so a 0.2 s gap between
+lines could not be seen at any zoom, and zooming only made the bars wider. Now:
+- **Drawing.** One column per screen pixel (device pixels, so it is sharp on high-density screens),
+  loudness mirrored around the middle, drawn only for the stretch in view on a canvas the view's
+  width that stays in place (`position: sticky`) inside a spacer as wide as the zoomed file, which
+  carries the scrollbar. Silence shows as a thin centre line, so the shape is continuous. Colours
+  are the existing waveform grey (`#566`, the same as Label Track's) and signal blue for the
+  playhead. Mirrored loudness rather than separate upper and lower extremes: speech is close to
+  symmetric at this grain, the editor is for finding where words start and stop rather than
+  reading the wave's shape, it matches Label Track, and it halves what is kept.
+- **Zoom.** The slider runs from the whole file in view to 200 px a second (at least 20 times the
+  whole file, for short files), and each step multiplies the zoom by the same amount, so the
+  range is covered evenly. Zooming keeps the moment in the middle of the view in place. The
+  vertical zoom is unchanged. The zoom, vertical zoom and scroll position are kept while the editor
+  is drawn again for the same file, as before.
+- **Detail.** The page first asks for 4,000 values for the whole file (enough for one per pixel
+  zoomed out on most screens). Once zoomed in past what those show, it asks for a sharper window
+  (the view plus one view either side, one value per device pixel) at most every 150 ms, one
+  request at a time; scrolling inside that window needs no request. Until it lands, or if it fails,
+  the coarser shape stays on screen.
+- **Server.** The first `/api/peaks/{id}` call still makes one full-length downmix wav and deletes
+  it, but in the same pass now keeps the loudest sample of every 80 samples (5 ms at 16 kHz; finer
+  for files under about 83 minutes, which keep about a million values, so that short files can be
+  zoomed past 5 ms without steps), as 2-byte numbers with the file's entry (`fine_peaks` in `extract.py`). Every call after that,
+  the whole file or a `start`/`end` window, is answered from those numbers without reading the
+  audio again (`peaks_window`); the reply now also says the `start` and `end` it really covers and
+  the `grain` (seconds a value). A lock makes two calls for the same file share one downmix. The
+  `track=` path Label Track uses is unchanged. Label Track's per-pixel drawing function
+  (`drawPeaks`) moved into `app.js` so both waveforms share it; its behaviour is the same.
+
+**Measured** on an 81-minute two-track test file (AAC in MKV) and a 3-hour one, own server, no GPU
+work.
+
+| | before | after |
+|---|---|---|
+| first waveform, server call (81 min) | 3.8 s, 3.9 s | 3.9 s, 4.0 s |
+| first waveform on screen in the browser, from attaching the file (81 min) | 5.9 s, 7.2 s | 5.5 s, 5.3 s |
+| zoomed-in window (81 min) | none: zooming stretched the same 2,000 values | 2 to 13 ms |
+| first waveform, server call (3 h) | not measured | 9.4 s |
+| zoomed-in window (3 h) | none | 12 to 13 ms |
+| kept per file | 2,000 numbers | 1.0 million values, 2.0 MB (81 min); 2.2 million, 4.3 MB (3 h; the server grew 4.6 MB) |
+| fully zoomed in | 5.4 px a second; a 0.2 s gap 1.1 px | 200 px a second; a 0.2 s gap 40 px |
+
+Scrolling fully zoomed in ran at about 140 frames a second in headless Edge on both files.
+
+**Checked in headless, muted Edge** on both files: zoomed out, middle and fully zoomed in on the
+same moment with Show line edges on; a 700 px wide window; the 3-hour file fully zoomed in near its
+end; the line edges, foot bars and the highlighted line in line with the waveform; click-to-play
+starting at the clicked time (within 2 ms) and the playhead moving with the muted clip; zoom and
+scroll kept across a redraw of the editor; sharper windows refused by the test, with the coarse
+shape staying and no script error; and Label Track's All tracks row still drawn.
+
+**Not covered.** The Transcribe & Merge editor was not opened (that needs a transcription); it uses
+the same function as Edit Transcript. A high-density screen was tried only in headless Edge at
+twice the pixel density (the waveform is sharp there), not in a real window. The fine values stay
+with the file's entry until the server restarts, like the other per-file data (a combined Label
+Track recording frees them on release). The line-edge marks are still drawn at CSS pixel size, as
+before, so on a high-density screen they are a little softer than the waveform.
+
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.
