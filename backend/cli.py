@@ -4,6 +4,7 @@ function's signature and docstring, so the CLI and the MCP server always offer t
     whispermerger transcribe a.mov --names "Host,Guest" --language en --out ./subs
     whispermerger get-transcript <job id>
     whispermerger models            (alias of list-models)
+    whispermerger start             (start the server and open the page; what Startup.bat runs)
 
 Lists are comma-separated for options (--names "Host,Guest"); file paths are plain arguments.
 A list of objects (run-batch --projects) is JSON text, or the path of a .json file holding it.
@@ -15,15 +16,32 @@ from __future__ import annotations
 import argparse
 import inspect
 import json
+import os
 import re
 import sys
 import typing
+import webbrowser
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import actions  # noqa: E402
 
 ALIASES = {"list-models": ["models"], "get-transcript": ["transcript"], "get-progress": ["progress"]}
+
+
+def start() -> dict:
+    """Start the server if it isn't running, wait until it answers, then open the page in the
+    browser. Startup.bat runs this with no console; a failed start then says why in a message box."""
+    try:
+        actions.ensure_server()
+    except Exception as e:
+        if sys.stderr is None and os.name == "nt":       # no console to print to (pythonw.exe)
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(None, f"WhisperMerger didn't start: {e}.", "WhisperMerger", 0x10)
+        raise
+    url = f"http://localhost:{actions.PORT}"            # localhost, as before: the page keeps its saved state
+    webbrowser.open(url)
+    return {"url": url}
 
 
 def _param_help(fn) -> dict[str, str]:
@@ -52,7 +70,7 @@ def build_parser() -> argparse.ArgumentParser:
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--json", action="store_true", help="print results as JSON")
     sub = ap.add_subparsers(dest="command", required=True, metavar="command")
-    for fn in actions.ACTIONS:
+    for fn in [*actions.ACTIONS, start]:          # start is for a person, so not an MCP tool
         name = fn.__name__.replace("_", "-")
         doc = inspect.getdoc(fn) or ""
         p = sub.add_parser(name, aliases=ALIASES.get(name, []),
@@ -110,7 +128,8 @@ def main(argv=None) -> int:
     fn, as_json = args.pop("_fn"), args.pop("json")
     args.pop("command")
     for stream in (sys.stdout, sys.stderr):    # transcripts can be in any language, also through a pipe
-        stream.reconfigure(encoding="utf-8")
+        if stream:                             # None under pythonw.exe (Startup.bat)
+            stream.reconfigure(encoding="utf-8")
     actions.progress_out = lambda m: print(m, file=sys.stderr, flush=True)
     try:
         result = fn(**args)
