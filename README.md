@@ -206,7 +206,8 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   loading ~3 GB of models on the first run) the UI keeps waiting and recovers instead of freezing.
 - **Storage-clean** — extracted audio is deleted right after use, and the working dir is wiped on
   startup; only the small transcription cache persists. Nothing piles up.
-- **One-click start/stop** — `Startup.bat` launches the server and opens the UI; `Shutdown.bat`
+- **One-click start/stop** — `Startup.bat` starts the server in the background (no window stays
+  open; its output goes to `backend\tmp\server.log`) and opens the UI once it answers; `Shutdown.bat`
   (or the **Shutdown** button at the top-right of the header) stops it.
 - **DAW-style UI** — dark "workbench" theme, full-width waveforms, monospace timecodes, inline-SVG
   icons (no emoji), big drop/choose entry zones per tab, and a keyboard-accessible (WCAG AA focus
@@ -227,12 +228,15 @@ python -m venv .venv; .\.venv\Scripts\Activate.ps1
 pip install torch==2.6.0 torchaudio==2.6.0 --index-url https://download.pytorch.org/whl/cu124
 pip install -r backend/requirements.txt -c backend/constraints.txt
 
-# run the app (or just double-click Startup.bat, which does this + opens the browser)
+# run the app (or just double-click Startup.bat, which starts it in the background + opens the browser)
 cd backend
 python -m uvicorn app.main:app --port 8756
 ```
 
-Then open **http://localhost:8756** (Startup.bat opens it for you). Stop with `Shutdown.bat` or
+Then open **http://localhost:8756** (Startup.bat opens it for you, once the server answers; if it is
+already running, it just opens the page). Started from `Startup.bat`, the server has no window: its
+output goes to `backend\tmp\server.log`, and a start that fails (the port taken by another program,
+for example) says why in a message box. Stop with `Shutdown.bat` or
 the **Shutdown** button at the top-right of the header. First transcription downloads the models
 (~3 GB) and loads them into VRAM (~30–60 s) before running — the progress bar keeps waiting through
 this one-time load rather than looking frozen.
@@ -246,7 +250,7 @@ card, 24 spilled ~1–2 GB into shared system memory, which runs at PCIe speed a
 keep 16 unless Task Manager shows 0 "Shared GPU memory" in use). It's a maximum: once a model
 loads, WhisperMerger lowers it to what fits the free GPU memory, so another app holding VRAM (a
 local LLM, a game) costs some speed instead of a spill into system memory that runs several times
-slower. The server console says when it does.
+slower. The server log says when it does.
 
 **Where the time actually goes:** prefetch only hides extraction when reading the source is *faster*
 than transcribing it. Pulling audio out of an 80–100 GB video means ffmpeg streams ~the whole file,
@@ -255,7 +259,7 @@ can **dominate** and the GPU idles waiting for the next file (a batch can be **r
 GPU-bound; on a fast local SSD it's usually the GPU). The Batch UI shows the split so you don't have
 to guess: each file row reads `read 5m 48s · gpu 2m 34s`, and the overall stats tally it live
 (`1h 12m reading/extracting · 38m on GPU so far`) — the bigger number is the bottleneck. The same
-split also prints to the server console as a scrollback record (`[timing] <file>: read + extracted in … (pre-GPU) · transcribed … on GPU`).
+split also goes to the server log as a record (`[timing] <file>: read + extracted in … (pre-GPU) · transcribed … on GPU`).
 
 ## Using it
 

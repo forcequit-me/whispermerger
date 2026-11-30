@@ -3404,6 +3404,96 @@ Track recording frees them on release). The line-edge marks are still drawn at C
 before, so on a high-density screen they are a little softer than the waveform.
 
 
+## Startup.bat leaves no window open (2026-11-30)
+
+**Seen:** started from `Startup.bat` (or a shortcut to it), the server ran in the .bat's own console
+window, which stayed open on the desktop for as long as the server ran. The page also opened at
+once, sometimes before the server answered.
+
+**Cause:** the .bat ran `python -m uvicorn` in the foreground, so its window was the server's
+console. Windows gives a console window to every .bat started from Explorer; the only way to close
+it is for the .bat to finish.
+
+**Fix:**
+- `Startup.bat` sets what it set before (`PORT`, `WHISPERMERGER_BATCH_SIZE=16`,
+  `HF_HUB_DISABLE_XET=1`), now also `WHISPERMERGER_PORT`, then starts
+  `.venv\Scripts\pythonw.exe cli.py start` with `start ""` and finishes. pythonw has no console,
+  so nothing waits in a window. A missing `.venv` is checked first: the window stays with one
+  sentence and "Press any key".
+- `whispermerger start` (`cli.py`, a CLI command only, not an MCP tool): `ensure_server()`, then
+  the page at `http://localhost:<port>` (localhost as before, not 127.0.0.1: the page's saved state
+  is kept per address). A running server is used, never a second one. A failed start, when there is
+  no console to print to, shows a message box: "WhisperMerger didn't start: <reason>; see <path of
+  server.log>."
+- `ensure_server()` (the one hidden start the CLI and MCP already used):
+  - starts the server with `python.exe` when it was itself called from `pythonw.exe`: a pythonw
+    server would have no console, hidden or not, and every console program it starts (ffmpeg in
+    WhisperX's `load_audio`) would open a visible window (see the section above);
+  - notices a server that stops while starting. Port free: "the server stopped while starting; see
+    <log>" at once. Port held by something that doesn't answer as WhisperMerger: another 10 s, for a
+    busy WhisperMerger already there to answer, then "port <n> is taken by another program; see
+    <log>". It used to wait the full 60 s and say "didn't start within 60 s" either way;
+  - moves a `server.log` over 10 MB to `server.old.log` before starting, so the two logs together
+    stay under about 20 MB (skipped when the log is still open in a running server).
+- The page's "still working… first-run model load can take a few minutes" hint (three places)
+  now points to `backend\tmp\server.log` instead of "the server window". README and SETUP describe
+  the new start.
+
+**For CLI and MCP callers** (`ensure_server()`): unchanged when a server answers. When the start
+fails, the error comes sooner and names the reason (above); a busy server that doesn't answer the
+2 s check still gets about 10 s more after the second server gives up on the port, where it used to
+get up to 60 s.
+
+**Measured** with the counter from the section above (every new visible top-level window and its
+process, polled every 10 ms), own server on port 8761 from copies of the .bat files with only the
+port changed and the browser open recorded instead of made, started by ShellExecute as a
+double-click is; then `add-files` on a 10 s two-track file (ffprobe), one waveform peaks request
+(ffmpeg) and `Shutdown.bat`:
+
+| | windows from WhisperMerger |
+|---|---|
+| before | the .bat's console, open 3.6 s, from the start until shutdown; `Shutdown.bat`'s own, 0.4 s |
+| after | the .bat's console for 0.09 s; `Shutdown.bat`'s own, 0.5 s; nothing else |
+
+The server first answered 2.8 s after the double-click; the page open came 0.7 s after that.
+- Two starts 0.3 s apart: both opened the page; the second's server found the port taken and
+  quit, one server ran. A third start while it ran only opened the page.
+- Port taken by another program (a plain web server on the port): after 12.5 s a message box,
+  "WhisperMerger didn't start: port 8761 is taken by another program; see …\backend\tmp\server.log.",
+  and no page.
+- The settings reached the start process (port 8761, batch size 16, Xet off), which hands its
+  environment to the server. `Shutdown.bat` and the header's Shutdown request both stopped a
+  server started this way (both processes gone, port free).
+
+**server.log growth:** idle, nothing; while a run is open in the page, one line of about 90 bytes
+per progress check (every 0.5 s for a transcription, 0.6 s for Label Track, 0.8 s for a batch), so
+about 0.4 to 0.65 MB an hour of running, plus a few KB of library warnings each time the models
+load. Three weeks of CLI-started servers had made 3.3 MB.
+
+**Still a flash:** the .bat's own console shows for about a tenth of a second. Avoiding it would
+mean a shortcut to `pythonw.exe` itself or a script host, not a .bat; setting the shortcut's "Run"
+to "Minimized" leaves only a brief taskbar button (not tried).
+
+**Not checked:** a real browser opening the page (Python's `webbrowser`, which on Windows is the
+same call as the old `start "" <url>`); the "no answer within 60 s" case live (unit test only);
+first-run model downloads; two servers starting at the same moment can each lose a few log lines,
+since both append to one file.
+
+
+## Clear cache shows the cache's size only (2026-11-30)
+
+The readout under Clear cache in the page header now shows only how much space the cache takes
+("1.2 GB", "340 MB"), and "empty" when nothing is cached; it no longer counts the transcriptions
+(was "42 transcripts · 1.2 GB"). The button's hover text reads "Cached transcriptions: 1.2 GB.
+Delete them so the next run transcribes cold (for benchmarking).", or "Nothing cached". The button
+is still greyed out when nothing is cached. The server's `/api/cache/stats`, the CLI's
+`cache-stats` and the MCP tool `cache_stats` are unchanged: they still give both the count
+(`entries`) and the size in bytes (`bytes`).
+
+**Checked in headless, muted Edge** at 1400 px with an empty cache, one in MB and one in GB (the
+numbers answered inside the browser): the header keeps one line and the tabs don't wrap.
+
+
 ## The MCP server from a real client, and Ctrl+C in the caller's console (2026-11-30)
 
 A checking pass, no new features. Own server on its own port (8763), its own cache and settings (the

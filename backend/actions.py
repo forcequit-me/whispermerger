@@ -89,6 +89,11 @@ def ensure_server() -> None:
     _say(f"starting the WhisperMerger server on port {PORT}...")
     log = BACKEND / "tmp" / "server.log"
     log.parent.mkdir(exist_ok=True)
+    try:                                                   # every run's output: keep it to two logs
+        if log.stat().st_size > 10_000_000:
+            log.replace(log.with_name("server.old.log"))
+    except OSError:                                        # none yet, or still open in a server
+        pass
     env = {**os.environ, "HF_HUB_DISABLE_XET": "1"}       # same as Startup.bat
     flags = 0
     if os.name == "nt":                                    # outlive this process, no console window
@@ -96,13 +101,23 @@ def ensure_server() -> None:
         # venv's python.exe starts the real interpreter, and ffmpeg and the rest start under that,
         # and a console program started with no console to share opens a new visible one.
         flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
-    subprocess.Popen([sys.executable, "-m", "uvicorn", "app.main:app", "--port", str(PORT)],
-                     cwd=str(BACKEND), env=env, stdin=subprocess.DEVNULL,
-                     stdout=open(log, "ab"), stderr=subprocess.STDOUT, creationflags=flags)
-    for _ in range(120):
+    # python.exe even when called from pythonw.exe (Startup.bat): pythonw gets no console, hidden or not.
+    exe = Path(sys.executable)
+    exe = exe.with_name("python.exe") if exe.name.lower() == "pythonw.exe" else exe
+    proc = subprocess.Popen([str(exe), "-m", "uvicorn", "app.main:app", "--port", str(PORT)],
+                            cwd=str(BACKEND), env=env, stdin=subprocess.DEVNULL,
+                            stdout=open(log, "ab"), stderr=subprocess.STDOUT, creationflags=flags)
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
         if _up():
             return
+        if proc.poll() is not None:                        # it stopped: it failed, or the port is taken
+            if not _listening():
+                raise ActionError(f"the server stopped while starting; see {log}")
+            deadline = min(deadline, time.monotonic() + 10)   # a busy WhisperMerger there may yet answer
         time.sleep(0.5)
+    if proc.poll() is not None:
+        raise ActionError(f"port {PORT} is taken by another program; see {log}")
     raise ActionError(f"the server didn't start within 60 s; see {log}")
 
 
