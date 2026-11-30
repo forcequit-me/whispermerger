@@ -92,7 +92,9 @@ def _benchmark(api, **kw):
 
 
 BUSY += [(lambda api: _benchmark(api), "benchmark", "running"),
-         (lambda api: _benchmark(api, paused=True, gpu_freed=True), "benchmark", "paused")]
+         (lambda api: _benchmark(api, paused=True, gpu_freed=True), "benchmark", "paused"),
+         (lambda api: _job(api, label_track=True), "label_track", "running"),
+         (lambda api: _job(api, label_track=True, paused=True, gpu_freed=True), "label_track", "paused")]
 
 
 # --- status ------------------------------------------------------------------------------------
@@ -146,6 +148,24 @@ def test_a_real_run_is_busy_until_it_ends(api, two_stream_file, monkeypatch):
         job_id = actions.transcribe([str(two_stream_file)])["job_id"]
         assert _until(lambda: actions.status()["busy_with"] == [{"kind": "transcription", "id": job_id,
                                                                  "state": "running"}])
+    finally:
+        gate.set()
+    assert _until(lambda: actions.get_progress(job_id)["status"] == "done")
+    assert actions.status()["gpu_busy"] is False
+
+
+def test_a_real_label_track_run_has_its_own_kind_and_holds_the_gpu(api, two_stream_file, monkeypatch):
+    gate = _held(monkeypatch)
+    try:
+        file_id = api.post("/api/add-path", json={"paths": [str(two_stream_file)]}).json()[0]["file_id"]
+        job_id = api.post("/api/diarize", json={"file_id": file_id, "speakers": {"A": [[0.0, 1.0]]}}).json()["job_id"]
+        assert _until(lambda: actions.status()["busy_with"] == [{"kind": "label_track", "id": job_id,
+                                                                 "state": "running"}])
+        s = actions.status()
+        assert s["busy"] is True and s["gpu_busy"] is True
+        with pytest.raises(actions.ActionError) as e:
+            actions.release_gpu()
+        assert str(e.value) == f"409: a Label Track run is running{BUSY_SENTENCE}"
     finally:
         gate.set()
     assert _until(lambda: actions.get_progress(job_id)["status"] == "done")
@@ -216,7 +236,8 @@ def test_release_is_refused_while_a_run_holds_the_gpu(api, rig, make, kind, stat
     make(api)
     with pytest.raises(actions.ActionError) as e:
         actions.release_gpu()
-    assert str(e.value) == f"409: a {kind} is {state}{BUSY_SENTENCE}"
+    what = "Label Track run" if kind == "label_track" else kind
+    assert str(e.value) == f"409: a {what} is {state}{BUSY_SENTENCE}"
     assert pipe.model.model.loaded and actions.status()["models_on_gpu"]["speech"]   # left alone
 
 
