@@ -415,8 +415,12 @@ say "pausing" until then, "GPU released" after, and the batch item that was in p
 "paused"). A run that has ended shows no pause. While a batch is paused (or pausing), canceling the
 project or file in progress takes effect at once; the rest of the batch stays paused until resume.
 
-For another program that wants the GPU: `status` never starts the server, and while it runs it
-also gives `gpu_busy` (true while any transcription, batch or Benchmark is running, queued,
+For another program that wants the GPU: `status` never starts the server, and tells a stopped
+server within about half a second (it waits that long for the connection only, so a busy server
+still reads as running). While the server runs it also gives `busy` (true while anything is in
+progress that `shutdown` would cut off: a run, as in `gpu_busy`, or a model download),
+`downloading` (each download queued or running: `model` id, `state` and `progress`, e.g.
+`40% of 78 MB`; a download uses no GPU, so it never counts in `gpu_busy`), `gpu_busy` (true while any transcription, batch or Benchmark is running, queued,
 pausing, paused or waiting for an answer; `busy_with` lists each one's kind, id and state),
 `models_on_gpu` (`speech`, `word_timing`: loaded or not) and `gpu_memory_mb`, the GPU memory the
 server process itself holds (models, working memory and its CUDA context, not the whole card;
@@ -427,10 +431,13 @@ more on a 12 GB card with large-v3 and English word timing. About 0.3 GB stays w
 until it stops (`shutdown` frees everything). It is refused while anything is in progress, with
 what is in the way (`a batch is paused; nothing was released: cancel it or let it finish first`),
 says so when no model was loaded, and with the server down says there is nothing to release.
+A model download doesn't stand in its way and carries on.
 `shutdown` (like the page's Shutdown button) stops the server taking requests at once: from its
 answer on, `status` says it isn't running and anything else sent to it is refused with
 `503: the server is shutting down`, so nothing is accepted and then lost. The next command starts
 a fresh server as usual. The process itself exits about 0.3 s later, and its GPU memory is free within about half a second.
+A model download in progress stops with it; what it fetched stays on disk, `list_models` shows the
+model as partial, and downloading it again carries on from there.
 
 **MCP server** (`backend/mcp_server.py`, stdio), for Claude Code, Claude Desktop or any MCP client.
 Tools: `add_files`, `transcribe`, `get_progress`, `answer`, `cancel`, `pause`, `resume`,

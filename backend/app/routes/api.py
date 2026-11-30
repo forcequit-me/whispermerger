@@ -95,10 +95,14 @@ def _gpu_runs(state) -> list[dict]:
 @router.get("/gpu")
 def gpu(request: Request) -> dict:
     """Whether the GPU is in use (any run in _gpu_runs), the models on it, and the GPU memory this
-    server process holds (MB, None if unknown). Answers at once: it waits for nothing."""
+    server process holds (MB, None if unknown). Also the model downloads queued or running, which
+    use no GPU, and `busy`: whether anything at all is in progress that stopping the server would
+    cut off (a run or a download). Answers at once: it waits for nothing."""
     runs = _gpu_runs(request.app.state)
-    return {"gpu_busy": bool(runs), "busy_with": runs, "models_on_gpu": models_on_gpu(),
-            "gpu_memory_mb": gpu_memory_mb()}
+    downloading = [{"model": d.id, "state": d.status, "progress": d.describe()}
+                   for d in list(modelstore.downloads.downloads.values()) if d.active]
+    return {"busy": bool(runs or downloading), "gpu_busy": bool(runs), "busy_with": runs,
+            "downloading": downloading, "models_on_gpu": models_on_gpu(), "gpu_memory_mb": gpu_memory_mb()}
 
 
 @router.post("/gpu/release")
