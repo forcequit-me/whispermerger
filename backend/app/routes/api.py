@@ -76,9 +76,10 @@ def clear_cache(request: Request) -> dict:
 # --- the GPU, for another program that wants it (CLI / MCP status and release-gpu) -------
 
 def _gpu_runs(state) -> list[dict]:
-    """Every run using the GPU or holding a place for it: a transcription (Transcribe, Label Track),
-    a Benchmark or a batch that is queued, running, pausing, paused or waiting for an answer, that
-    is, not yet done, failed or canceled. A model download alone doesn't count: it uses no GPU."""
+    """Every run using the GPU or holding a place for it: a transcription (Transcribe), a Label
+    Track run, a Benchmark or a batch that is queued, running, pausing, paused or waiting for an
+    answer, that is, not yet done, failed or canceled. A model download alone doesn't count: it uses
+    no GPU."""
     def state_of(run, queued: bool) -> str:
         if run.question:
             return WAITING_ANSWER
@@ -86,8 +87,9 @@ def _gpu_runs(state) -> list[dict]:
             return "paused" if run.gpu_freed else "pausing"
         return "queued" if queued else "running"
 
-    runs = [{"kind": "benchmark" if j.id in state.benchmarks else "transcription", "id": j.id,
-             "state": state_of(j, j.status is JobStatus.PENDING)}
+    runs = [{"kind": "benchmark" if j.id in state.benchmarks else
+                     "label_track" if j.label_track else "transcription",
+             "id": j.id, "state": state_of(j, j.status is JobStatus.PENDING)}
             for j in state.jobs.all() if j.status in (JobStatus.PENDING, JobStatus.RUNNING)]
     return runs + [{"kind": "batch", "id": b.id, "state": state_of(b, b.status is Status.QUEUED)}
                    for b in state.batches.all() if b.status in (Status.QUEUED, Status.RUNNING)]
@@ -112,7 +114,8 @@ def release_gpu(request: Request) -> dict:
     stays up; the models load again at the next run."""
     runs = _gpu_runs(request.app.state)
     if runs:
-        what = [f"a {r['kind']} is {r['state']}" for r in runs]
+        # "a label_track" is no wording for a person
+        what = [f"a {'Label Track run' if r['kind'] == 'label_track' else r['kind']} is {r['state']}" for r in runs]
         listed = what[0] if len(what) == 1 else f"{', '.join(what[:-1])} and {what[-1]}"
         it = "it" if len(runs) == 1 else "them"
         raise HTTPException(409, f"{listed}; nothing was released: cancel {it} or let {it} finish first")
@@ -633,6 +636,7 @@ def diarize(request: Request, body: DiarizeRequest) -> JobCreated:
                        for name, regions in body.speakers.items()}
     options = body.options.to_options()
     job = request.app.state.jobs.create()
+    job.label_track = True
 
     def work(progress) -> MergedOutput:
         done = []                                 # speakers finished, so cached: a cancel says how many

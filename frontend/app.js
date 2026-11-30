@@ -240,15 +240,17 @@ window.showQuestion = showQuestion;   // labeltrack.js (module) reuses it
 // What stopping the server would cut off, as the lines the confirm box shows above its question; ""
 // when nothing is in progress. Also "" when the server can't say within a second: Shutdown is never
 // held up. Runs live only in the server's memory; each transcribed track is cached, a batch writes
-// each transcript as it finishes, and a download keeps its partial file.
+// each transcript as it finishes, and a download keeps its partial file. A Label Track run gets no
+// "kept for a retry": its regions and speaker labels are only on the page, and a finished speaker is
+// reused only when exactly the same regions are marked again.
 async function cutOffByShutdown() {
   try {
     const r = await fetch("/api/gpu", { signal: AbortSignal.timeout(1000) });
     if (!r.ok) return "";
     const { busy_with: runs, downloading } = await r.json();
     const of = (kind) => runs.filter((x) => x.kind === kind).length;
-    const parts = [[of("transcription"), "transcription"], [of("batch"), "batch", "batches"],
-      [of("benchmark"), "Benchmark"], [downloading.length, "download"]]
+    const parts = [[of("transcription"), "transcription"], [of("label_track"), "Label Track run"],
+      [of("batch"), "batch", "batches"], [of("benchmark"), "Benchmark"], [downloading.length, "download"]]
       .filter(([n]) => n).map(([n, one, many = `${one}s`]) => `${n} ${n === 1 ? one : many}`);
     if (!parts.length) return "";
     const one = downloading.length === 1;

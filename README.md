@@ -458,8 +458,10 @@ server within about half a second (it waits that long for the connection only, s
 still reads as running). While the server runs it also gives `busy` (true while anything is in
 progress that `shutdown` would cut off: a run, as in `gpu_busy`, or a model download),
 `downloading` (each download queued or running: `model` id, `state` and `progress`, e.g.
-`40% of 78 MB`; a download uses no GPU, so it never counts in `gpu_busy`), `gpu_busy` (true while any transcription, batch or Benchmark is running, queued,
-pausing, paused or waiting for an answer; `busy_with` lists each one's kind, id and state),
+`40% of 78 MB`; a download uses no GPU, so it never counts in `gpu_busy`), `gpu_busy` (true while
+any transcription, Label Track run, batch or Benchmark is running, queued, pausing, paused or
+waiting for an answer; `busy_with` lists each one's kind, id and state, the kind being
+`transcription`, `label_track`, `batch` or `benchmark`),
 `models_on_gpu` (`speech`, `word_timing`: loaded or not) and `gpu_memory_mb`, the GPU memory the
 server process itself holds (models, working memory and its CUDA context, not the whole card;
 `null` when Windows can't tell). A server that doesn't answer that within 2 seconds gives
