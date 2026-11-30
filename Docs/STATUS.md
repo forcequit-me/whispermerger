@@ -2733,7 +2733,7 @@ Label Track's region pad, language and sentence tick box) kept a value that was 
 default. Such a value is no longer stored, and one saved before is dropped when the page loads. The
 default is what `index.html` gives the field; all 15, the language menus included, have it there. A
 number field compares as a number, so "2.0" is the default 2. Saved values that differ are shown as
-before. Page tag `app.js?v=74`.
+before. Page tag `app.js?v=75`.
 
 ## No room for an added line, and exports always in start order (2026-11-30)
 
@@ -2745,7 +2745,7 @@ on every tab with the editor, and remembered with the page's other settings once
 
 - **Refuse** (the default): nothing is added, and a red line says why and how to switch, under the
   row whose **+** was pressed or beside the toolbar's button: "No room for a new line here: the
-  next line starts less than 1 second after this one ends. To add one anyway, set "When there's no
+  next line starts less than 0.25 seconds after this one ends. To add one anyway, set "When there's no
   room" to "Make room", and the lines around it will be moved apart."
 - **Make room**: the end of the line it follows and the start of the next line are moved apart,
   half each, to open 1 second for the new line. Neither is left shorter than 1 second; where one
@@ -2755,12 +2755,12 @@ on every tab with the editor, and remembered with the page's other settings once
 
 Settled:
 
-- **No room means a gap under 1 second** (`MIN_LINE_SECONDS`, one constant per side, in
-  `frontend/app.js` and `backend/actions.py`), not just a gap of zero. A shorter line is of little
-  use, and Export's default *Min dur* of 1 second would stretch its subtitle over the next line
-  anyway. A gap of 1 to 2 seconds still gives a line that fills it, and a longer one 2 seconds.
-- **The made-room line is 1 second long, and a moved line keeps at least 1 second**: the same
-  constant, so one number to change.
+- **No room means a gap under 0.25 seconds** (`MIN_ROOM_SECONDS`, in `frontend/app.js` and
+  `backend/actions.py`), not just a gap of zero. It was 1 second at first, lowered the same day (see
+  below). A gap of 0.25 to 2 seconds gives a line that fills it, and a longer one 2 seconds.
+- **The made-room line is 1 second long, and a moved line keeps at least 1 second**
+  (`MIN_LINE_SECONDS`): Export's default *Min dur* is 1 second, so a shorter line's subtitle would be
+  stretched over the next line anyway.
 - **The next line** is chosen as before: the first line of any speaker starting at or after the new
   line's start, wherever it sits in the list. Only that one line moves; a line already under way is
   left alone, as is a second line starting at exactly the same moment.
@@ -2773,7 +2773,7 @@ Settled:
 `edit-lines --add-after N` (`add_after` for MCP) follows the same rule with `--no-room refuse|make-room`
 (`no_room`, default `refuse`). **This changes its default**: where it used to add an overlapping
 2-second line, it now refuses, in one sentence that names the option: "no room for a new line after
-line 5: line 6 starts less than 1 second after it would start (14 s); to add one anyway, set
+line 5: line 6 starts less than 0.25 seconds after it would start (14 s); to add one anyway, set
 no_room to make-room (--no-room make-room) and the lines around it are moved apart". With
 `make-room`, the result's `moved_lines` gives each moved line's number (as `get-transcript` now
 numbers it) and its new start and end. A `--start` given is kept: only the next line moves. A
@@ -2782,10 +2782,9 @@ numbers it) and its new start and end. A `--start` given is kept: only the next 
 order of arithmetic, so they give the same times; a test runs the page's own code in Node against
 `edit_lines` for each case.
 
-Found, not changed: SRT writes a line with word timings at its words' times, not its line times,
-so a line end moved by hand or by *Make room* still ends at its last word in an SRT (TXT, CSV and
-JSON use the line times). A made-room line can therefore still overlap the line before in an SRT
-by up to the time that line gave.
+Found: SRT wrote a line with word timings at its words' times, not its line times, so a line end
+moved by hand or by *Make room* still ended at its last word in an SRT (TXT, CSV and JSON used the
+line times). Fixed the same day (see below).
 
 **Exports always in start order.** Before, every export wrote the lines in list order, and the
 editor can leave the list out of order: an added line goes straight after the line it follows even
@@ -2815,6 +2814,50 @@ headless, muted, own server on its own port): the refusal under the row and besi
 button, the setting kept after a reload, a made-room add (0 to 4.5, 4.5 to 5.5, 5.5 to 9), and an
 Export into a folder after it, in SRT, TXT, CSV and JSON, in start order although the list was not.
 Page tag `app.js?v=68`.
+
+**Later the same day (2026-11-30): room from 0.25 seconds, and SRT at a line's own times.**
+
+*No room is now a gap under 0.25 seconds.* A new line should fit the space there is, so a gap of
+0.25 s or more is room and the new line fills it (up to 2 seconds, as before); only a shorter gap is
+no room. The one constant became two, on both sides: `MIN_ROOM_SECONDS` (0.25, the smallest gap
+that counts as room) and `MIN_LINE_SECONDS` (1, how long a line *Make room* opens is and the least
+it leaves a line it shortens, for the reason above). The refusal, the setting's hover text, the
+`edit-lines` help and its refusal now say "less than 0.25 seconds"; *Make room*'s own sentences
+keep their 1 second. A 0.25 s gap gives a 0.25 s line, a 0.2 s gap is refused by default, and with
+*Make room* a 0.2 s gap is opened to 1 second (0.4 s from each side).
+
+*SRT writes a retimed line at its own start and end.* Found above: SRT times a line by its words,
+so a start or end changed by hand, or moved by *Make room*, didn't show in the SRT. Now
+`words_in_line_times` in `backend/app/export.py`, the first step of `export_times`, fits such a
+line's words to its times before anything else (the safe cut times, the padding and *Min dur* then
+work on top as before, unchanged). Every way out shares it: the page's download and Export into a
+folder, the CLI and MCP `export`, Batch files and Label Track; the page has no SRT code of its own.
+
+- **Which lines.** A transcribed line starts where its words start and ends where they end: true of
+  every one of the 59,773 lines with words in a set of cached transcription results, and the merge
+  and Label Track keep it so. A line that no longer does was retimed; every other line, and a line
+  without words, is passed through untouched.
+- **The rule.** The retimed line's words are stretched or squeezed evenly from their old span onto
+  the line's: the first subtitle starts at the line's start and the last ends at its end, whether the
+  line was made shorter or longer, and the split points in between keep their share of the time, so
+  a line's subtitles never overlap each other or come out of order. A word that falls wholly or
+  partly outside the new times is drawn in with the rest, not dropped or cut: its text is still the
+  line's, and dropping it would leave a subtitle without words the line has.
+- **Also in the JSON export.** The words a JSON export writes for a retimed line are the fitted ones,
+  so the file agrees with itself when opened again. TXT and CSV write no words and are unchanged.
+
+*Nothing else changed.* Checked by rendering SRT with the code before and after this change over 479 cached transcription results (23.9 million lines rendered in all, with text edited on some lines and safe cut times on half of them) and all 384 combinations of padding, safe cut times, *Min dur*, characters per line, lines per subtitle, *Edited lines* (keep word timing, spread evenly, one subtitle per line), *Name only on speaker change* and subtitle limits: 183,936 SRT files, every one byte for byte the same. A test keeps a smaller proof: a fixture of untouched lines (safe cut
+times, a long line that splits, edited and rewritten text, text beyond ASCII, a line with no words)
+gives the same SRT as before over the same 384 combinations, checked by a hash of the output made
+with the code before this change.
+
+Checked: 502 tests pass (7 new, for an end pulled in and pushed out, a start moved each way, a split
+line staying inside its times in order, padding and edited text on top, only a retimed line
+changing, a *Make room* add with no overlapping subtitles, and the unchanged-output hash; the
+no-room tests were moved to the 0.25 s rule). In the page (Edge, headless, muted, own server on its
+own port): a 0.3 s gap got a 0.3 s line, a 0.1 s gap was refused with the new sentence, and after a
+*Make room* add and an End changed by hand the exported SRT had the moved times (4.200, 8.550,
+9.550). Page tag `app.js?v=74`.
 
 ## Descript and Premiere Pro dropped; Resolve gets "CC" and a timeline start (2026-11-30)
 
