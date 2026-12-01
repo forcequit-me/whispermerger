@@ -11,6 +11,7 @@ import contextlib
 import subprocess
 import sys
 import tempfile
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable, Iterator, Optional
@@ -24,16 +25,66 @@ def unreadable(name: str) -> str:
     return f"couldn't read any audio from {name}"
 
 
-def _ffmpeg(args: list[str], src: str | Path) -> None:
-    """Run ffmpeg. When it fails, its command line and its own output go to the server log, and the
-    run gets the plain sentence (unreadable) naming the file."""
+class ExtractionStopped(Exception):
+    """An extraction was stopped part-way by a cancel (or Shutdown): its ffmpeg has ended and the
+    part of the audio it had written is deleted, so nothing of it is used or kept."""
+
+
+STOP_CHECK_SECONDS = 0.1     # how often a running extraction looks at its stop check
+_running: dict = {}          # ffmpeg process -> the files it writes, while it runs (see stop_all)
+_stopped: set = set()        # the processes stop_all ended
+_running_lock = threading.Lock()
+
+
+def _end(proc: subprocess.Popen, outputs: list[Path]) -> None:
+    """End an extraction's ffmpeg and delete what it had written. ffmpeg starts no processes of its
+    own, so ending it leaves nothing running, and once it has exited its files can be deleted."""
+    proc.kill()
+    proc.wait()
+    for out in outputs:
+        Path(out).unlink(missing_ok=True)
+
+
+def stop_all() -> None:
+    """End every extraction that is running and delete what each had written (Shutdown: the server
+    exits next, and an ffmpeg started by it would otherwise run on to the end of its file)."""
+    with _running_lock:
+        running = list(_running.items())
+        _stopped.update(proc for proc, _ in running)
+    for proc, outputs in running:
+        _end(proc, outputs)
+
+
+def _ffmpeg(args: list[str], src: str | Path, outputs: list[Path],
+            stop: Optional[Callable[[], bool]] = None) -> None:
+    """Run ffmpeg, writing `outputs`. When it fails, its command line and its own output go to the
+    server log, and the run gets the plain sentence (unreadable) naming the file. While it runs,
+    `stop()` is asked every STOP_CHECK_SECONDS: once it is true ffmpeg is ended, its partial outputs
+    are deleted and ExtractionStopped is raised."""
+    proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=NO_WINDOW)
+    with _running_lock:
+        _running[proc] = outputs
     try:
-        subprocess.run(args, check=True, capture_output=True, creationflags=NO_WINDOW)
-    except subprocess.CalledProcessError as e:
-        out = e.stderr.decode("utf-8", "replace") if isinstance(e.stderr, bytes) else (e.stderr or "")
-        print(f"[ffmpeg] failed on {src} (exit {e.returncode}): {subprocess.list2cmdline(map(str, e.cmd))}\n"
+        while True:
+            try:
+                _, err = proc.communicate(timeout=STOP_CHECK_SECONDS)
+                break
+            except subprocess.TimeoutExpired:
+                if stop is not None and stop():
+                    _end(proc, outputs)
+                    raise ExtractionStopped() from None
+    finally:
+        with _running_lock:
+            _running.pop(proc, None)
+            ended = proc in _stopped
+            _stopped.discard(proc)
+    if ended:
+        raise ExtractionStopped()
+    if proc.returncode:
+        out = err.decode("utf-8", "replace") if isinstance(err, bytes) else (err or "")
+        print(f"[ffmpeg] failed on {src} (exit {proc.returncode}): {subprocess.list2cmdline(map(str, args))}\n"
               f"{out.strip()}", file=sys.stderr, flush=True)
-        raise RuntimeError(unreadable(Path(src).name)) from None
+        raise RuntimeError(unreadable(Path(src).name))
 
 
 def extract_track(src: str | Path, track_index: int, dest: str | Path) -> Path:
@@ -43,7 +94,7 @@ def extract_track(src: str | Path, track_index: int, dest: str | Path) -> Path:
     _ffmpeg(["ffmpeg", "-y", "-i", str(src),
              "-map", f"0:a:{track_index}",
              "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le",
-             str(dest)], src)
+             str(dest)], src, [dest])
     return dest
 
 
@@ -62,10 +113,12 @@ def extract_sample(src: str | Path, track_index: int, dest: str | Path,
     return dest
 
 
-def extract_tracks(src: str | Path, track_indices: list[int], dest_dir: str | Path) -> dict[int, Path]:
+def extract_tracks(src: str | Path, track_indices: list[int], dest_dir: str | Path,
+                   stop: Optional[Callable[[], bool]] = None) -> dict[int, Path]:
     """Extract several audio tracks in ONE ffmpeg pass (reads the source file once) to
     mono/16k/pcm_s16le. Returns {track_index: wav_path}. Much faster than one read per track
-    on large multi-track files."""
+    on large multi-track files. `stop()` true (a cancel) ends it at once: ExtractionStopped, and
+    none of the tracks is left on disk (see _ffmpeg)."""
     dest_dir = Path(dest_dir)
     dest_dir.mkdir(parents=True, exist_ok=True)
     args = ["ffmpeg", "-y", "-i", str(src)]
@@ -74,7 +127,7 @@ def extract_tracks(src: str | Path, track_indices: list[int], dest_dir: str | Pa
         dest = dest_dir / f"track_{ti}.wav"
         args += ["-map", f"0:a:{ti}", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(dest)]
         outs[ti] = dest
-    _ffmpeg(args, src)
+    _ffmpeg(args, src, list(outs.values()), stop)
     return outs
 
 
