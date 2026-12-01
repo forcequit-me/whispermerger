@@ -153,8 +153,10 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   already there is kept and the new one gets `_2`, `_3` (as a Batch project does). With Folder empty, the browser downloads the files instead (one
   format as a plain file, several as one zip) into its own download folder, which the page can't
   see, and says so. Either way the files are the same, byte for byte. A summary (where to, formats,
-  subtitle limits, padding, edited-line timing, hidden speakers, edited-line count) shows before
-  writing, with *Don't show again*. It warns when
+  subtitle limits, padding, edited-line timing, hidden speakers, and how many lines were edited,
+  added or retimed) shows before writing, with *Don't show again*. That count covers changed text, a
+  typed Start or End, added lines and lines *Make room* moved, each line once; after a transcript is
+  saved and opened again, only changed text still marked *edited* is counted. It warns when
   lines marked *no timing* are about to be written into a format that carries times. SRT splits lines on real
   word timestamps (toggleable subtitle limits). **Pad (s)** extends each segment's start/end by N
   seconds (render-time only — source stays clean) so cut points aren't abrupt in a video editor.
@@ -202,8 +204,9 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   plus a card per project, whose own bar is left out when there is only one; Label shows job progress) and total elapsed wall time. Progress is
   **weighted by audio length × track count**, not a naive file/track count — so a long recording
   moves the bar more than a short clip and it no longer lurches. The batch's overall line spells out
-  what the % means — **done / total audio** (e.g. `2h 44m 10s / 7h 24m 05s audio`) — so the bar has a
-  concrete denominator. Polling is hang-proofed: if the server goes briefly unresponsive (e.g.
+  what the % means — **done / total track audio**, each track counted — beside the recordings' own
+  length, each counted once (e.g. `2h 44m 10s / 7h 24m 05s of track audio · recordings 2h 28m 02s`),
+  so the bar has a concrete denominator. Polling is hang-proofed: if the server goes briefly unresponsive (e.g.
   loading ~3 GB of models on the first run) the UI keeps waiting and recovers instead of freezing.
 - **Storage-clean** — extracted audio is deleted right after use, and the working dir is wiped on
   startup; only the small transcription cache persists. Nothing piles up.
@@ -263,6 +266,8 @@ to guess: each file row reads `read 5m 48s · gpu 2m 34s`, and the overall stats
 split also goes to the server log as a record (`[timing] <file>: read + extracted in … (pre-GPU) · transcribed … on GPU`).
 
 ## Using it
+
+A reload opens the tab you were on (only the tab: recordings, transcripts and runs aren't kept).
 
 - **Batch** (default tab) — *New project* → name it → *Add files / folder* (native picker — pick
   files, or a whole folder scanned recursively for audio/video) → order

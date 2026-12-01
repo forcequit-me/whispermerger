@@ -4021,6 +4021,36 @@ page scripts 18 of them fail. Batch's rows were also measured at 700 px: no line
 **Not checked:** a real transcription, other browsers, and long file names beside the longer wording
 in a narrow window.
 
+**Three more page jobs, same day.**
+
+- **A reload opens the tab that was open last** (any of the five), kept with the page's other
+  remembered settings (`SAVED.tab`, in this browser; Batch, the default, isn't stored). Only the
+  tab: files, transcripts and runs are not restored.
+- **Batch's summary line shows both audio figures:** "43m 37s / 2h 54m 26s of track audio ·
+  recordings 58m 09s" ("recording" for one file). The first counts every ticked track, as before;
+  the second counts each file's length once (a file listed twice in a batch counts twice). The batch
+  status has one new field per project for it, `duration` (seconds); nothing else the server sends
+  changed, and `get-batch` is as before. A status without it leaves the second figure out. The two
+  figures don't break across lines. At 700 px the summary takes two lines, "elapsed" last (before,
+  it took one while running).
+- **Export's summary row is "Lines edited, added or retimed"** (was "Lines marked edited"): changed
+  text (also on lines without words: added or imported ones), a Start or End typed, an added line,
+  and both lines "Make room" moved, each line once; hidden speakers' lines are left out, as before.
+  A change of speaker alone isn't counted. Escape on a line's text takes the line back, count too.
+  The page keeps this for as long as the transcript is loaded and adds nothing to the line, so what
+  Export writes is unchanged; after saving and reopening, only lines marked *edited* count, and the
+  same for lines changed by the CLI's or MCP's `edit_lines`.
+
+**Checked.** `node --check` on both page scripts; 630 tests pass (one new,
+`test_batch_duration.py`). Headless, muted Edge, own server on port 8774, 54 checks: a reload on
+each tab, then that tab used (New project, adding a file, a waveform with its regions, a transcript
+loaded, the model list); the summary line for one recording with two tracks and for two recordings,
+running and paused, at 1440 and 700 px; the Export count after each kind of change; and the
+transcript Export sends has no new key or mark. The 30 checks above pass again.
+
+**Not checked:** a real batch run's new figure, other browsers, and the count in the browser on
+Transcribe & Merge's and Label Track's result editors (the same editor as Edit Transcript's).
+
 
 ## Not started / deferred
 
