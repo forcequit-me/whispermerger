@@ -279,31 +279,40 @@ def _srt_time(v: str) -> float:
     return int(m[1]) * 3600 + int(m[2]) * 60 + int(m[3]) + float("0." + m[4]) if m else 0.0
 
 
-def _line(start: float, end: float, body: str, flags: tuple = ()) -> dict:
-    """One transcript line; a leading "Name: " (as exports with speakers write it) is the speaker."""
-    m = re.fullmatch(r"([^:]{1,40}):\s(.*)", body)
-    return {"speaker": m[1].strip() if m else "Speaker", "start": start, "end": end,
-            "text": m[2] if m else body, "words": [], "flags": list(flags)}
+def _speaker_lines(rows: list[tuple]) -> list[dict]:
+    """The transcript lines of rows (start, end, body, flags); a body's leading "Name: " (as exports
+    with speakers write it) is the speaker. A line with no text is written "Name: ", read here as
+    just "Name:"; a line's whole text can be "Listen:" too, so that is a speaker only when another
+    line of the file has that name."""
+    named = [re.fullmatch(r"([^:]{1,40}):\s(.*)", body) for _, _, body, _ in rows]
+    names = {m[1].strip() for m in named if m}
+    lines = []
+    for (start, end, body, flags), m in zip(rows, named):
+        alone = re.fullmatch(r"([^:]{1,40}):", body)
+        speaker, text = ((m[1].strip(), m[2]) if m else
+                         (alone[1].strip(), "") if alone and alone[1].strip() in names else ("Speaker", body))
+        lines.append({"speaker": speaker, "start": start, "end": end, "text": text, "words": [], "flags": list(flags)})
+    return lines
 
 
 def _parse_srt(text: str) -> list[dict]:
-    segs = []
+    rows = []
     for block in re.split(r"\n\s*\n", text):
         lines = [ln for ln in block.split("\n") if ln.strip()]
         i = 1 if lines and re.fullmatch(r"\d+", lines[0].strip()) else 0     # optional cue number
         tc = re.search(r"(.+?)\s*-->\s*(.+)", lines[i]) if i < len(lines) else None
         if tc:
-            segs.append(_line(_srt_time(tc[1]), _srt_time(tc[2]), " ".join(lines[i + 1:]).strip()))
-    return segs
+            rows.append((_srt_time(tc[1]), _srt_time(tc[2]), " ".join(lines[i + 1:]).strip(), ()))
+    return _speaker_lines(rows)
 
 
 def _parse_txt(text: str) -> list[dict]:
     """A line without "[start --> end]" (TXT exported with timestamps off) loads at 0, flagged no_timing."""
-    segs = []
+    rows = []
     for line in filter(None, map(str.strip, text.split("\n"))):
         m = re.fullmatch(r"\[(.+?)\s*-->\s*(.+?)\]\s*(.*)", line)
-        segs.append(_line(_srt_time(m[1]), _srt_time(m[2]), m[3]) if m else _line(0.0, 0.0, line, ("no_timing",)))
-    return segs
+        rows.append((_srt_time(m[1]), _srt_time(m[2]), m[3], ()) if m else (0.0, 0.0, line, ("no_timing",)))
+    return _speaker_lines(rows)
 
 
 def _parse_csv(text: str) -> list[dict]:

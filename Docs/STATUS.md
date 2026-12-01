@@ -4106,6 +4106,90 @@ wait.
 its own, and a server stopped another way than Shutdown (closing its window, Ctrl+C): this change
 doesn't end an ffmpeg running then.
 
+
+## Seven small faults from a second hands-on test (2026-12-01)
+
+Each was reproduced first, in the browser or in the readers, then fixed. Page tags `app.js?v=85`,
+`styles.css?v=46`.
+
+- **The editor's waveform comes back after a failed first load.** Before, one failed request for
+  the whole-file overview (a server restarting at that moment) left "waveform unavailable" for good:
+  nothing asked again, and without a length zooming had nothing to load. Now the page asks again by
+  itself while the overview is missing (every 1.5 s for a server that isn't there or is slow, less and
+  less often for one that refuses, up to every 30 s), and at once when the waveform is zoomed (the
+  zoom or amp slider), scrolled, or the mouse wheel is turned over it. Meanwhile the line beside
+  "Waveform" says why, in the page's existing words: "The server isn't running: start it again. This
+  page keeps waiting for it." (red), "working… waiting for the server" (grey), or "Couldn't draw the
+  waveform: <reason>." (red) when the server answers with a refusal. Once it loads, the line says "click to play ·
+  zoom for precision" again and everything works as after a first load. A line's play error still
+  replaces the line for a moment, and the reason comes back after it. Only the waveform on the
+  page asks: one the editor has drawn over, or a transcript that was closed, stops asking.
+- **A line with no text survives an SRT or TXT.** It is written "Name: " (trailing space) and read
+  back as just "Name:", which the readers took for the speaker "Speaker" saying "Name:". Now "Name:"
+  with nothing after it reads as that speaker with empty text, but only where another line of the
+  same file has that name (a subtitle whose whole text is "Listen:" stays text). The page
+  (`parseSrt`, `parseTxt`) and the server's readers (`_parse_srt`, `_parse_txt` in `actions.py`,
+  which the CLI and MCP read transcript files through) do the same. A name that only ever stands
+  alone in a file ("Guest:" on two empty lines and no line with text) isn't known as a speaker and
+  stays text; the default "Speaker" is known only if some line is written with it. TXT written with
+  no speakers and no timestamps has no way to show an empty line (it is a blank line, skipped as always).
+  CSV and JSON already carried an empty line through unchanged (checked, tests added).
+- **The Shutdown box names a download as the Models tab does** ("German word timing", "Whisper
+  large-v3"), not "align:de" / "whisper:large-v3". The names come from the model list the page already
+  has; before it has loaded (the first call takes about 10 s) the name is left out and the box reads
+  "1 download (12% of 378 MB)". The server's `status` answer, the CLI's and MCP's, is unchanged.
+- **A download's Cancel stays put on the Models tab.** In the word-timing grid the text beside it
+  decides its width: the button now sits at the row's right edge and the text wraps in what is left,
+  the line held by its top, so a longer text (a retry reason) neither moves it sideways nor down, nor
+  past the row. In the speech table the text now has a width of its own (240 px; 160 px under 800 px),
+  where a long retry reason before widened the table past the page at 700 and 1100 px.
+- **Batch file rows at 700 px keep their whole message.** It wraps (up to 45% of the row, to the
+  right) instead of ending in "…", and the buttons ("Open in editor", "Restart") keep their width.
+- **A Batch row that reads "Canceling…" has its X off** for as long as the server says `canceling`
+  (a cancel of its project or of the whole batch included). The page changed it only when the row
+  was first drawn, so a cancel that came later left the X pressable. A press just made still keeps it off
+  until the server says something different.
+- **A running Batch row's own progress is named:** "45% done · track 1/2 · Speaker 1 · English 97%
+  sure" (file rows and project rows), so it reads apart from "45% transcribed" at the end of a joined
+  project's line. The bar shows the same figure; the word is the smallest change that keeps the number.
+
+**CLI and MCP.** No command, option, answer or exit code changed, except one that follows from the
+second item: `get-transcript` (CLI) and `get_transcript` (MCP) of a transcript FILE (.srt or .txt)
+with an empty line now give that line's speaker and `"text": ""`; before, `"speaker": "Speaker"` and
+`"text": "Host:"`. The line count, numbers and times are the same, and `speakers` lists the name in
+place of "Speaker". `edit-lines` and `export` on such a file read it the same way, so the empty line
+is written back as an empty line. A job's or batch's transcript, a .json and a .csv are as before.
+
+**Checked.** `node --check` on both page scripts; 649 tests pass after merging main (640 there; the new
+`test_empty_line_in_files.py` has 9 tests: each format's round trip of an empty line, the rule for a
+name alone, the numbered view, and the page's readers run in Node against the server's on 9 files).
+Headless, muted Edge against an own server on port 8775 (own upload, model and settings folders,
+offline; every API call allow-listed, so no picker, run, download or shutdown could be reached;
+generated two-track recording, nothing played), the old and the new page side by side: the waveform's
+first request failed once (before: "waveform unavailable", one request, nothing after; now: the red
+"isn't running" line, then the waveform by itself 1.5 s later); every request failing until the zoom
+slider was moved, and again until the mouse wheel was turned (the waveform appeared at once, in the
+same second); the server answering a refusal (the "Couldn't draw the waveform" sentence, retried at
+2 s and 4 s, and only by the waveform on the page after four redraws of the editor; the sentence
+also at 700 px); the server really stopped when the waveform was first asked for, then started
+again (the red line at 4 s; the waveform by itself within 12 s of the server being back, then a
+zoom to the end worked). The Shutdown box over a lone word-timing download, a speech download, a CAMÕES download,
+two downloads and no model list. Models: a download's Cancel measured at nine text lengths from
+"queued" to a 145-character retry reason, in the grid and the table, at 1440, 1100 and 700 px,
+with a refused Cancel and a neighbour with long text in the same grid row: the same position every
+time (before it moved 416 px sideways in the grid and fell off the page in the table). Batch with
+answers made up in the browser at 1440, 1100 and 700 px: no message cut off in any file row (before,
+three were cut at 700 px and one at 1100), the X off and on again as `canceling` came and went for a project, a
+file, and the whole batch, a press leaving it off, and the running wordings (extracting audio,
+paused, waiting for another run, a question). An empty line through the page's own export and
+reading, in SRT, TXT (with and without timestamps), CSV and JSON.
+
+**Not checked:** a real transcription or batch (none was started), a real server restart in the
+middle of a real run, Label Track's stacked rows (their peaks have the same "ask once" and were not
+changed), other browsers, and a download text longer than the 240 px column holds, beyond the
+145-character case.
+
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.
