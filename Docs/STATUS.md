@@ -3993,6 +3993,35 @@ editor (the same `recordingEnd`, checked in Node); Label Track's and Transcribe 
 the browser (the same `withAudio` as Batch); other browsers.
 
 
+## Percentages named on Label Track and Batch; Pause off during a cancel (2026-12-01)
+
+Page only; the server's messages, the CLI and MCP are unchanged. Both fixes bring the two tabs in
+line with Transcribe & Merge.
+
+- **Auto-detect's certainty reads "English 97% sure"** on Label Track (running line, Done line) and
+  Batch (a project's running and done lines, file rows and their hover text). A Batch project merged
+  into one transcript also shows the share of the track done, which now reads "45% transcribed". A
+  language chosen by hand shows no certainty. The row's own leading percentage ("45% · track 1/2 ·
+  …", how far that row is) stays as it was. `labelPercents` changes only the places where the server
+  puts the certainty, so a percent in a speaker's or file's name, a download's progress and the
+  download question are left alone.
+- **Pause is off from the press of Cancel (Label Track) or "Cancel batch"** until the run has ended
+  or the cancel is refused, also while paused ("Resume") and when a Pause pressed just before is
+  refused meanwhile. A Batch file or project canceled with its own X leaves Pause on, as before.
+- Page tags `app.js?v=84`, `labeltrack.js?v=28`.
+
+**Checked.** `node --check` on both page scripts; 629 tests pass. The page's helpers run in Node over messages the
+server's own Batch, merge and Label Track code built (stub in place of transcription; Auto-detect,
+with and without word timing, and a chosen language; speaker and file names holding a percent).
+Headless, muted Edge against an own server on port 8774, with the file picker, audio, speech
+detection, runs and batch answers made up in the browser and any other request blocked (none was
+made): 30 checks on the wording and the buttons pass, with no script error; with the previous two
+page scripts 18 of them fail. Batch's rows were also measured at 700 px: no line was cut off.
+
+**Not checked:** a real transcription, other browsers, and long file names beside the longer wording
+in a narrow window.
+
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.

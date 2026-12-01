@@ -294,9 +294,11 @@ is wrong.
   it restarted. Press … to run it again." While a run's progress can't be fetched because the server
   isn't running, its line reads "The server isn't running: start it again. This page keeps waiting
   for it." in conflict red; a server that is only slow to answer keeps the grey "working… waiting for
-  the server". Done reads "Done in 8s · 2 tracks · English 97%" (green),
-  canceled reads "Canceled · …" (grey), on every tab. Transcribe & Merge says what its percentages
-  are: "English 97% sure", and while running "45% transcribed".
+  the server". Done reads "Done in 8s · 2 tracks · English 97% sure" (green),
+  canceled reads "Canceled · …" (grey), on every tab. Transcribe & Merge, Label Track and Batch say
+  what their percentages are: "English 97% sure" wherever Auto-detect's choice is shown (running
+  lines, file rows, Done lines), and "45% transcribed" for the share of a track done where it follows
+  that while running. A language chosen by hand shows no certainty.
 - **Not errors:** progress notes ("Scanning folder…", "Pausing… (finishing the current track)")
   stay muted grey.
 

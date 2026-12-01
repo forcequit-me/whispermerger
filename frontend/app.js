@@ -1840,13 +1840,26 @@ function pollJob(jobId, runBtn) {
 // how sure Auto-detect is of the language, and how much of that track is transcribed. The page says
 // which is which. A language chosen by hand comes with no certainty.
 const sayCertainty = (note) => note.replace(/\d+%/g, "$& sure");
+window.sayCertainty = sayCertainty;
+// Only the places where the server puts the certainty are touched, so a percent in a speaker's or a
+// file's name, a download's progress or a question's own "97% sure" stays as it is.
 function labelPercents(msg) {
-  if (!msg.startsWith("Transcribing track ")) return msg;
-  const parts = msg.split(" · ");   // "Transcribing track 1/2", the speaker, [what was detected], the share done
-  if (parts.length > 3) parts[parts.length - 2] = sayCertainty(parts.at(-2));
-  if (parts.length > 2) parts[parts.length - 1] = parts.at(-1).replace(/^\d+%$/, "$& transcribed");
-  return parts.join(" · ");
+  const parts = msg.split(" · ");
+  // A finished Batch row: "done in 8s", then what was detected.
+  if (/^(done in |reused saved result$)/i.test(parts[0])) return [parts[0], ...parts.slice(1).map(sayCertainty)].join(" · ");
+  // "Transcribing track 1/2", the speaker, [what was detected], the share done.
+  if (/^Transcribing track \d+\/\d+$/.test(parts[0])) {
+    if (parts.length > 3) parts[parts.length - 2] = sayCertainty(parts.at(-2));
+    if (parts.length > 2) parts[parts.length - 1] = parts.at(-1).replace(/^\d+%$/, "$& transcribed");
+    return parts.join(" · ");
+  }
+  // A Batch file, [its name], "track 1/2", the speaker, [what was detected], […]
+  const at = parts.findIndex((p) => /^track \d+\/\d+$/.test(p)) + 2;
+  if (at > 1 && at < parts.length) parts[at] = sayCertainty(parts[at]);
+  // Label Track: "Transcribing Speaker 1 (1/2)", [what was detected].
+  return parts.join(" · ").replace(/^(Transcribing .*\(\d+\/\d+\) · [^·]+ \d+%)$/, "$1 sure");
 }
+window.labelPercents = labelPercents;
 
 // Map a progress message to its pipeline stage so the stepper can light up.
 function stageOf(msg) {
@@ -2599,9 +2612,12 @@ function pollBatch(id, btn, reveal = false) {
   cancelBtn.style.display = ""; cancelBtn.disabled = false; cancelBtn.textContent = "Cancel batch";
   retryBtn.style.display = "none";
   const controlErr = (msg) => { runErr.textContent = msg; };
+  let canceling = false;                               // a cancel is under way: Pause is off too
   cancelBtn.onclick = async () => {
+    canceling = pauseBtn.disabled = true;
     cancelBtn.disabled = true; cancelBtn.textContent = "Canceling…";
     if (!await sendControl(`/api/batch/${id}/cancel`, "cancel the batch", controlErr)) {
+      canceling = pauseBtn.disabled = false;
       cancelBtn.disabled = false; cancelBtn.textContent = "Cancel batch";
     }
   };
@@ -2612,7 +2628,7 @@ function pollBatch(id, btn, reveal = false) {
     const action = paused ? "resume" : "pause";        // toggle against the known state
     pauseBtn.textContent = paused ? "Resuming…" : "Pausing…";
     if (!await sendControl(`/api/batch/${id}/${action}`, `${action} the batch`, controlErr)) {
-      pauseBtn.disabled = false; pauseBtn.textContent = paused ? "Resume" : "Pause";
+      pauseBtn.disabled = canceling; pauseBtn.textContent = paused ? "Resume" : "Pause";
     }
   };
   const finish = () => {
@@ -2637,7 +2653,7 @@ function pollBatch(id, btn, reveal = false) {
     if (reveal) { reveal = false; $("#batch-folded").scrollIntoView({ block: "nearest" }); }
     showQuestion(pauseBtn.parentElement, b.question, `/api/batch/${id}/answer`);
     paused = !!b.paused;                                // sync the toggle to the server
-    pauseBtn.disabled = false;
+    pauseBtn.disabled = canceling;
     pauseBtn.textContent = b.paused ? "Resume" : "Pause";
     if (b.status === "done" || b.status === "canceled") {
       refreshCacheStats();
@@ -2907,10 +2923,10 @@ function projectDetail(p, meta, pct) {
   if (p.error) return el("div", { className: "bi-msg bi-err" }, icon("warn", 13), " " + p.error);
   if (p.status === "done") {
     return el("div", { className: "bi-msg muted",
-      textContent: `${capFirst(p.message || "done")}${p.output_dir ? " · " + p.output_dir : ""}` });
+      textContent: `${labelPercents(capFirst(p.message || "done"))}${p.output_dir ? " · " + p.output_dir : ""}` });
   }
   if (p.status === "running") {
-    return el("div", { className: "bi-msg muted", textContent: `${pct}% · ${p.message || ""}` });
+    return el("div", { className: "bi-msg muted", textContent: `${pct}% · ${labelPercents(p.message || "")}` });
   }
   return el("div", { className: "bi-msg muted", textContent: capFirst(p.message || meta.label) });
 }
@@ -3020,8 +3036,8 @@ function fileActionBtn(f, pidx, fidx, id, btn, ended) {
 
 function fileDetailText(f, meta, pct) {
   return f.error ? f.error
-    : (f.status === "done" ? capFirst(f.message || "done")
-       : (f.status === "running" ? `${pct}% · ${f.message || ""}` : capFirst(f.message || meta.label)));
+    : (f.status === "done" ? labelPercents(capFirst(f.message || "done"))
+       : (f.status === "running" ? `${pct}% · ${labelPercents(f.message || "")}` : capFirst(f.message || meta.label)));
 }
 
 // Per-file read-vs-GPU split, shown once extraction has been measured (running or done): the real
