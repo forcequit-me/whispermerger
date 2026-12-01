@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import subprocess
+import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -17,17 +18,32 @@ from typing import Callable, Iterator, Optional
 from . import NO_WINDOW
 
 
+def unreadable(name: str) -> str:
+    """What a run says about a file ffmpeg can't take any audio from (the reason, as a job's or batch
+    row's error; the page puts it after "Couldn't ...:")."""
+    return f"couldn't read any audio from {name}"
+
+
+def _ffmpeg(args: list[str], src: str | Path) -> None:
+    """Run ffmpeg. When it fails, its command line and its own output go to the server log, and the
+    run gets the plain sentence (unreadable) naming the file."""
+    try:
+        subprocess.run(args, check=True, capture_output=True, creationflags=NO_WINDOW)
+    except subprocess.CalledProcessError as e:
+        out = e.stderr.decode("utf-8", "replace") if isinstance(e.stderr, bytes) else (e.stderr or "")
+        print(f"[ffmpeg] failed on {src} (exit {e.returncode}): {subprocess.list2cmdline(map(str, e.cmd))}\n"
+              f"{out.strip()}", file=sys.stderr, flush=True)
+        raise RuntimeError(unreadable(Path(src).name)) from None
+
+
 def extract_track(src: str | Path, track_index: int, dest: str | Path) -> Path:
     """Extract audio stream `track_index` (0-based among audio streams) to `dest` as
     mono/16k/pcm_s16le. Mirrors Appendix A: `-map 0:a:N -ac 1 -ar 16000 -c:a pcm_s16le`."""
     dest = Path(dest)
-    subprocess.run(
-        ["ffmpeg", "-y", "-i", str(src),
-         "-map", f"0:a:{track_index}",
-         "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le",
-         str(dest)],
-        check=True, capture_output=True, creationflags=NO_WINDOW,
-    )
+    _ffmpeg(["ffmpeg", "-y", "-i", str(src),
+             "-map", f"0:a:{track_index}",
+             "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le",
+             str(dest)], src)
     return dest
 
 
@@ -58,7 +74,7 @@ def extract_tracks(src: str | Path, track_indices: list[int], dest_dir: str | Pa
         dest = dest_dir / f"track_{ti}.wav"
         args += ["-map", f"0:a:{ti}", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(dest)]
         outs[ti] = dest
-    subprocess.run(args, check=True, capture_output=True, creationflags=NO_WINDOW)
+    _ffmpeg(args, src)
     return outs
 
 
