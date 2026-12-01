@@ -294,7 +294,8 @@ is wrong.
   isn't running, its line reads "The server isn't running: start it again. This page keeps waiting
   for it." in conflict red; a server that is only slow to answer keeps the grey "working… waiting for
   the server". Done reads "Done in 8s · 2 tracks · English 97%" (green),
-  canceled reads "Canceled · …" (grey), on every tab.
+  canceled reads "Canceled · …" (grey), on every tab. Transcribe & Merge says what its percentages
+  are: "English 97% sure", and while running "45% transcribed".
 - **Not errors:** progress notes ("Scanning folder…", "Pausing… (finishing the current track)")
   stay muted grey.
 

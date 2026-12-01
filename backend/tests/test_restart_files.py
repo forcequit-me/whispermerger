@@ -3,6 +3,7 @@ before is then refused with a plain sentence and the id in a header, and the pag
 file again by the path the server gave it."""
 
 import os
+import time
 
 import pytest
 from fastapi.testclient import TestClient
@@ -74,10 +75,23 @@ def test_the_file_registered_again_by_its_path_works(two_stream_file, monkeypatc
     client = TestClient(create_app())
     again = _add(client, item["path"])
     assert again["file_id"] != item["file_id"] and again["source"] == item["source"]
+    started = []
     for method, url, body in _requests(again["file_id"]):
         r = getattr(client, method)(url, **({"json": body} if body else {}))
         assert r.status_code == 200, (url, r.text)
         assert UNKNOWN_FILE_HEADER not in r.headers
+        if url in ("/api/diarize", "/api/transcribe"):
+            started.append(f"/api/progress/{r.json()['job_id']}")
+        if url == "/api/batch":
+            started.append(f"/api/batch/{r.json()['batch_id']}")
+    # The runs end here, with the stand-in transcription: one still going after the test would go
+    # on with the real one, on the GPU.
+    deadline = time.time() + 30
+    for url in started:
+        while client.get(url).json()["status"] not in ("done", "error", "canceled"):
+            assert time.time() < deadline, url
+            time.sleep(0.05)
+    assert len(started) == 3
 
 
 def test_a_file_that_is_gone_is_refused_by_name(two_stream_file, tmp_path):
