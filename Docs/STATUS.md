@@ -4160,7 +4160,7 @@ with an empty line now give that line's speaker and `"text": ""`; before, `"spea
 place of "Speaker". `edit-lines` and `export` on such a file read it the same way, so the empty line
 is written back as an empty line. A job's or batch's transcript, a .json and a .csv are as before.
 
-**Checked.** `node --check` on both page scripts; 639 tests pass (630 before; the new
+**Checked.** `node --check` on both page scripts; 649 tests pass after merging main (640 there; the new
 `test_empty_line_in_files.py` has 9 tests: each format's round trip of an empty line, the rule for a
 name alone, the numbered view, and the page's readers run in Node against the server's on 9 files).
 Headless, muted Edge against an own server on port 8775 (own upload, model and settings folders,
