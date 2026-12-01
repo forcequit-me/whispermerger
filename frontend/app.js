@@ -1126,7 +1126,7 @@ const HELP = {
   bcWords: "Replies under this many words", overlap: "Talking at once this long",
   bleedWin: "Max time apart for bleed", bleedSim: "How alike, 0 to 1",
   bleedRatio: "Times louder to mark preferred",
-  cpl: "Longest subtitle line, in characters", maxLines: "Most lines on one subtitle",
+  cpl: "Longest subtitle line, in characters", maxLines: "Most lines per subtitle",
   minDur: "Shorter subtitles stay up this long", pad: "Added to each line's start and end",
 };
 // Hover text of the "Safe cut times" export choice (Export panels and Batch).
@@ -1142,7 +1142,7 @@ const SAFE_CUT_TITLE = "Write each line's safe cut times in place of its own: it
 const exportFolder = new WeakMap();
 window.exportFolder = exportFolder;   // labeltrack.js (module) sets its transcript's
 
-// The server's folder picker (Batch's "Choose folder…"): the chosen path, or "" when none was chosen.
+// The server's folder picker (Export's "Choose folder…"): the chosen path, or "" when none was chosen.
 async function pickFolder(btn) {
   showError(btn, "");
   let res;
@@ -1304,7 +1304,7 @@ function confirmExport({ fmts, options: o, hidden, edited, untimed, safe, lines,
   // Lines loaded without timing would be written at 00:00:00 in any format that carries times.
   const timedFmts = fmts.filter((f) => f !== "txt" || o.txt_timestamps).map((f) => f.toUpperCase());
   const noTiming = untimed && timedFmts.length
-    ? `${untimed} line${untimed > 1 ? "s have" : " has"} no timing and will be written at 00:00:00 in ${timedFmts.join(", ")}. ` +
+    ? `${untimed.toLocaleString()} line${untimed > 1 ? "s have" : " has"} no timing and will be written at 00:00:00 in ${timedFmts.join(", ")}. ` +
       "Set Start and End on those lines first, or export TXT with Timestamps in TXT off."
     : "";
   // "Don't show again" doesn't hide that warning.
@@ -1313,17 +1313,17 @@ function confirmExport({ fmts, options: o, hidden, edited, untimed, safe, lines,
   const rows = [
     ["Formats", fmts.map((f) => f.toUpperCase()).join(", ") + (fmts.length > 1 && !folder ? " (one zip)" : "")],
     ["Save to", folder || "the browser's download folder"],
-    ["Lines", String(lines)],
+    ["Lines", lines.toLocaleString()],
     ["Subtitle limits", !srt ? "SRT only (not exported)" : o.apply_limits
       ? `on · ${o.chars_per_line} chars/line · ${o.max_lines} lines max · ${o.min_duration} s min` : "off"],
     ["Line times", !o.safe_cut ? "tight (as transcribed)" : safe === lines ? "safe cut times"
-      : `safe cut times on ${safe} of ${lines} lines; the rest have none and keep their own`],
+      : `safe cut times on ${safe.toLocaleString()} of ${lines.toLocaleString()} lines; the rest have none and keep their own`],
     ["Padding", o.pad_seconds ? `${o.pad_seconds} s added to each line's start and end` : "none"],
     ["Edited lines (SRT)", !srt ? "SRT only (not exported)" : EDITED_TIMING.find(([v]) => v === o.edited_timing)[1]],
     ["Speaker names", !o.show_speakers ? "off" : srt && o.label_on_change ? "on, in SRT only when the speaker changes" : "on every line"],
     ["Timestamps in TXT", !fmts.includes("txt") ? "TXT only (not exported)" : o.txt_timestamps ? "on" : "off"],
     ["Hidden speakers", hidden.length ? `${hidden.join(", ")} (left out)` : "none"],
-    ["Lines marked edited", String(edited)],
+    ["Lines marked edited", edited.toLocaleString()],
   ];
   const skip = el("input", { type: "checkbox" });
   const dlg = el("dialog", { className: "export-summary" },
@@ -1610,10 +1610,13 @@ function pollJob(jobId, runBtn) {
   // A refused Pause, Resume or Cancel: on a line under the bar and its buttons (no room beside them).
   const controlErr = (msg) => showError($("#progress-wrap .progress-line"), msg, "div");
   controlErr("");
+  let canceling = false;                               // a cancel is under way: Pause is off too
   cancelBtn.style.display = ""; cancelBtn.disabled = false; cancelBtn.textContent = "Cancel";
   cancelBtn.onclick = async () => {
+    canceling = pauseBtn.disabled = true;
     cancelBtn.disabled = true; cancelBtn.textContent = "Canceling…";
     if (!await sendControl(`/api/cancel/${jobId}`, "cancel", controlErr)) {
+      canceling = pauseBtn.disabled = false;
       cancelBtn.disabled = false; cancelBtn.textContent = "Cancel";
     }
   };
@@ -1625,7 +1628,7 @@ function pollJob(jobId, runBtn) {
     const action = paused ? "resume" : "pause";        // toggle against the known state
     pauseBtn.textContent = paused ? "Resuming…" : "Pausing…";
     if (!await sendControl(`/api/${action}/${jobId}`, action, controlErr)) {
-      pauseBtn.disabled = false; pauseBtn.textContent = paused ? "Resume" : "Pause";
+      pauseBtn.disabled = canceling; pauseBtn.textContent = paused ? "Resume" : "Pause";
     }
   };
   const finish = () => {
@@ -1653,11 +1656,12 @@ function pollJob(jobId, runBtn) {
       return;
     }
     paused = !!p.paused;                               // sync the toggle to the server
-    pauseBtn.disabled = false;
+    pauseBtn.disabled = canceling;
     pauseBtn.textContent = p.paused ? "Resume" : "Pause";
     // Two-stage feedback: pause is requested but the current stage hasn't finished (GPU still busy)
     // vs fully parked (GPU released). The backend sends "paused · GPU released" once freed.
-    const msg = (p.paused && !p.gpu_freed) ? "Pausing… (finishing the current track)" : capFirst(p.message || p.status);
+    const msg = (p.paused && !p.gpu_freed) ? "Pausing… (finishing the current track)"
+      : labelPercents(capFirst(p.message || p.status));
     const ended = p.status === "done" || p.status === "canceled" || p.status === "error";
     setProgress(p.progress, `${msg}${p.elapsed ? " · " + fmtElapsed(p.elapsed) : ""}`, false,
       ended ? "ended" : p.paused && p.gpu_freed ? "paused" : "run");
@@ -1684,7 +1688,7 @@ function pollJob(jobId, runBtn) {
         const tracks = uploaded.reduce((n, it) => n + it.source.tracks.filter((t) => t.selected !== false).length, 0);
         // Every track came from the cache: say so, where "Done in 0s" would read as if nothing ran.
         // p.language: what Auto-detect chose and how sure it was, e.g. "English 97%".
-        setProgress(1, `${p.reused ? "Reused saved result" : `Done in ${fmtElapsed(p.elapsed)}`} · ${tracks} track${tracks === 1 ? "" : "s"}${p.language ? " · " + p.language : ""}`, false, "done");
+        setProgress(1, `${p.reused ? "Reused saved result" : `Done in ${fmtElapsed(p.elapsed)}`} · ${tracks} track${tracks === 1 ? "" : "s"}${p.language ? " · " + sayCertainty(p.language) : ""}`, false, "done");
         $("#progress-wrap").classList.add("finished");
       } catch (e) { $("#result-panel").style.display = "none"; setProgress(1, failText("show the result", e.message), true, "done"); }
       finish();
@@ -1695,6 +1699,18 @@ function pollJob(jobId, runBtn) {
     setTimeout(tick, 500);
   };
   tick();
+}
+
+// The server's running line can end in two bare percentages ("… · Speaker 1 · English 97% · 45%"):
+// how sure Auto-detect is of the language, and how much of that track is transcribed. The page says
+// which is which. A language chosen by hand comes with no certainty.
+const sayCertainty = (note) => note.replace(/\d+%/g, "$& sure");
+function labelPercents(msg) {
+  if (!msg.startsWith("Transcribing track ")) return msg;
+  const parts = msg.split(" · ");   // "Transcribing track 1/2", the speaker, [what was detected], the share done
+  if (parts.length > 3) parts[parts.length - 2] = sayCertainty(parts.at(-2));
+  if (parts.length > 2) parts[parts.length - 1] = parts.at(-1).replace(/^\d+%$/, "$& transcribed");
+  return parts.join(" · ");
 }
 
 // Map a progress message to its pipeline stage so the stepper can light up.
@@ -2142,7 +2158,9 @@ function buildSettingsBlock(s) {
   sync();
   return el("div", {},
     el("div", { className: "row" }, check(o, "detect_conflicts", "Detect conflicts (backchannel / overlap / bleed)")),
-    el("div", { className: "row", style: "margin-top:4px" },
+    // Wider apart than other rows: here a caption can be as wide as its 80px box ("Bleed similarity"),
+    // and the usual 12px let it read as one with the next.
+    el("div", { className: "row", style: "margin-top:4px; column-gap:22px" },
       field("Backchannel", thresholds[0]), field("Backchannel max words", thresholds[1], "", HELP.bcWords),
       field("Overlap min (s)", thresholds[2], "", HELP.overlap), field("Bleed window (s)", thresholds[3], "", HELP.bleedWin),
       field("Bleed similarity", thresholds[4], "", HELP.bleedSim),
@@ -2308,7 +2326,7 @@ function addToProject(proj, btn) {
     filesBtn, folderBtn);
   showError(btn, "");
   filesBtn.onclick = () => { menu.remove(); pickFiles(proj, btn); };
-  folderBtn.onclick = () => { menu.remove(); pickFolder(proj, btn); };
+  folderBtn.onclick = () => { menu.remove(); addFolder(proj, btn); };
   btn.insertAdjacentElement("afterend", menu);
 }
 
@@ -2322,7 +2340,7 @@ async function pickFiles(proj, btn) {
   renderProjects();
 }
 
-async function pickFolder(proj, btn) {
+async function addFolder(proj, btn) {
   // The scan can take a while: the button says so meanwhile, as a picker button does.
   const label = btn.textContent;
   btn.disabled = true; btn.textContent = "Scanning folder for audio/video…";
