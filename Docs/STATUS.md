@@ -3820,6 +3820,70 @@ machine can slow them the same way. The batch Ctrl+C test would not notice if Ct
 batch (a cancel lands a moment after its check). Not changed: neither was on the list.
 
 
+## Files and runs across a server restart (2026-12-01)
+
+The server keeps the files it was given in memory only, so a restart forgot them: a page that still
+held a file refused every run with "unknown file_id <letters>" until the file was removed and added
+again, a lost run said "(unknown job)", and a stopped server was described as a slow first model
+load.
+
+**What changed.**
+- **Each registered file now says its full path** (`path` beside `folder` in what `/api/add-path`,
+  `/api/browse` and `/api/add-folder` return). The page had the folder and the name, not the path as
+  such, and a Label Track joined recording has none of its own.
+- **The server's refusal for a forgotten file is one plain sentence** ("the server no longer has this
+  file open, probably because it restarted; add the file again") and names the file id in an
+  `X-Unknown-File` header, on every request that takes a file id (run, Batch, audition, clip,
+  waveform values, track audio, speech detection, Label Track run and join).
+- **The page registers such a file again by its path and sends the request once more**, keeping
+  everything chosen for it: Transcribe & Merge's run, track audition and its result's waveform and
+  line play; the files of Batch projects; Label Track's file or joined files (joined again, the same
+  timeline, so regions and labels stay), its detection, run, stacked tracks, waveform audio and its
+  result; Edit Transcript's attached audio. A file that is gone reads "Couldn't start the run:
+  <name> is no longer at <path>." (the same reason on the other tabs).
+- **A lost run's line leaves the server's words out**: "The server no longer knows this run, probably
+  because it restarted. Press … to run it again." (Transcribe & Merge, Batch, Label Track, the
+  Benchmark, and a Pause, Resume or Cancel the server refuses with a 404).
+- **A stopped server is not called a slow one.** In the browser, a request to a server that isn't
+  there fails with a refused connection (a TypeError, after about 2 s on Windows), and one to a
+  server that is there but slow is given up by the page's own timeout (an AbortError). The run's
+  progress line then reads "The server isn't running: start it again. This page keeps waiting for
+  it." (red) or keeps the grey "working… waiting for the server" and, after six tries, the
+  first-run model load note. The page keeps asking either way.
+- **Transcribe & Merge's red run line goes once the file list changes** (a file added or removed).
+- DESIGN.md's error-sentence endings say the above. Page tags `app.js?v=82`, `labeltrack.js?v=26`.
+
+**CLI and MCP.** No command takes a file id: `transcribe`, `run-batch` and the rest register their
+paths themselves each time, and `add-files` output is built from its own fields (no `path` added),
+so no output, parameter or behaviour changed. Only a server restart in the moment between a
+command registering its files and starting the run could send a forgotten id; the refusal is then
+"404: the server no longer has this file open, probably because it restarted; add the file again".
+The `unknown job` and `unknown batch` texts the CLI shows are unchanged.
+
+**Checked.** `test_restart_files.py`: each registered file's path (also under a scanned folder);
+after a restart every request above refuses the old id with the sentence and the header, and never
+says "file_id" or the id; the file registered again by its path works for all of them; a file that
+is gone is refused by name; a lost run is still a 404 with the old text. Headless, muted Edge
+against an own server on port 8772 with short generated two-track recordings, stopping and starting
+only that server: on Transcribe & Merge a run going, the server stopped (the line said the server
+isn't running, at 4, 14 and 26 s, never the model load note), started again (the lost-run line
+without "(unknown job)"), Transcribe & Merge pressed (the run started and finished with the speaker
+names and the "Picks up bleed from" choice kept); after another restart a result line's play
+button, the waveform zoom and a track audition all played with no error; a file deleted while the
+server was down gave the "no longer at" sentence, and the red line went when the file was removed
+and another added. A request held without an answer gave the slow wording; a stopped server the
+"isn't running" wording, after 2.0 s. Label Track with two joined files: Detect again after a
+restart, then Transcribe labeled regions after another (done, labels kept), then a result line's
+play after a third. Batch: a project's two files, a renamed speaker and an unticked track, the
+server restarted, Run batch started with new ids and the choices kept.
+
+**Not checked.** Edit Transcript's attached audio after a restart (it goes through the same waveform
+and line play as Transcribe & Merge's result, checked there); a Batch project's "Open in editor"
+waveform after a restart; a recording replaced by a different one at the same path (the page keeps
+its track choices, and the server refuses a track that no longer exists); a second restart while a
+file is being registered again; other browsers.
+
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.
