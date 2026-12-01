@@ -600,7 +600,8 @@ def answer(run_id: str, choice: str, language: Optional[str] = None) -> dict:
 
 def cancel(run_id: str, project: Optional[int] = None, file: Optional[int] = None) -> dict:
     """Cancel a job or a whole batch, or only one project or one file of a batch (the rest of the
-    batch carries on). A track being transcribed stops at its next stretch of audio, within a few
+    batch carries on). A file's audio extraction (before its tracks are transcribed) stops at once.
+    A track being transcribed stops at its next stretch of audio, within a few
     seconds; word timing (at the end of each track) has no such steps, so a cancel during it lands
     when the track ends, and Label Track finishes the speaker, the Benchmark the model. Nothing of a
     canceled job or file is written; its finished tracks stay cached, the interrupted one is not.
@@ -1046,7 +1047,7 @@ def get_batch(batch_id: str) -> dict:
     projects failed: count those in "failed". When the result has "question", the batch has stopped
     to ask about the file named in it and stays put until you call answer. An item with "canceling"
     was canceled and hasn't stopped yet: the track in progress stops at its next chunk, or at the end
-    of its word timing (an item not started yet reads "canceled" at once)."""
+    of its word timing, and an audio extraction at once (an item not started yet reads "canceled" at once)."""
     b = _api("GET", f"/api/batch/{batch_id}")
     files, total, done, failed, canceled = [], 0, 0, 0, 0
     for n, p in enumerate(b["projects"], 1):

@@ -471,7 +471,7 @@ def _process_project(
                 project.prepared, transcribe_fn, pending, options=options, is_cancelled=is_cancelled,
                 on_start=on_start, on_track=on_track, on_done=on_done, on_error=on_error,
                 on_skip=on_skip, is_file_cancelled=lambda i: files[i].cancel_requested,
-                on_wait=on_wait, on_chunk=on_chunk)
+                on_wait=on_wait, on_chunk=on_chunk, cancel_pending=cancel_pending)
             if cancel_pending():                 # not a park: a pause holds the next work, not this end
                 raise Cancelled()
             ps.output_dir = str(parent if output_mode == "source" else out_dir)
@@ -479,7 +479,7 @@ def _process_project(
             merged = run_merge_pipeline(
                 project.prepared, transcribe_fn, options=options,
                 progress_cb=_guard(lambda frac, msg: _set(ps, frac, msg), is_cancelled),
-                is_cancelled=is_cancelled)
+                is_cancelled=is_cancelled, cancel_pending=cancel_pending)
             # Same-name project already exported here this minute? Suffix _2, _3 like per-file does.
             when, stem, n = time.time(), base, 1
             while any((out_dir / f"{transcript_basename(stem, when)}.{ext}").exists()
@@ -628,7 +628,7 @@ def canceling(batch: BatchStatus, ps: ProjectStatus, fs: Optional[FileStatus] = 
 
 def stopping(batch: BatchStatus) -> bool:
     """Canceled, and the run hasn't stopped yet (the track in progress stops at its next chunk, or
-    at the end of its word timing). A retry or restart now is refused: the canceled run would
+    at the end of its word timing; an audio extraction stops at once). A retry or restart now is refused: the canceled run would
     sweep it up or drop it."""
     return batch.status is Status.RUNNING and batch.cancelled
 
@@ -738,7 +738,8 @@ class BatchRegistry:
 
     def cancel(self, batch_id: str) -> bool:
         """Request cancellation; the track being transcribed stops at its next chunk (word timing: at
-        the end of the track), otherwise the worker stops at the next file/project boundary."""
+        the end of the track), an audio extraction at once, otherwise the worker stops at the next
+        file/project boundary."""
         batch = self.get(batch_id)
         if batch is None:
             return False
@@ -766,7 +767,8 @@ class BatchRegistry:
 
     def cancel_project(self, batch_id: str, index: int) -> bool:
         """Cancel ONE project — the queue continues to the next. Takes effect at that project's
-        next chunk of a track (word timing: the end of the track), at its next stage boundary
+        next chunk of a track (word timing: the end of the track), at once during an audio
+        extraction of it, at its next stage boundary
         otherwise (at once while the batch is parked for a pause, which then holds the rest), or
         when the queue reaches it if it hasn't started yet."""
         batch = self.get(batch_id)
@@ -783,7 +785,8 @@ class BatchRegistry:
     def cancel_file(self, batch_id: str, pindex: int, findex: int) -> bool:
         """Cancel ONE file inside a per-file project — the other files keep going. Stops at the
         next chunk of its track (word timing: the end of the track; at once while the batch is
-        parked for a pause), or is skipped when the queue reaches it if it hasn't started."""
+        parked for a pause), at once during its audio extraction (also one ahead of time, while
+        another file transcribes), or is skipped when the queue reaches it if it hasn't started."""
         batch = self.get(batch_id)
         if batch is None or not (0 <= pindex < len(batch.projects)):
             return False
