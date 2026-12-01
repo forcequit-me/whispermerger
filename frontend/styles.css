@@ -353,7 +353,9 @@ table.editor tr.editing { background: var(--panel-2); }
 .batch-file.state-error { border-color: rgba(224, 98, 94, .45); }
 .bf-head { display: flex; align-items: center; gap: 8px; }
 .bf-name { font-size: 12px; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.bf-msg { font-size: 11px; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A file row's message wraps where it doesn't fit, so it is never cut; its buttons keep their width. */
+.bf-msg { font-size: 11px; max-width: 45%; min-width: 0; overflow-wrap: break-word; text-align: right; }
+.bf-head button { flex: none; white-space: nowrap; }
 .bf-trk { font-size: 10px; padding: 1px 6px; border-radius: 8px; flex: none; white-space: nowrap;
   background: rgba(91,157,255,.12); border: 1px solid rgba(91,157,255,.5); color: var(--accent); }
 .bf-timing { font-size: 10px; margin-top: 4px; font-variant-numeric: tabular-nums; }
@@ -433,3 +435,18 @@ table.models td .mname { margin-right: 8px; }
 table.models td.act button, .models-grid .mg-item button { font-size: 12px; padding: 4px 10px; }
 /* A refused model button's sentence wraps beside the buttons instead of widening the row. */
 .models .dl .err { white-space: normal; text-align: right; max-width: 360px; }
+/* A download's Cancel stays where it is while the text beside it changes length: the text wraps in a
+   width of its own (what the row leaves it in the word-timing grid), and the line is held by its top. */
+.models .dl-live { align-items: flex-start; }
+.models .dl-live .bar { margin-top: 10px; }
+.models .dl-live .meta { min-width: 0; padding-top: 4px; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+table.models .dl-live .meta { width: 240px; }
+table.models td.act:has(.dl-live) { vertical-align: top; }
+.models-grid .mg-item:has(.dl-live) { align-content: flex-start; }
+.models-grid .dl-live { flex-wrap: wrap; }
+.models-grid .dl-live .meta { flex: 1 1 0; }
+.models-grid .dl-live .err { order: 1; flex-basis: 100%; max-width: none; }
+@media (max-width: 800px) {
+  table.models .dl-live .bar { width: 70px; }
+  table.models .dl-live .meta { width: 160px; }
+}
