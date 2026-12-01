@@ -291,7 +291,8 @@ is wrong.
   button reads "couldn't clear" in conflict red and the sentence is the button's hover text.
 - **Endings:** a run the server lost reads "The server no longer knows this run (…), probably because
   it restarted. Press … to run it again." Done reads "Done in 8s · 2 tracks · English 97%" (green),
-  canceled reads "Canceled · …" (grey), on every tab.
+  canceled reads "Canceled · …" (grey), on every tab. Transcribe & Merge says what its percentages
+  are: "English 97% sure", and while running "45% transcribed".
 - **Not errors:** progress notes ("Scanning folder…", "Pausing… (finishing the current track)")
   stay muted grey.
 
