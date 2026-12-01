@@ -4052,6 +4052,61 @@ transcript Export sends has no new key or mark. The 30 checks above pass again.
 Transcribe & Merge's and Label Track's result editors (the same editor as Edit Transcript's).
 
 
+## Cancel stops a file's audio extraction at once (2026-12-01)
+
+Canceling a file while its audio was still being extracted waited for ffmpeg to finish reading the
+whole recording (about 70 s on a 15 GB file in a hands-on test). Now the extraction stops at once.
+
+- **What changed.** ffmpeg runs as a process the server can end (`_ffmpeg` in `extract.py`): every
+  0.1 s it asks the run whether a cancel was asked, and if so it ends ffmpeg, deletes the tracks it
+  had half written and raises `ExtractionStopped`; the run then ends canceled at its next
+  checkpoint, as it does for any cancel. This covers a single run on Transcribe & Merge, a Batch
+  file's or project's own X and "Cancel batch", and also the next file's audio extracted ahead of
+  time while another file transcribes: its own cancel, its project's or the batch's stops it, and
+  the file on the GPU carries on. The check never waits for a pause, so a pause still waits for the
+  extraction to finish, as before. When a run ends early for any reason, an extraction still
+  running for it is stopped before its temp folder is deleted, so no ffmpeg outlives the run.
+- **Partial audio.** It is deleted at once (checked: the file is gone right after ffmpeg ends; no
+  lock is left). Nothing of it is transcribed or cached. Tracks transcribed before the cancel stay
+  cached, and "canceled · N of M tracks transcribed, kept for a retry" still counts only those.
+- **Label Track and the Benchmark** don't meet this: Label Track extracts a track while its page
+  asks for the waveform, before any run exists to cancel, and the Benchmark extracts nothing.
+- **Shutdown.** Before, an ffmpeg running when the server was told to shut down ran on after it to
+  the end of the file and left its extracted tracks in the system temp folder (the next start only
+  clears the app's own upload folder). Now Shutdown ends every running extraction and deletes what
+  it wrote, then exits; only the run's empty temp folders are left.
+- **CLI and MCP.** `cancel` goes through the same routes, so it gains this with no change of its own.
+  No call or field changed; only the descriptions of `cancel` and `get_batch` say it.
+
+**Timings**, own server, a generated 3-hour 4-track recording (4.2 GB; extraction about 13 s),
+cancel about 2 s into the extraction, seconds from the cancel to the canceled state:
+
+| Cancel | Before | After |
+| --- | --- | --- |
+| Single run (route) | 10.6 | 0.07 |
+| Single run (CLI `cancel`, includes starting the CLI) | 10.7 | 0.36 |
+| A Batch file's own cancel | 10.4 | 0.08 |
+| Cancel batch | 11.0 | 0.11 |
+| A later file's ahead-of-time extraction, its own cancel (ffmpeg gone) | not measured | 0.43 |
+
+After each, the process list showed no ffmpeg of the run and its temp folder was empty. In the last
+row the file transcribing at the time (a short tone, on the graphics card) finished "done".
+
+**Checked.** 640 tests pass (10 new, `test_cancel_extraction.py`): a stop ends the extraction and
+deletes its files; Shutdown's stop and the shutdown route; a run canceled during extraction (through
+the CLI / MCP `cancel`) ends "canceled", with its temp folder gone and nothing transcribed; a cancel
+while the next file is extracted ahead stops that extraction before the transcribing track is let
+go, and says "1 of 4 tracks transcribed"; a pause during extraction lets it finish, then parks; a
+later Batch file's own cancel stops its extraction while the file in progress carries on; a file's
+and a batch's cancel during extraction; and a joined project's cancel, after which the queue goes on.
+The slow extraction in these tests is a stand-in process the test releases or ends, never a fixed
+wait.
+
+**Not checked:** a real recording with video, a cancel at the very moment an extraction finishes on
+its own, and a server stopped another way than Shutdown (closing its window, Ctrl+C): this change
+doesn't end an ffmpeg running then.
+
+
 ## Seven small faults from a second hands-on test (2026-12-01)
 
 Each was reproduced first, in the browser or in the readers, then fixed. Page tags `app.js?v=85`,

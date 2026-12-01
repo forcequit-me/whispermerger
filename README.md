@@ -69,8 +69,10 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   accents.
 - **Cancel & restart, per item** — cancel the **whole batch**, a **single project** (the queue
   continues to the next), or a **single file** inside a one-transcript-per-file project (the other
-  files keep going). The track being transcribed stops within a few seconds (during its word
-  timing, when that ends); nothing of the canceled item is written, and its finished tracks stay cached.
+  files keep going). A file's audio extraction stops at once, also one running ahead of time
+  for the next file, and the part already extracted is deleted. The track being transcribed stops
+  within a few seconds (during its word timing, when that ends); nothing of the canceled item is
+  written, and its finished tracks stay cached.
   **Restart** any finished project or file: while the batch is still running it re-queues to run when
   the GPU frees up; once the batch is done it starts immediately. Caching makes unchanged files
   instant. Single Transcribe/Label jobs are cancelable too.
@@ -460,7 +462,9 @@ were only canceled). The batch itself still reads "done" when projects in it fai
 counts ("Retry 2 files"). A file that is canceled while it is
 being transcribed is not written, whichever track it was on: that track stops at its next stretch of
 audio (during word timing, when the track ends) and is not cached, while its finished tracks are,
-so `retry-batch` reuses them. Its message says how far it got, e.g.
+so `retry-batch` reuses them. A cancel while a file's audio is being extracted (also ahead of time,
+while another file transcribes) stops the extraction at once and deletes the part already
+extracted. Its message says how far it got, e.g.
 `canceled · 1 of 2 tracks transcribed, kept for a retry` (a job canceled part-way says the same;
 a Label Track run counts speakers: `canceled · 1 of 3 speakers transcribed, kept for a retry`).
 A run that is waiting for another run to finish with the GPU pauses or cancels at once. Otherwise a pause waits for the end of the track
