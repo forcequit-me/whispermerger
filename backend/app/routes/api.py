@@ -25,7 +25,7 @@ from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
 from .. import NO_WINDOW, benchmark, modelstore
-from ..batch import STOPPING, ProjectInput, Status, _RunSpec, run_batch, source_counts, stopping
+from ..batch import STOPPING, ProjectInput, Status, _RunSpec, canceling, run_batch, source_counts, stopping
 from ..diarize import detect_speech, transcribe_regions
 from ..export import ExportOptions, export_times, to_csv, to_json, to_srt, to_txt
 from ..extract import (compute_peaks, concat_wavs, extract_clip, extract_sample, extract_track,
@@ -34,7 +34,7 @@ from ..jobs import WAITING_ANSWER, JobCancelled, JobStatus, canceled_message
 from ..merge import BackchannelRender, MergeOptions
 from ..models import InputSource, MergedOutput, Track
 from ..pipeline import PreparedSource, run_merge_pipeline
-from ..probe import probe
+from ..probe import no_audio, probe
 from ..transcribe import gpu_memory_mb, models_on_gpu, release_models, transcribe_track, unload_models
 
 def _not_stopping(request: Request) -> None:
@@ -279,6 +279,7 @@ class FileStatusOut(BaseModel):
     elapsed: float = 0.0
     output_dir: str | None = None
     error: str | None = None
+    canceling: bool = False                  # a cancel was asked and the file hasn't stopped yet
 
 
 class ProjectStatusOut(BaseModel):
@@ -294,6 +295,7 @@ class ProjectStatusOut(BaseModel):
     elapsed: float = 0.0
     output_dir: str | None = None
     error: str | None = None
+    canceling: bool = False                  # a cancel was asked and the project hasn't stopped yet
     files: list[FileStatusOut] = []          # per-file rows (per-file projects only)
 
 
@@ -356,9 +358,13 @@ _MEDIA_EXTS = {
 
 
 def _register(app_state, file_path: Path, display_name: str) -> UploadItem:
-    """Probe a file already on disk and register it in place (no copy)."""
+    """Probe a file already on disk and register it in place (no copy). A file ffprobe can't read
+    at all comes back as one with no audio tracks, as a file without audio does."""
     file_id = uuid.uuid4().hex
-    source = probe(file_path)
+    try:
+        source = probe(file_path)
+    except (subprocess.CalledProcessError, ValueError):
+        source = InputSource(filename=display_name, duration=0.0, tracks=[])
     source.filename = display_name
     app_state.uploads[file_id] = {"path": str(file_path), "source": source}
     return UploadItem(file_id=file_id, source=source, folder=str(Path(os.path.abspath(file_path)).parent))
@@ -366,13 +372,18 @@ def _register(app_state, file_path: Path, display_name: str) -> UploadItem:
 
 @router.post("/add-path", response_model=list[UploadItem])
 def add_path(request: Request, body: AddPathRequest) -> list[UploadItem]:
-    """Register local files by path (programmatic / scriptable). The UI uses /browse."""
+    """Register local files by path (programmatic / scriptable). The UI uses /browse. A file with
+    no audio in it (not a recording, or one ffprobe can't read) is refused, as the page refuses it."""
     items: list[UploadItem] = []
     for raw in body.paths:
         p = Path(raw.strip().strip('"'))
         if not p.is_file():
             raise HTTPException(404, f"not a file: {raw}")
-        items.append(_register(request.app.state, p, p.name))
+        item = _register(request.app.state, p, p.name)
+        if not item.source.tracks:
+            request.app.state.uploads.pop(item.file_id, None)
+            raise HTTPException(422, no_audio(p.name))
+        items.append(item)
     return items
 
 
@@ -397,16 +408,18 @@ def _native_pick() -> list[str]:
 def browse(request: Request) -> list[UploadItem]:
     """Open a native file picker on the server (same machine) and register the chosen files
     in place. No upload, no copy — ffmpeg reads the originals and pulls only the audio streams.
-    The only way to get real local paths, since browsers hide them from the web file picker."""
+    The only way to get real local paths, since browsers hide them from the web file picker.
+    A chosen file with no audio in it comes back with no tracks (and isn't kept), so the page can
+    say so where the file was being added."""
     items: list[UploadItem] = []
     for raw in _native_pick():
         p = Path(raw)
         if not p.is_file():
             continue
-        try:
-            items.append(_register(request.app.state, p, p.name))
-        except Exception:        # ponytail: skipped silently like /add-folder; surface a list if users ask
-            continue
+        item = _register(request.app.state, p, p.name)
+        if not item.source.tracks:
+            request.app.state.uploads.pop(item.file_id, None)
+        items.append(item)
     return items
 
 
@@ -991,12 +1004,13 @@ def _batch_out(batch) -> BatchStatusOut:
                                    **{f"files_{k}": n for k, n in source_counts(p).items()},
                                    elapsed=p.elapsed,
                                    output_dir=p.output_dir, error=p.error,
+                                   canceling=canceling(batch, p),
                                    files=[FileStatusOut(name=f.name, status=f.status.value,
                                                         progress=f.progress, message=f.message,
                                                         track=f.track, tracks=f.tracks,
                                                         extract_seconds=f.extract_seconds,
                                                         elapsed=f.elapsed, output_dir=f.output_dir,
-                                                        error=f.error)
+                                                        error=f.error, canceling=canceling(batch, p, f))
                                           for f in p.files])
                   for p in batch.projects],
     )

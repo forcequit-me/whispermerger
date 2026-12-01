@@ -13,6 +13,12 @@ from pathlib import Path
 from . import NO_WINDOW
 from .models import InputSource, Track
 
+def no_audio(name: str) -> str:
+    """Why a file is refused where it is added (the page, add_files): no audio was found in it. The
+    page puts it after "Couldn't add the file:"."""
+    return f"no audio was found in {name}"
+
+
 def _default_speaker(track_index: int) -> str:
     # Generic "Speaker N" defaults; labels stay editable in the UI.
     return f"Speaker {track_index + 1}"

@@ -3820,6 +3820,73 @@ machine can slow them the same way. The batch Ctrl+C test would not notice if Ct
 batch (a cancel lands a moment after its check). Not changed: neither was on the list.
 
 
+## A file that isn't a recording, a Batch file being canceled, a line added after the last (2026-12-01)
+
+**A file with no audio is refused where it is added.** Before, a text file renamed `.mp4` was added
+with no warning (its row read "0s" with no tracks), and a Batch run then failed it with a raw ffmpeg
+command line as the reason. Now each picker (Batch "Files…", Transcribe & Merge, Label Track, Edit
+Transcript's "Attach audio…") refuses it beside the button that was pressed: "Couldn't add the
+file: no audio was found in fake.mp4." (with several: "Couldn't add 2 files: … in a.mp4, b.mp4.");
+the files with audio in the same pick are added. Transcribe & Merge used to add such a file with an
+in-row warning; it now refuses it like the others, and that warning is gone. `/api/browse` no longer
+skips a file ffprobe can't read: it hands it back with no tracks (and doesn't keep it), so the page
+can say so. `/api/add-path`, and so the CLI's `add-files` and `transcribe` and the MCP `add_files`
+and `transcribe`, refuse it with HTTP 422 "no audio was found in fake.mp4" (CLI: `error: 422: no
+audio was found in fake.mp4`, exit code 1). A folder scan still skips such files, as before.
+**A file that turns out unreadable during a run** (ffmpeg fails extracting it) now reads "couldn't
+read any audio from broken.mkv" on its row, in `get-batch` and in `get-progress`; ffmpeg's command
+line and its own output go to the server log only.
+
+**A Batch row being canceled says so.** From the X until the file or project has really stopped
+(the track in progress stops at its next chunk, or at the end of its word timing), its chip reads
+"Canceling…" in the grey of canceled and the X stays greyed. The server reports it: each file and
+project in `/api/batch/{id}` has `canceling`, and `get-batch` (CLI and MCP) adds `"canceling": true`
+to such an item; a cancel of the whole batch counts for every row not ended yet. A queued file or
+project canceled reads "canceled" as soon as the server has the cancel, also while the batch is
+paused. Restarting such a file, or retrying such a project, before the queue reaches it runs it once
+(the queue's own pass does it; it is not run again afterwards).
+**An ended batch counts only what was transcribed.** A row that failed or was canceled now counts as
+far as its finished tracks go (as its "canceled · 1 of 2 tracks transcribed" message says), and a
+one-transcript-per-file project that ended "done" with failed or canceled files is no longer set to
+100 %. So the overall %, the bar and "… / … audio" of an ended batch show the share transcribed: a
+batch with one of four equal files done ends at 25 % and "43m 37s / 2h 54m 26s audio". The bar is
+left at that share rather than filled.
+
+**A line added after the last one stops at the end of the recording** when its length is known: on
+the page, the audio attached (Edit Transcript, a Batch result opened in the editor, a one-file
+transcript just made on Transcribe & Merge), or else the length of the files the transcript was made
+from (its `sources`, which a WhisperMerger `.json` also carries). 2 seconds as before where there is
+room; shorter where the recording ends sooner. With less than 0.25 seconds before the end, "When
+there's no room" applies: Refuse says "No room for a new line here: this line ends less than 0.25
+seconds before the end of the recording. …"; Make room shortens the line before so the new line gets
+1 second up to the end (the recording's end gives nothing). `edit-lines --add-after` and MCP
+`add_after` do the same for a job's or batch's transcript and a WhisperMerger `.json` (from its
+`sources`); an `.srt`, `.txt` or `.csv` has no length and behaves as before. Page tags: `app.js?v=83`,
+`labeltrack.js?v=26`.
+
+**Checked.** 619 tests pass. New: `test_no_audio.py` (add-path, browse, CLI and MCP refusals, the
+page's sentence in Node, the run-time sentence on a batch row, in `get-batch` and `get-progress`,
+and ffmpeg's text in the log), `test_batch_canceling.py` (a running file and project read
+canceling until they stop, and in `get-batch`; a queued file canceled while paused reads canceled at
+once and never runs; a queued project canceled then retried runs once; an ended batch's %),
+`test_add_line_recording_end.py` (the page's code in Node and `edit_lines` give the same lines; the
+refusals; attached audio wins over sources; a job's transcript). **Live, in headless, muted Edge**
+against a test server on its own port, the file pickers answered inside the browser: the fake file
+refused on the Batch tab beside "Add files / folder" with the recording beside it added; a real
+Batch run (four generated two-track recordings of about 22 minutes, one turned into text after it
+was added, no word timing): the running file read "Canceling…" for the 12.9 s it took to stop, then
+"Canceled"; once paused with the GPU released, the queued last file read "Canceled" at once; the
+broken file read "couldn't read any audio from broken.mkv"; the ended summary read 25 % and
+"43m 37s / 2h 54m 26s audio". The CLI against that server: `add-files` on the fake file, `get-batch`
+with `canceling` mid-cancel, and `edit-lines --add-after` on the last line of a finished file (it
+ended at the recording's 1308.273 s). Edit Transcript with that recording attached: a line after a
+last line that ends past the end refused under Refuse, and 21:47.27 to 21:48.27 under Make room.
+
+**Not checked:** a transcript just made on Transcribe & Merge and a Batch result opened in the
+editor (the same `recordingEnd`, checked in Node); Label Track's and Transcribe & Merge's refusal in
+the browser (the same `withAudio` as Batch); other browsers.
+
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.
