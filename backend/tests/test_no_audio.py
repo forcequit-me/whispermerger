@@ -1,6 +1,7 @@
-"""A file that is not a recording (here a text file named .mp4): refused where it is added, with one
-plain sentence on the page and from add_files; and a file that turns out unreadable during a run says
-so in plain words, the ffmpeg command line going to the server log only."""
+"""A file with no audio in it (here a text file named .mp4): refused where the page adds it, with one
+plain sentence; answered by add_files with no tracks and that sentence beside it; refused by transcribe
+and run_batch. A file that turns out unreadable during a run says so in plain words, the ffmpeg
+command line going to the server log only."""
 
 import asyncio
 import json
@@ -34,11 +35,10 @@ def fake(tmp_path) -> Path:
     return p
 
 
-def test_add_path_refuses_a_file_without_audio(fake, two_stream_file):
+def test_add_path_answers_a_file_without_audio_with_no_tracks(fake, two_stream_file):
     client = TestClient(create_app())
     r = client.post("/api/add-path", json={"paths": [str(fake)]})
-    assert (r.status_code, r.json()["detail"]) == (422, "no audio was found in fake.mp4")
-    assert client.app.state.uploads == {}                       # nothing kept of it
+    assert r.status_code == 200 and r.json()[0]["source"]["tracks"] == []
     good = client.post("/api/add-path", json={"paths": [str(two_stream_file)]})
     assert good.status_code == 200 and len(good.json()[0]["source"]["tracks"]) == 2
 
@@ -62,13 +62,36 @@ def test_browse_hands_back_a_file_without_audio_for_the_page_to_refuse(fake, two
     assert list(client.app.state.uploads) == [items[2]["file_id"]]   # only the recording is kept
 
 
-def test_add_files_from_the_cli_and_the_mcp_server_says_the_same(api, fake, capsys):
+def test_add_files_answers_a_file_without_audio(api, fake, capsys):
+    """Another program drives the CLI and depends on this: add-files on a file with no audio (a
+    silent video is a normal input for it) exits 0 with an entry whose tracks is [], which it records
+    as "(no audio)"; any non-zero exit it takes as a failure of the whole item. Keep it so."""
+    import mcp_server
+    [entry] = actions.add_files([str(fake)])                    # no error raised
+    assert entry["tracks"] == [] and entry["warning"] == "no audio was found in fake.mp4"
+    assert set(entry) == {"file_id", "filename", "duration", "tracks", "warning"}
+    assert cli.main(["--json", "add-files", str(fake)]) == 0
+    [entry] = json.loads(capsys.readouterr().out)
+    assert entry["tracks"] == [] and entry["warning"] == "no audio was found in fake.mp4"
+    assert "no audio was found in fake.mp4" in str(asyncio.run(mcp_server.server.call_tool("add_files", {"paths": [str(fake)]})))
+
+
+def test_a_recording_in_add_files_has_no_warning(api, two_stream_file):
+    [entry] = actions.add_files([str(two_stream_file)])
+    assert set(entry) == {"file_id", "filename", "duration", "tracks"} and len(entry["tracks"]) == 2
+
+
+def test_transcribe_and_run_batch_refuse_a_file_without_audio(api, fake, two_stream_file, tmp_path, capsys):
     from mcp.server.mcpserver.exceptions import ToolError
     import mcp_server
-    assert cli.main(["add-files", str(fake)]) == 1
-    assert capsys.readouterr().err.strip() == "error: 422: no audio was found in fake.mp4"
+    for act in (lambda: actions.transcribe([str(fake)]),
+                lambda: actions.run_batch([str(two_stream_file), str(fake)], out=str(tmp_path))):
+        with pytest.raises(actions.ActionError, match="^no audio was found in fake.mp4$"):
+            act()
+    assert cli.main(["transcribe", str(fake)]) == 1
+    assert capsys.readouterr().err.strip() == "error: no audio was found in fake.mp4"
     with pytest.raises(ToolError, match="no audio was found in fake.mp4"):
-        asyncio.run(mcp_server.server.call_tool("add_files", {"paths": [str(fake)]}))
+        asyncio.run(mcp_server.server.call_tool("transcribe", {"paths": [str(fake)]}))
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs Node to run the page's code")
