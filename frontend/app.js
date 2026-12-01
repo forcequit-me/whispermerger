@@ -158,6 +158,16 @@ function showError(node, msg, tag = "span") {
   n.textContent = msg;
 }
 window.showError = showError;
+// Picked files with no audio in them (not a recording, or one ffprobe can't read) are refused, not
+// added, as add_files refuses them. Returns the ones with audio, and the sentence naming the others
+// ("" when there are none), for the error line beside the button that was pressed.
+function withAudio(items) {
+  const none = items.filter((it) => !it.source.tracks.length).map((it) => it.source.filename);
+  const what = none.length === 1 ? "the file" : `${none.length} files`;
+  return { items: items.filter((it) => it.source.tracks.length),
+           refused: none.length ? failText(`add ${what}`, `no audio was found in ${none.join(", ")}`) : "" };
+}
+window.withAudio = withAudio;
 // Sends a run's Pause, Resume or Cancel. One the server refuses, or doesn't answer, says so
 // ("Couldn't pause: unknown job.") through `show`; one that goes through empties that line.
 // True when it went through.
@@ -810,7 +820,8 @@ function buildToolbar(container, merged) {
     title: "Add an empty line after the last one, with the last line's speaker" });
   addBtn.onclick = () => {
     const last = merged.segments[merged.segments.length - 1];
-    const seg = addLineAfter(merged, merged.segments.length - 1, last ? last.speaker : "Speaker");
+    const seg = addLineAfter(merged, merged.segments.length - 1, last ? last.speaker : "Speaker",
+      recordingEnd(container, merged));
     if (typeof seg === "string") { refuseAdd(container, addBtn, seg); return; }
     container._keep.add(seg);
     renderEditor(container, merged);
@@ -890,29 +901,48 @@ function nextLine(segments, start) {
   return next;
 }
 
-// Where a line added at `start` ends (as _new_line_end in actions.py): NEW_LINE_SECONDS later, or
-// sooner to end where the next line begins. null when there's no room: the next line starts less
-// than MIN_ROOM_SECONDS after start.
-function newLineEnd(segments, start) {
+// What an added line at `start` must end by (as _limit in actions.py): the next line's start, or the
+// recording's end (`recEnd`, null when its length isn't known) where that comes first. `next` is the
+// next line when it is the limit, or null when the recording's end is.
+function addLimit(segments, start, recEnd) {
   const next = nextLine(segments, start);
-  if (next === null || next.start - start >= NEW_LINE_SECONDS) return start + NEW_LINE_SECONDS;
-  return next.start - start >= MIN_ROOM_SECONDS ? next.start : null;
+  if (recEnd != null && (next === null || recEnd <= next.start)) return { at: recEnd, next: null };
+  return next === null ? null : { at: next.start, next };
+}
+
+// Where a line added at `start` ends (as _new_line_end in actions.py): NEW_LINE_SECONDS later, or
+// sooner to end where the next line begins or the recording ends. null when there's no room: that
+// comes less than MIN_ROOM_SECONDS after start.
+function newLineEnd(segments, start, recEnd = null) {
+  const lim = addLimit(segments, start, recEnd);
+  if (lim === null || lim.at - start >= NEW_LINE_SECONDS) return start + NEW_LINE_SECONDS;
+  return lim.at - start >= MIN_ROOM_SECONDS ? lim.at : null;
 }
 
 // "Make room" where there's no room after `start` (as _make_room in actions.py): the line before
 // (`prev`, the one the new line follows, or null) gives the end of its time and the next line the
 // start of its, half each, so the new line gets MIN_LINE_SECONDS. Neither is left shorter than
-// MIN_LINE_SECONDS; where one can't give its half, the other gives more. Returns the new line's
-// { start, end } and the next line, or null when the two together can't give enough.
-function makeRoom(segments, prev, start) {
-  const next = nextLine(segments, start);
-  const need = MIN_LINE_SECONDS - (next.start - start), half = need / 2;
+// MIN_LINE_SECONDS; where one can't give its half, the other gives more. The recording's end gives
+// nothing, so before it the line before gives it all. Returns the new line's { start, end } and the
+// next line (null at the recording's end), or null when the two together can't give enough.
+function makeRoom(segments, prev, start, recEnd = null) {
+  const { at, next } = addLimit(segments, start, recEnd);
+  const need = MIN_LINE_SECONDS - (at - start), half = need / 2;
   const spare = (s) => s ? Math.max(0, s.end - s.start - MIN_LINE_SECONDS) : 0;
   let a = Math.min(half, spare(prev)), b = Math.min(half, spare(next));
   if (a < half) b = Math.min(need - a, spare(next));
   else if (b < half) a = Math.min(need - b, spare(prev));
   if (a + b < need - 1e-9) return null;
-  return { start: start - a, end: next.start + b, next };
+  return { start: start - a, end: at + b, next };
+}
+
+// How long the recording is, when that is known (as _recording_end in actions.py): the audio this
+// editor plays, or else the length of the files the transcript was made from. null when neither is.
+function recordingEnd(container, merged) {
+  const d = container._preview && container._preview.duration;
+  if (d > 0) return d;
+  const srcs = merged.sources || [];
+  return srcs.length && srcs.every((x) => x.duration > 0) ? srcs.reduce((n, x) => n + x.duration, 0) : null;
 }
 
 // A line whose start or end "Make room" moves is treated as changed by hand: it loses its safe cut
@@ -923,23 +953,29 @@ function timedByHand(seg) {
 }
 
 // Add an empty line after line i (as edit_lines with add_after): it starts where line i ends,
-// or has no timing when line i has none. Returns the new line, or the sentence saying why there is
-// none (no room, under "When there's no room": Refuse, or Make room that can't).
-function addLineAfter(merged, i, speaker) {
+// or has no timing when line i has none, and it ends by the recording's end (`recEnd`) when that
+// is known. Returns the new line, or the sentence saying why there is none (no room, under "When
+// there's no room": Refuse, or Make room that can't).
+function addLineAfter(merged, i, speaker, recEnd = null) {
   const after = merged.segments[i];
   const untimed = (after?.flags || []).includes("no_timing");
   let start = untimed || !after ? 0 : after.end;
-  let end = untimed ? 0 : newLineEnd(merged.segments, start);
+  let end = untimed ? 0 : newLineEnd(merged.segments, start, recEnd);
   if (end === null) {
+    const atEnd = addLimit(merged.segments, start, recEnd).next === null;
     if (noRoomMode() !== "make-room")
-      return "No room for a new line here: the next line starts less than 0.25 seconds after this one ends. " +
+      return (atEnd ? "No room for a new line here: this line ends less than 0.25 seconds before the end of the recording. "
+                    : "No room for a new line here: the next line starts less than 0.25 seconds after this one ends. ") +
         "To add one anyway, set \"When there's no room\" to \"Make room\", and the lines around it will be moved apart.";
-    const room = makeRoom(merged.segments, after || null, start);
+    const room = makeRoom(merged.segments, after || null, start, recEnd);
     if (!room)
-      return "No room for a new line here, even with \"Make room\": the lines around it are too short to open " +
-        "1 second between them (each keeps at least 1 second).";
+      return atEnd
+        ? "No room for a new line here, even with \"Make room\": this line is too short to open 1 second before " +
+          "the end of the recording (it keeps at least 1 second)."
+        : "No room for a new line here, even with \"Make room\": the lines around it are too short to open " +
+          "1 second between them (each keeps at least 1 second).";
     if (after && room.start < after.end) { after.end = room.start; timedByHand(after); }
-    if (room.end > room.next.start) { room.next.start = room.end; timedByHand(room.next); }
+    if (room.next && room.end > room.next.start) { room.next.start = room.end; timedByHand(room.next); }
     ({ start, end } = room);
   }
   const seg = { speaker, start, end, text: "", words: [], flags: untimed ? ["no_timing"] : [] };
@@ -1096,7 +1132,7 @@ function buildRow(container, merged, seg, i, preview) {
   }
   const add = el("button", { className: "ghost icon-only", title: "Add a line after this one" }, icon("plus"));
   add.onclick = () => {
-    const added = addLineAfter(merged, i, seg.speaker);
+    const added = addLineAfter(merged, i, seg.speaker, recordingEnd(container, merged));
     if (typeof added === "string") { refuseAdd(container, tr, added); return; }
     container._keep.add(added);
     renderEditor(container, merged); focusLine(container, added);
@@ -1498,7 +1534,8 @@ async function browseFiles(btn) {
   try {
     const res = await fetch("/api/browse", { method: "POST" });
     if (!res.ok) { err.textContent = failText("open the file picker", await errorText(res)); return; }
-    const items = await res.json();
+    const { items, refused } = withAudio(await res.json());
+    err.textContent = refused;
     if (items.length) registerItems(items);
   } catch { err.textContent = failText("open the file picker", "the server didn't answer"); }
   finally {
@@ -1625,9 +1662,7 @@ function renderSources() {
       el("span", { className: "dur", textContent: fmtElapsed(it.source.duration) }), rm));
 
     // FR-TK-4: track selector only when more than one stream.
-    if (!it.source.tracks.length) {
-      box.append(el("div", { className: "err", textContent: "No audio tracks found in this file — it can't be transcribed." }));
-    } else if (it.source.tracks.length > 1) {
+    if (it.source.tracks.length > 1) {
       it.source.tracks.forEach((t) => {
         const sel = el("input", { type: "checkbox", checked: t.selected });
         sel.onchange = () => { t.selected = sel.checked; };
@@ -1903,7 +1938,8 @@ async function attachEditAudio() {
   try { res = await fetch("/api/browse", { method: "POST" }); }
   catch { showError(btn, failText("open the file picker", "the server didn't answer")); return; }
   if (!res.ok) { showError(btn, failText("open the file picker", await errorText(res))); return; }
-  const items = await res.json();
+  const { items, refused } = withAudio(await res.json());
+  showError(btn, refused);
   if (!items.length) return;
   const it = items[0];
   editPreview = { file_id: it.file_id, path: it.path, name: it.source.filename, duration: it.source.duration };
@@ -2366,6 +2402,7 @@ function buildProjectCard(proj, pi) {
   name.oninput = () => { proj.name = name.value; };
   const addFiles = el("button", { className: "ghost", textContent: "Add files / folder" });
   addFiles.onclick = () => addToProject(proj, addFiles);
+  proj._addBtn = addFiles;                             // where pickFiles says a file was refused
   const removeProj = el("button", { className: "ghost icon-btn danger", title: "Remove project" },
     icon("close"), "Remove project");
   removeProj.onclick = () => { projects.splice(pi, 1); renderProjects(); };
@@ -2436,8 +2473,12 @@ async function pickFiles(proj, btn) {
   try { res = await fetch("/api/browse", { method: "POST" }); }
   catch { showError(btn, failText("open the file picker", "the server didn't answer")); return; }
   if (!res.ok) { showError(btn, failText("open the file picker", await errorText(res))); return; }
-  proj.files.push(...(await res.json()));
-  renderProjects();
+  const { items, refused } = withAudio(await res.json());
+  if (items.length) {
+    proj.files.push(...items);
+    renderProjects();                                  // a new card, so a new button to say it beside
+  }
+  showError(proj._addBtn || btn, refused);
 }
 
 async function addFolder(proj, btn) {
@@ -2646,9 +2687,13 @@ const batchMeta = (status) => batchParked && status === "running" ? { label: "Pa
 // A project that finished with failed or canceled files says how many of its files are done, in red
 // when one failed, grey when they were only canceled; not the clean green Done.
 const partlyDone = (p) => p.status === "done" && (p.files_failed || p.files_canceled);
-const projectMeta = (p) => partlyDone(p)
+// From the cancel until the row has really stopped (the server's `canceling`), it says so, in the grey
+// of canceled, as the single run's Cancel button does: the track in progress stops at its next chunk.
+const CANCELING = { label: "Canceling…", cls: "canceled" };
+const projectMeta = (p) => p.canceling ? CANCELING : partlyDone(p)
   ? { label: `${p.files_done} of ${p.sources} done`, cls: p.files_failed ? "error" : "canceled" }
   : batchMeta(p.status);
+const fileMeta = (f) => f.canceling ? CANCELING : batchMeta(f.status);
 
 function renderBatchStatus(b, id, btn) {
   // Overall bar: weighted by each project's audio length × tracks, so a long project moves it more.
@@ -2742,7 +2787,8 @@ function renderBatchStatus(b, id, btn) {
 // data-kind lets the in-place updater swap it only when the active↔finished state actually flips.
 function projectActionBtn(p, i, id, btn, ended) {
   if (p.status === "running" || p.status === "queued") {
-    const cancel = el("button", { className: "ghost icon-only bi-act", title: "Cancel this item" }, icon("close"));
+    const cancel = el("button", { className: "ghost icon-only bi-act", title: p.canceling ? "Canceling…" : "Cancel this item",
+      disabled: !!p.canceling }, icon("close"));
     cancel.dataset.kind = "cancel";
     cancel.onclick = async () => {
       cancel.disabled = true; cancel.title = "Canceling…";
@@ -2937,7 +2983,8 @@ function updateBatchItem(card, p, i, id, btn, ended) {
 // File action control (Cancel while active / Restart once finished), data-kind tagged for in-place swap.
 function fileActionBtn(f, pidx, fidx, id, btn, ended) {
   if (f.status === "running" || f.status === "queued") {
-    const cancel = el("button", { className: "ghost icon-only bi-act", title: "Cancel this file" }, icon("close"));
+    const cancel = el("button", { className: "ghost icon-only bi-act", title: f.canceling ? "Canceling…" : "Cancel this file",
+      disabled: !!f.canceling }, icon("close"));
     cancel.dataset.kind = "cancel";
     cancel.onclick = async () => {
       cancel.disabled = true; cancel.title = "Canceling…";
@@ -2987,7 +3034,7 @@ function fileTiming(f) {
 
 // One file row inside a per-file project: name + status chip + cancel/restart + its own bar.
 function buildBatchFile(f, pidx, fidx, id, btn, ended) {
-  const meta = batchMeta(f.status);
+  const meta = fileMeta(f);
   const pct = Math.round((f.progress || 0) * 100);
   const row = el("div", { className: `batch-file state-${meta.cls}` });
   row.dataset.fidx = String(fidx);
@@ -3021,7 +3068,7 @@ function buildBatchFile(f, pidx, fidx, id, btn, ended) {
 // position and momentum survive every poll.
 function updateBatchFile(row, f, pidx, fidx, id, btn, ended) {
   if (!row) return;
-  const meta = batchMeta(f.status);
+  const meta = fileMeta(f);
   const pct = Math.round((f.progress || 0) * 100);
   row.className = `batch-file state-${meta.cls}`;
   const head = row.querySelector(".bf-head");

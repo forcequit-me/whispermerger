@@ -248,7 +248,8 @@ is wrong.
   only the bars show.
 - **Status chips** (Batch): running → blue, done → green, failed → red, queued and canceled → muted
   grey. A project that finished with failed or canceled files says how many are done ("1 of 3
-  done"): red when one failed, grey when they were only canceled.
+  done"): red when one failed, grey when they were only canceled. From a row's cancel until it has
+  really stopped, its chip reads "Canceling…", grey like canceled.
 
 ### Cards / Containers
 - **Panel** is the only container. Corner 10px, panel surface (#1c1f26), 1px hairline border, 16px

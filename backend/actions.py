@@ -145,6 +145,12 @@ def _start(path: str, body: Optional[dict], **kw) -> dict:
     return r
 
 
+def _no_audio(name: str) -> str:
+    """Said of a file with no audio in it (as withAudio in the page): beside its entry in add_files,
+    and as the refusal of transcribe and run_batch."""
+    return f"no audio was found in {name}"
+
+
 def _register(paths: list[str]) -> list[dict]:
     """Register files (and every media file under folders) with the server, in place."""
     items = []
@@ -156,6 +162,15 @@ def _register(paths: list[str]) -> list[dict]:
             items += _api("POST", "/api/add-path", {"paths": [p]}, timeout=120)
     if not items:
         raise ActionError("no audio or video files found in those paths")
+    return items
+
+
+def _with_audio(items: list[dict]) -> list[dict]:
+    """The registered files, refused when one has no audio in it (a folder scan already leaves
+    such files out): what transcribe and run_batch run on."""
+    for it in items:
+        if not it["source"]["tracks"]:
+            raise ActionError(_no_audio(it["source"]["filename"]))
     return items
 
 
@@ -478,10 +493,13 @@ def _fmt_time(s: float) -> str:
 
 def add_files(paths: list[str]) -> list[dict]:
     """Look at audio/video files (or every one under a folder) without transcribing: each file's
-    id, duration and audio tracks (one per microphone in a multi-track recording)."""
+    id, duration and audio tracks (one per microphone in a multi-track recording). A file with no
+    audio in it (a silent video, or a file that can't be read) has no tracks and a "warning" saying
+    so; transcribe and run_batch refuse it."""
     return [{"file_id": it["file_id"], "filename": it["source"]["filename"],
              "duration": it["source"]["duration"],
-             "tracks": [{"track": t["track_index"] + 1, "speaker": t["speaker"]} for t in it["source"]["tracks"]]}
+             "tracks": [{"track": t["track_index"] + 1, "speaker": t["speaker"]} for t in it["source"]["tracks"]],
+             **({} if it["source"]["tracks"] else {"warning": _no_audio(it["source"]["filename"])})}
             for it in _register(paths)]
 
 
@@ -518,7 +536,7 @@ def transcribe(paths: list[str], names: Optional[list[str]] = None, tracks: Opti
     it detected: waiting then ends early with the question (see answer), and nothing is written
     to `out` yet (export it once the job is done)."""
     options = _merge_options(locals())
-    items = _register(paths)
+    items = _with_audio(_register(paths))
     bleed = _bleed_pairs(bleed_from)
     sources = [_selection(it, names, tracks, k, bleed) for k, it in enumerate(items)]
     job_id = _start("/api/transcribe",
@@ -690,25 +708,47 @@ def _next_line(segs: list[dict], start: float) -> Optional[int]:
     return nxt
 
 
-def _new_line_end(segs: list[dict], start: float) -> Optional[float]:
-    """Where a line added at start ends (as newLineEnd in the page): NEW_LINE_SECONDS later, or
-    sooner to end where the next line begins. None when there's no room: the next line starts less
-    than MIN_ROOM_SECONDS after start."""
+def _recording_end(merged: dict) -> Optional[float]:
+    """How long the recording is, when the transcript knows it (as recordingEnd in the page): the
+    length of the files it was made from, which a job's or batch's transcript and a WhisperMerger
+    .json carry. None for a transcript without them (an .srt, .txt or .csv)."""
+    srcs = merged.get("sources") or []
+    if srcs and all((s.get("duration") or 0) > 0 for s in srcs):
+        return sum(s["duration"] for s in srcs)
+    return None
+
+
+def _limit(segs: list[dict], start: float, rec_end: Optional[float]) -> Optional[tuple[float, Optional[int]]]:
+    """What a line added at start must end by (as addLimit in the page): the next line's start, or
+    the recording's end (rec_end, None when unknown) where that comes first. The time, and the next
+    line's number when it is the limit (None at the recording's end); None when there is neither."""
     k = _next_line(segs, start)
-    if k is None or segs[k]["start"] - start >= NEW_LINE_SECONDS:
+    if rec_end is not None and (k is None or rec_end <= segs[k]["start"]):
+        return rec_end, None
+    return None if k is None else (segs[k]["start"], k)
+
+
+def _new_line_end(segs: list[dict], start: float, rec_end: Optional[float] = None) -> Optional[float]:
+    """Where a line added at start ends (as newLineEnd in the page): NEW_LINE_SECONDS later, or
+    sooner to end where the next line begins or the recording ends. None when there's no room: that
+    comes less than MIN_ROOM_SECONDS after start."""
+    lim = _limit(segs, start, rec_end)
+    if lim is None or lim[0] - start >= NEW_LINE_SECONDS:
         return start + NEW_LINE_SECONDS
-    return segs[k]["start"] if segs[k]["start"] - start >= MIN_ROOM_SECONDS else None
+    return lim[0] if lim[0] - start >= MIN_ROOM_SECONDS else None
 
 
-def _make_room(segs: list[dict], prev: Optional[dict], start: float) -> Optional[tuple[float, float, int]]:
+def _make_room(segs: list[dict], prev: Optional[dict], start: float,
+               rec_end: Optional[float] = None) -> Optional[tuple[float, float, Optional[int]]]:
     """no_room "make-room" where there's no room after start (as makeRoom in the page): the line
     before (prev, the one the new line follows, or None) gives the end of its time and the next line
     the start of its, half each, so the new line gets MIN_LINE_SECONDS. Neither is left shorter than
-    MIN_LINE_SECONDS; where one can't give its half, the other gives more. Returns the new line's
-    start and end and the next line's number, or None when the two together can't give enough."""
-    k = _next_line(segs, start)
-    nxt = segs[k]
-    need = MIN_LINE_SECONDS - (nxt["start"] - start)
+    MIN_LINE_SECONDS; where one can't give its half, the other gives more. The recording's end gives
+    nothing, so before it the line before gives it all. Returns the new line's start and end and the
+    next line's number (None at the recording's end), or None when the two together can't give enough."""
+    at, k = _limit(segs, start, rec_end)
+    nxt = segs[k] if k is not None else None
+    need = MIN_LINE_SECONDS - (at - start)
     half = need / 2
     spare = lambda s: max(0, s["end"] - s["start"] - MIN_LINE_SECONDS) if s else 0
     a, b = min(half, spare(prev)), min(half, spare(nxt))
@@ -718,7 +758,7 @@ def _make_room(segs: list[dict], prev: Optional[dict], start: float) -> Optional
         a = min(need - b, spare(prev))
     if a + b < need - 1e-9:
         return None
-    return start - a, nxt["start"] + b, k
+    return start - a, at + b, k
 
 
 def edit_lines(source: str, rename_from: Optional[str] = None, rename_to: Optional[str] = None,
@@ -745,7 +785,8 @@ def edit_lines(source: str, rename_from: Optional[str] = None, rename_to: Option
     line: line number from get_transcript (counted from 0) to change with text / speaker / start / end, or delete.
     add_after: line number to add a new line after (-1: before the first line); the lines after it move down one.
     The new line starts where that line ends and lasts 2 seconds, less if the next line starts sooner
-    (at least 0.25 seconds: see no_room); text, speaker (default: that line's speaker), start and end set
+    or the recording ends sooner (at least 0.25 seconds: see no_room; the recording's length is known
+    for a job's or batch's transcript and a WhisperMerger .json, not for an .srt, .txt or .csv); text, speaker (default: that line's speaker), start and end set
     it instead. Added after a line with no timing, it has none either. The result's added_line is its number.
     no_room: with add_after, when the next line starts less than 0.25 seconds after the new line would: "refuse" (the default) adds nothing and says so; "make-room" moves the end of the line before and the start of the next line apart (half each, neither left under 1 second) to open 1 second for the new line, and the result's moved_lines gives their numbers and new times.
     frame_rate: frames per second of a DaVinci Resolve transcript's times (as get_transcript).
@@ -802,21 +843,26 @@ def edit_lines(source: str, rename_from: Optional[str] = None, rename_to: Option
             new = {"start": 0.0, "end": 0.0, "flags": ["no_timing"]}
         else:
             t0 = start if start is not None else (segs[add_after]["end"] if add_after >= 0 else 0.0)
-            new = {"start": t0, "end": end if end is not None else _new_line_end(segs, t0), "flags": []}
+            rec_end = _recording_end(merged)
+            new = {"start": t0, "end": end if end is not None else _new_line_end(segs, t0, rec_end), "flags": []}
             if new["end"] is None:
-                k = _next_line(segs, t0)
+                k = _limit(segs, t0, rec_end)[1]
                 place = f"after line {add_after}" if add_after >= 0 else "before the first line"
                 if no_room != "make-room":
-                    raise ActionError(f"no room for a new line {place}: line {k} starts less than 0.25 seconds after "
-                                      f"it would start ({t0:g} s); to add one anyway, set no_room to make-room "
-                                      "(--no-room make-room) and the lines around it are moved apart")
+                    what = (f"line {k} starts less than 0.25 seconds after it would start" if k is not None
+                            else "the recording ends less than 0.25 seconds after it would start")
+                    raise ActionError(f"no room for a new line {place}: {what} ({t0:g} s); to add one anyway, set "
+                                      "no_room to make-room (--no-room make-room) and the lines around it are moved apart")
                 prev = segs[add_after] if add_after >= 0 and start is None else None
-                room = _make_room(segs, prev, t0)
+                room = _make_room(segs, prev, t0, rec_end)
                 if room is None:
-                    raise ActionError(f"no room for a new line {place}, even with no_room make-room: the lines around "
-                                      "it are too short to open 1 second between them (each keeps at least 1 second)")
+                    raise ActionError(f"no room for a new line {place}, even with no_room make-room: " + (
+                        "the lines around it are too short to open 1 second between them (each keeps at least 1 second)"
+                        if k is not None else "the line before it is too short to open 1 second before the end of "
+                        "the recording (it keeps at least 1 second)"))
                 new["start"], new["end"], k = room
-                for n, s, side, t in ((add_after, prev, "end", new["start"]), (k, segs[k], "start", new["end"])):
+                for n, s, side, t in ((add_after, prev, "end", new["start"]),
+                                      (k, segs[k] if k is not None else None, "start", new["end"])):
                     if s is not None and s[side] != t:
                         s[side] = t
                         for key in _SAFE_CUT:   # as a time changed by hand (line below)
@@ -949,7 +995,7 @@ def run_batch(paths: list[str], out: Optional[str] = None, per_file: bool = True
         if not isinstance(spec, dict) or not spec.get("paths") or set(spec) - own:
             raise ActionError(f'project {n}: give an object with "paths" and any of {", ".join(sorted(own - {"paths"}))}')
         p = {**given, "name": f"Project {n}", **spec}
-        items = _register(p["paths"])
+        items = _with_audio(_register(p["paths"]))
         files += len(items)
         batch.append({"name": p["name"], "per_file": p["per_file"], "formats": p["formats"],
                       "sources": [_selection(it, p["names"], p["tracks"], k, _bleed_pairs(p["bleed_from"]))
@@ -989,14 +1035,17 @@ def get_batch(batch_id: str) -> dict:
     otherwise, with its failed and canceled files counted in "failed" and "canceled". A finished
     batch is "canceled" when it was canceled or every project in it was, otherwise "done", even when
     projects failed: count those in "failed". When the result has "question", the batch has stopped
-    to ask about the file named in it and stays put until you call answer."""
+    to ask about the file named in it and stays put until you call answer. An item with "canceling"
+    was canceled and hasn't stopped yet: the track in progress stops at its next chunk, or at the end
+    of its word timing (an item not started yet reads "canceled" at once)."""
     b = _api("GET", f"/api/batch/{batch_id}")
     files, total, done, failed, canceled = [], 0, 0, 0, 0
     for n, p in enumerate(b["projects"], 1):
         rows = [{"project": n, "file": m, **f} for m, f in enumerate(p.get("files") or [], 1)] or [{"project": n, **p}]
         files += [{**{k: f[k] for k in ("project", "file") if k in f},
                    "name": f["name"], "status": f["status"], "percent": round(f["progress"] * 100),
-                   "message": f["message"], "output_dir": f.get("output_dir"), "error": f.get("error")}
+                   "message": f["message"], "output_dir": f.get("output_dir"), "error": f.get("error"),
+                   **({"canceling": True} if f.get("canceling") else {})}
                   for f in rows]
         each = 1 if p.get("files") else p["sources"]      # source files behind each of its rows
         total += each * len(rows)
