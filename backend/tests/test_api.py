@@ -1,8 +1,10 @@
 """API tests via FastAPI TestClient. Files are registered by path (/add-path); the GUI
 picker (/browse) is tested with a monkeypatched picker. transcribe is stubbed (no GPU)."""
 
+import os
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -433,6 +435,16 @@ def test_unknown_job_404(client):
 def test_browse_folder_uses_native_dir_picker(client, monkeypatch):
     monkeypatch.setattr(routes.api, "_native_pick_dir", lambda: "C:/out")
     assert client.post("/api/browse-folder").json() == {"path": "C:/out"}
+
+
+@pytest.mark.parametrize("picked, path", [
+    ("C:/Recordings/Out\n", os.sep.join(["C:", "Recordings", "Out"])),   # Tk's slashes
+    ("", ""),                                                            # none chosen
+])
+def test_dir_picker_returns_the_systems_own_path_form(monkeypatch, picked, path):
+    # the picker's subprocess is replaced, so no window opens
+    monkeypatch.setattr(routes.api.subprocess, "run", lambda *a, **k: SimpleNamespace(stdout=picked))
+    assert routes.api._native_pick_dir() == path
 
 
 def test_batch_flow_writes_outputs(client, two_stream_file, tmp_path, monkeypatch):
