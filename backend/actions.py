@@ -145,6 +145,12 @@ def _start(path: str, body: Optional[dict], **kw) -> dict:
     return r
 
 
+def _no_audio(name: str) -> str:
+    """Said of a file with no audio in it (as withAudio in the page): beside its entry in add_files,
+    and as the refusal of transcribe and run_batch."""
+    return f"no audio was found in {name}"
+
+
 def _register(paths: list[str]) -> list[dict]:
     """Register files (and every media file under folders) with the server, in place."""
     items = []
@@ -156,6 +162,15 @@ def _register(paths: list[str]) -> list[dict]:
             items += _api("POST", "/api/add-path", {"paths": [p]}, timeout=120)
     if not items:
         raise ActionError("no audio or video files found in those paths")
+    return items
+
+
+def _with_audio(items: list[dict]) -> list[dict]:
+    """The registered files, refused when one has no audio in it (a folder scan already leaves
+    such files out): what transcribe and run_batch run on."""
+    for it in items:
+        if not it["source"]["tracks"]:
+            raise ActionError(_no_audio(it["source"]["filename"]))
     return items
 
 
@@ -478,10 +493,13 @@ def _fmt_time(s: float) -> str:
 
 def add_files(paths: list[str]) -> list[dict]:
     """Look at audio/video files (or every one under a folder) without transcribing: each file's
-    id, duration and audio tracks (one per microphone in a multi-track recording)."""
+    id, duration and audio tracks (one per microphone in a multi-track recording). A file with no
+    audio in it (a silent video, or a file that can't be read) has no tracks and a "warning" saying
+    so; transcribe and run_batch refuse it."""
     return [{"file_id": it["file_id"], "filename": it["source"]["filename"],
              "duration": it["source"]["duration"],
-             "tracks": [{"track": t["track_index"] + 1, "speaker": t["speaker"]} for t in it["source"]["tracks"]]}
+             "tracks": [{"track": t["track_index"] + 1, "speaker": t["speaker"]} for t in it["source"]["tracks"]],
+             **({} if it["source"]["tracks"] else {"warning": _no_audio(it["source"]["filename"])})}
             for it in _register(paths)]
 
 
@@ -518,7 +536,7 @@ def transcribe(paths: list[str], names: Optional[list[str]] = None, tracks: Opti
     it detected: waiting then ends early with the question (see answer), and nothing is written
     to `out` yet (export it once the job is done)."""
     options = _merge_options(locals())
-    items = _register(paths)
+    items = _with_audio(_register(paths))
     bleed = _bleed_pairs(bleed_from)
     sources = [_selection(it, names, tracks, k, bleed) for k, it in enumerate(items)]
     job_id = _start("/api/transcribe",
@@ -977,7 +995,7 @@ def run_batch(paths: list[str], out: Optional[str] = None, per_file: bool = True
         if not isinstance(spec, dict) or not spec.get("paths") or set(spec) - own:
             raise ActionError(f'project {n}: give an object with "paths" and any of {", ".join(sorted(own - {"paths"}))}')
         p = {**given, "name": f"Project {n}", **spec}
-        items = _register(p["paths"])
+        items = _with_audio(_register(p["paths"]))
         files += len(items)
         batch.append({"name": p["name"], "per_file": p["per_file"], "formats": p["formats"],
                       "sources": [_selection(it, p["names"], p["tracks"], k, _bleed_pairs(p["bleed_from"]))

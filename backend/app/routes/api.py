@@ -34,7 +34,7 @@ from ..jobs import WAITING_ANSWER, JobCancelled, JobStatus, canceled_message
 from ..merge import BackchannelRender, MergeOptions
 from ..models import InputSource, MergedOutput, Track
 from ..pipeline import PreparedSource, run_merge_pipeline
-from ..probe import no_audio, probe
+from ..probe import probe
 from ..transcribe import gpu_memory_mb, models_on_gpu, release_models, transcribe_track, unload_models
 
 def _not_stopping(request: Request) -> None:
@@ -139,6 +139,7 @@ class UploadItem(BaseModel):
     file_id: str
     source: InputSource
     folder: str = ""          # the folder the file is in: where the editor's Export starts
+    path: str = ""            # the file itself: the page registers it again by this after a server restart
 
 
 class TrackSelection(BaseModel):
@@ -367,23 +368,35 @@ def _register(app_state, file_path: Path, display_name: str) -> UploadItem:
         source = InputSource(filename=display_name, duration=0.0, tracks=[])
     source.filename = display_name
     app_state.uploads[file_id] = {"path": str(file_path), "source": source}
-    return UploadItem(file_id=file_id, source=source, folder=str(Path(os.path.abspath(file_path)).parent))
+    full = Path(os.path.abspath(file_path))
+    return UploadItem(file_id=file_id, source=source, folder=str(full.parent), path=str(full))
+
+
+# The header that names the file a refusal is about, so the page can register it again by its path.
+UNKNOWN_FILE_HEADER = "X-Unknown-File"
+
+
+def _upload(app_state, file_id: str) -> dict:
+    """The registered file `file_id`. The server keeps these only in memory, so after a restart an
+    id from before is refused with a plain sentence, and the id in UNKNOWN_FILE_HEADER."""
+    entry = app_state.uploads.get(file_id)
+    if entry is None:
+        raise HTTPException(404, "the server no longer has this file open, probably because it restarted; "
+                                 "add the file again", headers={UNKNOWN_FILE_HEADER: file_id})
+    return entry
 
 
 @router.post("/add-path", response_model=list[UploadItem])
 def add_path(request: Request, body: AddPathRequest) -> list[UploadItem]:
     """Register local files by path (programmatic / scriptable). The UI uses /browse. A file with
-    no audio in it (not a recording, or one ffprobe can't read) is refused, as the page refuses it."""
+    no audio in it (a silent video, or one ffprobe can't read) comes back with no tracks, as from
+    /browse: the page refuses it, add_files says so beside it, transcribe and run_batch refuse it."""
     items: list[UploadItem] = []
     for raw in body.paths:
         p = Path(raw.strip().strip('"'))
         if not p.is_file():
             raise HTTPException(404, f"not a file: {raw}")
-        item = _register(request.app.state, p, p.name)
-        if not item.source.tracks:
-            request.app.state.uploads.pop(item.file_id, None)
-            raise HTTPException(422, no_audio(p.name))
-        items.append(item)
+        items.append(_register(request.app.state, p, p.name))
     return items
 
 
@@ -477,9 +490,7 @@ def add_folder(request: Request, body: AddFolderRequest | None = None) -> list[U
 @router.get("/audition/{file_id}/{track_index}")
 def audition(request: Request, file_id: str, track_index: int) -> FileResponse:
     """Serve a short sample of one track so the user can confirm its label."""
-    entry = request.app.state.uploads.get(file_id)
-    if entry is None:
-        raise HTTPException(404, f"unknown file_id {file_id}")
+    entry = _upload(request.app.state, file_id)
     samples = request.app.state.upload_dir / "samples"
     samples.mkdir(exist_ok=True)
     dest = samples / f"{file_id}_t{track_index}.wav"
@@ -494,9 +505,7 @@ def clip(request: Request, file_id: str, start: float = 0.0, dur: float = 5.0,
     """Preview clip starting at `start`. Downmix of all tracks by default; pass `track` to
     isolate one speaker's stream (per-line preview in the multi-track editor). Powers
     jump-to-line and jump-to-position — input-seek makes it instant even on huge files."""
-    entry = request.app.state.uploads.get(file_id)
-    if entry is None:
-        raise HTTPException(404, f"unknown file_id {file_id}")
+    entry = _upload(request.app.state, file_id)
     dur = max(0.5, min(dur, 120.0))  # cap clip length
     clips = request.app.state.upload_dir / "clips"
     clips.mkdir(exist_ok=True)
@@ -557,9 +566,7 @@ def peaks(request: Request, file_id: str, buckets: int = 2000, track: int | None
     `track`: one stream only (Label Track's stacked view), from the same full-track wav Label
     Track already extracts, so it's freed with the file (/release). With `start`/`end` it's just
     that window (zoomed in), scaled by the whole track's loudest point so it matches; not cached."""
-    entry = request.app.state.uploads.get(file_id)
-    if entry is None:
-        raise HTTPException(404, f"unknown file_id {file_id}")
+    entry = _upload(request.app.state, file_id)
     if track is not None:
         wav = _track_wav(request.app.state, file_id, track)
         cache = entry.setdefault("track_peaks", {})        # raw whole-track peaks
@@ -598,9 +605,7 @@ def _track_wav(app_state, file_id: str, track_index: int) -> Path:
     """Extract one track to a cached mono/16k wav (the whole track — VAD/diarize need it).
     Kept until Label Track releases the file (/release) or the server restarts. A combined
     recording is already mono/16k, so it's used as-is rather than copied again."""
-    entry = app_state.uploads.get(file_id)
-    if entry is None:
-        raise HTTPException(404, f"unknown file_id {file_id}")
+    entry = _upload(app_state, file_id)
     if "boundaries" in entry:                # combined recording (see /combine)
         return Path(entry["path"])
     out_dir = app_state.upload_dir / "diar"
@@ -712,9 +717,7 @@ def _prepare_sources(app_state, sources: list[SourceSelection]) -> list[Prepared
     """Resolve a list of file_id selections into PreparedSources for the pipeline."""
     prepared: list[PreparedSource] = []
     for sel in sources:
-        entry = app_state.uploads.get(sel.file_id)
-        if entry is None:
-            raise HTTPException(404, f"unknown file_id {sel.file_id}")
+        entry = _upload(app_state, sel.file_id)
         base: InputSource = entry["source"]
         have = {t.track_index for t in base.tracks}
         for t in sel.tracks:

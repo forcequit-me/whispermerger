@@ -3820,6 +3820,70 @@ machine can slow them the same way. The batch Ctrl+C test would not notice if Ct
 batch (a cancel lands a moment after its check). Not changed: neither was on the list.
 
 
+## Files and runs across a server restart (2026-12-01)
+
+The server keeps the files it was given in memory only, so a restart forgot them: a page that still
+held a file refused every run with "unknown file_id <letters>" until the file was removed and added
+again, a lost run said "(unknown job)", and a stopped server was described as a slow first model
+load.
+
+**What changed.**
+- **Each registered file now says its full path** (`path` beside `folder` in what `/api/add-path`,
+  `/api/browse` and `/api/add-folder` return). The page had the folder and the name, not the path as
+  such, and a Label Track joined recording has none of its own.
+- **The server's refusal for a forgotten file is one plain sentence** ("the server no longer has this
+  file open, probably because it restarted; add the file again") and names the file id in an
+  `X-Unknown-File` header, on every request that takes a file id (run, Batch, audition, clip,
+  waveform values, track audio, speech detection, Label Track run and join).
+- **The page registers such a file again by its path and sends the request once more**, keeping
+  everything chosen for it: Transcribe & Merge's run, track audition and its result's waveform and
+  line play; the files of Batch projects; Label Track's file or joined files (joined again, the same
+  timeline, so regions and labels stay), its detection, run, stacked tracks, waveform audio and its
+  result; Edit Transcript's attached audio. A file that is gone reads "Couldn't start the run:
+  <name> is no longer at <path>." (the same reason on the other tabs).
+- **A lost run's line leaves the server's words out**: "The server no longer knows this run, probably
+  because it restarted. Press … to run it again." (Transcribe & Merge, Batch, Label Track, the
+  Benchmark, and a Pause, Resume or Cancel the server refuses with a 404).
+- **A stopped server is not called a slow one.** In the browser, a request to a server that isn't
+  there fails with a refused connection (a TypeError, after about 2 s on Windows), and one to a
+  server that is there but slow is given up by the page's own timeout (an AbortError). The run's
+  progress line then reads "The server isn't running: start it again. This page keeps waiting for
+  it." (red) or keeps the grey "working… waiting for the server" and, after six tries, the
+  first-run model load note. The page keeps asking either way.
+- **Transcribe & Merge's red run line goes once the file list changes** (a file added or removed).
+- DESIGN.md's error-sentence endings say the above. Page tags `app.js?v=82`, `labeltrack.js?v=26`.
+
+**CLI and MCP.** No command takes a file id: `transcribe`, `run-batch` and the rest register their
+paths themselves each time, and `add-files` output is built from its own fields (no `path` added),
+so no output, parameter or behaviour changed. Only a server restart in the moment between a
+command registering its files and starting the run could send a forgotten id; the refusal is then
+"404: the server no longer has this file open, probably because it restarted; add the file again".
+The `unknown job` and `unknown batch` texts the CLI shows are unchanged.
+
+**Checked.** `test_restart_files.py`: each registered file's path (also under a scanned folder);
+after a restart every request above refuses the old id with the sentence and the header, and never
+says "file_id" or the id; the file registered again by its path works for all of them; a file that
+is gone is refused by name; a lost run is still a 404 with the old text. Headless, muted Edge
+against an own server on port 8772 with short generated two-track recordings, stopping and starting
+only that server: on Transcribe & Merge a run going, the server stopped (the line said the server
+isn't running, at 4, 14 and 26 s, never the model load note), started again (the lost-run line
+without "(unknown job)"), Transcribe & Merge pressed (the run started and finished with the speaker
+names and the "Picks up bleed from" choice kept); after another restart a result line's play
+button, the waveform zoom and a track audition all played with no error; a file deleted while the
+server was down gave the "no longer at" sentence, and the red line went when the file was removed
+and another added. A request held without an answer gave the slow wording; a stopped server the
+"isn't running" wording, after 2.0 s. Label Track with two joined files: Detect again after a
+restart, then Transcribe labeled regions after another (done, labels kept), then a result line's
+play after a third. Batch: a project's two files, a renamed speaker and an unticked track, the
+server restarted, Run batch started with new ids and the choices kept.
+
+**Not checked.** Edit Transcript's attached audio after a restart (it goes through the same waveform
+and line play as Transcribe & Merge's result, checked there); a Batch project's "Open in editor"
+waveform after a restart; a recording replaced by a different one at the same path (the page keeps
+its track choices, and the server refuses a track that no longer exists); a second restart while a
+file is being registered again; other browsers.
+
+
 ## Seven small faults from a hands-on test (2026-12-01)
 
 - **Export's "Choose folder…" threw a script error and opened no picker** (Transcribe & Merge and
@@ -3863,9 +3927,12 @@ file: no audio was found in fake.mp4." (with several: "Couldn't add 2 files: …
 the files with audio in the same pick are added. Transcribe & Merge used to add such a file with an
 in-row warning; it now refuses it like the others, and that warning is gone. `/api/browse` no longer
 skips a file ffprobe can't read: it hands it back with no tracks (and doesn't keep it), so the page
-can say so. `/api/add-path`, and so the CLI's `add-files` and `transcribe` and the MCP `add_files`
-and `transcribe`, refuse it with HTTP 422 "no audio was found in fake.mp4" (CLI: `error: 422: no
-audio was found in fake.mp4`, exit code 1). A folder scan still skips such files, as before.
+can say so; `/api/add-path` answers such a file the same way (and keeps it registered, as before).
+The CLI's `add-files` and the MCP `add_files` answer it as before, exit code 0 and an entry with an
+empty `tracks` list, plus a new field beside it: `"warning": "no audio was found in fake.mp4"`
+(another program records an entry with no tracks as "(no audio)" and takes a non-zero exit as a
+failure, so that answer must stay). `transcribe` and `run-batch` (CLI and MCP) refuse such a file at
+the start: "no audio was found in fake.mp4", exit code 1. A folder scan still skips such files.
 **A file that turns out unreadable during a run** (ffmpeg fails extracting it) now reads "couldn't
 read any audio from broken.mkv" on its row, in `get-batch` and in `get-progress`; ffmpeg's command
 line and its own output go to the server log only.
@@ -3895,9 +3962,12 @@ seconds before the end of the recording. …"; Make room shortens the line befor
 1 second up to the end (the recording's end gives nothing). `edit-lines --add-after` and MCP
 `add_after` do the same for a job's or batch's transcript and a WhisperMerger `.json` (from its
 `sources`); an `.srt`, `.txt` or `.csv` has no length and behaves as before. Page tags: `app.js?v=83`,
-`labeltrack.js?v=26`.
+`labeltrack.js?v=27`.
 
-**Checked.** 619 tests pass. New: `test_no_audio.py` (add-path, browse, CLI and MCP refusals, the
+**Checked.** 619 tests pass at the first merge, 629 after the second (`main` had 612). New:
+`test_no_audio.py` (add-path and browse answers; `add-files` on a no-audio file exits 0 with
+`tracks == []` and the warning, pinned for the program that depends on it; a recording gets no
+warning; `transcribe` and `run_batch` refusals from the actions, CLI and MCP; the
 page's sentence in Node, the run-time sentence on a batch row, in `get-batch` and `get-progress`,
 and ffmpeg's text in the log), `test_batch_canceling.py` (a running file and project read
 canceling until they stop, and in `get-batch`; a queued file canceled while paused reads canceled at
@@ -3905,12 +3975,15 @@ once and never runs; a queued project canceled then retried runs once; an ended 
 `test_add_line_recording_end.py` (the page's code in Node and `edit_lines` give the same lines; the
 refusals; attached audio wins over sources; a job's transcript). **Live, in headless, muted Edge**
 against a test server on its own port, the file pickers answered inside the browser: the fake file
-refused on the Batch tab beside "Add files / folder" with the recording beside it added; a real
+refused on the Batch tab beside "Add files / folder" with the recording beside it added (the page
+then got the 422 from `/api/add-path`, which now answers with no tracks: the page's `withAudio`
+refusal is the same either way and was not run in the browser again); a real
 Batch run (four generated two-track recordings of about 22 minutes, one turned into text after it
 was added, no word timing): the running file read "Canceling…" for the 12.9 s it took to stop, then
 "Canceled"; once paused with the GPU released, the queued last file read "Canceled" at once; the
 broken file read "couldn't read any audio from broken.mkv"; the ended summary read 25 % and
-"43m 37s / 2h 54m 26s audio". The CLI against that server: `add-files` on the fake file, `get-batch`
+"43m 37s / 2h 54m 26s audio". The CLI against that server: `add-files` on the fake file (the first
+version's refusal; the new answer is checked by the tests only), `get-batch`
 with `canceling` mid-cancel, and `edit-lines --add-after` on the last line of a finished file (it
 ended at the recording's 1308.273 s). Edit Transcript with that recording attached: a line after a
 last line that ends past the end refused under Refuse, and 21:47.27 to 21:48.27 under Make room.
