@@ -32,8 +32,8 @@ const el = (tag, props = {}, ...kids) => {
 };
 
 // Each tab's settings survive a reload or restart (FR-UI-9), in this browser only: the fields below,
-// Batch's merge + subtitle settings, each tab's Export panel and the folder last exported into. Not
-// files, names or zoom.
+// Batch's merge + subtitle settings, each tab's Export panel, the folder last exported into and the
+// tab that was open. Not files, names or zoom.
 const SAVED = (() => { try { return JSON.parse(localStorage.getItem("wm-settings")) || {}; } catch { return {}; } })();
 function saveSettings() { try { localStorage.setItem("wm-settings", JSON.stringify(SAVED)); } catch {} }
 for (const id of ["batch-language", "batch-perfile", "batch-word-timing", "opt-detect", "opt-word-timing", "opt-language",
@@ -391,13 +391,20 @@ $("#clear-cache-btn").onclick = async (e) => {
 document.querySelectorAll(".tab-btn").forEach((b) => b.addEventListener("click", () => { cacheRefusal = ""; }));
 
 // --- tab switching ---------------------------------------------------------------------
+function showTab(name) {
+  document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
+  document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t.id === `tab-${name}`));
+}
 document.querySelectorAll(".tab-btn").forEach((btn) => {
   btn.onclick = () => {
-    document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b === btn));
-    document.querySelectorAll(".tab").forEach((t) =>
-      t.classList.toggle("active", t.id === `tab-${btn.dataset.tab}`));
+    const name = btn.dataset.tab;
+    showTab(name);
+    if (name === "batch") delete SAVED.tab; else SAVED.tab = name;   // Batch, the default, isn't stored
+    saveSettings();
   };
 });
+// A reload opens the tab that was open last. Only the tab: files, transcripts and runs aren't kept.
+if (document.getElementById(`tab-${SAVED.tab}`)) showTab(SAVED.tab);
 
 // =======================================================================================
 // Shared segment editor + export panel. Operates on `merged` (a {version,sources,segments})
@@ -945,9 +952,15 @@ function recordingEnd(container, merged) {
   return srcs.length && srcs.every((x) => x.duration > 0) ? srcs.reduce((n, x) => n + x.duration, 0) : null;
 }
 
+// Lines changed by hand on this page, for Export's summary: text typed, a Start or End typed, a line
+// added, or one "Make room" moved. Kept in the page only, so nothing is added to what Export writes;
+// the "edited" mark (changed text of a transcribed line) is the one that a saved file carries.
+const changedByHand = new WeakSet();
+
 // A line whose start or end "Make room" moves is treated as changed by hand: it loses its safe cut
 // times and unsafe cut marks (as handEdited in buildRow, and edit_lines); its words stay as they are.
 function timedByHand(seg) {
+  changedByHand.add(seg);
   delete seg.safe_start; delete seg.safe_end;
   seg.flags = (seg.flags || []).filter((f) => !CUT_FLAGS.includes(f));
 }
@@ -979,6 +992,7 @@ function addLineAfter(merged, i, speaker, recEnd = null) {
     ({ start, end } = room);
   }
   const seg = { speaker, start, end, text: "", words: [], flags: untimed ? ["no_timing"] : [] };
+  changedByHand.add(seg);
   merged.segments.splice(i + 1, 0, seg);
   return seg;
 }
@@ -1053,7 +1067,7 @@ function buildTable(container, merged, preview) {
 function buildRow(container, merged, seg, i, preview) {
   const tr = el("tr");
   for (const f of seg.flags || []) tr.classList.add(`flag-${f}`);
-  const snapshot = JSON.stringify(seg);
+  const snapshot = JSON.stringify(seg), wasChanged = changedByHand.has(seg);   // what Escape goes back to
 
   const spk = el("input", { value: seg.speaker, title: seg.speaker });
   spk.oninput = () => { seg.speaker = spk.title = spk.value; handEdited(); container._drawEdges?.(); };
@@ -1079,8 +1093,13 @@ function buildRow(container, merged, seg, i, preview) {
     renderFlags(flagsCell, seg);
     tr.classList.remove("flag-no_timing");
   };
-  start.onchange = () => { seg.start = parseTime(start.value); timed(); handEdited(); container._drawEdges?.(); };
-  end.onchange = () => { seg.end = parseTime(end.value); timed(); handEdited(); container._drawEdges?.(); };
+  const retimed = (side, input) => {
+    const t = parseTime(input.value);
+    if (t !== seg[side]) changedByHand.add(seg);
+    seg[side] = t; timed(); handEdited(); container._drawEdges?.();
+  };
+  start.onchange = () => retimed("start", start);
+  end.onchange = () => retimed("end", end);
   // The line you are on stands out on the waveform's line edges.
   tr.addEventListener("focusin", () => {
     if (container._activeSeg === seg) return;
@@ -1091,6 +1110,7 @@ function buildRow(container, merged, seg, i, preview) {
   const txt = el("textarea", { value: seg.text, rows: 1 });
   txt.oninput = () => {
     seg.text = txt.value;
+    changedByHand.add(seg);               // a line without words gets no "edited" mark, but counts too
     autoGrow(txt);                        // height tracks wrapped/multi-line content
     if (seg.words && seg.words.length && !seg.flags.includes("edited")) {
       seg.flags.push("edited");           // text changed -> word timings may be stale
@@ -1105,7 +1125,11 @@ function buildRow(container, merged, seg, i, preview) {
   txt.onkeydown = (e) => {
     const dir = { ArrowDown: 1, ArrowUp: -1 }[e.key];
     const edge = dir > 0 ? txt.value.length : 0;
-    if (e.key === "Escape") { Object.assign(seg, JSON.parse(snapshot)); renderEditor(container, merged); }
+    if (e.key === "Escape") {
+      Object.assign(seg, JSON.parse(snapshot));
+      if (!wasChanged) changedByHand.delete(seg);
+      renderEditor(container, merged);
+    }
     else if (e.key === "Enter" && e.ctrlKey) { e.preventDefault(); focusSibling(tr, 1); }
     else if (dir && e.ctrlKey) { e.preventDefault(); focusSibling(tr, dir); }
     else if (dir && !e.shiftKey && !e.altKey && !e.metaKey &&
@@ -1373,11 +1397,11 @@ function buildExportPanel(container, merged) {
     const segs = merged.segments.filter((s) => !container._disabled.has(s.speaker));
     if (!segs.length) { fail.textContent = failText("export", "every speaker is toggled off, so there is nothing to export"); return; }
     const hidden = distinctSpeakers(merged).filter((s) => container._disabled.has(s));
-    const edited = segs.filter((s) => (s.flags || []).includes("edited")).length;
+    const changed = segs.filter((s) => changedByHand.has(s) || (s.flags || []).includes("edited")).length;
     const untimed = segs.filter((s) => (s.flags || []).includes("no_timing")).length;
     const safe = segs.filter((s) => s.safe_start != null && s.safe_end != null).length;
     const dir = folder.value.trim();
-    if (!(await confirmExport({ fmts, options, hidden, edited, untimed, safe, lines: segs.length, folder: dir }))) return;
+    if (!(await confirmExport({ fmts, options, hidden, changed, untimed, safe, lines: segs.length, folder: dir }))) return;
     done.replaceChildren();
     container._exported = null;
     const out = { ...merged, segments: segs }, base = filename.value || "transcript";
@@ -1415,7 +1439,7 @@ function buildExportPanel(container, merged) {
 
 // What will shape the export, shown before writing it. "Don't show again" is remembered in this
 // browser only.
-function confirmExport({ fmts, options: o, hidden, edited, untimed, safe, lines, folder }) {
+function confirmExport({ fmts, options: o, hidden, changed, untimed, safe, lines, folder }) {
   // Lines loaded without timing would be written at 00:00:00 in any format that carries times.
   const timedFmts = fmts.filter((f) => f !== "txt" || o.txt_timestamps).map((f) => f.toUpperCase());
   const noTiming = untimed && timedFmts.length
@@ -1438,7 +1462,7 @@ function confirmExport({ fmts, options: o, hidden, edited, untimed, safe, lines,
     ["Speaker names", !o.show_speakers ? "off" : srt && o.label_on_change ? "on, in SRT only when the speaker changes" : "on every line"],
     ["Timestamps in TXT", !fmts.includes("txt") ? "TXT only (not exported)" : o.txt_timestamps ? "on" : "off"],
     ["Hidden speakers", hidden.length ? `${hidden.join(", ")} (left out)` : "none"],
-    ["Lines marked edited", edited.toLocaleString()],
+    ["Lines edited, added or retimed", changed.toLocaleString()],
   ];
   const skip = el("input", { type: "checkbox" });
   const dlg = el("dialog", { className: "export-summary" },
@@ -1840,13 +1864,26 @@ function pollJob(jobId, runBtn) {
 // how sure Auto-detect is of the language, and how much of that track is transcribed. The page says
 // which is which. A language chosen by hand comes with no certainty.
 const sayCertainty = (note) => note.replace(/\d+%/g, "$& sure");
+window.sayCertainty = sayCertainty;
+// Only the places where the server puts the certainty are touched, so a percent in a speaker's or a
+// file's name, a download's progress or a question's own "97% sure" stays as it is.
 function labelPercents(msg) {
-  if (!msg.startsWith("Transcribing track ")) return msg;
-  const parts = msg.split(" · ");   // "Transcribing track 1/2", the speaker, [what was detected], the share done
-  if (parts.length > 3) parts[parts.length - 2] = sayCertainty(parts.at(-2));
-  if (parts.length > 2) parts[parts.length - 1] = parts.at(-1).replace(/^\d+%$/, "$& transcribed");
-  return parts.join(" · ");
+  const parts = msg.split(" · ");
+  // A finished Batch row: "done in 8s", then what was detected.
+  if (/^(done in |reused saved result$)/i.test(parts[0])) return [parts[0], ...parts.slice(1).map(sayCertainty)].join(" · ");
+  // "Transcribing track 1/2", the speaker, [what was detected], the share done.
+  if (/^Transcribing track \d+\/\d+$/.test(parts[0])) {
+    if (parts.length > 3) parts[parts.length - 2] = sayCertainty(parts.at(-2));
+    if (parts.length > 2) parts[parts.length - 1] = parts.at(-1).replace(/^\d+%$/, "$& transcribed");
+    return parts.join(" · ");
+  }
+  // A Batch file, [its name], "track 1/2", the speaker, [what was detected], […]
+  const at = parts.findIndex((p) => /^track \d+\/\d+$/.test(p)) + 2;
+  if (at > 1 && at < parts.length) parts[at] = sayCertainty(parts[at]);
+  // Label Track: "Transcribing Speaker 1 (1/2)", [what was detected].
+  return parts.join(" · ").replace(/^(Transcribing .*\(\d+\/\d+\) · [^·]+ \d+%)$/, "$1 sure");
 }
+window.labelPercents = labelPercents;
 
 // Map a progress message to its pipeline stage so the stepper can light up.
 function stageOf(msg) {
@@ -2599,9 +2636,12 @@ function pollBatch(id, btn, reveal = false) {
   cancelBtn.style.display = ""; cancelBtn.disabled = false; cancelBtn.textContent = "Cancel batch";
   retryBtn.style.display = "none";
   const controlErr = (msg) => { runErr.textContent = msg; };
+  let canceling = false;                               // a cancel is under way: Pause is off too
   cancelBtn.onclick = async () => {
+    canceling = pauseBtn.disabled = true;
     cancelBtn.disabled = true; cancelBtn.textContent = "Canceling…";
     if (!await sendControl(`/api/batch/${id}/cancel`, "cancel the batch", controlErr)) {
+      canceling = pauseBtn.disabled = false;
       cancelBtn.disabled = false; cancelBtn.textContent = "Cancel batch";
     }
   };
@@ -2612,7 +2652,7 @@ function pollBatch(id, btn, reveal = false) {
     const action = paused ? "resume" : "pause";        // toggle against the known state
     pauseBtn.textContent = paused ? "Resuming…" : "Pausing…";
     if (!await sendControl(`/api/batch/${id}/${action}`, `${action} the batch`, controlErr)) {
-      pauseBtn.disabled = false; pauseBtn.textContent = paused ? "Resume" : "Pause";
+      pauseBtn.disabled = canceling; pauseBtn.textContent = paused ? "Resume" : "Pause";
     }
   };
   const finish = () => {
@@ -2637,7 +2677,7 @@ function pollBatch(id, btn, reveal = false) {
     if (reveal) { reveal = false; $("#batch-folded").scrollIntoView({ block: "nearest" }); }
     showQuestion(pauseBtn.parentElement, b.question, `/api/batch/${id}/answer`);
     paused = !!b.paused;                                // sync the toggle to the server
-    pauseBtn.disabled = false;
+    pauseBtn.disabled = canceling;
     pauseBtn.textContent = b.paused ? "Resume" : "Pause";
     if (b.status === "done" || b.status === "canceled") {
       refreshCacheStats();
@@ -2712,11 +2752,16 @@ function renderBatchStatus(b, id, btn) {
   batchSingle = total === 1;
 
   // Audio totals make the % concrete: it's measured by audio length × tracks, so show how much of
-  // that total has been transcribed vs the whole (e.g. "2h 44m / 7h 24m audio").
+  // that total has been transcribed vs the whole, said to be per track, and the recordings' own
+  // length, each counted once (e.g. "2h 44m / 7h 24m of track audio · recordings 2h 28m").
   const totalWeight = b.projects.reduce((a, p) => a + (p.weight || 0), 0);
   const doneWeight = b.projects.reduce((a, p) => a + (p.weight || 0) * (p.progress || 0), 0);
-  const audioText = totalWeight > 0
-    ? ` · ${fmtElapsed(doneWeight)} / ${fmtElapsed(totalWeight)} audio` : "";
+  const length = b.projects.reduce((a, p) => a + (p.duration || 0), 0);
+  const recordings = b.projects.reduce((a, p) => a + (p.sources || 0), 0) === 1 ? "recording" : "recordings";
+  const audio = totalWeight > 0 ? [`${fmtElapsed(doneWeight)} / ${fmtElapsed(totalWeight)} of track audio`] : [];
+  if (length > 0) audio.push(`${recordings} ${fmtElapsed(length)}`);
+  // Non-breaking spaces: in a narrow window the two figures move to the next line together, whole.
+  const audioText = audio.length ? ` · ${audio.join(" · ").replaceAll(" ", "\u00a0")}` : "";
 
   const pauseText = (b.paused && !ended)
     ? (b.gpu_freed ? "  ·  Paused · GPU released" : "  ·  Pausing… (finishing the current track)")
@@ -2907,10 +2952,10 @@ function projectDetail(p, meta, pct) {
   if (p.error) return el("div", { className: "bi-msg bi-err" }, icon("warn", 13), " " + p.error);
   if (p.status === "done") {
     return el("div", { className: "bi-msg muted",
-      textContent: `${capFirst(p.message || "done")}${p.output_dir ? " · " + p.output_dir : ""}` });
+      textContent: `${labelPercents(capFirst(p.message || "done"))}${p.output_dir ? " · " + p.output_dir : ""}` });
   }
   if (p.status === "running") {
-    return el("div", { className: "bi-msg muted", textContent: `${pct}% · ${p.message || ""}` });
+    return el("div", { className: "bi-msg muted", textContent: `${pct}% · ${labelPercents(p.message || "")}` });
   }
   return el("div", { className: "bi-msg muted", textContent: capFirst(p.message || meta.label) });
 }
@@ -3020,8 +3065,8 @@ function fileActionBtn(f, pidx, fidx, id, btn, ended) {
 
 function fileDetailText(f, meta, pct) {
   return f.error ? f.error
-    : (f.status === "done" ? capFirst(f.message || "done")
-       : (f.status === "running" ? `${pct}% · ${f.message || ""}` : capFirst(f.message || meta.label)));
+    : (f.status === "done" ? labelPercents(capFirst(f.message || "done"))
+       : (f.status === "running" ? `${pct}% · ${labelPercents(f.message || "")}` : capFirst(f.message || meta.label)));
 }
 
 // Per-file read-vs-GPU split, shown once extraction has been measured (running or done): the real

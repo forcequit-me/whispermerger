@@ -719,9 +719,12 @@ function poll(jobId, btn, speakerCount) {
   // A refused Pause, Resume or Cancel: on a line under the bar and its buttons (no room beside them).
   const controlErr = (msg) => window.showError($("#label-progress .progress-line"), msg, "div");
   controlErr("");
+  let canceling = false;                               // a cancel is under way: Pause is off too
   cancelBtn.onclick = async () => {
+    canceling = pauseBtn.disabled = true;
     cancelBtn.disabled = true; cancelBtn.textContent = "Canceling…";
     if (!await window.sendControl(`/api/cancel/${jobId}`, "cancel", controlErr)) {
+      canceling = pauseBtn.disabled = false;
       cancelBtn.disabled = false; cancelBtn.textContent = "Cancel";
     }
   };
@@ -730,7 +733,7 @@ function poll(jobId, btn, speakerCount) {
     const action = paused ? "resume" : "pause";
     pauseBtn.textContent = paused ? "Resuming…" : "Pausing…";
     if (!await window.sendControl(`/api/${action}/${jobId}`, action, controlErr)) {
-      pauseBtn.disabled = false; pauseBtn.textContent = paused ? "Resume" : "Pause";
+      pauseBtn.disabled = canceling; pauseBtn.textContent = paused ? "Resume" : "Pause";
     }
   };
   const finish = () => {
@@ -755,9 +758,9 @@ function poll(jobId, btn, speakerCount) {
       setTimeout(tick, 1200); return;
     }
     paused = !!p.paused;
-    pauseBtn.disabled = false;
+    pauseBtn.disabled = canceling;
     pauseBtn.textContent = paused ? "Resume" : "Pause";
-    const msg = (p.paused && !p.gpu_freed) ? "Pausing… (finishing the current speaker)" : window.capFirst(p.message || p.status);
+    const msg = (p.paused && !p.gpu_freed) ? "Pausing… (finishing the current speaker)" : window.labelPercents(window.capFirst(p.message || p.status));
     setLabelBar(p.progress, msg + (p.elapsed ? " · " + window.fmtElapsed(p.elapsed) : ""));
     window.showQuestion($("#label-progress-msg"), p.question, `/api/answer/${jobId}`);
     if (p.status === "done") {
@@ -777,8 +780,8 @@ function poll(jobId, btn, speakerCount) {
         const preview = { file_id: activeFileId, duration: activeDuration, trackOf: new Proxy({}, { get: () => t }),
                           renew: async () => { await window.renewFile(active); preview.file_id = activeFileId; } };
         window.renderEditor($("#editor-label"), merged, preview);
-        // One line, as on Transcribe & Merge: "Done in 8s · 2 speakers · English 97%" (what Auto-detect chose).
-        setLabelBar(1, `${p.reused ? "Reused saved result" : `Done in ${window.fmtElapsed(p.elapsed)}`} · ${speakerCount} speaker${speakerCount === 1 ? "" : "s"}${p.language ? " · " + p.language : ""}`);
+        // One line, as on Transcribe & Merge: "Done in 8s · 2 speakers · English 97% sure" (what Auto-detect chose).
+        setLabelBar(1, `${p.reused ? "Reused saved result" : `Done in ${window.fmtElapsed(p.elapsed)}`} · ${speakerCount} speaker${speakerCount === 1 ? "" : "s"}${p.language ? " · " + window.sayCertainty(p.language) : ""}`);
         $("#label-progress").classList.add("finished");
       } catch (e) { $("#label-result-panel").style.display = "none"; setLabelBar(1, window.failText("show the result", e.message), true); }
       finish();
