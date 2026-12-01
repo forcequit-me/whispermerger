@@ -268,7 +268,7 @@ is wrong.
 ### Navigation
 - **Tabs** in the header: ghost pill buttons, muted at rest, raised-surface + hairline + primary
   text when active. Four tabs (Batch, Transcribe & Merge, Label Track, Edit Transcript). No
-  underline, no accent bar.
+  underline, no accent bar. A reload opens the tab that was open last (Batch at first).
 
 ### Confirm Box
 - **Use:** every "are you sure?" question (Clear cache, Shutdown, Remove speaker, Detect again,

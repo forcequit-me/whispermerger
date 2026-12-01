@@ -101,6 +101,7 @@ class ProjectStatus:
     message: str = ""
     weight: float = 0.0                          # total audio seconds × tracks (for batch weighting)
     sources: int = 0                             # how many source files it has
+    duration: float = 0.0                        # their total length, each counted once (not per track)
     tracks: int = 0                              # selected tracks over all its files
     transcribed: int = 0                         # tracks finished (and cached) in this run, joined projects
     output_dir: Optional[str] = None
@@ -715,6 +716,7 @@ class BatchRegistry:
         batch = BatchStatus(
             id=uuid.uuid4().hex,
             projects=[ProjectStatus(name=p.name, weight=_project_weight(p), sources=len(p.prepared),
+                                    duration=sum(x.input.duration for x in p.prepared),
                                     tracks=sum(_selected_count(x) for x in p.prepared),
                                     files=_file_statuses(p))
                       for p in projects])
