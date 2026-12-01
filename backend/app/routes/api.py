@@ -290,6 +290,7 @@ class ProjectStatusOut(BaseModel):
     message: str
     weight: float = 0.0                       # total audio-seconds × tracks (what the % is measured against)
     sources: int = 0                          # how many source files it has
+    duration: float = 0.0                     # their total length in seconds, each counted once
     files_done: int = 0                       # of those, how many ended done, failed and canceled
     files_failed: int = 0                     # (a joined project counts as every file in it)
     files_canceled: int = 0
@@ -1006,6 +1007,7 @@ def _batch_out(batch) -> BatchStatusOut:
         gpu_freed=batch.gpu_freed, question=batch.question,
         projects=[ProjectStatusOut(name=p.name, status=p.status.value, progress=p.progress,
                                    message=p.message, weight=p.weight, sources=p.sources,
+                                   duration=p.duration,
                                    **{f"files_{k}": n for k, n in source_counts(p).items()},
                                    elapsed=p.elapsed,
                                    output_dir=p.output_dir, error=p.error,
