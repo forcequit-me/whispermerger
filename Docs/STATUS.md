@@ -3820,6 +3820,39 @@ machine can slow them the same way. The batch Ctrl+C test would not notice if Ct
 batch (a cancel lands a moment after its check). Not changed: neither was on the list.
 
 
+## Seven small faults from a hands-on test (2026-12-01)
+
+- **Export's "Choose folder…" threw a script error and opened no picker** (Transcribe & Merge and
+  Edit Transcript). `app.js` declared `pickFolder` twice, and Batch's "add a folder to this project"
+  replaced the Export panel's picker. Batch's is now `addFolder`. A scan of both page scripts with a
+  JavaScript parser (every scope, and repeated object keys) found no other name declared twice;
+  `$` and `el` exist in both files on purpose (the Label Track module has its own).
+- **Export summary:** line counts have the thousands separator ("1,193"): Lines, Lines marked
+  edited, Line times, and the no-timing warning.
+- **Transcribe & Merge's progress line** read "English 100% · 100%". It now reads "English 100%
+  sure · 100% transcribed", and ends "Done in 8s · 2 tracks · English 100% sure". Page only; the
+  server's messages are unchanged. A language chosen by hand gets no certainty from the server, so
+  none is shown. Label Track and Batch still read "English 97%".
+- **Batch's output folder showed forward slashes.** The folder picker now returns the system's own
+  form; "none chosen" is still empty. It serves Choose folder (Batch and Export) and Add folder
+  (whose file paths were already normalised).
+- **Batch merge settings:** "Bleed similarity" and "Bleed loudness ratio" read as one. That row's
+  fields are now 22 px apart instead of 12.
+- **"Max lines" hint:** now "Most lines per subtitle", narrow enough to fit under the 120 px box
+  (the old one was a few pixels wider than the box). The cut-off was not reproduced here.
+- **Pause stayed pressable while "Canceling…"** on Transcribe & Merge. It is now off until the run
+  ends, or the cancel is refused. Label Track's Pause behaves as before and has the same fault.
+
+Checked: `node --check` on both page scripts; 606 tests pass (two new, GPU-free, for the picker's
+path form). In Edge, headless and muted, own server on its own port with both native pickers stubbed,
+and picker and run requests answered in the browser with made-up data: Choose folder fills the Folder
+box on both editors with no error (the previous script fails the same step); the running, canceled
+and done lines; Cancel refused and accepted, including while paused; the summary counts; Batch's Add
+folder and Choose folder. Both settings rows and the Export panel at 1440, 1100 and 700 px, and a
+sweep from 480 to 1700 px at 100, 125 and 150 % scaling found no cut-off or covered caption or help
+line. Not checked: a real transcription, and the real Windows folder window.
+
+
 ## A file that isn't a recording, a Batch file being canceled, a line added after the last (2026-12-01)
 
 **A file with no audio is refused where it is added.** Before, a text file renamed `.mp4` was added
