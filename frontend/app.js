@@ -323,8 +323,10 @@ async function cutOffByShutdown() {
       .filter(([n]) => n).map(([n, one, many = `${one}s`]) => `${n} ${n === 1 ? one : many}`);
     if (!parts.length) return "";
     const one = downloading.length === 1;
-    // A lone download is named, with how far it got (not its speed or why it is retrying).
-    if (one) parts[parts.length - 1] += ` (${downloading[0].model}, ${downloading[0].progress.split(" · ")[0]})`;
+    // A lone download is named as the Models tab names it (not by the server's id; left out while
+    // the model list isn't in yet), with how far it got (not its speed or why it is retrying).
+    if (one) parts[parts.length - 1] += ` (${[downloadNames[downloading[0].model],
+      downloading[0].progress.split(" · ")[0]].filter(Boolean).join(", ")})`;
     const last = parts.pop();
     const lines = [`Not finished yet: ${parts.length ? `${parts.join(", ")} and ${last}` : last}.`];
     if (runs.length) lines.push(`The run${runs.length === 1 ? "" : "s"} will be lost and can't be resumed.`
@@ -706,6 +708,7 @@ function buildWaveform(container, preview) {
   let scrollRaf = 0;
   scroller.onscroll = () => {
     kept.scroll = scroller.scrollLeft;
+    loadOverview();
     if (!scrollRaf) scrollRaf = requestAnimationFrame(() => { scrollRaf = 0; draw(); });
   };
   new ResizeObserver(() => { layout(); draw(); }).observe(scroller);
@@ -718,23 +721,42 @@ function buildWaveform(container, preview) {
   };
 
   const HINT = "click to play · zoom for precision";
-  // A line or a moment that can't play says why here; the next try puts the hint back.
-  container._say = (msg) => {
-    status.textContent = msg || (kept.over ? HINT : status.textContent);
-    status.classList.toggle("err", !!msg);
+  const note = (text, err = false) => { status.textContent = text; status.classList.toggle("err", err); };
+  // The whole-file overview gives the length and the first drawing. While it is missing (the server
+  // is stopped or slow, or refuses), the line says why and it is asked for again: by itself, for as
+  // long as this waveform is on the page, and at once when the waveform is zoomed or scrolled.
+  let asking = false, retry = 0, refusals = 0, why = ["loading waveform…"];
+  const showOverview = () => { note(HINT); layout(); draw(); };
+  const loadOverview = () => {
+    if (asking || kept.over) return;
+    asking = true;
+    clearTimeout(retry);
+    withFiles([preview], () => fetch(`/api/peaks/${preview.file_id}?buckets=4000`))
+      .then(async (r) => { if (!r.ok) throw new Refusal(await errorText(r)); return r.json(); })
+      .then((d) => {
+        duration = kept.duration = d.duration || duration;
+        kept.over = { from: 0, to: d.end ?? duration, peaks: d.peaks || [], grain: d.grain || duration };
+        showOverview();
+      }, (e) => {
+        if (kept.over) return showOverview();   // got meanwhile, by the waveform drawn before this one
+        const refused = e instanceof Refusal;
+        why = refused ? [failText("draw the waveform", e.message), true] : [waitingText(e, 0), serverGone(e)];
+        note(...why);
+        // A stopped or busy server is asked again soon; one that refuses, less and less often.
+        retry = setTimeout(() => { if (scroller.isConnected) loadOverview(); },
+          refused ? Math.min(30000, 2000 * 2 ** refusals++) : 1500);
+      })
+      .finally(() => { asking = false; });
   };
-  if (kept.over) status.textContent = HINT;
-  else withFiles([preview], () => fetch(`/api/peaks/${preview.file_id}?buckets=4000`))
-    .then((r) => (r.ok ? r.json() : Promise.reject()))
-    .then((d) => {
-      duration = kept.duration = d.duration || duration;
-      kept.over = { from: 0, to: d.end ?? duration, peaks: d.peaks || [], grain: d.grain || duration };
-      status.textContent = HINT; layout(); draw();
-    })
-    .catch((e) => {
-      if (e instanceof Refusal) { status.textContent = failText("draw the waveform", e.message); status.classList.add("err"); }
-      else status.textContent = "waveform unavailable";
-    });
+  // A line or a moment that can't play says why here; the next try puts back what was there.
+  container._say = (msg) => {
+    if (msg) note(msg, true);
+    else if (kept.over) note(HINT);
+    else note(...why);
+  };
+  if (kept.over) note(HINT);
+  else loadOverview();
+  scroller.addEventListener("wheel", loadOverview, { passive: true });   // too narrow to scroll until it has a length
 
   canvas.onclick = (e) => {
     const t0 = (scroller.scrollLeft + e.clientX - canvas.getBoundingClientRect().left) / pps;
@@ -753,8 +775,9 @@ function buildWaveform(container, preview) {
     const mid = (scroller.scrollLeft + vw / 2) / pps;
     kept.zoom = zmax ** (+zoom.value / 1000);
     layout(); scroller.scrollLeft = mid * pps - vw / 2; draw();
+    loadOverview();
   };
-  vzoom.oninput = () => { kept.amp = +vzoom.value; drawWave(); };
+  vzoom.oninput = () => { kept.amp = +vzoom.value; drawWave(); loadOverview(); };
 
   // Multi-track source: a line's ▶ can play just that speaker's mic, or every track mixed.
   const tracks = new Set(Object.values(preview.trackOf || {}).filter((t) => t != null));
@@ -2071,39 +2094,45 @@ function parseSrtTime(v) {
   return +m[1] * 3600 + +m[2] * 60 + +m[3] + +(`0.${m[4]}`);
 }
 
-// Pull a leading "Name: " speaker label off a line (as written by show_speakers exports).
-function splitSpeaker(s) {
-  const m = s.match(/^([^:]{1,40}):\s(.*)$/);
-  return m ? { speaker: m[1].trim(), text: m[2] } : { speaker: "Speaker", text: s };
+// The transcript lines of rows [start, end, body, flags], each body's leading "Name: " speaker
+// label (as written by show_speakers exports) pulled off. A line with no text is written "Name: ",
+// read here as just "Name:"; a line's whole text can be "Listen:" too, so that is a speaker only
+// when another line of the file has that name.
+function speakerLines(rows) {
+  const named = rows.map(([, , body]) => body.match(/^([^:]{1,40}):\s(.*)$/));
+  const names = new Set(named.filter(Boolean).map((m) => m[1].trim()));
+  return rows.map(([start, end, body, flags = []], i) => {
+    const alone = body.match(/^([^:]{1,40}):$/);
+    const [speaker, text] = named[i] ? [named[i][1].trim(), named[i][2]]
+      : alone && names.has(alone[1].trim()) ? [alone[1].trim(), ""] : ["Speaker", body];
+    return { speaker, start, end, text, words: [], flags };
+  });
 }
 
 function parseSrt(text) {
-  const segs = [];
+  const rows = [];
   for (const block of text.replace(/\r/g, "").split(/\n\s*\n/)) {
     const lines = block.split("\n").filter((l) => l.trim() !== "");
     if (!lines.length) continue;
     let i = /^\d+$/.test(lines[0].trim()) ? 1 : 0;   // optional cue-index line
     const tc = lines[i] && lines[i].match(/(.+?)\s*-->\s*(.+)/);
     if (!tc) continue;
-    const { speaker, text: t } = splitSpeaker(lines.slice(i + 1).join(" ").trim());
-    segs.push({ speaker, start: parseSrtTime(tc[1]), end: parseSrtTime(tc[2]), text: t, words: [], flags: [] });
+    rows.push([parseSrtTime(tc[1]), parseSrtTime(tc[2]), lines.slice(i + 1).join(" ").trim()]);
   }
-  return segs;
+  return speakerLines(rows);
 }
 
 // A line without "[start --> end]" (TXT exported with timestamps off) loads at 0 with the
 // "no_timing" flag, so it can be edited and timed by hand.
 function parseTxt(text) {
-  const segs = [];
+  const rows = [];
   for (const raw of text.replace(/\r/g, "").split("\n")) {
     const line = raw.trim();
     if (!line) continue;
     const m = line.match(/^\[(.+?)\s*-->\s*(.+?)\]\s*(.*)$/);
-    const { speaker, text: t } = splitSpeaker(m ? m[3] : line);
-    segs.push({ speaker, start: m ? parseSrtTime(m[1]) : 0, end: m ? parseSrtTime(m[2]) : 0, text: t,
-      words: [], flags: m ? [] : ["no_timing"] });
+    rows.push(m ? [parseSrtTime(m[1]), parseSrtTime(m[2]), m[3]] : [0, 0, line, ["no_timing"]]);
   }
-  return segs;
+  return speakerLines(rows);
 }
 
 // Minimal RFC-4180 reader (handles quoted fields with commas/newlines/"" escapes).
@@ -2827,14 +2856,25 @@ function renderBatchStatus(b, id, btn) {
   });
 }
 
+// A row's X is off for as long as the row is canceling, also when its project or the whole batch
+// was canceled. It is changed only when the server's answer changes, so an X just pressed stays off
+// while an answer from before the press still comes in.
+function syncCancel(x, row, title) {
+  const on = String(!!row.canceling);
+  if (x.dataset.canceling === on) return;
+  x.dataset.canceling = on;
+  x.disabled = !!row.canceling;
+  x.title = row.canceling ? "Canceling…" : title;
+}
+
 // Project action control: Cancel while active (queued/running) — the queue continues; Restart once
 // finished (re-runs mid-batch by queuing until the GPU frees, or immediately if the batch ended).
 // data-kind lets the in-place updater swap it only when the active↔finished state actually flips.
 function projectActionBtn(p, i, id, btn, ended) {
   if (p.status === "running" || p.status === "queued") {
-    const cancel = el("button", { className: "ghost icon-only bi-act", title: p.canceling ? "Canceling…" : "Cancel this item",
-      disabled: !!p.canceling }, icon("close"));
+    const cancel = el("button", { className: "ghost icon-only bi-act" }, icon("close"));
     cancel.dataset.kind = "cancel";
+    syncCancel(cancel, p, "Cancel this item");
     cancel.onclick = async () => {
       cancel.disabled = true; cancel.title = "Canceling…";
       try {
@@ -2955,7 +2995,7 @@ function projectDetail(p, meta, pct) {
       textContent: `${labelPercents(capFirst(p.message || "done"))}${p.output_dir ? " · " + p.output_dir : ""}` });
   }
   if (p.status === "running") {
-    return el("div", { className: "bi-msg muted", textContent: `${pct}% · ${labelPercents(p.message || "")}` });
+    return el("div", { className: "bi-msg muted", textContent: `${pct}% done · ${labelPercents(p.message || "")}` });
   }
   return el("div", { className: "bi-msg muted", textContent: capFirst(p.message || meta.label) });
 }
@@ -3008,7 +3048,7 @@ function updateBatchItem(card, p, i, id, btn, ended) {
   if (!act || act.dataset.kind !== wantKind) {             // only swap when active↔finished flips
     const fresh = projectActionBtn(p, i, id, btn, ended);
     if (act) act.replaceWith(fresh); else head.append(fresh);
-  }
+  } else if (wantKind === "cancel") syncCancel(act, p, "Cancel this item");
 
   const files = card.querySelector(".batch-files");        // the scroll container — must survive
   card.querySelectorAll(":scope > .bi-bar, :scope > .bi-msg").forEach((c) => c.remove());
@@ -3028,9 +3068,9 @@ function updateBatchItem(card, p, i, id, btn, ended) {
 // File action control (Cancel while active / Restart once finished), data-kind tagged for in-place swap.
 function fileActionBtn(f, pidx, fidx, id, btn, ended) {
   if (f.status === "running" || f.status === "queued") {
-    const cancel = el("button", { className: "ghost icon-only bi-act", title: f.canceling ? "Canceling…" : "Cancel this file",
-      disabled: !!f.canceling }, icon("close"));
+    const cancel = el("button", { className: "ghost icon-only bi-act" }, icon("close"));
     cancel.dataset.kind = "cancel";
+    syncCancel(cancel, f, "Cancel this file");
     cancel.onclick = async () => {
       cancel.disabled = true; cancel.title = "Canceling…";
       try {
@@ -3066,7 +3106,7 @@ function fileActionBtn(f, pidx, fidx, id, btn, ended) {
 function fileDetailText(f, meta, pct) {
   return f.error ? f.error
     : (f.status === "done" ? labelPercents(capFirst(f.message || "done"))
-       : (f.status === "running" ? `${pct}% · ${labelPercents(f.message || "")}` : capFirst(f.message || meta.label)));
+       : (f.status === "running" ? `${pct}% done · ${labelPercents(f.message || "")}` : capFirst(f.message || meta.label)));
 }
 
 // Per-file read-vs-GPU split, shown once extraction has been measured (running or done): the real
@@ -3148,7 +3188,7 @@ function updateBatchFile(row, f, pidx, fidx, id, btn, ended) {
   if (!act || act.dataset.kind !== wantKind) {             // only swap when active↔finished flips
     const fresh = fileActionBtn(f, pidx, fidx, id, btn, ended);
     if (act) act.replaceWith(fresh); else head.append(fresh);
-  }
+  } else if (wantKind === "cancel") syncCancel(act, f, "Cancel this file");
 
   let tl = row.querySelector(".bf-timing");
   const tlText = fileTiming(f);
@@ -3297,13 +3337,14 @@ function renderGroup(kind, models, free) {
 }
 
 const modelNames = {};   // short name -> display name, for the benchmark table
+const downloadNames = {};   // model id ("align:de") -> display name, for the Shutdown box
 
 // Speech models grouped by what they cover; the catalog is already in this order.
 const speechGroup = (m) => m.info.for_language ? "One language"
   : m.info.languages === "English only" ? "English only" : `Multilingual · ${m.info.languages}`;
 
 function renderModels(data) {
-  data.models.forEach((m) => { if (m.kind === "whisper") modelNames[m.id.slice(8)] = m.name; });
+  data.models.forEach((m) => { downloadNames[m.id] = m.name; if (m.kind === "whisper") modelNames[m.id.slice(8)] = m.name; });
   const w = $("#models-whisper"), a = $("#models-align");
   w.innerHTML = a.innerHTML = "";
   let group = null;

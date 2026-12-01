@@ -249,7 +249,7 @@ is wrong.
 - **Status chips** (Batch): running → blue, done → green, failed → red, queued and canceled → muted
   grey. A project that finished with failed or canceled files says how many are done ("1 of 3
   done"): red when one failed, grey when they were only canceled. From a row's cancel until it has
-  really stopped, its chip reads "Canceling…", grey like canceled.
+  really stopped, its chip reads "Canceling…", grey like canceled, and its own X is off.
 
 ### Cards / Containers
 - **Panel** is the only container. Corner 10px, panel surface (#1c1f26), 1px hairline border, 16px
@@ -298,7 +298,11 @@ is wrong.
   canceled reads "Canceled · …" (grey), on every tab. Transcribe & Merge, Label Track and Batch say
   what their percentages are: "English 97% sure" wherever Auto-detect's choice is shown (running
   lines, file rows, Done lines), and "45% transcribed" for the share of a track done where it follows
-  that while running. A language chosen by hand shows no certainty.
+  that while running. A running Batch row's own progress leads its line as "45% done". A language
+  chosen by hand shows no certainty. The editor's waveform, while its overview can't be fetched, says
+  so on the line beside "Waveform" in the same words ("The server isn't running: start it again. This
+  page keeps waiting for it." in red, or "Couldn't draw the waveform: <reason>." when the server
+  refuses), and asks again by itself and whenever the waveform is zoomed or scrolled.
 - **Not errors:** progress notes ("Scanning folder…", "Pausing… (finishing the current track)")
   stay muted grey.
 
