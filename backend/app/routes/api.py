@@ -29,7 +29,7 @@ from ..batch import STOPPING, ProjectInput, Status, _RunSpec, canceling, run_bat
 from ..diarize import detect_speech, transcribe_regions
 from ..export import ExportOptions, export_times, to_csv, to_json, to_srt, to_txt
 from ..extract import (compute_peaks, concat_wavs, extract_clip, extract_sample, extract_track,
-                       fine_peaks, peaks_window)
+                       fine_peaks, peaks_window, stop_all as stop_extractions)
 from ..jobs import WAITING_ANSWER, JobCancelled, JobStatus, canceled_message
 from ..merge import BackchannelRender, MergeOptions
 from ..models import InputSource, MergedOutput, Track
@@ -52,10 +52,13 @@ router = APIRouter(dependencies=[Depends(_not_stopping)])
 @router.post("/shutdown")
 def shutdown(request: Request) -> dict:
     """Stop the local server from the web UI / Shutdown.bat. Hard exit on a background thread
-    after the response flushes — safe here because temp working files are wiped on next startup."""
+    after the response flushes — safe here because temp working files are wiped on next startup.
+    An audio extraction still running is ended first, with what it had written: its ffmpeg would
+    otherwise run on after the server, to the end of the file."""
     request.app.state.stopping = True
     def _die() -> None:
         time.sleep(0.3)
+        stop_extractions()
         os._exit(0)
     threading.Thread(target=_die, daemon=True).start()
     return {"stopping": True}
@@ -756,7 +759,8 @@ def transcribe(request: Request, body: TranscribeRequest) -> JobCreated:
             return out
 
         try:
-            return run_merge_pipeline(prepared, fn, options=options, progress_cb=progress)
+            return run_merge_pipeline(prepared, fn, options=options, progress_cb=progress,
+                                      cancel_pending=job.cancel_requested)
         except JobCancelled:
             if done:
                 raise JobCancelled(canceled_message(len(done), sum(
@@ -808,7 +812,8 @@ def save_result(request: Request, job_id: str, body: MergedOutput) -> MergedOutp
 @router.post("/cancel/{job_id}")
 def cancel_job(request: Request, job_id: str) -> dict:
     """Request job cancellation — takes effect at the next checkpoint: the next chunk of a track
-    being transcribed, or the end of its word timing (Label Track: the speaker, Benchmark: the model)."""
+    being transcribed, or the end of its word timing (Label Track: the speaker, Benchmark: the model).
+    An audio extraction in progress (its own or the next file's, extracted ahead) stops at once."""
     job = request.app.state.jobs.get(job_id)
     if job is None:
         raise HTTPException(404, "unknown job")
@@ -1034,8 +1039,8 @@ def batch_status(request: Request, batch_id: str) -> BatchStatusOut:
 @router.post("/batch/{batch_id}/cancel")
 def cancel_batch(request: Request, batch_id: str) -> dict:
     """Request batch cancellation — the track being transcribed stops at its next chunk (word
-    timing: at the end of the track); nothing of the item in progress is written, and the
-    remaining projects are marked canceled."""
+    timing: at the end of the track), an audio extraction stops at once; nothing of the item in
+    progress is written, and the remaining projects are marked canceled."""
     if not request.app.state.batches.cancel(batch_id):
         raise HTTPException(404, "unknown batch")
     return {"canceling": True}
@@ -1072,8 +1077,8 @@ def resume_batch(request: Request, batch_id: str) -> dict:
 @router.post("/batch/{batch_id}/project/{idx}/cancel")
 def cancel_batch_project(request: Request, batch_id: str, idx: int) -> dict:
     """Cancel one project in a batch — its track being transcribed stops at the next chunk (word
-    timing: at the end of the track), that project is marked canceled, and the queue continues to
-    the next project (unlike whole-batch cancel)."""
+    timing: at the end of the track), an audio extraction of it stops at once, that project is
+    marked canceled, and the queue continues to the next project (unlike whole-batch cancel)."""
     if not request.app.state.batches.cancel_project(batch_id, idx):
         raise HTTPException(404, "unknown batch or project")
     return {"canceling": True}
@@ -1082,7 +1087,8 @@ def cancel_batch_project(request: Request, batch_id: str, idx: int) -> dict:
 @router.post("/batch/{batch_id}/project/{pidx}/file/{fidx}/cancel")
 def cancel_batch_file(request: Request, batch_id: str, pidx: int, fidx: int) -> dict:
     """Cancel one file inside a per-file project — its track being transcribed stops at the next
-    chunk (word timing: at the end of the track), nothing of it is written, and the other files
+    chunk (word timing: at the end of the track), its audio extraction (also one ahead of time,
+    while another file transcribes) stops at once, nothing of it is written, and the other files
     keep going."""
     if not request.app.state.batches.cancel_file(batch_id, pidx, fidx):
         raise HTTPException(404, "unknown batch / project / file")

@@ -79,9 +79,15 @@ class Job:
     _answers: dict = field(default_factory=dict, repr=False)   # detected language -> (choice, language)
 
     def cancel(self) -> None:
-        """Request cancellation; takes effect at the next progress checkpoint (stage boundary)."""
+        """Request cancellation; takes effect at the next progress checkpoint (stage boundary), and
+        an audio extraction in progress stops at once (see cancel_requested)."""
         self._cancel.set()
         self._wake.set()                          # wake a paused job so it can unwind
+
+    def cancel_requested(self) -> bool:
+        """Whether a cancel was asked, without stopping for a pause as the progress checkpoint does:
+        what a running audio extraction asks, so a cancel ends it at once and a pause waits for it."""
+        return self._cancel.is_set()
 
     def pause(self) -> None:
         """Request a pause; takes effect at the next progress checkpoint outside the GPU turn (the

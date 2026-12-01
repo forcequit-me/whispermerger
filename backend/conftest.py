@@ -40,7 +40,7 @@ def audio_extracted_up_front(two_stream_file, tmp_path, monkeypatch):
     from app.extract import extract_tracks
     made = extract_tracks(two_stream_file, [0, 1], tmp_path / "extracted_up_front")
 
-    def copy(src, indices, dest):
+    def copy(src, indices, dest, stop=None):
         assert Path(src) == two_stream_file
         return {ti: Path(shutil.copy(made[ti], Path(dest) / f"track_{ti}.wav")) for ti in indices}
 
