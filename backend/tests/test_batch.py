@@ -319,10 +319,10 @@ def test_per_file_extract_seconds_is_real_ffmpeg_even_when_prefetched(two_stream
         return _stub(_wav)
     took = []                                                 # each extraction's own time, in order
     real_extract = pipeline._extract_into
-    def timed_extract(tmpdir, p):
+    def timed_extract(tmpdir, p, stop):
         t0 = _t.perf_counter()
         try:
-            return real_extract(tmpdir, p)
+            return real_extract(tmpdir, p, stop)
         finally:
             took.append(_t.perf_counter() - t0)
     monkeypatch.setattr(pipeline, "_extract_into", timed_extract)

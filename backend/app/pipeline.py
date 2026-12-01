@@ -10,12 +10,13 @@ from __future__ import annotations
 
 import shutil
 import tempfile
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional
 
-from .extract import extract_ahead, extract_tracks, loudness_profile, span_rms
+from .extract import ExtractionStopped, extract_ahead, extract_tracks, loudness_profile, span_rms
 from .merge import MergeOptions, merge
 from .models import InputSource, MergedOutput
 from .silence import NUMBER_REACH, TrackSilence
@@ -69,13 +70,32 @@ def _bleed_from(sources: list[InputSource]) -> list[list[int]]:
             for n, src in enumerate(sources) for t in src.tracks if t.selected]
 
 
-def _extract_into(tmpdir: Path, p: "PreparedSource") -> dict:
+def _extract_into(tmpdir: Path, p: "PreparedSource", stop: IsCancelled) -> dict:
     """Extract a source's selected tracks (one ffmpeg pass) into a fresh subdir of `tmpdir`.
     A unique subdir per file keeps prefetched files (which coexist on disk) from colliding on
-    the shared `track_<n>.wav` names."""
+    the shared `track_<n>.wav` names. `stop()` true ends the extraction at once (ExtractionStopped)."""
     selected = [t for t in p.input.tracks if t.selected]
     dest = Path(tempfile.mkdtemp(prefix="src_", dir=tmpdir))
-    return extract_tracks(p.path, [t.track_index for t in selected], dest)
+    return extract_tracks(p.path, [t.track_index for t in selected], dest, stop=stop)
+
+
+def _close(ahead, finished: threading.Event) -> None:
+    """End the prefetch when a pass ends early (a cancel or an error): an extraction still running
+    is stopped (`finished` is part of its stop check) and waited for, so no ffmpeg outlives the pass
+    and its temp folder can be deleted."""
+    finished.set()
+    ahead.close()
+
+
+def _stopped_is_cancel(ahead, report: ProgressCb, fraction: Callable[[], float]):
+    """The prefetch's items, where an extraction stopped by a cancel is the cancel: the progress
+    checkpoint raises it (a job's JobCancelled, a batch's Cancelled), so the run ends canceled as it
+    does at any checkpoint."""
+    try:
+        yield from ahead
+    except ExtractionStopped:
+        report(fraction(), "canceled")
+        raise
 
 
 def run_merge_pipeline(
@@ -85,7 +105,11 @@ def run_merge_pipeline(
     options: Optional[MergeOptions] = None,
     progress_cb: Optional[ProgressCb] = None,
     is_cancelled: Optional[IsCancelled] = None,
+    cancel_pending: Optional[IsCancelled] = None,
 ) -> MergedOutput:
+    """`cancel_pending`: whether a cancel was asked, without stopping for a pause. An extraction
+    (prefetched or not) asks it as it runs and stops at once; the cancel then takes effect at the
+    progress checkpoint, as at any other (progress_cb raises the caller's cancel)."""
     prepared = sorted(prepared, key=lambda p: p.input.sequence)
     total = sum(1 for p in prepared for t in p.input.tracks if t.selected) or 1
     # Progress is weighted by audio length × tracks (a track-pass takes ~the file's duration), so
@@ -112,11 +136,15 @@ def run_merge_pipeline(
     silences: list[TrackSilence] = []          # per-track silence, for the lines' safe cut times
     detect = (options or MergeOptions()).detect_conflicts
     tmpdir = Path(tempfile.mkdtemp(prefix="wm_pipe_"))
+    finished = threading.Event()
+    stop = lambda: finished.is_set() or bool(cancel_pending and cancel_pending())
+    ahead = _stopped_is_cancel(
+        extract_ahead(prepared, lambda src: _extract_into(tmpdir, src, stop), is_cancelled=is_cancelled),
+        report, lambda: done_weight / total_weight)
     try:
         if prepared:
             report(0.0, f"Extracting audio · {prepared[0].input.filename}")
-        for p, wavs in extract_ahead(prepared, lambda src: _extract_into(tmpdir, src),
-                                     is_cancelled=is_cancelled):
+        for p, wavs in ahead:
             sources.append(p.input)
             for track in (t for t in p.input.tracks if t.selected):
                 n = done + 1
@@ -149,6 +177,7 @@ def run_merge_pipeline(
                      sound_fn=_sound_from(silences), sound_end_fn=_sound_end_from(silences),
                      bleed_from=_bleed_from(sources))
     finally:
+        _close(ahead, finished)
         shutil.rmtree(tmpdir, ignore_errors=True)
 
 
@@ -167,18 +196,22 @@ def run_per_file_pipeline(
     is_file_cancelled: Callable[[int], bool],
     on_wait: Optional[Callable[[int, "PreparedSource"], None]] = None,
     on_chunk: Optional[Callable[..., None]] = None,
+    cancel_pending: Optional[IsCancelled] = None,
 ) -> None:
     """Transcribe the given file positions (one transcript each) with depth-1 prefetch: while one
     file transcribes, the next extracts in the background. Per-file lifecycle is reported through
     callbacks (start / per-track / done / error / skip) so the caller tracks and exports each file.
     A per-file cancel (`is_file_cancelled`) skips just that file; a project/batch cancel
-    (`is_cancelled`) stops the whole pass. This runs ONE pass over `indices`; a single-file restart
-    is just a later call with that file back in `indices`."""
+    (`is_cancelled`) stops the whole pass. A file's extraction, prefetched or not, stops at once when
+    that file is canceled or `cancel_pending()` (the project/batch cancel, asked without stopping for
+    a pause) is true; the file in progress is not disturbed by a later file's cancel. This runs ONE
+    pass over `indices`; a single-file restart is just a later call with that file back in `indices`."""
     def cancelled() -> bool:
         return bool(is_cancelled and is_cancelled())
 
     detect = (options or MergeOptions()).detect_conflicts
     tmpdir = Path(tempfile.mkdtemp(prefix="wm_perfile_"))
+    finished = threading.Event()
     extract_secs: dict[int, float] = {}
 
     def extract_one(it):
@@ -186,18 +219,19 @@ def run_per_file_pipeline(
         # background behind the previous file's GPU work. This is the file's true pre-GPU cost,
         # not the (near-zero) idle wait the consumer sees once the audio is already prepped.
         t0 = time.perf_counter()
+        stop = lambda i=it[0]: finished.is_set() or is_file_cancelled(i) or bool(cancel_pending and cancel_pending())
         try:
-            wavs = _extract_into(tmpdir, it[1])
-        except Exception as exc:     # hand it to the consumer so only this file fails
+            wavs = _extract_into(tmpdir, it[1], stop)
+        except Exception as exc:     # hand it to the consumer so only this file fails (a stop: is canceled)
             return exc
         extract_secs[it[0]] = time.perf_counter() - t0
         return wavs
 
+    items = [(i, prepared[i]) for i in indices]
+    ahead = extract_ahead(items, extract_one, is_cancelled=cancelled,
+                          on_wait=(lambda it: on_wait(it[0], it[1])) if on_wait else None)
     try:
-        items = [(i, prepared[i]) for i in indices]
-        for (i, p), wavs in extract_ahead(items, extract_one,
-                                          is_cancelled=cancelled,
-                                          on_wait=(lambda it: on_wait(it[0], it[1])) if on_wait else None):
+        for (i, p), wavs in ahead:
             if cancelled():
                 break
             if is_file_cancelled(i):
@@ -248,4 +282,5 @@ def run_per_file_pipeline(
                 else:
                     on_error(i, p, exc)
     finally:
+        _close(ahead, finished)
         shutil.rmtree(tmpdir, ignore_errors=True)
