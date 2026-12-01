@@ -438,7 +438,9 @@ _DIR_PICKER = (
 def _native_pick_dir() -> str:
     out = subprocess.run([sys.executable, "-c", _DIR_PICKER],
                          capture_output=True, text=True, timeout=600, creationflags=NO_WINDOW)
-    return out.stdout.strip()
+    path = out.stdout.strip()
+    # Tk writes "C:/…" on Windows; hand on the system's own form. "" (none chosen) stays "", not ".".
+    return os.path.normpath(path) if path else ""
 
 
 @router.post("/browse-folder")
