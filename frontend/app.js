@@ -165,12 +165,71 @@ async function sendControl(url, what, show) {
   let msg;
   try {
     const r = await fetchTO(url, { method: "POST" });
-    msg = r.ok ? "" : failText(what, await errorText(r));
-  } catch { msg = failText(what, "the server didn't answer"); }
+    msg = r.ok ? "" : failText(what, r.status === 404 ? LOST_RUN : await errorText(r));
+  } catch (e) { msg = failText(what, noAnswer(e)); }
   show(msg);
   return !msg;
 }
 window.sendControl = sendControl;
+// Why a run's own requests are refused once the server has started again (it keeps runs in memory).
+const LOST_RUN = "the server no longer knows this run, probably because it restarted";
+
+// A request that got no answer: the server is there but slow (fetchTO gave up waiting: an
+// AbortError), or it isn't there at all (the connection is refused, and fetch fails with a TypeError).
+const serverGone = (e) => e?.name === "TypeError";
+const noAnswer = (e) => (serverGone(e) ? "the server isn't running; start it again" : "the server didn't answer");
+window.noAnswer = noAnswer;
+// The progress line of a run while its progress doesn't come. The page keeps asking either way, so
+// it goes on by itself once the server answers again. fails: how many requests in a row got nothing.
+function waitingText(e, fails) {
+  if (serverGone(e)) return "The server isn't running: start it again. This page keeps waiting for it.";
+  return fails > 5 ? "still working… first-run model load can take a few minutes (server log: backend\\tmp\\server.log)"
+    : "working… waiting for the server";
+}
+window.waitingText = waitingText;
+
+// Files after a server restart. The server keeps the files it was given in memory only, so after a
+// restart it refuses an id from before with a 404 that names it in this header. Everything on the
+// page that holds an id (a holder: an object with file_id and the file's path, or its own renew()
+// for a file made from others) registers the file again and asks once more, so the choices made for
+// it (ticked tracks, speaker names, bleed) stay. A Refusal is a reason the user reads.
+const UNKNOWN_FILE = "X-Unknown-File";
+class Refusal extends Error {}
+window.Refusal = Refusal;
+const fileName = (h) => h.name || h.filename || h.source?.filename || "this file";
+const failReason = (e) => (e instanceof Refusal ? e.message : noAnswer(e));
+window.failReason = failReason;
+// The new id of the file at holder.path, registered again.
+async function registerAgain(holder) {
+  if (!holder.path) throw new Refusal(`the server no longer has ${fileName(holder)} open, probably because it restarted; add it again`);
+  let r;
+  try {
+    r = await fetchTO("/api/add-path", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ paths: [holder.path] }) }, 60000);
+  } catch (e) { throw new Refusal(noAnswer(e)); }
+  if (r.status === 404) throw new Refusal(`${fileName(holder)} is no longer at ${holder.path}`);
+  if (!r.ok) throw new Refusal(await errorText(r));
+  return (await r.json())[0].file_id;
+}
+// Registers the holder's file again (once, however many ask at the same time); its file_id is then the new one.
+function renewFile(holder) {
+  return holder._renewing ||= (holder.renew ? holder.renew() : registerAgain(holder).then((id) => { holder.file_id = id; }))
+    .finally(() => { holder._renewing = null; });
+}
+window.renewFile = renewFile;
+// send(): a request built from the holders' current ids. Refused over a file the server no longer
+// knows, that file is registered again and the request sent once more. Resolves to the last answer;
+// throws a Refusal when a file can't be registered again, or what fetch throws.
+async function withFiles(holders, send) {
+  for (let tries = 0; ; tries++) {
+    const r = await send();
+    const id = r.status === 404 && r.headers.get(UNKNOWN_FILE);
+    const h = id && holders.find((x) => x && x.file_id === id);
+    if (!h || tries > 2 * holders.length) return r;
+    await renewFile(h);
+  }
+}
+window.withFiles = withFiles;
 // A server message as a sentence start ("canceled · …" reads "Canceled · …"), the same on every tab.
 const capFirst = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 window.capFirst = capFirst;
@@ -337,21 +396,31 @@ document.querySelectorAll(".tab-btn").forEach((btn) => {
 // Preview audio: jump-to-position via instant input-seek clips (works on huge files).
 let previewAudio = null;
 let previewBtn = null;   // the per-line ▶/⏸ button whose clip is currently loaded
-function playClip(fileId, start, dur, track) {
+// file: the editor's preview (a holder, see renewFile). say(msg): where a reason it can't play goes.
+function playClip(file, start, dur, track, say) {
   if (previewAudio) previewAudio.pause();
-  let url = `/api/clip/${fileId}?start=${start}&dur=${Math.max(2, Math.min(dur, 30))}`;
-  if (track != null) url += `&track=${track}`;   // isolate one speaker's stream; omit → downmix
-  previewAudio = new Audio(url);
-  previewAudio.play();
-  wmTransport.set(htmlPlayer(previewAudio));
+  const url = () => `/api/clip/${file.file_id}?start=${start}&dur=${Math.max(2, Math.min(dur, 30))}`
+    + (track != null ? `&track=${track}` : "");   // isolate one speaker's stream; omit → downmix
+  const audio = previewAudio = new Audio(url());
+  say?.("");
+  // A clip that can't load: the server may have restarted and forgotten the file. Register it
+  // again and play once more.
+  audio.play().catch(async (e) => {
+    if (e.name !== "NotSupportedError") return;
+    try { await renewFile(file); } catch (er) { if (audio === previewAudio) say?.(failText("play", failReason(er))); return; }
+    if (audio !== previewAudio) return;            // another clip was asked for meanwhile
+    audio.src = url();
+    audio.play().catch(() => {});
+  });
+  wmTransport.set(htmlPlayer(audio));
 }
 
 // Per-line preview button: ▶ plays this line's clip and flips to ⏸ while it's playing; click
 // again to pause/resume. Only one clip plays at a time, so starting another line reverts the
 // previous button to ▶. Icons follow the audio's real state, so spacebar stays in sync.
-function toggleClip(btn, fileId, start, dur, track) {
+function toggleClip(btn, file, start, dur, track, say) {
   if (btn === previewBtn && previewAudio && !previewAudio.paused) { previewAudio.pause(); return; }
-  playClip(fileId, start, dur, track);
+  playClip(file, start, dur, track, say);
   const audio = previewAudio;
   if (previewBtn && previewBtn !== btn) { setIcon(previewBtn, "play"); previewBtn.title = "Play from here"; }
   previewBtn = btn;
@@ -384,7 +453,7 @@ function renderEditor(container, merged, preview) {
   container.innerHTML = "";
   container.append(buildToolbar(container, merged), buildSpeakerBar(container, merged),
     buildExportPanel(container, merged));
-  if (preview) { container.append(buildPreviewBar(preview)); container.append(buildWaveform(container, preview)); }
+  if (preview) { container.append(buildPreviewBar(container, preview)); container.append(buildWaveform(container, preview)); }
   else container._drawEdges = null;
   container.append(buildTable(container, merged, preview));
   if (container._drawEdges) container._waveShown();
@@ -483,9 +552,10 @@ const WAVE_MAX_PPS = 200;
 // middle of the view where it was. Click to play from that point (input-seek clip).
 // Its zoom, amp, scroll and peaks stay while the editor is drawn again for the same file.
 function buildWaveform(container, preview) {
-  if (container._wave?.file_id !== preview.file_id)
-    container._wave = { file_id: preview.file_id, zoom: 1, amp: 1, scroll: 0, over: null, detail: null, duration: 0 };
-  const kept = container._wave;
+  // The same recording keeps its view, also once registered again after a server restart (see renewFile).
+  if (container._wave?.of !== preview && container._wave?.file_id !== preview.file_id)
+    container._wave = { zoom: 1, amp: 1, scroll: 0, over: null, detail: null, duration: 0 };
+  const kept = Object.assign(container._wave, { of: preview, file_id: preview.file_id });
   const scroller = el("div", { style: "overflow-x:auto; background:var(--panel-2); border:1px solid var(--line); border-radius:8px" });
   const canvas = el("canvas", { style: "display:block; width:100%; height:120px; cursor:pointer" });
   const ruler = el("canvas", { style: "display:block; width:100%; height:18px" });
@@ -541,7 +611,7 @@ function buildWaveform(container, preview) {
     const a = Math.max(0, t0 - span), b = Math.min(duration, t0 + 2 * span);
     const n = Math.ceil((b - a) * pps * (window.devicePixelRatio || 1));
     fetching = true;
-    fetch(`/api/peaks/${preview.file_id}?buckets=${n}&start=${a}&end=${b}`)
+    withFiles([preview], () => fetch(`/api/peaks/${preview.file_id}?buckets=${n}&start=${a}&end=${b}`))
       .then((r) => (r.ok ? r.json() : Promise.reject()))
       .then((p) => { kept.detail = { from: p.start, to: p.end, peaks: p.peaks, grain: p.grain }; fetching = false; drawWave(); })
       .catch(() => { fetching = false; });
@@ -630,19 +700,28 @@ function buildWaveform(container, preview) {
     layout(); scroller.scrollLeft = kept.scroll; draw();
   };
 
-  if (kept.over) status.textContent = "click to play · zoom for precision";
-  else fetch(`/api/peaks/${preview.file_id}?buckets=4000`)
-    .then((r) => r.json())
+  const HINT = "click to play · zoom for precision";
+  // A line or a moment that can't play says why here; the next try puts the hint back.
+  container._say = (msg) => {
+    status.textContent = msg || (kept.over ? HINT : status.textContent);
+    status.classList.toggle("err", !!msg);
+  };
+  if (kept.over) status.textContent = HINT;
+  else withFiles([preview], () => fetch(`/api/peaks/${preview.file_id}?buckets=4000`))
+    .then((r) => (r.ok ? r.json() : Promise.reject()))
     .then((d) => {
       duration = kept.duration = d.duration || duration;
       kept.over = { from: 0, to: d.end ?? duration, peaks: d.peaks || [], grain: d.grain || duration };
-      status.textContent = "click to play · zoom for precision"; layout(); draw();
+      status.textContent = HINT; layout(); draw();
     })
-    .catch(() => { status.textContent = "waveform unavailable"; });
+    .catch((e) => {
+      if (e instanceof Refusal) { status.textContent = failText("draw the waveform", e.message); status.classList.add("err"); }
+      else status.textContent = "waveform unavailable";
+    });
 
   canvas.onclick = (e) => {
     const t0 = (scroller.scrollLeft + e.clientX - canvas.getBoundingClientRect().left) / pps;
-    playClip(preview.file_id, t0, 5);
+    playClip(preview, t0, 5, null, container._say);
     playhead = t0; drawWave();
     cancelAnimationFrame(raf);
     const tick = () => {
@@ -686,11 +765,11 @@ function buildWaveform(container, preview) {
     scroller, legend);
 }
 
-function buildPreviewBar(preview) {
+function buildPreviewBar(container, preview) {
   const slider = el("input", { type: "range", min: 0, max: Math.floor(preview.duration), value: 0, step: 1, style: "flex:1" });
   const label = el("span", { className: "muted", textContent: "00:00:00", style: "width:70px; text-align:right" });
   slider.oninput = () => { label.textContent = fmtClock(+slider.value); };
-  slider.onchange = () => playClip(preview.file_id, +slider.value, 5);
+  slider.onchange = () => playClip(preview, +slider.value, 5, null, container._say);
   return el("div", { className: "row", style: "margin:10px 0" },
     el("span", { className: "muted", textContent: "Preview" }), slider, label,
     el("span", { className: "muted", textContent: "drag to jump · or play a line" }));
@@ -1011,8 +1090,8 @@ function buildRow(container, merged, seg, i, preview) {
     const jump = el("button", { className: "ghost icon-only", title: "Play from here" }, icon("play"));
     // play only this line's stream when we know the mapping (multi-track source); else downmix
     const track = segTrack.get(seg);
-    jump.onclick = () => toggleClip(jump, preview.file_id, seg.start, seg.end - seg.start,
-      lineAllTracks() ? null : track);
+    jump.onclick = () => toggleClip(jump, preview, seg.start, seg.end - seg.start,
+      lineAllTracks() ? null : track, container._say);
     rowActions.append(jump);
   }
   const add = el("button", { className: "ghost icon-only", title: "Add a line after this one" }, icon("plus"));
@@ -1379,7 +1458,7 @@ async function downloadExport(merged, format, filename, options) {
 // =======================================================================================
 // Transcribe & Merge tab
 // =======================================================================================
-const uploaded = [];  // [{file_id, source}]
+const uploaded = [];  // [{file_id, source, folder, path}]
 
 // Declared before initTranscribeTab() runs — it calls syncDetect() immediately at load.
 const MERGE_THRESHOLD_IDS = ["opt-backchannel", "opt-bc-words", "opt-overlap", "opt-bleed-win", "opt-bleed-sim", "opt-bleed-ratio"];
@@ -1394,8 +1473,14 @@ const MERGE_THRESHOLD_IDS = ["opt-backchannel", "opt-bc-words", "opt-overlap", "
   syncDetect();
 })();
 
+// A failed run's red line is about the files as they were: once the list changes, it goes.
+function dropRunError() {
+  if (!$("#run-btn").disabled && $("#progress-msg").classList.contains("err")) $("#progress-wrap").classList.remove("show");
+}
+
 function registerItems(items) {
   items.forEach((it) => uploaded.push(it));
+  dropRunError();
   renderSources();
   $("#transcribe-entry").style.display = "none";
   $("#input-panel").style.display = "";
@@ -1422,19 +1507,29 @@ async function browseFiles(btn) {
   }
 }
 
-// FR-TK-3: per-track audition. One clip plays at a time.
+// FR-TK-3: per-track audition. One clip plays at a time. item: the file's entry in `uploaded`.
 let currentAudio = null;
-function auditionBtn(fileId, trackIndex) {
+function auditionBtn(item, trackIndex) {
   const btn = el("button", { className: "ghost icon-only", title: "Audition track" });
   setIcon(btn, "play");
-  const audio = new Audio(`/api/audition/${fileId}/${trackIndex}`);
+  const url = () => `/api/audition/${item.file_id}/${trackIndex}`;
+  const audio = new Audio(url());
   // Icon follows the audio's real state, so spacebar pause/resume keeps it in sync.
   audio.onplay = () => { setIcon(btn, "pause"); wmTransport.set(htmlPlayer(audio)); };
   audio.onpause = () => setIcon(btn, "play");
   audio.onended = () => setIcon(btn, "play");
+  // A sample that can't load: the server may have restarted and forgotten the file. Register it
+  // again and play once more.
+  const play = () => audio.play().catch(async (e) => {
+    if (e.name !== "NotSupportedError") return;
+    try { await renewFile(item); } catch (er) { showError(btn, failText("play the track", failReason(er))); return; }
+    audio.src = url();
+    if (currentAudio === audio) audio.play().catch(() => {});
+  });
   btn.onclick = () => {
+    showError(btn, "");
     if (currentAudio && currentAudio !== audio) { currentAudio.pause(); currentAudio.currentTime = 0; }
-    audio.paused ? (currentAudio = audio, audio.play()) : audio.pause();
+    audio.paused ? (currentAudio = audio, play()) : audio.pause();
   };
   return btn;
 }
@@ -1517,6 +1612,7 @@ function renderSources() {
     const rm = el("button", { className: "ghost icon-only danger", title: "Remove file", style: "margin-left:auto" }, icon("close"));
     rm.onclick = () => {
       uploaded.splice(idx, 1);
+      dropRunError();
       if (!uploaded.length) {                          // back to the empty start screen
         $("#transcribe-entry").style.display = "";
         $("#input-panel").style.display = "none";
@@ -1537,14 +1633,14 @@ function renderSources() {
         sel.onchange = () => { t.selected = sel.checked; };
         box.append(el("div", { className: "track-row" },
           sel, el("span", { className: "ti", textContent: `track ${t.track_index + 1}` }),
-          speakerInput(t), auditionBtn(it.file_id, t.track_index), bleedFromControl(it.source.tracks, t)));
+          speakerInput(t), auditionBtn(it, t.track_index), bleedFromControl(it.source.tracks, t)));
       });
       refreshBleedNames(box);
     } else {
       const t = it.source.tracks[0];
       box.append(el("div", { className: "track-row" },
         el("span", { className: "ti", textContent: "speaker" }),
-        speakerInput(t), auditionBtn(it.file_id, t.track_index)));
+        speakerInput(t), auditionBtn(it, t.track_index)));
     }
 
     // sequence order (UC2) — only shown with multiple files
@@ -1572,7 +1668,8 @@ function gatherOptions() {
 }
 
 async function runPipeline() {
-  const sources = uploaded.map((it) => ({
+  const files = [...uploaded];                        // the run's files, as they are now
+  const sources = () => files.map((it) => ({
     file_id: it.file_id,
     sequence: it.source.sequence || 0,
     tracks: it.source.tracks.map((t) => ({
@@ -1588,15 +1685,17 @@ async function runPipeline() {
   stageReached = -1;
   setProgress(0, "starting…");
 
+  const body = { options: gatherOptions(), language: $("#opt-language").value || null,
+                 word_timing: $("#opt-word-timing").checked };
   let res;
   try {
-    res = await fetchTO("/api/transcribe", {
+    // A file the server no longer knows (it restarted) is registered again by its path first.
+    res = await withFiles(files, () => fetchTO("/api/transcribe", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ sources, options: gatherOptions(), language: $("#opt-language").value || null,
-                             word_timing: $("#opt-word-timing").checked }),
-    }, 30000);
+      body: JSON.stringify({ sources: sources(), ...body }),
+    }, 30000));
   } catch (e) {
-    setProgress(0, failText("start the run", "the server didn't answer"), true, "ended");
+    setProgress(0, failText("start the run", failReason(e)), true, "ended");
     runBtn.disabled = false; return;
   }
   if (!res.ok) { setProgress(0, failText("start the run", await errorText(res)), true, "ended"); runBtn.disabled = false; return; }
@@ -1640,18 +1739,17 @@ function pollJob(jobId, runBtn) {
     let p;
     try {
       const r = await fetchTO(`/api/progress/${jobId}`);
-      if (r.status >= 400 && r.status < 500) {         // refused for good (e.g. "unknown job" after a server restart)
-        setProgress(null, `The server no longer knows this run (${await errorText(r)}), probably because it restarted. Press Transcribe & Merge to run it again.`, true, "ended");
+      if (r.status >= 400 && r.status < 500) {         // refused for good (the run is gone after a server restart)
+        setProgress(null, "The server no longer knows this run, probably because it restarted. Press Transcribe & Merge to run it again.", true, "ended");
         finish(); return;
       }
       if (!r.ok) throw new Error(await errorText(r));
       p = await r.json();
       fails = 0;
     } catch (e) {
-      // Server briefly unresponsive (first-run model load ties it up) — keep waiting, never freeze.
-      $("#progress-msg").textContent = (++fails > 5)
-        ? "still working… first-run model load can take a few minutes (server log: backend\\tmp\\server.log)"
-        : "working… waiting for the server";
+      // No answer: the server is busy (the first run loads models) or not running. Keep asking, never freeze.
+      $("#progress-msg").textContent = waitingText(e, ++fails);
+      $("#progress-msg").classList.toggle("err", serverGone(e));
       setTimeout(tick, 1200);
       return;
     }
@@ -1671,16 +1769,18 @@ function pollJob(jobId, runBtn) {
       try {
         const rr = await fetchTO(`/api/result/${jobId}`);
         if (!rr.ok) {                                  // e.g. the server restarted and lost the job: say so, keep the panel closed
-          setProgress(1, `The run is done, but the server no longer has its transcript (${await errorText(rr)}). Press Transcribe & Merge to run it again.`, true, "done");
+          setProgress(1, "The run is done, but the server no longer has its transcript, probably because it restarted. Press Transcribe & Merge to run it again.", true, "done");
           finish(); return;
         }
         const merged = await rr.json();
         $("#result-panel").style.display = "";
         // preview audio only when one source (merged timeline == that file's timeline).
         // trackOf maps speaker → audio-stream index so a per-line preview plays just that mic.
+        // It follows the file's entry, so both use the same id once it's registered again after a restart.
+        const it = uploaded[0];
         const preview = uploaded.length === 1
-          ? { file_id: uploaded[0].file_id, duration: uploaded[0].source.duration,
-              trackOf: Object.fromEntries(uploaded[0].source.tracks.map((t) => [t.speaker, t.track_index])) }
+          ? { get file_id() { return it.file_id; }, renew: () => renewFile(it), duration: it.source.duration,
+              trackOf: Object.fromEntries(it.source.tracks.map((t) => [t.speaker, t.track_index])) }
           : null;
         exportFolder.set(merged, uploaded[0]?.folder || "");   // beside the (first) recording
         renderEditor($("#editor-transcribe"), merged, preview);
@@ -1806,7 +1906,7 @@ async function attachEditAudio() {
   const items = await res.json();
   if (!items.length) return;
   const it = items[0];
-  editPreview = { file_id: it.file_id, duration: it.source.duration };
+  editPreview = { file_id: it.file_id, path: it.path, name: it.source.filename, duration: it.source.duration };
   // Export starts beside the attached recording, unless this transcript already has a folder.
   if (!exportFolder.has(editMerged)) exportFolder.set(editMerged, it.folder);
   $("#edit-attach-name").textContent = it.source.filename;
@@ -2088,7 +2188,7 @@ function setEditTimelineStart(value) {
 // =======================================================================================
 // Batch / Studio tab
 // =======================================================================================
-const projects = [];           // [{ name, files: [{file_id, source}], settings?: custom merge/subtitle settings }]
+const projects = [];           // [{ name, files: [{file_id, source, folder, path}], settings?: custom merge/subtitle settings }]
 let outputFolder = null;
 let projectCounter = 0;
 
@@ -2400,7 +2500,8 @@ function runBatch() {
   $("#run-batch").textContent = "Run batch";
   runBatch.acknowledged = null;
 
-  const body = {
+  // Built again for each try: a file the server no longer knows gets a new id (see startBatch).
+  const body = () => ({
     output_mode: mode,
     output_folder: outputFolder,
     options: batchSettings.options,
@@ -2422,22 +2523,24 @@ function runBatch() {
         })),
       })),
     })),
-  };
+  });
   batchFoldText = `${usable.length} project${usable.length === 1 ? "" : "s"} · `
     + (mode === "folder" ? outputFolder : "next to each project's source files");
-  startBatch(body);
+  startBatch(body, resolved.flatMap(({ p }) => p.files));
 }
 
-async function startBatch(body) {
+// body(): the request, from the files' current ids. files: every file in it.
+async function startBatch(body, files) {
   const btn = $("#run-batch");
   btn.disabled = true;
   let res;
   try {
-    res = await fetchTO("/api/batch", {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
-    }, 30000);
+    // A file the server no longer knows (it restarted) is registered again by its path first.
+    res = await withFiles(files, () => fetchTO("/api/batch", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body()),
+    }, 30000));
   } catch (e) {
-    $("#batch-err").textContent = failText("start the batch", "the server didn't answer"); btn.disabled = false; return;
+    $("#batch-err").textContent = failText("start the batch", failReason(e)); btn.disabled = false; return;
   }
   if (!res.ok) { $("#batch-err").textContent = failText("start the batch", await errorText(res)); btn.disabled = false; return; }
   const { batch_id } = await res.json();
@@ -2482,7 +2585,7 @@ function pollBatch(id, btn, reveal = false) {
     try {
       const r = await fetchTO(`/api/batch/${id}`);
       if (r.status >= 400 && r.status < 500) {         // refused for good (e.g. "unknown batch" after a server restart)
-        runErr.textContent = `The server no longer knows this batch (${await errorText(r)}), probably because it restarted. Press Run batch to run it again.`;
+        runErr.textContent = "The server no longer knows this batch, probably because it restarted. Press Run batch to run it again.";
         $("#batch-status-panel").classList.add("stale");   // its last progress, greyed: nothing there is live now
         finish(); return;
       }
@@ -2741,7 +2844,7 @@ async function openBatchResult(url, b) {
       if (a.ok) {
         const it = (await a.json())[0];
         const src = (merged.sources || [])[0];   // speaker -> track, so a line plays its own mic
-        editPreview = { file_id: it.file_id, duration: it.source.duration,
+        editPreview = { file_id: it.file_id, path: it.path, name: it.source.filename, duration: it.source.duration,
           trackOf: src ? Object.fromEntries(src.tracks.map((t) => [t.speaker, t.track_index])) : undefined };
         $("#edit-attach-name").textContent = it.source.filename;
         renderEditor($("#editor-edit"), editMerged, editPreview);
@@ -3253,18 +3356,18 @@ $("#bench-run").onclick = async () => {
       try {
         const r = await fetchTO(url);
         if (r.status >= 400 && r.status < 500) {
-          fail(`The server no longer knows this Benchmark (${await errorText(r)}), probably because it restarted. Press Benchmark downloaded models to run it again.`);
+          fail("The server no longer knows this Benchmark, probably because it restarted. Press Benchmark downloaded models to run it again.");
           return null;
         }
         if (!r.ok) throw new Error(await errorText(r));
         const data = await r.json();
         fails = 0;
+        status.classList.remove("err");                // a "server isn't running" line before this
         return data;
-      } catch {
-        // Server briefly unresponsive (first-run model load ties it up) — keep waiting, never freeze.
-        status.textContent = (++fails > 5)
-          ? "still working… first-run model load can take a few minutes (server log: backend\\tmp\\server.log)"
-          : "working… waiting for the server";
+      } catch (e) {
+        // No answer: the server is busy (the first run loads models) or not running. Keep asking, never freeze.
+        status.textContent = waitingText(e, ++fails);
+        status.classList.toggle("err", serverGone(e));
         await new Promise((res) => setTimeout(res, 1200));
       }
     }
