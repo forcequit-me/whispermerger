@@ -36,7 +36,7 @@ const UNASSIGNED = "rgba(150,160,175,0.25)";
 const BOUNDARY = "rgba(230,233,239,0.9)";
 const alpha = (hex) => hex + "66";
 
-const files = [];            // [{file_id, track_index, filename, duration, tracks}]
+const files = [];            // [{file_id, track_index, filename, duration, tracks, folder, path}]
 const speakers = [];         // [{name, color}]
 const assign = new Map();    // region.id -> speaker name
 const boundaryIds = new Set();
@@ -44,6 +44,9 @@ let ws = null, regions = null, anchorId = null, splitView = false;
 let decoded = null;          // { data: Float32Array, sr } — for drawing split-lane mini-waveforms
 const selection = new Set();   // region ids currently selected (bulk-assignable)
 let activeFileId = null, activeTrack = 0, activeDuration = 0, boundaries = [0];
+// The recording on the waveform, as app.js's renewFile and withFiles take it: after a server restart
+// its files are registered again and, when there are several, joined again (the same timeline).
+const active = { get file_id() { return activeFileId; }, renew: renewActive };
 let buildToken = 0;
 let lastSpans = null;        // the last speech detection, so a Region pad change can re-pad it
 let stackView = false;       // show the file's other tracks under the waveform
@@ -132,7 +135,7 @@ async function addFiles() {
   if (!res.ok) { err.textContent = window.failText("open the file picker", await window.errorText(res)); return; }
   for (const it of await res.json()) {
     files.push({ file_id: it.file_id, track_index: 0, filename: it.source.filename,
-                 duration: it.source.duration, tracks: it.source.tracks, folder: it.folder });
+                 duration: it.source.duration, tracks: it.source.tracks, folder: it.folder, path: it.path });
   }
   renderFiles();
   rebuild();
@@ -196,6 +199,35 @@ function showCombined(id) {
   shownCombined = id;
 }
 
+// Joins the files into one recording on the server: its { file_id, duration, boundaries }. A file the
+// server no longer knows (it restarted) is registered again first. Throws the reason it can't.
+async function combine(list) {
+  let res;
+  try {
+    res = await window.withFiles(list.map((w) => w.f), () => fetch("/api/combine", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ files: list.map((w) => ({ file_id: w.f.file_id, track_index: w.track_index })) }),
+    }));
+  } catch (e) { throw new window.Refusal(window.failReason(e)); }
+  if (!res.ok) throw new window.Refusal(await window.errorText(res));
+  return res.json();
+}
+
+// After a server restart: the waveform's files registered again by their paths, and joined again
+// when there are several, so detection and runs carry on with the regions and labels as they are.
+async function renewActive() {
+  const wave = onWave;
+  if (wave.length === 1) {
+    await window.renewFile(wave[0].f);
+    if (wave === onWave) activeFileId = wave[0].f.file_id;
+    return;
+  }
+  const r = await combine(wave);
+  if (wave !== onWave) return;                     // the waveform was rebuilt meanwhile
+  activeFileId = r.file_id;
+  showCombined(r.file_id);
+}
+
 async function rebuild() {
   const token = ++buildToken;
   if (!files.length) { showCombined(null); busy(null); if (ws) { ws.destroy(); ws = null; } return; }
@@ -206,14 +238,8 @@ async function rebuild() {
     bounds = [0];
   } else {
     busy("Combining files");                           // the status line stays: a refused join changes nothing
-    let res, why = "";
-    try {
-      res = await fetch("/api/combine", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ files: files.map((f) => ({ file_id: f.file_id, track_index: f.track_index })) }),
-      });
-      if (!res.ok) why = await window.errorText(res);
-    } catch { why = "the server didn't answer"; }
+    let r, why = "";
+    try { r = await combine(files.map((f) => ({ f, track_index: f.track_index }))); } catch (e) { why = e.message; }
     if (why) {
       if (token !== buildToken) return;                // a newer change is being built
       busy(null);
@@ -225,7 +251,6 @@ async function rebuild() {
       (files.length ? $("#label-files-err") : $("#label-err")).textContent = window.failText(what, why);
       return;
     }
-    const r = await res.json();
     if (token !== buildToken) return;  // a newer change superseded this build
     fid = r.file_id; track = 0; dur = r.duration; bounds = r.boundaries;
     setStatus("");
@@ -263,7 +288,23 @@ function initWave(fid, track) {
   busy("Reading the track's audio");
   ws.on("loading", (pct) => busy("Loading the waveform", pct));
   ws.on("decode", () => busy("Drawing the waveform"));
-  ws.on("error", (e) => { busy(null); $("#label-files-err").textContent = window.failText("load the audio", e && e.message || e); });
+  // The audio can't load. Once: the server may have restarted and forgotten the file, so register
+  // it again and load once more.
+  let retried = false;
+  ws.on("error", async (e) => {
+    const shown = ws;
+    let why = e && e.message || e;
+    if (!retried) {
+      retried = true;
+      try {
+        await window.renewFile(active);
+        if (shown === ws) ws.load(`/api/track-audio/${activeFileId}/${track}`);
+        return;
+      } catch (er) { why = window.failReason(er); }
+    }
+    if (shown !== ws) return;                        // another waveform meanwhile
+    busy(null); $("#label-files-err").textContent = window.failText("load the audio", why);
+  });
   ws.on("ready", () => { captureDecoded(); applyZoom(); runVad(); });   // fit whole file, then auto-detect speech
   ws.on("scroll", (_s, _e, left) => { $("#label-stack").scrollLeft = left; drawStack(); });   // stacked tracks follow
   ws.on("scroll", syncView);                // the ruler and the lanes follow too
@@ -472,13 +513,14 @@ async function renderStack() {
       style: `display:block; flex:none; position:sticky; left:0; width:${vw}px; height:44px` });
     inner.append(el("div", { className: "stack-row" },
       el("span", { className: "stack-label", textContent: `track ${t.track_index + 1} · ${t.speaker}` }), canvas));
-    stackRows.push({ canvas, key: `${f.file_id}:${t.track_index}`,
-                     url: `/api/peaks/${f.file_id}?track=${t.track_index}`, detail: null });
+    // The file's id is read at each request: it's a new one once registered again after a server restart.
+    stackRows.push({ canvas, key: `${f.file_id}:${t.track_index}`, f,
+                     url: () => `/api/peaks/${f.file_id}?track=${t.track_index}`, detail: null });
   }
   root.scrollLeft = ws.getScroll();
   for (const r of stackRows) {
     if (stackPeaks.has(r.key)) continue;
-    try { stackPeaks.set(r.key, (await (await fetch(`${r.url}&buckets=4000`)).json()).peaks); } catch { /* row stays blank */ }
+    try { stackPeaks.set(r.key, (await (await window.withFiles([r.f], () => fetch(`${r.url()}&buckets=4000`))).json()).peaks); } catch { /* row stays blank */ }
     if (token !== stackToken) return;                        // re-rendered meanwhile
   }
   drawStack();
@@ -509,7 +551,7 @@ async function fetchDetail(r, from, to, vw) {
   let ok = false;
   try {
     const n = Math.max(1, Math.round(vw * (b - a) / span));
-    r.detail = { from: a, to: b, peaks: (await (await fetch(`${r.url}&buckets=${n}&start=${a}&end=${b}`)).json()).peaks };
+    r.detail = { from: a, to: b, peaks: (await (await window.withFiles([r.f], () => fetch(`${r.url()}&buckets=${n}&start=${a}&end=${b}`))).json()).peaks };
     ok = true;
   } catch { /* keep the coarse drawing */ }
   stackFetching = false;
@@ -590,11 +632,11 @@ function setLabelBar(frac, msg, failed = false) {
 async function runVad() {
   setStatus("");
   busy("Detecting speech");
-  const fid = activeFileId, track = activeTrack;
+  const wave = onWave, track = activeTrack;
   let res;
-  try { res = await fetch(`/api/vad/${fid}/${track}`, { method: "POST" }); }
-  catch (e) { busy(null); setStatus(window.failText("detect speech", "the server didn't answer") + " Press Detect again to retry.", true); return; }
-  if (fid !== activeFileId || track !== activeTrack) return;   // user moved to another track meanwhile
+  try { res = await window.withFiles([active], () => fetch(`/api/vad/${activeFileId}/${track}`, { method: "POST" })); }
+  catch (e) { busy(null); setStatus(window.failText("detect speech", window.failReason(e)) + " Press Detect again to retry.", true); return; }
+  if (wave !== onWave || track !== activeTrack) return;   // user moved to another track meanwhile
   busy(null);
   if (!res.ok) {
     setStatus(window.failText("detect speech", await window.errorText(res)) + " Press Detect again to retry.", true);
@@ -646,15 +688,17 @@ async function runTranscribe() {
   $("#label-progress").classList.remove("finished");
   $("#label-result-panel").style.display = "none";    // the last run's transcript isn't this run's result
   setLabelBar(0, "starting…");
+  const body = { track_index: activeTrack, speakers: map, options: { detect_conflicts: true },
+                 language: $("#label-language").value || null,
+                 bridge_pauses: $("#label-bridge").checked, unassigned: unassignedRegions() };
   let res;
   try {
-    res = await window.fetchTO("/api/diarize", {
+    // A recording the server no longer knows (it restarted) is registered again by its path first.
+    res = await window.withFiles([active], () => window.fetchTO("/api/diarize", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ file_id: activeFileId, track_index: activeTrack, speakers: map, options: { detect_conflicts: true },
-                             language: $("#label-language").value || null,
-                             bridge_pauses: $("#label-bridge").checked, unassigned: unassignedRegions() }),
-    }, 30000);
-  } catch (e) { setLabelBar(0, window.failText("start the run", "the server didn't answer"), true); btn.disabled = false; return; }
+      body: JSON.stringify({ file_id: activeFileId, ...body }),
+    }, 30000));
+  } catch (e) { setLabelBar(0, window.failText("start the run", window.failReason(e)), true); btn.disabled = false; return; }
   if (!res.ok) { setLabelBar(0, window.failText("start the run", await window.errorText(res)), true); btn.disabled = false; return; }
   const { job_id } = await res.json();
   poll(job_id, btn, Object.keys(map).length);
@@ -694,18 +738,17 @@ function poll(jobId, btn, speakerCount) {
     let p;
     try {
       const r = await window.fetchTO(`/api/progress/${jobId}`);
-      if (r.status >= 400 && r.status < 500) {         // refused for good (e.g. "unknown job" after a server restart)
-        setLabelBar(null, `The server no longer knows this run (${await window.errorText(r)}), probably because it restarted. Press Transcribe labeled regions to run it again.`, true);
+      if (r.status >= 400 && r.status < 500) {         // refused for good (the run is gone after a server restart)
+        setLabelBar(null, "The server no longer knows this run, probably because it restarted. Press Transcribe labeled regions to run it again.", true);
         finish(); return;
       }
       if (!r.ok) throw new Error(await window.errorText(r));
       p = await r.json();
       fails = 0;
     } catch (e) {
-      // Server briefly unresponsive (first-run model load) — keep waiting, never freeze.
-      $("#label-progress-msg").textContent = (++fails > 5)
-        ? "still working… first-run model load can take a few minutes (server log: backend\\tmp\\server.log)"
-        : "working… waiting for the server";
+      // No answer: the server is busy (the first run loads models) or not running. Keep asking, never freeze.
+      $("#label-progress-msg").textContent = window.waitingText(e, ++fails);
+      $("#label-progress-msg").classList.toggle("err", e?.name === "TypeError");   // not running (see app.js serverGone)
       setTimeout(tick, 1200); return;
     }
     paused = !!p.paused;
@@ -718,7 +761,7 @@ function poll(jobId, btn, speakerCount) {
       try {
         const rr = await window.fetchTO(`/api/result/${jobId}`);
         if (!rr.ok) {                                  // e.g. the server restarted and lost the job: say so, keep the panel closed
-          setLabelBar(1, `The run is done, but the server no longer has its transcript (${await window.errorText(rr)}). Press Transcribe labeled regions to run it again.`, true);
+          setLabelBar(1, "The run is done, but the server no longer has its transcript, probably because it restarted. Press Transcribe labeled regions to run it again.", true);
           finish(); return;
         }
         const merged = await rr.json();
@@ -727,8 +770,10 @@ function poll(jobId, btn, speakerCount) {
         // stream (not a downmix). Proxy answers any name, so a global rename can't break the lookup.
         const t = activeTrack;
         window.exportFolder.set(merged, files[0]?.folder || "");   // Export starts beside the (first) recording
-        window.renderEditor($("#editor-label"), merged,
-          { file_id: activeFileId, duration: activeDuration, trackOf: new Proxy({}, { get: () => t }) });
+        // Registered again after a server restart, the preview takes the waveform's new id.
+        const preview = { file_id: activeFileId, duration: activeDuration, trackOf: new Proxy({}, { get: () => t }),
+                          renew: async () => { await window.renewFile(active); preview.file_id = activeFileId; } };
+        window.renderEditor($("#editor-label"), merged, preview);
         // One line, as on Transcribe & Merge: "Done in 8s · 2 speakers · English 97%" (what Auto-detect chose).
         setLabelBar(1, `${p.reused ? "Reused saved result" : `Done in ${window.fmtElapsed(p.elapsed)}`} · ${speakerCount} speaker${speakerCount === 1 ? "" : "s"}${p.language ? " · " + p.language : ""}`);
         $("#label-progress").classList.add("finished");
