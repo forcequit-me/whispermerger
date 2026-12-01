@@ -130,7 +130,10 @@ async function addFiles() {
   try { res = await fetch("/api/browse", { method: "POST" }); }
   catch { err.textContent = window.failText("open the file picker", "the server didn't answer"); return; }
   if (!res.ok) { err.textContent = window.failText("open the file picker", await window.errorText(res)); return; }
-  for (const it of await res.json()) {
+  const { items, refused } = window.withAudio(await res.json());
+  err.textContent = refused;
+  if (!items.length) return;
+  for (const it of items) {
     files.push({ file_id: it.file_id, track_index: 0, filename: it.source.filename,
                  duration: it.source.duration, tracks: it.source.tracks, folder: it.folder });
   }

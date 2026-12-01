@@ -454,6 +454,7 @@ def _process_project(
                 fs.error = str(exc)
                 fs.finished_at = time.time()
                 fs.message = "error"
+                _settle(fs)
                 _recalc_project(ps)
 
             def on_skip(i: int, src: PreparedSource) -> None:
@@ -461,6 +462,7 @@ def _process_project(
                 fs.status = Status.CANCELED
                 fs.finished_at = time.time()
                 fs.message = _canceled(fs)
+                _settle(fs)
                 _recalc_project(ps)
 
             pending = [k for k, fs in enumerate(files) if fs.status is Status.QUEUED]
@@ -500,7 +502,8 @@ def _process_project(
             ps.error = f"No file was transcribed: {ps.message}"
             ps.status = Status.ERROR
             return
-        ps.progress = 1.0
+        if not project.per_file:                 # a per-file project's is its files' (_recalc_project)
+            ps.progress = 1.0
         ps.message = (_file_summary(ps) if project.per_file else
                       ("reused saved result" if reused_since(tally) else f"done in {fmt_duration(ps.elapsed)}") + _lang(merged))
         ps.status = Status.DONE
@@ -513,11 +516,20 @@ def _process_project(
         ps.finished_at = time.time()
         ps.error = str(exc)
         ps.status = Status.ERROR
+        if not ps.files:
+            _settle(ps)
 
 
 def _canceled(row) -> str:
     """A canceled row's message, with how far it got (see canceled_message)."""
     return canceled_message(row.transcribed, row.tracks)
+
+
+def _settle(row) -> None:
+    """A row that ended without its transcript (failed or canceled) counts as far as its finished
+    tracks go, not the part of a track it was in: so an ended batch's % and its "... / ... audio"
+    say how much was transcribed."""
+    row.progress = row.transcribed / row.tracks if row.tracks else 0.0
 
 
 def _mark_canceled(ps: ProjectStatus) -> None:
@@ -529,6 +541,11 @@ def _mark_canceled(ps: ProjectStatus) -> None:
             fs.status = Status.CANCELED
             fs.finished_at = time.time()
             fs.message = _canceled(fs)
+            _settle(fs)
+    if ps.files:
+        _roll_up(ps)
+    else:
+        _settle(ps)
 
 
 def _run_projects(
@@ -549,6 +566,11 @@ def _run_projects(
     for project, ps in pairs:
         if is_cancelled():
             break
+        if batch:                                     # a retry asked before the queue got here: this run is it
+            with batch.lock:
+                k = batch.projects.index(ps)
+                if k in batch.rerun_pending:
+                    batch.rerun_pending.remove(k)
         if ps.cancel_requested:                       # this item canceled before it ran — skip it
             _mark_canceled(ps)
             continue
@@ -593,6 +615,14 @@ def run_batch(
 
 
 STOPPING = "the batch is still stopping; try again in a moment"
+
+
+def canceling(batch: BatchStatus, ps: ProjectStatus, fs: Optional[FileStatus] = None) -> bool:
+    """A cancel was asked for this row (the file, its project or the whole batch) and it hasn't
+    stopped yet: the track in progress stops at its next chunk, or at the end of its word timing."""
+    row = fs or ps
+    return row.status in (Status.QUEUED, Status.RUNNING) and (
+        row.cancel_requested or ps.cancel_requested or batch.cancelled)
 
 
 def stopping(batch: BatchStatus) -> bool:
@@ -646,16 +676,21 @@ def source_counts(ps: ProjectStatus) -> dict[str, int]:
             "canceled": rows.count(Status.CANCELED)}
 
 
-def _recalc_project(ps: ProjectStatus) -> None:
-    """Roll a per-file project's file statuses up into its overall progress (length-weighted) and
-    a short summary/current-file message."""
-    if not ps.files:
-        return
+def _roll_up(ps: ProjectStatus) -> None:
+    """A per-file project's progress: its files', weighted by length."""
     total = sum(f.weight for f in ps.files)
     if total > 0:
         ps.progress = sum(f.progress * f.weight for f in ps.files) / total
     else:
         ps.progress = sum(f.progress for f in ps.files) / len(ps.files)
+
+
+def _recalc_project(ps: ProjectStatus) -> None:
+    """Roll a per-file project's file statuses up into its overall progress (length-weighted) and
+    a short summary/current-file message."""
+    if not ps.files:
+        return
+    _roll_up(ps)
     running = next((f for f in ps.files if f.status is Status.RUNNING), None)
     ps.message = f"{running.name} · {running.message}" if running else _file_summary(ps)
 
@@ -735,7 +770,11 @@ class BatchRegistry:
         batch = self.get(batch_id)
         if batch is None or not (0 <= index < len(batch.projects)):
             return False
-        batch.projects[index].cancel_requested = True
+        ps = batch.projects[index]
+        ps.cancel_requested = True
+        if ps.status is Status.QUEUED:            # not started: it reads canceled now, not when the queue gets there
+            ps.finished_at = time.time()
+            _mark_canceled(ps)
         batch._wake.set()                         # it may be waiting for an answer: let it unwind
         return True
 
@@ -749,7 +788,14 @@ class BatchRegistry:
         ps = batch.projects[pindex]
         if not (0 <= findex < len(ps.files)):
             return False
-        ps.files[findex].cancel_requested = True
+        fs = ps.files[findex]
+        fs.cancel_requested = True
+        if fs.status is Status.QUEUED:            # not started: it reads canceled now, not when the queue gets there
+            fs.status = Status.CANCELED
+            fs.finished_at = time.time()
+            fs.message = _canceled(fs)
+            _settle(fs)
+            _recalc_project(ps)
         batch._wake.set()                         # it may be waiting for an answer: let it unwind
         return True
 
