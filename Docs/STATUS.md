@@ -4369,7 +4369,7 @@ screenshots are kept outside the repository.
   is no longer where it was." The page keeps asking, so the waveform appears if the file comes back.
 - Label Track's waveforms are unchanged. Its stacked track rows ask for their peaks once and stay
   blank, with no message, when that fails.
-- Page tags `app.js?v=87`, `styles.css?v=48`.
+- Page tags `app.js?v=88`, `styles.css?v=49`.
 
 **CLI and MCP.** No command, option, answer or exit code changed. The server's `message` texts
 (`get-progress`, `get-batch`) are unchanged; only the page shows them differently. `/api/peaks` is
