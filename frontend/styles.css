@@ -421,6 +421,9 @@ table.models td.act { text-align: right; white-space: nowrap; }
 #label-stack .stack-row:first-child { border-top: none; }
 #label-stack .stack-label { position: sticky; left: 0; width: 0; overflow: visible; white-space: nowrap; z-index: 1;
   font-size: 11px; color: var(--muted); padding: 2px 6px; pointer-events: none; }
+/* A stacked row before it is drawn: why it isn't yet, in its middle (as the editor's .wave-msg). */
+#label-stack .stack-msg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  padding: 0 16px; text-align: center; font-size: 11px; line-height: 1.3; pointer-events: none; }
 .subtab { background: transparent; border: none; border-bottom: 2px solid transparent; border-radius: 0;
   color: var(--muted); padding: 6px 10px 8px; margin-bottom: -1px; }
 .subtab:hover { color: var(--text); }
