@@ -586,6 +586,8 @@ def peaks(request: Request, file_id: str, buckets: int = 2000, track: int | None
             got = entry.get("fine_peaks")
             entry["peaks_used"] = next(_fine_clock)
         if got is None:
+            if not Path(entry["path"]).is_file():          # moved, renamed or deleted since it was added
+                raise HTTPException(404, "the recording is no longer where it was")
             out_dir = request.app.state.upload_dir / "peaks"
             out_dir.mkdir(exist_ok=True)
             dest = out_dir / f"{file_id}.wav"
