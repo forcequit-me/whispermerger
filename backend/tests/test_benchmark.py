@@ -142,6 +142,12 @@ def test_the_built_in_recording_is_used_once_both_files_are_there(fake):
 
 # --- a recording of the person's own ---------------------------------------------------------
 
+def test_a_text_file_that_is_not_utf8_text_leaves_the_windows_voice(fake):
+    _silent_wav(fake.dir / "english.wav")
+    (fake.dir / "english.txt").write_bytes(b"café au lait")        # Latin-1, not UTF-8
+    assert benchmark.builtin_recording() is None
+
+
 def test_an_own_english_recording_is_a_second_test_named_after_the_file(fake, two_stream_file):
     said = "We sold twenty-five tickets."
     fake.heard.update({"small": "we sold 25 tickets", "small.en": "We sold tickets."})

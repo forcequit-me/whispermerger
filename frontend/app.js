@@ -3512,7 +3512,7 @@ function showBenchRec() {
   const gone = r && !r.found, long = r && r.found && r.duration > LONG_RECORDING_S;
   note.className = gone ? "err bench-note" : "muted bench-note";
   note.textContent = gone ? failText(`find ${r.file}`, `it is no longer at ${r.path}. Choose it again, or remove it. The built-in test runs either way`)
-    : long ? `This recording is ${Math.round(r.duration / 60)} minutes long, so the Benchmark will take a while: every model transcribes all of it.` : "";
+    : long ? `This recording is ${Math.round(r.duration / 60)} minutes long, so the Benchmark will take a while: every model that suits its language transcribes all of it.` : "";
   note.style.display = gone || long ? "" : "none";
 }
 
@@ -3716,14 +3716,14 @@ function renderBench(data) {
   for (const about of data.tests.filter((a) => data.results.some((r) => r.test === a.test))) {
     const own = about.source === "own";
     const lang = !own ? "" : about.language_name + (about.detected != null ? ` (detected, ${Math.round(about.detected * 100)}% sure)`
-      : about.assumed ? " (taken as English: only English-only models are downloaded, and they can't detect a language)" : "");
+      : about.assumed ? " (taken as English: no downloaded model can detect a language)" : "");
     const left = about.left_out?.length || 0;
     const said = own ? el("details", { className: "meta" }, el("summary", { textContent: "What is said" }),
       el("div", { className: "bench-said", textContent: about.said }))
       : el("div", { className: "meta", textContent: `Said: "${about.said}"` });
     t.append(el("tr", {}, el("td", { colSpan: 6 }, el("strong", { textContent: about.test, title: about.path || "" }),
       ...(own ? [el("div", { className: "meta", textContent: `Your recording${about.track > 1 ? ` · track ${about.track}` : ""} · ${lang}`
-        + (left ? ` · ${left} English-only model${left === 1 ? "" : "s"} left out` : "") })] : []), said)));
+        + (left ? ` · ${left} model${left === 1 ? "" : "s"} left out (not for this language)` : "") })] : []), said)));
     t.append(el("tr", {}, ...BENCH_COLS.map(heading), el("td", { className: "meta", textContent: "What it heard" })));
     for (const x of data.results.filter((r) => r.test === about.test).sort(order)) {
       t.append(el("tr", {},
