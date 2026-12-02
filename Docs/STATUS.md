@@ -4342,6 +4342,57 @@ loaded (the waveform area was shown by hand in the browser), and other browsers.
 screenshots are kept outside the repository.
 
 
+## Batch rows: the percentage beside the name; the waveform's messages in its box (2026-12-02)
+
+- **A running Batch row's own progress is in its heading**, beside the name and the chip: "Project 3
+  RUNNING 20%", "ep04.mkv RUNNING 45%", in the name's weight. It is the figure the row's bar shows,
+  and it is shown while the row runs or is paused.
+- **The line under it says what is happening now:** "Track 1 of 2 · Speaker 1 · 45% transcribed ·
+  English 97% sure" (the track, the speaker, the share of that track transcribed, the language).
+  The share is shown only on a project joined into one transcript, where the server sends it; a
+  file row has no such figure and leaves it out. A project row still starts with the name of the
+  file it is on ("ep04.mkv · Track 1 of 2 · …"). "waiting for another run to finish" comes after
+  the language. A line with no track in it (extracting audio, paused, a question, a download) reads
+  as before, without "N% done". The page rewrites the server's line (`batchNow` in `app.js`).
+- **A file row's small "track 1/2" badge is gone**, so the track is said once, in the line.
+- **Unchanged:** queued, done, canceled and failed rows. A row that reads "Canceling…" keeps its
+  old line ("45% done · track 1/2 · …") and its X off, and shows no percentage in its heading.
+- **The editor's waveform** (Edit Transcript and Transcribe & Merge): "loading waveform…", "The server
+  isn't running: start it again. This page keeps waiting for it." and "Couldn't draw the waveform:
+  <reason>." are now in the middle of the empty box, in the grey or red they had before. The line beside
+  "Waveform" is empty until the waveform is drawn, then reads "click to play · zoom for precision".
+  A play error still shows there for a moment. Asking again after a failure, waiting for a
+  stopped server, and a later waveform replacing the message work as before.
+- **A recording moved, renamed or deleted since it was added:** `/api/peaks` answered a bare 500 and
+  the page read "Couldn't draw the waveform: Internal Server Error." It now answers 404 with "the
+  recording is no longer where it was", so the page reads "Couldn't draw the waveform: the recording
+  is no longer where it was." The page keeps asking, so the waveform appears if the file comes back.
+- Label Track's waveforms are unchanged. Its stacked track rows ask for their peaks once and stay
+  blank, with no message, when that fails.
+- Page tags `app.js?v=88`, `styles.css?v=49`.
+
+**CLI and MCP.** No command, option, answer or exit code changed. The server's `message` texts
+(`get-progress`, `get-batch`) are unchanged; only the page shows them differently. `/api/peaks` is
+not used by the CLI or MCP.
+
+**Checked.** `node --check` on both page scripts; 668 tests pass (one new in `test_api.py`: the
+answer for a moved recording). Headless, muted Edge against an own server on port 8773 (own upload
+and model folders, offline, no graphics card; every API call other than adding a file and the
+waveform answered or refused in the browser; nothing transcribed, nothing played): 26 checks pass,
+with no script error. Batch with answers made up in the browser: a per-file project with done,
+running and queued files, a joined project (with Auto-detect, a chosen language, and before the
+share is known), waiting for another run, extracting audio, paused, canceling (old line, X off),
+and a finished batch ("Done in 1m 10s · English 97% sure"); at 700 px nothing is cut and the page
+doesn't scroll sideways. The waveform with a generated 20-second two-track recording: the first
+request held back for 6 s ("loading waveform…" in the middle of the box, the header line empty),
+then drawn (box empty, hint in the header); one request refused as by a stopped server (the red
+sentence in the box, then the waveform by itself); a recording deleted after it was added (the
+real server's answer in the box, also at 700 px), then put back (the waveform by itself at the
+next try). After-pictures `after_A1` to `after_A5` and `after_B1` to `after_B3`.
+
+**Not checked:** a real transcription or batch (none was started), other browsers, and very long
+file or speaker names beside the percentage.
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.

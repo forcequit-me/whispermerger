@@ -334,6 +334,9 @@ table.editor tr.editing { background: var(--panel-2); }
 .batch-item.state-error { border-color: rgba(224, 98, 94, .5); }
 .batch-item-head { display: flex; align-items: center; gap: 10px; }
 .bi-name { font-weight: 600; }
+/* A running row's own progress, beside its chip, in the name's weight. */
+.bi-pct { font-weight: 600; font-variant-numeric: tabular-nums; }
+.bi-pct:empty, .bf-pct:empty { display: none; }
 .bi-elapsed { font-size: 12px; font-variant-numeric: tabular-nums; }
 .batch-item .bi-bar { height: 6px; margin: 8px 0 6px; }
 .bi-msg { font-size: 12px; margin-top: 4px; word-break: break-word; }
@@ -357,8 +360,7 @@ table.editor tr.editing { background: var(--panel-2); }
 /* A file row's message wraps where it doesn't fit, so it is never cut; its buttons keep their width. */
 .bf-msg { font-size: 11px; max-width: 45%; min-width: 0; overflow-wrap: break-word; text-align: right; }
 .bf-head button { flex: none; white-space: nowrap; }
-.bf-trk { font-size: 10px; padding: 1px 6px; border-radius: 8px; flex: none; white-space: nowrap;
-  background: rgba(91,157,255,.12); border: 1px solid rgba(91,157,255,.5); color: var(--accent); }
+.bf-pct { font-size: 12px; font-weight: 600; flex: none; font-variant-numeric: tabular-nums; }
 .bf-timing { font-size: 10px; margin-top: 4px; font-variant-numeric: tabular-nums; }
 .batch-timing { margin-top: 3px; font-size: 12px; font-variant-numeric: tabular-nums; }
 .batch-file .bf-bar { height: 4px; margin-top: 6px; }
@@ -474,3 +476,7 @@ table.models td.act:has(.dl-live) { vertical-align: top; }
   table.models .dl-live .bar { width: 70px; }
   table.models .dl-live .meta { width: 145px; }
 }
+
+/* The editor's waveform box, before the waveform is drawn: why it isn't yet, in its middle. */
+.wave-msg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  padding: 0 16px; text-align: center; font-size: 13px; pointer-events: none; }
