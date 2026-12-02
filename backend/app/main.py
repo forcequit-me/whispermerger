@@ -5,6 +5,7 @@ Run: `uvicorn app.main:app --port 8756` from the backend/ directory.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
 from pathlib import Path
@@ -15,6 +16,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .batch import BatchRegistry
 from .cache import Cache
+from . import extract, leftovers
 from .jobs import JobRegistry
 from .routes.api import router as api_router
 
@@ -39,8 +41,16 @@ def _clear_working_dir(path: Path) -> None:
             pass
 
 
+@contextlib.asynccontextmanager
+async def _lifespan(app: FastAPI):
+    yield
+    # Ending without Shutdown (Ctrl+C, Ctrl+Break): a running extraction would keep the process
+    # waiting for its ffmpeg, so end it. However else the process ends, ffmpeg ends with it (leftovers.tie).
+    extract.close()
+
+
 def create_app() -> FastAPI:
-    app = FastAPI(title="WhisperMerger")
+    app = FastAPI(title="WhisperMerger", lifespan=_lifespan)
 
     # Local single-user app; allow the browser frontend on localhost.
     app.add_middleware(
@@ -51,6 +61,7 @@ def create_app() -> FastAPI:
     UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     _clear_working_dir(UPLOAD_DIR)   # drop last session's temp audio; keep the cache
+    leftovers.clear_left_over_soon()  # and the temp folders of servers no longer running
 
     # Shared state, reached in routes via request.app.state.
     app.state.jobs = JobRegistry()
