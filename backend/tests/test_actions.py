@@ -505,8 +505,14 @@ def test_model_downloads_are_cancelled_and_models_removed(api, monkeypatch, tmp_
 def test_benchmark_runs_and_reports(api, monkeypatch, capsys):
     from app import modelstore
     row = {"test": "English", "model": "small", "load_s": 1.2, "transcribe_s": 0.5, "audio_s": 11.0,
-           "speed_x": 22.0, "match": 1.0, "heard": "Let's move the quarterly review"}
-    monkeypatch.setattr(routes.api.benchmark, "run", lambda progress, results: [row])   # no GPU, no voice
+           "speed_x": 22.0, "wer": 0.0, "heard": "Let's move the quarterly review"}
+    english = {"test": "English", "source": "voice", "said": routes.api.benchmark.SENTENCE, "language": "en"}
+
+    def run(progress, results, recording=None, info=None):          # no GPU, no voice
+        info["tests"] = [english]
+        results.append(row)
+        return results
+    monkeypatch.setattr(routes.api.benchmark, "run", run)
     monkeypatch.setattr(modelstore, "is_installed", lambda e: False)
     with pytest.raises(actions.ActionError, match="409: download a speech model first"):
         actions.run_benchmark()
@@ -525,17 +531,17 @@ def test_benchmark_runs_and_reports(api, monkeypatch, capsys):
     assert json.loads(capsys.readouterr().out)["results"][0]["speed_x"] == 22.0
 
 
-def test_get_benchmark_lists_best_match_first_then_fastest(api, monkeypatch, capsys):
-    """Within each test (kept in the order they ran), the best Match comes first and, among equal
-    Matches, the fastest; the page, get-benchmark and get_benchmark show the same order."""
+def test_get_benchmark_lists_fewest_word_errors_first_then_fastest(api, monkeypatch, capsys):
+    """Within each test (kept in the order they ran), the fewest word errors come first and, among
+    equal ones, the fastest; the page, get-benchmark and get_benchmark show the same order."""
     from app import modelstore
-    def row(test, model, match, speed):
+    def row(test, model, wer, speed):
         return {"test": test, "model": model, "load_s": 1.0, "transcribe_s": 0.5, "audio_s": 11.0,
-                "speed_x": speed, "match": match, "heard": ""}
-    timed = [row("English", "tiny", 0.8, 90.0), row("English", "small", 1.0, 20.0),
-             row("European Portuguese", "camoes", 0.9, 10.0), row("English", "medium", 1.0, 30.0),
-             row("European Portuguese", "large-v3", 0.95, 5.0), row("English", "base", 0.8, 60.0)]
-    monkeypatch.setattr(routes.api.benchmark, "run", lambda progress, results: list(timed))
+                "speed_x": speed, "wer": wer, "heard": ""}
+    timed = [row("English", "tiny", 0.2, 90.0), row("English", "small", 0.0, 20.0),
+             row("European Portuguese", "camoes", 0.1, 10.0), row("English", "medium", 0.0, 30.0),
+             row("European Portuguese", "large-v3", 0.05, 5.0), row("English", "base", 0.2, 60.0)]
+    monkeypatch.setattr(routes.api.benchmark, "run", lambda progress, results, **kw: results.extend(timed))
     monkeypatch.setattr(modelstore, "is_installed", lambda e: True)
     order = [("English", "medium"), ("English", "small"), ("English", "tiny"), ("English", "base"),
              ("European Portuguese", "large-v3"), ("European Portuguese", "camoes")]
@@ -562,7 +568,7 @@ def test_a_benchmark_canceled_or_failed_part_way_keeps_what_it_timed(api, monkey
     from app import benchmark, modelstore
     monkeypatch.setattr(modelstore, "is_installed", lambda e: True)
     monkeypatch.setattr(benchmark, "_tests", lambda tmp, names: [
-        ("English", benchmark.SENTENCE, np.zeros(16000, dtype=np.float32), "en", names)])
+        benchmark._test("English", "voice", benchmark.SENTENCE, np.zeros(16000, dtype=np.float32), "en", names)])
     monkeypatch.setattr(benchmark, "unload_models", lambda: None)
     first = list(modelstore.WHISPER_MODELS)[0]
     reached, go, fail = threading.Event(), threading.Event(), []
@@ -570,6 +576,9 @@ def test_a_benchmark_canceled_or_failed_part_way_keeps_what_it_timed(api, monkey
     class Model:
         def __init__(self, name):
             self.name = name
+
+        def __call__(self, chunks, *a, **k):
+            return iter(())
 
         def transcribe(self, audio, batch_size, language):
             if self.name != first and fail:
@@ -591,7 +600,8 @@ def test_a_benchmark_canceled_or_failed_part_way_keeps_what_it_timed(api, monkey
 
     job_id, out = first_model_then(actions.cancel)
     assert out["status"] == "canceled" and [r["model"] for r in out["results"]] == [first]
-    assert out["results"][0]["match"] == 1.0
+    assert out["results"][0]["wer"] == 0.0
+    assert [(r["id"], r["status"], r["models"]) for r in actions.list_benchmarks()["runs"]] == [(job_id, "canceled", 1)]
 
     fail.append(True)                                  # the second model fails: the first is kept too
     job_id, out = first_model_then(lambda job_id: None)
@@ -616,8 +626,10 @@ def test_mcp_tools_match_the_actions_and_their_marks():
     import mcp_server
     tools = {t.name: t.annotations for t in asyncio.run(mcp_server.server.list_tools())}
     assert set(tools) == {fn.__name__ for fn in actions.ACTIONS}
-    assert {n for n, a in tools.items() if a.destructive_hint} == {"remove_model", "clear_cache", "shutdown"}
+    assert {n for n, a in tools.items() if a.destructive_hint} == {"remove_model", "remove_benchmark", "clear_cache", "shutdown"}
     assert tools["get_benchmark"].read_only_hint and not tools["run_benchmark"].read_only_hint
+    assert tools["list_benchmarks"].read_only_hint and tools["get_benchmark_recording"].read_only_hint
+    assert not tools["set_benchmark_recording"].read_only_hint and not tools["clear_benchmark_recording"].read_only_hint
     assert not tools["cancel_download"].read_only_hint and not tools["set_auto_portuguese"].read_only_hint
 
 

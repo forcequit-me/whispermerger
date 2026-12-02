@@ -69,7 +69,7 @@ def create_app() -> FastAPI:
     app.state.cache = Cache(CACHE_DIR)
     app.state.uploads = {}          # file_id -> {"path": str, "source": InputSource}
     app.state.combined = {}         # combo key -> combined file_id (Label Track sequencing)
-    app.state.benchmarks = {}       # job_id -> the Benchmark's results so far (kept on cancel or error)
+    app.state.benchmarks = {}       # job_id -> the Benchmark's results and tests so far (kept on cancel or error); None once removed from the history
     app.state.upload_dir = UPLOAD_DIR
     app.state.export_folders = {}   # id -> a folder this server wrote an export into (Open folder)
     app.state.stopping = False      # set by Shutdown; from then on every API request is refused

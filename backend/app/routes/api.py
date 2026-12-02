@@ -1324,35 +1324,174 @@ def use_model(model_id: str) -> dict:
     return {"active": model_id}
 
 
+class BenchRecordingIn(BaseModel):
+    path: str
+    track: int = 0                           # 0-based among the file's audio tracks
+    language: str | None = None              # a language code (e.g. en, pt-PT); None = detect it
+    text: str = ""                           # exactly what is said in it
+
+
+class BenchmarkIn(BaseModel):
+    recording: BenchRecordingIn | None = None   # this run only; None = the remembered one, if any
+
+
+def _check_recording(rec: dict, need_text: bool) -> dict:
+    """The recording as the Benchmark keeps it (its absolute path), or a refusal that says what is
+    wrong: no such file, no audio in it, no such track, an unknown language, no text."""
+    p = Path(rec["path"].strip().strip('"'))
+    if not p.is_file():
+        raise HTTPException(404, f"not a file: {rec['path']}")
+    try:
+        tracks = len(probe(p).tracks)
+    except (subprocess.CalledProcessError, ValueError):
+        tracks = 0
+    if not tracks:
+        raise HTTPException(400, f"no audio was found in {p.name}")
+    if not 0 <= rec["track"] < tracks:
+        raise HTTPException(400, f"{p.name} has {tracks} audio track{'s' if tracks > 1 else ''}; "
+                                 f"track {rec['track'] + 1} isn't one of them")
+    if rec["language"] and not _known_language(rec["language"], variants=True):
+        raise HTTPException(400, f"unknown language code {rec['language']!r} (e.g. en, pt-PT)")
+    if need_text and not benchmark.tidy(rec["text"], rec["language"] or "xx"):
+        raise HTTPException(409, f"the text of what is said in {p.name} is empty: paste it in first, "
+                                 "or remove the recording")
+    return {**rec, "path": os.path.abspath(p)}
+
+
+def _recording_answer() -> dict:
+    """The remembered recording, as the page shows it: whether it is still there, its length and
+    number of audio tracks (both 0 when it isn't)."""
+    rec = modelstore.bench_recording()
+    if rec is None:
+        return {"recording": None}
+    p = Path(rec["path"])
+    duration, tracks = 0.0, 0
+    if p.is_file():
+        try:
+            source = probe(p)
+            duration, tracks = source.duration, len(source.tracks)
+        except (subprocess.CalledProcessError, ValueError):
+            pass
+    return {"recording": {**rec, "file": p.name, "found": p.is_file(), "duration": round(duration, 1), "tracks": tracks}}
+
+
+@router.get("/benchmark/recording")
+def get_bench_recording() -> dict:
+    """The recording of their own the Benchmark also tests every model on (remembered across
+    restarts), or {"recording": null}."""
+    return _recording_answer()
+
+
+@router.put("/benchmark/recording")
+def set_bench_recording(body: BenchRecordingIn) -> dict:
+    """Remember a recording for the Benchmark: its path, track, language and text (which may still be
+    empty here: a run refuses it then)."""
+    modelstore.set_bench_recording(_check_recording(body.model_dump(), need_text=False))
+    return _recording_answer()
+
+
+@router.delete("/benchmark/recording")
+def clear_bench_recording() -> dict:
+    """Forget the Benchmark's own recording: runs go back to the built-in test only."""
+    modelstore.set_bench_recording(None)
+    return {"recording": None}
+
+
 @router.post("/benchmark", response_model=JobCreated)
-def start_benchmark(request: Request) -> JobCreated:
-    """Time every downloaded speech model on a sentence spoken by the Windows voice. Job-based:
-    poll /progress/{job_id}, then read /benchmark/{job_id}. A canceled or failed run keeps the
-    models it timed before it stopped."""
+def start_benchmark(request: Request, body: BenchmarkIn | None = None) -> JobCreated:
+    """Time every downloaded speech model on the built-in test (the recording that ships with the
+    app, else a sentence spoken by the Windows voice) and on the person's own recording: the one in
+    the body, else the remembered one. A remembered one that is no longer there is left out, and the
+    answer's notes say so. Job-based: poll /progress/{job_id}, then read /benchmark/{job_id}. A
+    canceled or failed run keeps the models it timed before it stopped, and any run that timed one
+    is kept in the history."""
     if not any(modelstore.is_installed(modelstore.whisper_entry(n)) for n in modelstore.WHISPER_MODELS):
         raise HTTPException(409, "download a speech model first")
-    job = request.app.state.jobs.create()
-    results = request.app.state.benchmarks[job.id] = []
-    request.app.state.jobs.run(job, lambda progress: benchmark.run(progress, results=results),
-                               on_pause=unload_models)
+    rec = body.recording.model_dump() if body and body.recording else modelstore.bench_recording()
+    if rec and (body and body.recording or Path(rec["path"]).is_file()):
+        rec = _check_recording(rec, need_text=True)
+    state = request.app.state
+    job = state.jobs.create()
+    run = state.benchmarks[job.id] = {"results": [], "info": {}}
+
+    def work(progress):
+        status, error = JobStatus.DONE, None
+        try:
+            return benchmark.run(progress, results=run["results"], recording=rec, info=run["info"])
+        except JobCancelled:
+            status = JobStatus.CANCELED
+            raise
+        except Exception as exc:
+            status, error = JobStatus.ERROR, str(exc)
+            raise
+        finally:
+            if run["results"]:                     # a run that timed a model is kept
+                try:
+                    benchmark.keep(_bench_answer(job, run, status, error, sort=False))
+                except OSError as exc:
+                    print(f"[benchmark] couldn't keep run {job.id} in the history: {exc}", flush=True)
+
+    state.jobs.run(job, work, on_pause=unload_models)
     return JobCreated(job_id=job.id)
+
+
+def _bench_answer(job, run: dict, status, error, sort: bool = True) -> dict:
+    info = run["info"]
+    return {"id": job.id, "status": getattr(status, "value", status), "date": benchmark.now_iso(job.started_at),
+            "elapsed_s": round(job.elapsed, 1), "error": error, "tests": info.get("tests", []),
+            "expected": {t["test"]: t["said"] for t in info.get("tests", [])},
+            "notes": info.get("notes", []),
+            "results": best_first(run["results"]) if sort else list(run["results"])}
+
+
+@router.get("/benchmarks")
+def benchmark_history() -> dict:
+    """The kept Benchmark runs, newest first ("runs"), and the ids of history files that can't be
+    read ("unreadable": damaged, or from a newer version of the app)."""
+    runs, unreadable = benchmark.history()
+    return {"runs": runs, "unreadable": unreadable}
 
 
 @router.get("/benchmark/{job_id}")
 def benchmark_result(request: Request, job_id: str) -> dict:
+    """A Benchmark run: one going or finished since the server started, else one in the history."""
     job = request.app.state.jobs.get(job_id)
-    if job is None:
-        raise HTTPException(404, "unknown job")
-    if job_id not in request.app.state.benchmarks:      # a transcription's or Label Track's job
-        raise HTTPException(404, f"{job_id} isn't a Benchmark run")
-    return {"status": job.status,
-            "expected": {"English": benchmark.SENTENCE, "European Portuguese": benchmark.PT_SENTENCE},
-            "results": best_first(job.result or request.app.state.benchmarks.get(job_id, []))}
+    if job is not None:
+        if job_id not in request.app.state.benchmarks:      # a transcription's or Label Track's job
+            raise HTTPException(404, f"{job_id} isn't a Benchmark run")
+        run = request.app.state.benchmarks[job_id]
+        if run is None:
+            raise HTTPException(404, f"Benchmark run {job_id} was removed from the history")
+        return _bench_answer(job, run, job.status, job.error)
+    try:
+        kept = benchmark.kept(job_id)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc))
+    if kept is None:
+        raise HTTPException(404, "unknown job: no Benchmark run has that id, running or in the history")
+    kept.pop("version", None)
+    return {**kept, "results": best_first(kept["results"])}
+
+
+@router.delete("/benchmark/{job_id}")
+def remove_benchmark(request: Request, job_id: str) -> dict:
+    """Remove a run from the Benchmark history. Refused while it is still running."""
+    state = request.app.state
+    job = state.jobs.get(job_id)
+    if job is not None and job_id in state.benchmarks and job.status in (JobStatus.PENDING, JobStatus.RUNNING):
+        raise HTTPException(409, "it is still running: cancel it first")
+    removed = benchmark.forget(job_id)
+    if job is not None and state.benchmarks.get(job_id) is not None:
+        state.benchmarks[job_id] = None
+        removed = True
+    if not removed:
+        raise HTTPException(404, "unknown job: no Benchmark run has that id in the history")
+    return {"removed": True}
 
 
 def best_first(results: list[dict]) -> list[dict]:
     """The Benchmark's rows in the order the page shows by default: tests in the order they were run,
-    and within each the best Match first, the fastest first among equal Matches. A new list, so a
-    run still filling its own keeps going undisturbed."""
+    and within each the fewest word errors first, the fastest first among equal ones. A new list, so
+    a run still filling its own keeps going undisturbed."""
     tests = list(dict.fromkeys(r["test"] for r in results))
-    return sorted(results, key=lambda r: (tests.index(r["test"]), -r["match"], -r["speed_x"]))
+    return sorted(results, key=lambda r: (tests.index(r["test"]), *benchmark.rank(r)))

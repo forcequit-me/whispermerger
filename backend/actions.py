@@ -1120,16 +1120,50 @@ def remove_model(model_id: str) -> dict:
     return _api("DELETE", f"/api/models/{urllib.parse.quote(model_id, safe='')}")
 
 
-def run_benchmark(wait: bool = False) -> dict:
-    """Time every downloaded speech model on this machine: each loads from cold and transcribes a
-    test sentence spoken by a Windows voice (a European Portuguese one too, when a model and a
-    voice for it are installed). It uses the GPU, so it waits for a running transcription first.
+def _bench_recording(path: str, text: Optional[str], text_file: Optional[str], language: Optional[str],
+                     track: int) -> dict:
+    """A recording for the Benchmark as the server takes it (track numbered from 0 there)."""
+    if text is not None and text_file is not None:
+        raise ActionError("give text or text_file, not both")
+    if text_file is not None:
+        try:
+            text = Path(text_file).expanduser().read_text("utf-8-sig")
+        except (OSError, UnicodeDecodeError) as e:
+            raise ActionError(f"couldn't read text_file {text_file}: {e}") from None
+    if track < 1:
+        raise ActionError("track is numbered from 1")
+    return {"path": str(Path(path).expanduser().resolve()), "track": track - 1, "language": language,
+            "text": text or ""}
+
+
+def _numbered(answer: dict) -> dict:
+    """The server's answer about the remembered recording, its track numbered from 1 as everywhere here."""
+    if answer.get("recording"):
+        answer["recording"]["track"] += 1
+    return answer
+
+
+def run_benchmark(wait: bool = False, recording: Optional[str] = None, text: Optional[str] = None,
+                  text_file: Optional[str] = None, language: Optional[str] = None, track: int = 1) -> dict:
+    """Time every downloaded speech model on this machine: each loads from cold and transcribes the
+    built-in English test (the recording that ships with the app, or else a sentence spoken by a
+    Windows voice; a European Portuguese sentence too, when a model and a voice for it are
+    installed) and, when there is one, a recording of your own. It uses the GPU, so it waits for a
+    running transcription first. Every run that timed a model is kept in the history (list_benchmarks).
 
     wait: wait until it's done and return the results. A run that is canceled or fails meanwhile
     is an error (exit code 1 on the command line) that gives its job id: get_benchmark then has
     the models timed before it stopped.
+    recording: the path of a recording of your own to test as well, this run only (set_benchmark_recording remembers one for every run). Without it, the remembered one is tested, if any; one that is no longer there is left out and the results' notes say so.
+    text: exactly what is said in the recording.
+    text_file: a UTF-8 text file holding exactly what is said in it, instead of text.
+    language: the recording's language code, such as en or pt-PT (default: detect it, once per run). English-only models are left out for another language.
+    track: which of the recording's audio tracks to use, numbered from 1.
     Returns {job_id} at once otherwise; follow it with get_progress, then read get_benchmark."""
-    job_id = _start("/api/benchmark", None)["job_id"]
+    if recording is None and (text is not None or text_file is not None or language is not None or track != 1):
+        raise ActionError("text, text_file, language and track go with recording")
+    body = {"recording": _bench_recording(recording, text, text_file, language, track)} if recording else None
+    job_id = _start("/api/benchmark", body)["job_id"]
     if not wait:
         return {"job_id": job_id}
     try:
@@ -1142,13 +1176,66 @@ def run_benchmark(wait: bool = False) -> dict:
 
 
 def get_benchmark(job_id: str) -> dict:
-    """Results of a benchmark started with run_benchmark, complete once "status" is done; when it is
-    "canceled" or "error", the models timed before the run stopped. For each
-    test sentence and model: load_s (seconds to load the model), transcribe_s, speed_x (times
-    faster than real time), match (0 to 1, how much of the sentence it got right) and heard (the
-    text it wrote). "expected" is what was said. Within each test the best match comes first, and
-    among equal matches the fastest."""
+    """Results of a Benchmark run: one started with run_benchmark, or one in the history by its id
+    (list_benchmarks), also after a restart. Complete once "status" is done; when it is "canceled"
+    or "error" (failed), the models timed before the run stopped. For each test and model: load_s
+    (seconds to load the model), transcribe_s, speed_x (times faster than real time), wer (word
+    error rate: the words substituted, left out or added, divided by the words said; 0 is perfect,
+    and it can go above 1) and heard (the text it wrote). Capitals and punctuation never count as
+    errors; in English, numbers written as words or digits, contractions ("won't", "will not"),
+    titles ("Mr", "mister"), accents and the fillers "um", "uh" and "hmm" don't either, but British
+    and American spellings do. "tests" says what each test was (its text, language, and source:
+    "recording" or "voice" for the built-in test, "own" for your recording, with its file, path and
+    track, whether the language was detected and how sure, and the models left out). "expected" is
+    what was said in each, "notes" anything to know (a recording that was left out), "date" when the
+    run started and "elapsed_s" how long it took. Within each test the fewest word errors come
+    first, and among equal ones the fastest."""
     return _api("GET", f"/api/benchmark/{job_id}")
+
+
+def list_benchmarks() -> dict:
+    """The Benchmark history, newest first: every run that timed at least one model, kept across
+    restarts. For each: id (for get_benchmark and remove_benchmark), date, status (done, canceled
+    or error), elapsed_s, tests (their names), recording (file and path of your own recording, or
+    null), models (how many were timed) and best (the model with the fewest word errors, on your
+    recording when there was one). "unreadable" lists the ids of history files that can't be read
+    (damaged, or from a newer version of the app); remove_benchmark removes them too."""
+    return _api("GET", "/api/benchmarks")
+
+
+def remove_benchmark(run_id: str) -> dict:
+    """DESTRUCTIVE: remove a run from the Benchmark history (by its id from list_benchmarks).
+    Refused while the run is still going."""
+    return _api("DELETE", f"/api/benchmark/{urllib.parse.quote(run_id, safe='')}")
+
+
+def set_benchmark_recording(path: str, text: Optional[str] = None, text_file: Optional[str] = None,
+                            language: Optional[str] = None, track: int = 1) -> dict:
+    """Remember a recording of your own for the Benchmark, across restarts: every run then also
+    times and scores each downloaded model on it. This replaces the one remembered before. Use a
+    recording of clear speech whose exact words you have.
+
+    path: the recording (any audio or video file; it is read in place).
+    text: exactly what is said in it.
+    text_file: a UTF-8 text file holding exactly what is said in it, instead of text.
+    language: its language code, such as en or pt-PT (default: detect it, once per run).
+    track: which of its audio tracks to use, numbered from 1.
+    Returns the remembered recording, as get_benchmark_recording does."""
+    if text is None and text_file is None:
+        raise ActionError("give the text of what is said in it: text or text_file")
+    return _numbered(_api("PUT", "/api/benchmark/recording", _bench_recording(path, text, text_file, language, track)))
+
+
+def get_benchmark_recording() -> dict:
+    """The recording the Benchmark remembers (set_benchmark_recording), or {"recording": null}: its
+    path, file, track (numbered from 1), language (null: detect it), text, found (false when the
+    file is no longer there), duration (seconds) and tracks (how many audio tracks it has)."""
+    return _numbered(_api("GET", "/api/benchmark/recording"))
+
+
+def clear_benchmark_recording() -> dict:
+    """Forget the Benchmark's remembered recording and its text: runs go back to the built-in test only."""
+    return _api("DELETE", "/api/benchmark/recording")
 
 
 def set_my_languages(languages: list[str] = []) -> dict:
@@ -1238,6 +1325,7 @@ def shutdown() -> dict:
 # The one list. Destructive ones are marked for MCP clients.
 ACTIONS = [add_files, transcribe, get_progress, answer, cancel, pause, resume, get_transcript, edit_lines,
            export, run_batch, get_batch, retry_batch, list_models, download_model, cancel_download,
-           remove_model, use_model, run_benchmark, get_benchmark, set_my_languages, set_auto_portuguese,
-           set_pt_punctuation, cache_stats, clear_cache, status, release_gpu, shutdown]
-DESTRUCTIVE = {remove_model, clear_cache, shutdown}
+           remove_model, use_model, run_benchmark, get_benchmark, list_benchmarks, remove_benchmark,
+           set_benchmark_recording, get_benchmark_recording, clear_benchmark_recording, set_my_languages,
+           set_auto_portuguese, set_pt_punctuation, cache_stats, clear_cache, status, release_gpu, shutdown]
+DESTRUCTIVE = {remove_model, remove_benchmark, clear_cache, shutdown}

@@ -4323,6 +4323,101 @@ loaded (the waveform area was shown by hand in the browser), and other browsers.
 screenshots are kept outside the repository.
 
 
+## Benchmark: word error rate, a real recording, your own recording, history (2026-12-02)
+
+Points 7 and 8 of issue #42, as the owner decided them. Page tags `app.js?v=87`, `styles.css?v=48`.
+
+- **The score is word error rate.** The Match column is gone; **Word errors** takes its place: the
+  words a model substituted, left out or added, divided by the words said (0% is perfect; above
+  100% is possible when a model adds many words), shown with one decimal. Ten invented words after
+  the 32-word sentence now score 31.3% (Match gave them 86%). Both texts are tidied the same way
+  first (`tidy` in `backend/app/benchmark.py`): capitals and punctuation never count. English goes
+  through Whisper's own English normaliser as it ships in the installed `transformers` (4.57), so
+  numbers as words or digits ("twenty-five", "25"), contractions ("won't", "will not"), titles
+  ("Mr", "mister"), accents, the fillers "um", "uh", "hmm", "mm", and text in brackets or
+  parentheses don't count either. Its British/American spelling list is a file that isn't
+  installed (it would have to be downloaded), so spelling counts ("colour" and "color" differ). One
+  side effect of that normaliser: a run of single number words is joined ("one two three" becomes
+  "123", while "1 2 3" stays three words). Other languages: lower-case words, accents kept, so a
+  number written another way counts. The edit count is bit-parallel, so 9,000 words take 0.04 s.
+  No dependency was added.
+- **Default order** everywhere (page, `get-benchmark`, `get_benchmark`): the fewest word errors
+  first, then the fastest.
+- **The built-in English test is a real recording once it is there.** It goes in
+  `backend/app/benchmark_recording/`: `english.txt` (exactly what is said, UTF-8) and the audio as
+  `english.wav`, `.flac`, `.mp3`, `.m4a`, `.ogg` or `.opus` (one audio track; the first in that order
+  when several are there). Until both are there, or while the text is empty, the Windows voice reads
+  the old sentence. The folder ships with a short README; no recording is committed. The European
+  Portuguese voice test is unchanged.
+- **Your own recording.** "Also test on your own recording" (folded, under the Benchmark button)
+  takes a recording from the app's file picker, read in place, a track (when it has several), a
+  language (Auto-detect, or the Transcribe & Merge list) and the exact text, with a short note on
+  how the text is compared. No length limit; over 10 minutes it says before the run that it will
+  take a while. All four are remembered by the server across restarts (`benchmark_recording` in
+  `backend/tmp/settings.json`), the text saved as it is typed, so a re-run is one click; Remove (with
+  the confirm box) forgets them. Choosing another file starts with an empty text box. A remembered
+  recording that has gone is said in red under it, and a run then tests the built-in test only
+  and says so. A run tests the built-in test, then the recording, as its own group named after the
+  file, with its language and the models left out. English-only models are left out for another
+  language, and a one-language model (CAMÕES) runs only for its own language. With Auto-detect,
+  the language is detected once per run with the app's own detection (`language_probs` and
+  `choose_language`, so "Languages I use" and "When Auto-detect hears Portuguese" apply) by the
+  first downloaded model that can tell languages apart, which is then timed first; the table says
+  which language and how sure. **Choice made:** when only English-only models are downloaded, the
+  recording is taken as English and the table says so. Each transcription now reports every chunk,
+  so the bar moves within a model and Cancel stops a long recording part-way.
+- **History.** Every run that timed at least one model is written when it ends (done, canceled or
+  failed), one JSON file per run in `backend/tmp/benchmark_history/` (beside the settings; not the
+  upload folder or the cache, so Clear cache leaves it), with the date and time, the tests (the
+  person's recording's file name, path and track), languages, how it ended, how long it took and
+  every row. The page's "History" (folded, under the table) lists the newest first: date and time,
+  what was tested, how many models, the best model (on the person's recording when there was one).
+  Show opens a run's table, sortable as a fresh one; Remove asks first. A history file that is
+  damaged or from a newer version is left out of the list and counted in one line; the server reads
+  the history only when asked, so such a file can't stop it starting. A run cut off by Shutdown or a
+  crash isn't kept (it is written at its end).
+- **The chosen sort is remembered** in the page's saved settings (`benchSort` in `wm-settings`),
+  only when it isn't the default (Word errors, lowest first).
+
+**CLI and MCP.** `run-benchmark` / `run_benchmark` take `--recording`, `--text` or `--text-file`,
+`--language` and `--track` (from 1) for a recording this run only; without them the remembered one
+is used. New: `set-benchmark-recording PATH (--text | --text-file) [--language] [--track]`,
+`get-benchmark-recording` and `clear-benchmark-recording` (MCP `set_benchmark_recording`,
+`get_benchmark_recording`, `clear_benchmark_recording`); `list-benchmarks` / `list_benchmarks`
+(`runs`, `unreadable`) and `remove-benchmark ID` / `remove_benchmark` (marked destructive).
+`get-benchmark` / `get_benchmark` also reads a kept run by its id after a restart. Its rows have
+`wer` in place of `match`; the answer adds `id`, `date`, `elapsed_s`, `error`, `tests` (each test's
+text, language, source and, for a recording, file, path, track, detection and models left out)
+and `notes`. Server routes: `GET/PUT/DELETE /api/benchmark/recording`, `GET /api/benchmarks`,
+`DELETE /api/benchmark/{id}`, and `POST /api/benchmark` takes an optional `recording`. Nothing Ingest
+calls changed (`status`, `shutdown`, `release-gpu`, `add-files`, `list-models`, `set-my-languages`,
+`set-auto-portuguese`, `transcribe`, `answer`, `get-progress`, `get-transcript`); `status` still names
+a running Benchmark in `busy_with` and `release-gpu` still refuses while it runs.
+
+**Checked.** `node --check` on the page scripts; TESTCOUNT tests pass after merging main (667 before;
+new: `test_benchmark.py` 16, `test_benchmark_actions.py` 5, plus checks in `test_actions.py`).
+They cover the word error rate on known pairs (invented, missing and substituted words, numbers as
+words and digits, capitals, punctuation, contractions, accents, the fast count against a plain one
+on 500 random pairs), the built-in recording there and absent (a generated silent stand-in), an own
+recording in English and in Spanish and Portuguese (detected and chosen), only English-only models,
+a vanished recording, per-chunk progress, the remembered recording set, kept across a restart,
+refused, vanished and removed, the history written (done, canceled, failed; not when nothing was
+timed), listed, read after a restart, removed and damaged, and each through the CLI and MCP. Tests
+now keep the app's settings in a folder of their own (`conftest.py`), so a test run never reads or
+changes the remembered recording or history on this machine. Headless, muted Edge against an own
+server on port 8774 (own upload, model, temp and settings folders, GPU hidden, downloads off), the
+file picker, the run and the model list staged in the browser, the recording settings and the
+history on the real server: 37 checks at 1920, 1100 and 700 px (no sideways scroll at any), from
+the empty area through a recording chosen with its track and text, kept after a reload, a run with
+two groups in the default order, the sort kept after a reload, the over-10-minutes sentence, the
+history with a damaged file, an old run opened and sorted, an entry removed, a vanished recording
+and Remove.
+
+**Not checked:** a real Benchmark run on the GPU (none was started; the GPU was in use for other
+tests), so neither the real detection nor real timings on a long recording; the owner's recording
+(it doesn't exist yet); the Windows voice; and other browsers.
+
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.
