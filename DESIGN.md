@@ -125,7 +125,9 @@ The fixed **conflict palette** — these are semantic, not decorative, and map 1
   goes ahead (a long speaker name before Run batch or Export, lines with no timing in the Export
   summary).
 - **Conflict Red** (#e0625e): suspected mic bleed, and all error/destructive states.
-- **Status Green** (#57b894): edited / preferred / done.
+- **Status Green** (#57b894): edited / preferred / done. On the Models tab a downloaded model's name
+  is green in place of a "Downloaded" word; its hover text and a hidden "(downloaded)" for screen
+  readers say the same, so the colour is never the only signal.
 
 ### Neutral
 - **Surface Base** (#0e1014): the app background, the workbench top, and the Label Track lane wells.

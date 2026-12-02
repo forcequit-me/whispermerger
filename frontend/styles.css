@@ -426,7 +426,7 @@ table.models td.act { text-align: right; white-space: nowrap; }
 table.models tr.grp td { padding: 14px 8px 4px; color: var(--muted); font-size: 11px; text-transform: uppercase;
   letter-spacing: .6px; border-bottom: 1px solid var(--line); }
 table.models td .mname { margin-right: 8px; }
-.models-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(400px, 1fr)); column-gap: 20px; }
+.models-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(410px, 1fr)); column-gap: 20px; }
 .models-grid .mg-item { display: flex; align-items: center; gap: 6px; padding: 6px 4px; min-height: 42px;
   border-bottom: 1px solid var(--line); }
 .models-grid .mg-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -437,17 +437,23 @@ table.models td .mname { margin-right: 8px; }
 .models-grid .dl-live { flex-basis: 100%; }
 /* Row height is set by the action buttons, so keep them small in the model lists. */
 table.models td.act button, .models-grid .mg-item button { flex: none; font-size: 12px; padding: 4px 6px; width: 72px; }
-/* Every row's actions sit in the same places (see slots() in app.js): the status word, then two
-   button places, each of a fixed width, so the words, the buttons and the sizes form columns. */
-.models .dl .st { flex: none; width: 68px; text-align: right; font-size: 12px; }
+/* Every row's actions sit in the same two places (see slots() in app.js), each of a fixed width, so
+   the buttons and the sizes form columns. "In use" stands in the first place, where Use would be. */
 .models .dl .slot { flex: none; width: 72px; }
+.models .dl span.slot { font-size: 12px; text-align: center; }
+/* A downloaded model's name is green (its hover text and a hidden "(downloaded)" say so too). */
+.models .got { color: var(--ok); }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 /* A note beside them ("used for …") wraps, so it doesn't take the names' room on a narrow window. */
 table.models .dl > .meta:not(.st) { white-space: normal; text-align: right; max-width: 150px; }
 /* In the word-timing grid the places are items of the row itself; a note goes on a line under it. */
 .models-grid .dl:not(.dl-live) { display: contents; }
 .models-grid .dl:not(.dl-live) > :not(.st):not(.slot) { order: 1; flex-basis: 100%; max-width: none; }
+/* "canceled" sits between the name and the size. */
+.models-grid .mg-name { order: -2; }
+.models-grid .dl > .st { order: -1; }
 /* A downloading row's size keeps its column, over the places its bar and text line leaves empty. */
-.models-grid .mg-item:has(.dl-live) .size { margin-right: calc(68px + 2 * 72px + 3 * 6px); }
+.models-grid .mg-item:has(.dl-live) .size { margin-right: calc(2 * 72px + 2 * 6px); }
 /* Benchmark results: the column headings sort each test's rows. */
 #bench-results button.sort { white-space: nowrap; background: none; border: none; padding: 0; color: inherit; font: inherit; cursor: pointer; }
 #bench-results button.sort:hover, #bench-results button.sort.on { color: var(--text); }
