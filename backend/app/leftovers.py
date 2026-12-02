@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Optional
 
 PREFIXES = ("wm_pipe_", "wm_perfile_", "wm_bench_", "wm_diar_")   # the app's folders in the temp folder
-UNOWNED_HOURS = 24          # a folder that names no owner is removed once unchanged this long
+UNOWNED_HOURS = 72          # a folder that names no owner is removed once unchanged this long
 
 if os.name == "nt":
     from ctypes import wintypes

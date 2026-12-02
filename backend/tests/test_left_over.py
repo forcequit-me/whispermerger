@@ -24,7 +24,7 @@ from app.extract import ExtractionStopped
 pytestmark = pytest.mark.skipif(os.name != "nt", reason="the app runs on Windows")
 
 BACKEND = Path(__file__).resolve().parents[1]
-DAY = 24 * 3600
+LIMIT = leftovers.UNOWNED_HOURS * 3600      # how long a folder that names no owner is kept
 
 # ffmpeg writing silence at the rate it would play, for up to 2 minutes: a slow extraction.
 SLOW = ["ffmpeg", "-y", "-re", "-f", "lavfi", "-i", "anullsrc=r=16000:cl=mono", "-t", "120"]
@@ -73,9 +73,9 @@ def test_a_folder_whose_owner_ended_is_removed_whatever_its_age(tmp_path, ended)
 
 
 def test_a_folder_of_a_process_still_running_is_kept_even_when_old(tmp_path, alive):
-    theirs = _folder(tmp_path, f"wm_pipe_{_owned_by(alive)}abcd1234", age=10 * DAY)
+    theirs = _folder(tmp_path, f"wm_pipe_{_owned_by(alive)}abcd1234", age=10 * LIMIT)
     ours = Path(tempfile.mkdtemp(prefix=leftovers.owned("wm_bench_"), dir=tmp_path))
-    os.utime(ours, (time.time() - 10 * DAY,) * 2)
+    os.utime(ours, (time.time() - 10 * LIMIT,) * 2)
     assert leftovers.clear_left_over(tmp_path) == []
     assert theirs.exists() and ours.exists()
 
@@ -86,18 +86,18 @@ def test_a_reused_process_id_does_not_keep_a_folder(tmp_path, alive):
     assert leftovers.clear_left_over(tmp_path) == [d.name]
 
 
-def test_a_folder_naming_no_owner_is_removed_only_once_unchanged_for_a_day(tmp_path):
-    old = _folder(tmp_path, "wm_pipe_abcd1234", age=DAY + 60)
-    recent = _folder(tmp_path, "wm_pipe_efgh5678", age=DAY - 600)
-    written_to = _folder(tmp_path, "wm_perfile_ijkl9012", age=3 * DAY)
+def test_a_folder_naming_no_owner_is_removed_only_once_unchanged_for_the_limit(tmp_path):
+    old = _folder(tmp_path, "wm_pipe_abcd1234", age=LIMIT + 60)
+    recent = _folder(tmp_path, "wm_pipe_efgh5678", age=LIMIT - 600)
+    written_to = _folder(tmp_path, "wm_perfile_ijkl9012", age=3 * LIMIT)
     (written_to / "track_1.wav").write_bytes(b"\0")               # something in it changed just now
-    os.utime(written_to, (time.time() - 3 * DAY,) * 2)
+    os.utime(written_to, (time.time() - 3 * LIMIT,) * 2)
     assert leftovers.clear_left_over(tmp_path) == [old.name]
     assert recent.exists() and written_to.exists()
 
 
 def test_folders_that_are_not_the_apps_are_never_touched(tmp_path, ended):
-    others = [_folder(tmp_path, n, age=10 * DAY) for n in
+    others = [_folder(tmp_path, n, age=10 * LIMIT) for n in
               ("wm_test_uploads_abcd1234", "whispermerger_abcd1234", "other_abcd1234", "WM_PIPE_abcd1234")]
     (tmp_path / f"wm_pipe_{ended}file").write_text("a file, not a folder")
     assert leftovers.clear_left_over(tmp_path) == []
@@ -293,8 +293,8 @@ def test_ffmpeg_ends_and_the_server_exits_at_once_on_ctrl_c(tmp_path):
 
 
 def test_the_real_server_starting_removes_only_the_folders_that_are_nobodys(tmp_path, ended, alive):
-    gone = [_folder(tmp_path, f"wm_pipe_{ended}abcd1234"), _folder(tmp_path, "wm_bench_abcd1234", age=2 * DAY)]
-    kept = [_folder(tmp_path, f"wm_perfile_{_owned_by(alive)}abcd1234", age=2 * DAY),
+    gone = [_folder(tmp_path, f"wm_pipe_{ended}abcd1234"), _folder(tmp_path, "wm_bench_abcd1234", age=2 * LIMIT)]
+    kept = [_folder(tmp_path, f"wm_perfile_{_owned_by(alive)}abcd1234", age=2 * LIMIT),
             _folder(tmp_path, "wm_pipe_efgh5678", age=3600)]
     proc, server, ffmpeg = _real_server(tmp_path, creationflags=NO_WINDOW)
     try:
