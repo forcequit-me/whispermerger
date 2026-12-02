@@ -3278,8 +3278,9 @@ function modelAction(m, active) {
     const use = m.info.for_language ? el("span", { className: "meta", textContent: `used for ${m.info.languages}` })
       : m.kind === "whisper" && !inUse ? el("button", { className: "ghost", textContent: "Use", title: "make this the speech model every run uses" }) : "";
     if (use.tagName === "BUTTON") use.onclick = () => call("/use", "POST", "use this model");
-    const useBtn = use.tagName === "BUTTON" ? use : "";
-    return slots(refused, useBtn ? "" : use, el("span", { className: "ok", textContent: inUse ? "In use" : "Downloaded" }), useBtn, rm);
+    // The name is green for downloaded (see renderModels); "In use" stands where Use would be.
+    const first = use.tagName === "BUTTON" ? use : inUse ? el("span", { className: "ok", textContent: "In use" }) : "";
+    return slots(refused, use.tagName === "BUTTON" ? "" : use, first, rm);
   }
   // A download that stopped part-way leaves its files on disk: Resume continues it, Remove deletes them.
   const get = el("button", { className: "ghost", textContent: m.partial ? "Resume" : "Download",
@@ -3288,15 +3289,15 @@ function modelAction(m, active) {
   const rm = m.partial ? el("button", { className: "ghost danger", textContent: "Remove", title: "delete the partial download from disk" }) : "";
   if (rm) rm.onclick = () => call("", "DELETE", "remove the partial download");
   const note = d && d.status === "error" ? el("span", { className: "err", textContent: d.error }) : "";
-  const canceled = d && d.status === "canceled" ? el("span", { className: "meta", textContent: "canceled" }) : "";
-  return rm ? slots(refused || note, "", canceled, get, rm) : slots(refused || note, "", canceled, "", get);
+  const canceled = d && d.status === "canceled" ? el("span", { className: "meta st", textContent: "canceled" }) : "";
+  return rm ? slots(refused || note, canceled, get, rm) : slots(refused || note, canceled, "", get);
 }
 
-// A row's actions in fixed places, so each kind lines up down the list: notes, the status word,
-// then two button places (Use or Resume; Download, Remove or Cancel). An empty place keeps its width.
-function slots(note, note2, status, first, last) {
-  const place = (x, cls) => (x ? (x.classList.add(cls), x) : el("span", { className: cls }));
-  return el("span", { className: "dl" }, note, note2, place(status || null, "st"), place(first || null, "slot"), place(last || null, "slot"));
+// A row's actions in fixed places, so each kind lines up down the list: notes, then two places of
+// one width (Use, Resume or "In use"; Download, Remove or Cancel). An empty place keeps its width.
+function slots(note, note2, first, last) {
+  const place = (x) => (x ? (x.classList.add("slot"), x) : el("span", { className: "slot" }));
+  return el("span", { className: "dl" }, note, note2, place(first), place(last));
 }
 
 // One row per section: Download all (what isn't on disk), Cancel all, and progress across the queue.
@@ -3351,6 +3352,9 @@ const downloadNames = {};   // model id ("align:de") -> display name, for the Sh
 const speechGroup = (m) => m.info.for_language ? "One language"
   : m.info.languages === "English only" ? "English only" : `Multilingual · ${m.info.languages}`;
 
+// A downloaded model's name is green; this says so to a screen reader, which doesn't see colour.
+const downloadedText = () => el("span", { className: "sr-only", textContent: " (downloaded)" });
+
 function renderModels(data) {
   data.models.forEach((m) => { downloadNames[m.id] = m.name; if (m.kind === "whisper") modelNames[m.id.slice(8)] = m.name; });
   const w = $("#models-whisper"), a = $("#models-align");
@@ -3366,15 +3370,16 @@ function renderModels(data) {
       // "accuracy" follows a rating ("good accuracy"), not a phrase with a comma ("near CAMÕES, no punctuation").
       const acc = m.info.accuracy.includes(",") ? m.info.accuracy : `${m.info.accuracy} accuracy`;
       const meta = `${acc} · ${m.info.speed}` + (m.info.for_language ? ` · ${m.info.languages}` : "");
-      w.append(el("tr", {}, el("td", {}, el("span", { className: "mname", textContent: m.name }),
+      w.append(el("tr", {}, el("td", {}, el("span", { className: "mname" + (m.installed ? " got" : ""), textContent: m.name,
+        title: m.installed ? "Downloaded" : "" }, m.installed ? downloadedText() : ""),
         el("span", { className: "meta", textContent: meta })),
         el("td", { className: "size", textContent: fmtSize(m.size_mb) }),
         el("td", { className: "act" }, modelAction(m, data.active))));
     } else {
       const lang = m.name.replace(/ word timing$/, "");
       a.append(el("div", { className: "mg-item" },
-        el("span", { className: "mg-name", title: `Word timing for ${lang}` }, lang, " ",
-          el("span", { className: "meta", textContent: m.info.language })),
+        el("span", { className: "mg-name" + (m.installed ? " got" : ""), title: `Word timing for ${lang}` + (m.installed ? " · downloaded" : "") },
+          lang, m.installed ? downloadedText() : "", " ", el("span", { className: "meta", textContent: m.info.language })),
         el("span", { className: "size", textContent: fmtSize(m.size_mb) }),
         modelAction(m, data.active)));
     }
