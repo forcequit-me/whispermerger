@@ -309,7 +309,7 @@ is wrong.
   lines, file rows, Done lines), and "45% transcribed" for the share of a track done where it follows
   that while running. A running Batch row's own progress leads its line as "45% done". A language
   chosen by hand shows no certainty. The editor's waveform, while its overview can't be fetched, says
-  so on the line beside "Waveform" in the same words ("The server isn't running: start it again. This
+  so in the middle of its empty box, in the same words ("The server isn't running: start it again. This
   page keeps waiting for it." in red, or "Couldn't draw the waveform: <reason>." when the server
   refuses), and asks again by itself and whenever the waveform is zoomed or scrolled. Label Track's
   stacked track rows say the same in the middle of each row, in 11px, and ask again by themselves.
