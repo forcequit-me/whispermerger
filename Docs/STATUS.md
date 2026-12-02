@@ -4296,6 +4296,25 @@ Points 1, 2, 3, 5 and 6 of issue #42. Page tags `app.js?v=86`, `styles.css?v=47`
   default order: the best Match first, and among equal Matches the fastest (highest Speed), which is
   also how the table opens. "What it heard" doesn't sort. The choice holds until the page is reloaded.
 
+- **Follow-up: green names, no "Downloaded" word.** In both lists a downloaded model's name is green
+  (`--ok`) and the word "Downloaded" is gone; a model that isn't downloaded, or only partly ("Resume"),
+  keeps the normal colour. In the word-timing list only the language name turns green; its code
+  ("en") stays muted, like the speech list's accuracy and speed after the name. The name's hover text
+  says "Downloaded" (speech) or "Word timing for German · downloaded", and a hidden "(downloaded)"
+  is read out by screen readers; the tabs keep their "N of M downloaded" counts. "In use" stays as
+  words, in the place where Use would be (it stands for that button), and "canceled" is a note:
+  beside the buttons in the speech table, between the name and the size in the word-timing grid. So
+  a row's fixed area is now just the two button places (in the word-timing grid 156 px with its gaps, was 230 px). The
+  word-timing grid's columns are at least 410 px (was 400): a canceled "Norwegian Nynorsk" row needs
+  that to stay whole. Column counts are unchanged: three at full width, two at 1100 px, one at 700 px.
+  Three columns at 1100 px don't fit: each would be 327 px, leaving the name 118 px of the 140 px it
+  needs (65 px with "canceled"). `DESIGN.md` (Status Green) records the green name.
+  Page tags `app.js?v=87`, `styles.css?v=48`. Checked the same way as above (screenshots of both
+  lists at 1920, 1100 and 700 px with the same staged states; buttons and sizes each at one position;
+  a download's Cancel at one position across six text lengths and a refusal at 1440, 1100 and 700 px;
+  the page never wider than the window), and the worst case, a canceled "Norwegian Nynorsk", at every
+  window width from 640 to 1920 px in 20 px steps: the name never cut off.
+
 **CLI and MCP.** `get-benchmark` (CLI), `get_benchmark` (MCP) and `run-benchmark --wait` /
 `run_benchmark(wait=True)` now return the results in that default order: tests in the order they
 were run, within each the best match first, then the fastest. The rows and their fields are
@@ -4323,9 +4342,61 @@ loaded (the waveform area was shown by hand in the browser), and other browsers.
 screenshots are kept outside the repository.
 
 
+## Batch rows: the percentage beside the name; the waveform's messages in its box (2026-12-02)
+
+- **A running Batch row's own progress is in its heading**, beside the name and the chip: "Project 3
+  RUNNING 20%", "ep04.mkv RUNNING 45%", in the name's weight. It is the figure the row's bar shows,
+  and it is shown while the row runs or is paused.
+- **The line under it says what is happening now:** "Track 1 of 2 · Speaker 1 · 45% transcribed ·
+  English 97% sure" (the track, the speaker, the share of that track transcribed, the language).
+  The share is shown only on a project joined into one transcript, where the server sends it; a
+  file row has no such figure and leaves it out. A project row still starts with the name of the
+  file it is on ("ep04.mkv · Track 1 of 2 · …"). "waiting for another run to finish" comes after
+  the language. A line with no track in it (extracting audio, paused, a question, a download) reads
+  as before, without "N% done". The page rewrites the server's line (`batchNow` in `app.js`).
+- **A file row's small "track 1/2" badge is gone**, so the track is said once, in the line.
+- **Unchanged:** queued, done, canceled and failed rows. A row that reads "Canceling…" keeps its
+  old line ("45% done · track 1/2 · …") and its X off, and shows no percentage in its heading.
+- **The editor's waveform** (Edit Transcript and Transcribe & Merge): "loading waveform…", "The server
+  isn't running: start it again. This page keeps waiting for it." and "Couldn't draw the waveform:
+  <reason>." are now in the middle of the empty box, in the grey or red they had before. The line beside
+  "Waveform" is empty until the waveform is drawn, then reads "click to play · zoom for precision".
+  A play error still shows there for a moment. Asking again after a failure, waiting for a
+  stopped server, and a later waveform replacing the message work as before.
+- **A recording moved, renamed or deleted since it was added:** `/api/peaks` answered a bare 500 and
+  the page read "Couldn't draw the waveform: Internal Server Error." It now answers 404 with "the
+  recording is no longer where it was", so the page reads "Couldn't draw the waveform: the recording
+  is no longer where it was." The page keeps asking, so the waveform appears if the file comes back.
+- Label Track's waveforms are unchanged. Its stacked track rows ask for their peaks once and stay
+  blank, with no message, when that fails.
+- Page tags `app.js?v=88`, `styles.css?v=49`.
+
+**CLI and MCP.** No command, option, answer or exit code changed. The server's `message` texts
+(`get-progress`, `get-batch`) are unchanged; only the page shows them differently. `/api/peaks` is
+not used by the CLI or MCP.
+
+**Checked.** `node --check` on both page scripts; 668 tests pass (one new in `test_api.py`: the
+answer for a moved recording). Headless, muted Edge against an own server on port 8773 (own upload
+and model folders, offline, no graphics card; every API call other than adding a file and the
+waveform answered or refused in the browser; nothing transcribed, nothing played): 26 checks pass,
+with no script error. Batch with answers made up in the browser: a per-file project with done,
+running and queued files, a joined project (with Auto-detect, a chosen language, and before the
+share is known), waiting for another run, extracting audio, paused, canceling (old line, X off),
+and a finished batch ("Done in 1m 10s · English 97% sure"); at 700 px nothing is cut and the page
+doesn't scroll sideways. The waveform with a generated 20-second two-track recording: the first
+request held back for 6 s ("loading waveform…" in the middle of the box, the header line empty),
+then drawn (box empty, hint in the header); one request refused as by a stopped server (the red
+sentence in the box, then the waveform by itself); a recording deleted after it was added (the
+real server's answer in the box, also at 700 px), then put back (the waveform by itself at the
+next try). After-pictures `after_A1` to `after_A5` and `after_B1` to `after_B3`.
+
+**Not checked:** a real transcription or batch (none was started), other browsers, and very long
+file or speaker names beside the percentage.
+
+
 ## Benchmark: word error rate, a real recording, your own recording, history (2026-12-02)
 
-Points 7 and 8 of issue #42, as the owner decided them. Page tags `app.js?v=87`, `styles.css?v=48`.
+Points 7 and 8 of issue #42, as the owner decided them. Page tags `app.js?v=89`, `styles.css?v=50`.
 
 - **The score is word error rate.** The Match column is gone; **Word errors** takes its place: the
   words a model substituted, left out or added, divided by the words said (0% is perfect; above
@@ -4394,7 +4465,7 @@ calls changed (`status`, `shutdown`, `release-gpu`, `add-files`, `list-models`, 
 `set-auto-portuguese`, `transcribe`, `answer`, `get-progress`, `get-transcript`); `status` still names
 a running Benchmark in `busy_with` and `release-gpu` still refuses while it runs.
 
-**Checked.** `node --check` on the page scripts; TESTCOUNT tests pass after merging main (667 before;
+**Checked.** `node --check` on the page scripts; 691 tests pass after merging main (673 on main;
 new: `test_benchmark.py` 16, `test_benchmark_actions.py` 5, plus checks in `test_actions.py`).
 They cover the word error rate on known pairs (invented, missing and substituted words, numbers as
 words and digits, capitals, punctuation, contractions, accents, the fast count against a plain one
@@ -4407,16 +4478,16 @@ now keep the app's settings in a folder of their own (`conftest.py`), so a test 
 changes the remembered recording or history on this machine. Headless, muted Edge against an own
 server on port 8774 (own upload, model, temp and settings folders, GPU hidden, downloads off), the
 file picker, the run and the model list staged in the browser, the recording settings and the
-history on the real server: 37 checks at 1920, 1100 and 700 px (no sideways scroll at any), from
+history on the real server: 38 checks at 1920, 1100 and 700 px (no sideways scroll at any), from
 the empty area through a recording chosen with its track and text, kept after a reload, a run with
-two groups in the default order, the sort kept after a reload, the over-10-minutes sentence, the
+two groups in the default order, the sort kept after a reload, the over-10-minutes sentence (and
+another file starting with an empty text box), the
 history with a damaged file, an old run opened and sorted, an entry removed, a vanished recording
 and Remove.
 
 **Not checked:** a real Benchmark run on the GPU (none was started; the GPU was in use for other
 tests), so neither the real detection nor real timings on a long recording; the owner's recording
 (it doesn't exist yet); the Windows voice; and other browsers.
-
 
 ## Not started / deferred
 
