@@ -66,8 +66,9 @@ table.editor td.tc input { font-family: var(--mono); }
 main { padding: 22px; max-width: 1400px; margin: 0 auto; }
 .tab { display: none; }
 .tab.active { display: block; }
-/* Label Track works on waveforms — give it the full width to read time detail. */
-main:has(#tab-label.active) { max-width: none; }
+/* Label Track works on waveforms — give it the full width to read time detail, once there is one
+   (the empty start area stays as wide as on the other tabs). */
+main:has(#tab-label.active #label-work:not([style*="none"])) { max-width: none; }
 
 .panel {
   background: var(--panel); border: 1px solid var(--line);
@@ -404,7 +405,8 @@ table.models td.act { text-align: right; white-space: nowrap; }
 .models .dl .bar { width: 140px; height: 8px; }
 .models .ok { color: var(--ok); }
 /* Models tab: Speech / Word-timing sub-tabs, compact grouped speech rows, word-timing grid. */
-.subtabs { display: flex; gap: 6px; margin-bottom: 10px; }
+/* The two sub-tabs are the panel's top row: the open one underlined in the accent, a hairline under the row. */
+.subtabs { display: flex; gap: 4px; margin: -6px 0 12px; border-bottom: 1px solid var(--line); }
 /* Label Track busy line: a real percent when known, otherwise a sliding bar. */
 .busy { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
 .busy .bar { flex: 1; height: 6px; max-width: 420px; position: relative; }
@@ -417,13 +419,15 @@ table.models td.act { text-align: right; white-space: nowrap; }
 #label-stack .stack-row:first-child { border-top: none; }
 #label-stack .stack-label { position: sticky; left: 0; width: 0; overflow: visible; white-space: nowrap; z-index: 1;
   font-size: 11px; color: var(--muted); padding: 2px 6px; pointer-events: none; }
-.subtab { background: transparent; border: 1px solid var(--line); color: var(--muted); }
-.subtab.active { background: var(--panel-2); color: var(--text); border-color: var(--accent); }
+.subtab { background: transparent; border: none; border-bottom: 2px solid transparent; border-radius: 0;
+  color: var(--muted); padding: 6px 10px 8px; margin-bottom: -1px; }
+.subtab:hover { color: var(--text); }
+.subtab.active { color: var(--text); border-bottom-color: var(--accent); }
 table.models tr.grp td { padding: 14px 8px 4px; color: var(--muted); font-size: 11px; text-transform: uppercase;
   letter-spacing: .6px; border-bottom: 1px solid var(--line); }
 table.models td .mname { margin-right: 8px; }
-.models-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); column-gap: 20px; }
-.models-grid .mg-item { display: flex; align-items: center; gap: 10px; padding: 6px 4px; min-height: 42px;
+.models-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(400px, 1fr)); column-gap: 20px; }
+.models-grid .mg-item { display: flex; align-items: center; gap: 6px; padding: 6px 4px; min-height: 42px;
   border-bottom: 1px solid var(--line); }
 .models-grid .mg-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .models-grid .size { color: var(--muted); font-family: var(--mono); font-size: 12px; white-space: nowrap; }
@@ -432,7 +436,21 @@ table.models td .mname { margin-right: 8px; }
 .models-grid .mg-item { flex-wrap: wrap; }
 .models-grid .dl-live { flex-basis: 100%; }
 /* Row height is set by the action buttons, so keep them small in the model lists. */
-table.models td.act button, .models-grid .mg-item button { font-size: 12px; padding: 4px 10px; }
+table.models td.act button, .models-grid .mg-item button { flex: none; font-size: 12px; padding: 4px 6px; width: 72px; }
+/* Every row's actions sit in the same places (see slots() in app.js): the status word, then two
+   button places, each of a fixed width, so the words, the buttons and the sizes form columns. */
+.models .dl .st { flex: none; width: 68px; text-align: right; font-size: 12px; }
+.models .dl .slot { flex: none; width: 72px; }
+/* A note beside them ("used for …") wraps, so it doesn't take the names' room on a narrow window. */
+table.models .dl > .meta:not(.st) { white-space: normal; text-align: right; max-width: 150px; }
+/* In the word-timing grid the places are items of the row itself; a note goes on a line under it. */
+.models-grid .dl:not(.dl-live) { display: contents; }
+.models-grid .dl:not(.dl-live) > :not(.st):not(.slot) { order: 1; flex-basis: 100%; max-width: none; }
+/* A downloading row's size keeps its column, over the places its bar and text line leaves empty. */
+.models-grid .mg-item:has(.dl-live) .size { margin-right: calc(68px + 2 * 72px + 3 * 6px); }
+/* Benchmark results: the column headings sort each test's rows. */
+#bench-results button.sort { white-space: nowrap; background: none; border: none; padding: 0; color: inherit; font: inherit; cursor: pointer; }
+#bench-results button.sort:hover, #bench-results button.sort.on { color: var(--text); }
 /* A refused model button's sentence wraps beside the buttons instead of widening the row. */
 .models .dl .err { white-space: normal; text-align: right; max-width: 360px; }
 /* A download's Cancel stays where it is while the text beside it changes length: the text wraps in a
@@ -448,5 +466,5 @@ table.models td.act:has(.dl-live) { vertical-align: top; }
 .models-grid .dl-live .err { order: 1; flex-basis: 100%; max-width: none; }
 @media (max-width: 800px) {
   table.models .dl-live .bar { width: 70px; }
-  table.models .dl-live .meta { width: 160px; }
+  table.models .dl-live .meta { width: 145px; }
 }
