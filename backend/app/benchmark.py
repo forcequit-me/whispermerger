@@ -1,24 +1,30 @@
 """Speech-model benchmark (Models tab): time each downloaded model on this machine.
 
-A fixed sentence is spoken by the Windows voice, so models can be compared with no recording at
-hand. It measures load time (reading the model into VRAM) and transcription time, and how closely
-the text matches what was said. Not a full word-error-rate test, just "how fast, and does it read
-right" on this GPU.
+The built-in English test is the recording that ships in RECORDING_DIR when it is there, else a
+fixed sentence spoken by the Windows voice; a European Portuguese sentence is spoken too when a
+model and a voice for it are present. A person can add their own recording and the text of what is
+said in it. Each model is timed loading (reading the model into VRAM) and transcribing, and scored
+by its word error rate against what was said. Every run that timed a model is kept in the history.
 """
 
 from __future__ import annotations
 
-import difflib
+import json
+import os
 import re
 import subprocess
 import tempfile
 import time
+import unicodedata
+from datetime import datetime
+from functools import lru_cache
 from pathlib import Path
 from typing import Callable, Optional
 
 from . import NO_WINDOW, modelstore
 from .leftovers import owned
-from .transcribe import BATCH_SIZE, COMPUTE_TYPE, DEVICE, _gpu_turn, _load_model, chunk_progress, unload_models
+from .transcribe import (BATCH_SIZE, COMPUTE_TYPE, DEVICE, _gpu_turn, _load_model, _transcribe_counted,
+                         choose_language, chunk_progress, language_probs, unload_models)
 
 SENTENCE = ("Let's move the quarterly review to Thursday afternoon, and make sure the budget numbers "
             "are final before then. If anything changes, send me a message and I'll update the calendar.")
@@ -72,69 +78,325 @@ def synthesize_onecore(dest: Path, text: str, lang: str) -> Optional[Path]:
     return dest if r.returncode == 0 and dest.exists() else None
 
 
-def _words(text: str) -> list[str]:
-    return re.findall(r"[\w']+", text.lower())          # \w keeps accents, so spelling counts
+# --- the score: word error rate ----------------------------------------------------------------
+
+@lru_cache(maxsize=1)
+def _english():
+    """Whisper's own English text normaliser, as it ships in transformers. Its British/American
+    spelling list comes from a file that isn't installed, so it is given none: spelling counts."""
+    from transformers.models.whisper.english_normalizer import EnglishTextNormalizer
+    return EnglishTextNormalizer({})
 
 
-def match_score(heard: str, expected: str = SENTENCE) -> float:
-    """Share of the expected words heard, in order (0-1), ignoring case and punctuation."""
-    return difflib.SequenceMatcher(None, _words(expected), _words(heard)).ratio()
+def tidy(text: str, language: Optional[str]) -> list[str]:
+    """`text` as the words that are compared, the same way for what was said and what was heard.
+    Capitals and punctuation never count. English (Whisper's normaliser) also writes numbers as
+    digits ("twenty-five" and "25" are one word), expands contractions ("won't" is "will not"),
+    titles ("Mr" is "mister"), drops accents, fillers ("um", "uh", "hmm") and anything in brackets
+    or parentheses. Other languages: lower-case words with their accents."""
+    text = unicodedata.normalize("NFC", text).replace("’", "'").replace("‘", "'")
+    if (language or "").split("-")[0] == "en":
+        return _english()(text).split()
+    return [w for w in (m.strip("'") for m in re.findall(r"[\w']+", text.lower())) if w]
 
 
-def _tests(tmp: Path, names: list[str]) -> list[tuple]:
-    """(label, expected text, audio, Whisper language, models) for each test sentence. European
-    Portuguese runs only when a European Portuguese model is downloaded and a pt-PT voice exists."""
+def _edits(said: list[str], heard: list[str]) -> int:
+    """The fewest words substituted, left out or added that turn `said` into `heard` (word-level
+    edit distance), bit-parallel (Myers / Hyyro), so an hour of speech is scored in a moment."""
+    if not said:
+        return len(heard)
+    m = len(said)
+    full, top = (1 << m) - 1, 1 << (m - 1)
+    peq: dict[str, int] = {}
+    for i, w in enumerate(said):
+        peq[w] = peq.get(w, 0) | (1 << i)
+    pv, mv, score = full, 0, m
+    for w in heard:
+        eq = peq.get(w, 0)
+        xv = eq | mv
+        xh = (((eq & pv) + pv) ^ pv) | eq
+        ph = mv | (~(xh | pv) & full)
+        mh = pv & xh
+        score += 1 if ph & top else -1 if mh & top else 0
+        ph = ((ph << 1) | 1) & full
+        mh = (mh << 1) & full
+        pv = mh | (~(xv | ph) & full)
+        mv = ph & xv
+    return score
+
+
+def word_error_rate(heard: str, said: str, language: Optional[str] = "en") -> float:
+    """(words substituted + left out + added) / words said, after both are tidied (see tidy).
+    0 is perfect; it can go above 1 when a model adds many words."""
+    ref = tidy(said, language)
+    return _edits(ref, tidy(heard, language)) / max(len(ref), 1)
+
+
+def rank(row: dict) -> tuple:
+    """The default order of a test's rows: the fewest word errors first, then the fastest."""
+    return row["wer"], -row["speed_x"]
+
+
+# --- the tests ---------------------------------------------------------------------------------
+
+# The built-in English recording ships here: english.txt (exactly what is said, UTF-8) and the audio
+# as english.wav, .flac, .mp3, .m4a, .ogg or .opus. Until both are there, the Windows voice reads SENTENCE.
+RECORDING_DIR = Path(__file__).resolve().parent / "benchmark_recording"
+RECORDING_FORMATS = (".wav", ".flac", ".mp3", ".m4a", ".ogg", ".opus")
+_VARIANT_NAMES = {"pt-PT": "Portuguese (Portugal)", "pt-BR": "Portuguese (Brazil)"}
+
+
+def builtin_recording() -> Optional[tuple[Path, str]]:
+    """(audio, what is said) of the English recording in RECORDING_DIR; None while either is missing
+    or the text is empty."""
+    try:
+        said = (RECORDING_DIR / "english.txt").read_text("utf-8-sig").strip()
+    except (OSError, ValueError):          # missing, unreadable, or not UTF-8 text
+        return None
+    audio = next((p for p in (RECORDING_DIR / f"english{x}" for x in RECORDING_FORMATS) if p.is_file()), None)
+    return (audio, said) if audio and said else None
+
+
+def language_name(code: Optional[str]) -> Optional[str]:
+    return _VARIANT_NAMES.get(code) or modelstore.LANG_NAMES.get(code, code) if code else None
+
+
+def _models_for(code: str, names: list[str]) -> list[str]:
+    """The models a test in language `code` runs on: for English, every one except those made for
+    one other language; for another language, those not English-only (a one-language model only
+    for its own language)."""
+    W = modelstore.WHISPER_MODELS
+    if code.split("-")[0] == "en":
+        return [n for n in names if "for_language" not in W.get(n, {})]
+    return [n for n in names if not modelstore.english_only(n) and W.get(n, {}).get("for_language") in (None, code)]
+
+
+def _test(label: str, source: str, said: str, audio, code: Optional[str], models: Optional[list[str]]) -> dict:
+    """One test: "about" is what the answer and the history say of it ("source": "recording" or
+    "voice" for the built-in ones, "own" for the person's recording)."""
+    t = {"about": {"test": label, "source": source, "said": said}, "audio": audio}
+    _set_language(t, code, models)
+    return t
+
+
+def _set_language(t: dict, code: Optional[str], models: Optional[list[str]], names: list[str] = (), **note) -> None:
+    whisper = modelstore.LANGUAGE_VARIANTS.get(code, code)
+    t.update(lang=whisper, models=models, ref=tidy(t["about"]["said"], whisper) if code else None)
+    t["about"].update(language=code, language_name=language_name(code), **note)
+    if models is not None and names:
+        t["about"]["left_out"] = [n for n in names if n not in models]
+
+
+def _tests(tmp: Path, names: list[str]) -> list[dict]:
+    """The built-in tests. English: the recording in RECORDING_DIR, else SENTENCE read by the Windows
+    voice. European Portuguese runs only when a European Portuguese model is downloaded and a pt-PT
+    voice exists."""
     import whisperx
     W = modelstore.WHISPER_MODELS
-    tests = [("English", SENTENCE, whisperx.load_audio(str(synthesize(tmp / "en.wav"))), "en",
-              [n for n in names if "for_language" not in W.get(n, {})])]
+    english = [n for n in names if "for_language" not in W.get(n, {})]
+    builtin = builtin_recording()
+    if builtin:
+        tests = [_test("English", "recording", builtin[1], whisperx.load_audio(str(builtin[0])), "en", english)]
+    else:
+        tests = [_test("English", "voice", SENTENCE, whisperx.load_audio(str(synthesize(tmp / "en.wav"))), "en", english)]
     if any(W.get(n, {}).get("for_language") == "pt-PT" for n in names):
         wav = synthesize_onecore(tmp / "pt.wav", PT_SENTENCE, "pt-PT")
         if wav:
-            tests.append(("European Portuguese", PT_SENTENCE, whisperx.load_audio(str(wav)), "pt",
-                          [n for n in names if not modelstore.english_only(n)]))
+            tests.append(_test("European Portuguese", "voice", PT_SENTENCE, whisperx.load_audio(str(wav)), "pt-PT",
+                               [n for n in names if not modelstore.english_only(n)]))
     return tests
 
 
+def _own_test(tmp: Path, rec: dict, names: list[str]) -> dict:
+    """The person's recording (see modelstore.bench_recording), its track read into memory."""
+    import whisperx
+    from .extract import extract_track
+    path = Path(rec["path"])
+    audio = whisperx.load_audio(str(extract_track(path, rec.get("track", 0), tmp / "own.wav")))
+    t = _test(path.name, "own", rec["text"], audio, None, None)
+    t["about"].update(file=path.name, path=str(path), track=rec.get("track", 0) + 1)
+    if rec.get("language"):
+        _set_language(t, rec["language"], _models_for(rec["language"], names), names)
+    return t
+
+
+def _can_detect(name: str) -> bool:
+    """Whether a model can tell the language: not English-only, not made for one language."""
+    return not modelstore.english_only(name) and "for_language" not in modelstore.WHISPER_MODELS.get(name, {})
+
+
+# --- the run -----------------------------------------------------------------------------------
+
 def run(progress: Callable[[float, str], None], names: Optional[list[str]] = None,
-        results: Optional[list] = None) -> list[dict]:
-    """Benchmark each downloaded speech model (or `names`) on each test sentence it can handle.
-    `progress` is the job's checkpoint, so Pause/Cancel take effect between models, and at once
-    while it waits for another run to finish with the GPU. `results`: a list to fill as each model
-    is timed, so a run that is canceled or fails part-way still has what it measured."""
+        results: Optional[list] = None, recording: Optional[dict] = None, info: Optional[dict] = None) -> list[dict]:
+    """Benchmark each downloaded speech model (or `names`) on each test it can handle.
+    `progress` is the job's checkpoint, so Pause/Cancel take effect between models (Cancel also
+    during a transcription), and at once while it waits for another run to finish with the GPU.
+    `results`: a list to fill as each model is timed, so a run that is canceled or fails part-way
+    still has what it measured. `recording`: the person's own recording to test as well (see
+    modelstore.bench_recording). `info`: a dict filled with "tests" (what each test is: its text,
+    language, source) and "notes" (sentences for the person), kept like `results`."""
     names = names or [n for n in modelstore.WHISPER_MODELS
                       if modelstore.is_installed(modelstore.whisper_entry(n))]
+    info = {} if info is None else info
+    notes = info.setdefault("notes", [])
+    own = None
     with tempfile.TemporaryDirectory(prefix=owned("wm_bench_")) as tmp:
-        progress(0.0, "Speaking the test sentences")
+        progress(0.0, "Preparing the tests")
         tests = _tests(Path(tmp), names)
+        if recording:
+            name = Path(recording["path"]).name
+            if not Path(recording["path"]).is_file():
+                notes.append(f"{name} wasn't tested: it is no longer at {Path(recording['path']).parent}.")
+            else:
+                progress(0.0, f"Reading {name}")
+                try:
+                    own = _own_test(Path(tmp), recording, names)
+                except Exception as e:             # changed or damaged since it was chosen
+                    notes.append(f"{name} wasn't tested: its audio couldn't be read ({e}).")
+                if own:
+                    tests.append(own)
+    info["tests"] = [t["about"] for t in tests]
+    # Auto-detect listens once per run, with the first model that can tell languages apart, which
+    # then goes first. With none downloaded (only English-only models), the recording counts as English.
+    detector = None
+    if own and own["models"] is None:
+        detector = next((n for n in names if _can_detect(n)), None)
+        if detector:
+            names = [detector] + [n for n in names if n != detector]
+        else:
+            _set_language(own, "en", _models_for("en", names), names, assumed=True)
     results = [] if results is None else results
     for i, name in enumerate(names):
         step = f"Benchmarking {modelstore.whisper_entry(name).name} ({i + 1}/{len(names)})"
         progress(i / len(names), step)            # outside the GPU turn: a pause lands here, between models
         # One run at a time on the shared models (and fair timings), taken per model: a pause between
         # models then parks without the turn. While another run has it, say so; that report is a
-        # checkpoint too, so Pause and Cancel take effect at once.
-        waiting = (lambda f, waiting=False, detected=None, i=i, step=step: progress(
-            i / len(names), "Waiting for the current transcription to finish" if waiting else step))
-        with chunk_progress(waiting), _gpu_turn():
+        # checkpoint too, so Pause and Cancel take effect at once. Each chunk transcribed reports too,
+        # so the bar moves during a long recording and Cancel stops it there.
+        report = (lambda f, waiting=False, detected=None, i=i, step=step: progress(
+            (i + f) / len(names), "Waiting for the current transcription to finish" if waiting else step))
+        with chunk_progress(report), _gpu_turn():
             try:
                 unload_models()                   # every model starts cold, so load times compare
                 t0 = time.perf_counter()
                 model = _load_model(name, COMPUTE_TYPE, DEVICE)
                 load_s = time.perf_counter() - t0
-                for label, expected, audio, lang, models in tests:
-                    if name not in models:
-                        continue
+                if name == detector:
+                    progress(i / len(names), f"Detecting the language of {own['about']['test']}")
+                    probs = language_probs(model, own["audio"])
+                    code = choose_language(probs, modelstore.my_languages())
+                    sure = round(probs[code], 3)
+                    if code == "pt" and modelstore.pt_default():
+                        code = modelstore.pt_default()
+                    _set_language(own, code, _models_for(code, names), names, detected=sure)
+                mine = [t for t in tests if name in t["models"]]
+                for k, t in enumerate(mine):
                     t1 = time.perf_counter()
-                    out = model.transcribe(audio, batch_size=BATCH_SIZE, language=lang)
+                    out = _transcribe_counted(model, t["audio"], k / len(mine), (k + 1) / len(mine),
+                                              batch_size=BATCH_SIZE, language=t["lang"])
                     t2 = time.perf_counter()
                     heard = " ".join(s["text"].strip() for s in out["segments"])
-                    audio_s = len(audio) / 16000
-                    results.append({"test": label, "model": name, "load_s": round(load_s, 2),
+                    audio_s = len(t["audio"]) / 16000
+                    results.append({"test": t["about"]["test"], "model": name, "load_s": round(load_s, 2),
                                     "transcribe_s": round(t2 - t1, 2), "audio_s": round(audio_s, 1),
                                     "speed_x": round(audio_s / max(t2 - t1, 1e-6), 1),
-                                    "match": round(match_score(heard, expected), 3), "heard": heard})
+                                    "wer": round(_edits(t["ref"], tidy(heard, t["lang"])) / max(len(t["ref"]), 1), 4),
+                                    "heard": heard})
             finally:
                 model = None
                 unload_models()                   # leave VRAM free; the chosen model loads on the next run
     return results
+
+
+# --- the history: every run that timed a model, kept on disk -----------------------------------
+
+HISTORY_VERSION = 1
+_RUN_ID = re.compile(r"[0-9a-f]{32}")
+
+
+def history_dir() -> Path:
+    """Beside the app's settings: not in the upload folder (cleared at every start) or the cache
+    (Clear cache), so nothing but Remove takes a run away."""
+    return modelstore.SETTINGS_FILE.parent / "benchmark_history"
+
+
+def _readable(run) -> bool:
+    return (isinstance(run, dict) and run.get("version") == HISTORY_VERSION and isinstance(run.get("id"), str)
+            and isinstance(run.get("tests"), list) and isinstance(run.get("results"), list))
+
+
+def keep(run: dict) -> None:
+    """Write a finished run ({"id", "date", "status", ...}) to the history, one file per run."""
+    folder = history_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    part = folder / f"{run['id']}.json.part"
+    part.write_text(json.dumps({"version": HISTORY_VERSION, **run}, ensure_ascii=False), "utf-8")
+    os.replace(part, folder / f"{run['id']}.json")
+
+
+def kept(run_id: str) -> Optional[dict]:
+    """A run in the history by its id; None when there is none. A file that can't be read (damaged,
+    or written by a newer version of the app) is a ValueError that says so."""
+    path = history_dir() / f"{run_id}.json"
+    if not _RUN_ID.fullmatch(run_id) or not path.is_file():
+        return None
+    try:
+        run = json.loads(path.read_text("utf-8"))
+    except (OSError, ValueError):
+        run = None
+    if not _readable(run):
+        raise ValueError(f"the history's file for {run_id} can't be read: it is damaged, or from a newer "
+                         "version of the app")
+    return run
+
+
+def summary(run: dict) -> dict:
+    """What the history list shows of a run: when, what was tested, how many models, the best one
+    (on the person's recording when there was one, else on the first test that timed a model)."""
+    tests = run["tests"]
+    own = next((t for t in tests if t.get("source") == "own"), None)
+    best = None
+    for t in sorted(tests, key=lambda t: t.get("source") != "own"):
+        rows = sorted((r for r in run["results"] if r.get("test") == t.get("test")), key=rank)
+        if rows:
+            best = {"test": t["test"], "model": rows[0]["model"], "wer": rows[0]["wer"]}
+            break
+    return {"id": run["id"], "date": run.get("date"), "status": run.get("status"), "elapsed_s": run.get("elapsed_s"),
+            "tests": [t.get("test") for t in tests],
+            "recording": {"file": own.get("file"), "path": own.get("path")} if own else None,
+            "models": len({r.get("model") for r in run["results"]}), "best": best}
+
+
+def history() -> tuple[list[dict], list[str]]:
+    """(summaries of the kept runs, newest first; the ids of files that can't be read and are left out)."""
+    runs, unreadable = [], []
+    folder = history_dir()
+    for path in sorted(folder.glob("*.json")) if folder.is_dir() else []:
+        try:
+            run = json.loads(path.read_text("utf-8"))
+        except (OSError, ValueError):
+            run = None
+        if _readable(run):
+            try:
+                runs.append(summary(run))
+                continue
+            except (KeyError, TypeError, AttributeError):   # rows missing a field
+                pass
+        unreadable.append(path.stem)
+    runs.sort(key=lambda r: str(r["date"]), reverse=True)
+    return runs, unreadable
+
+
+def forget(run_id: str) -> bool:
+    """Remove a run from the history (a file that can't be read too). False when there is none."""
+    path = history_dir() / f"{run_id}.json"
+    if not _RUN_ID.fullmatch(run_id) or not path.is_file():
+        return False
+    path.unlink()
+    return True
+
+
+def now_iso(ts: Optional[float] = None) -> str:
+    """A moment as the history keeps it: local time with its offset, to the second."""
+    return datetime.fromtimestamp(ts or time.time()).astimezone().isoformat(timespec="seconds")
