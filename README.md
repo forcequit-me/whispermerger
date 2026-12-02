@@ -303,8 +303,9 @@ A reload opens the tab you were on (only the tab: recordings, transcripts and ru
   timestamps loads as lines with no timing, which you can type back in. A DaVinci Resolve `.txt`
   transcript opens too, with a frame rate and a timeline start setting.
 - **Models** — every speech and word-timing model, whether it's on disk, its size, Download /
-  Remove, on two tabs: **Speech models** (one line each, grouped Multilingual / English only / One
-  language) and **Word-timing models** (a compact grid by language, with its code). Downloads show progress, can be canceled, and resume where they stopped (also after a
+  Remove, on tabs of their own: **Speech models** (one line each, grouped Multilingual / English only /
+  One language) and **Word-timing models** (a compact grid by language, with its code). A third tab,
+  **Benchmark**, is described below. Downloads show progress, can be canceled, and resume where they stopped (also after a
   dropped connection). **Download all** per section (with total size and free disk space first) and
   **Cancel all**; two download at a time, the rest wait as *queued*, with overall progress and time
   left. Each shows whether it's connecting, downloading or retrying (and why); errors no retry can fix
@@ -316,7 +317,7 @@ A reload opens the tab you were on (only the tab: recordings, transcripts and ru
   medium, small, base, tiny, and English-only distil-large-v3.5 / distil-large-v3 / medium.en /
   distil-medium.en / small.en / distil-small.en / base.en / tiny.en), saved across restarts.
   CAMÕES (full or compressed) isn't chosen app-wide — it's used automatically for Portuguese
-  (Portugal). **Benchmark** times each downloaded model on this machine (cold load and
+  (Portugal). **Benchmark**, on its own tab, times each downloaded model on this machine (cold load and
   transcription speed) and scores its **Word errors**: the words it got wrong, left out or added, as
   a share of the words said (word error rate; lower is better). The built-in English test is the
   recording in `backend/app/benchmark_recording/` when one is there, else a sentence read by a
@@ -331,6 +332,8 @@ A reload opens the tab you were on (only the tab: recordings, transcripts and ru
   a model goes in the **History** (`backend/tmp/benchmark_history/`, which Clear cache leaves
   alone), where it can be shown again or removed. A canceled (or failed) Benchmark still shows,
   and keeps, the models it timed before it stopped. The column the table is sorted by is remembered.
+  While a Benchmark runs, its tab shows the percentage done, so it can be followed from the other
+  tabs. Switching tabs doesn't stop a Benchmark or a download. The Models page reopens on the tab that was open.
 
 ## From a terminal or an AI (CLI + MCP)
 

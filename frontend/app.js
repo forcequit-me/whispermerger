@@ -33,7 +33,7 @@ const el = (tag, props = {}, ...kids) => {
 
 // Each tab's settings survive a reload or restart (FR-UI-9), in this browser only: the fields below,
 // Batch's merge + subtitle settings, each tab's Export panel, the folder last exported into and the
-// tab that was open. Not files, names or zoom.
+// tab that was open (and the Models page's sub-tab). Not files, names or zoom.
 const SAVED = (() => { try { return JSON.parse(localStorage.getItem("wm-settings")) || {}; } catch { return {}; } })();
 function saveSettings() { try { localStorage.setItem("wm-settings", JSON.stringify(SAVED)); } catch {} }
 for (const id of ["batch-language", "batch-perfile", "batch-word-timing", "opt-detect", "opt-word-timing", "opt-language",
@@ -187,6 +187,7 @@ const LOST_RUN = "the server no longer knows this run, probably because it resta
 // A request that got no answer: the server is there but slow (fetchTO gave up waiting: an
 // AbortError), or it isn't there at all (the connection is refused, and fetch fails with a TypeError).
 const serverGone = (e) => e?.name === "TypeError";
+window.serverGone = serverGone;
 const noAnswer = (e) => (serverGone(e) ? "the server isn't running; start it again" : "the server didn't answer");
 window.noAnswer = noAnswer;
 // The progress line of a run while its progress doesn't come. The page keeps asking either way, so
@@ -2773,11 +2774,13 @@ const BATCH_STATE = {
   error:    { label: "Failed",   cls: "error" },
   canceled: { label: "Canceled", cls: "canceled" },
 };
-// While a paused batch has released the GPU, what was running reads "Paused" (in the neutral chip).
-let batchParked = false;
+// While a paused batch has released the GPU, what was running reads "Paused" (in the neutral chip);
+// from Pause until then (the current track finishing), "Pausing…". Either way it keeps its percentage.
+let batchParked = false, batchPausing = false;
 // With one project, its own bar and the counts line only repeat the overall bar and its chip.
 let batchSingle = false;
-const batchMeta = (status) => batchParked && status === "running" ? { label: "Paused", cls: "queued" }
+const batchMeta = (status) => (batchParked || batchPausing) && status === "running"
+  ? { label: batchParked ? "Paused" : "Pausing…", cls: "queued" }
   : BATCH_STATE[status] || { label: status, cls: "queued" };
 // A project that finished with failed or canceled files says how many of its files are done, in red
 // when one failed, grey when they were only canceled; not the clean green Done.
@@ -2798,6 +2801,7 @@ function renderBatchStatus(b, id, btn) {
 
   const ended = b.status === "done" || b.status === "canceled";
   batchParked = !!(b.paused && b.gpu_freed && !ended);
+  batchPausing = !!(b.paused && !b.gpu_freed && !ended);
   const counts = { queued: 0, running: 0, paused: 0, done: 0, partly: 0, error: 0, canceled: 0 };
   b.projects.forEach((p) => {
     const k = batchParked && p.status === "running" ? "paused" : partlyDone(p) ? "partly" : p.status;
@@ -3357,7 +3361,8 @@ function renderGroup(kind, models, free) {
     const queued = active.filter((m) => m.download.status === "queued").length;
     const parts = [`${active.length - queued} downloading` + (queued ? `, ${queued} queued` : ""),
       `${fmtSize(Math.round(done / 1e6))} of ${fmtSize(Math.round(total / 1e6))}`];
-    if (speed > 0) parts.push(`${(speed / 1e6).toFixed(1)} MB/s`, `about ${fmtElapsed((total - done) / speed)} left`);
+    // Not until it reads at least 0.1 MB/s: just started or stalled, "0.0 MB/s · about 9h left" says nothing.
+    if (speed >= 5e4) parts.push(`${(speed / 1e6).toFixed(1)} MB/s`, `about ${fmtElapsed((total - done) / speed)} left`);
     box.meta.textContent = parts.join(" · ");
   }
   box.style.display = missing.length || active.length ? "" : "none";
@@ -3408,14 +3413,21 @@ function renderModels(data) {
   }
 }
 
-// Speech / Word-timing sub-tabs. Only visibility changes, so downloads keep their live progress.
+// Speech / Word-timing / Benchmark sub-tabs. Only visibility changes, so downloads and a Benchmark
+// keep their live progress. The open one is remembered like the main tab (Speech, the default, isn't stored).
+const MODELS_SUBS = { speech: "#models-speech", align: "#models-alignp", bench: "#models-benchp" };
+function showModelsSub(sub) {
+  document.querySelectorAll("#models-subtabs .subtab").forEach((x) => x.classList.toggle("active", x.dataset.sub === sub));
+  for (const [k, id] of Object.entries(MODELS_SUBS)) $(id).style.display = k === sub ? "" : "none";
+}
 document.querySelectorAll("#models-subtabs .subtab").forEach((b) => {
   b.onclick = () => {
-    document.querySelectorAll("#models-subtabs .subtab").forEach((x) => x.classList.toggle("active", x === b));
-    $("#models-speech").style.display = b.dataset.sub === "speech" ? "" : "none";
-    $("#models-alignp").style.display = b.dataset.sub === "align" ? "" : "none";
+    showModelsSub(b.dataset.sub);
+    if (b.dataset.sub === "speech") delete SAVED.modelsTab; else SAVED.modelsTab = b.dataset.sub;
+    saveSettings();
   };
 });
+if (MODELS_SUBS[SAVED.modelsTab]) showModelsSub(SAVED.modelsTab);
 
 // Language dropdowns say up front when picking a language means a download (and how big).
 function annotateLanguages(models, variants = {}) {
@@ -3590,6 +3602,7 @@ $("#bench-run").onclick = async () => {
     const pct = Math.round((frac || 0) * 100);
     $("#bench-bar").style.width = `${pct}%`;
     $("#bench-pct").textContent = `${pct}%`;
+    $("#models-bench-state").textContent = `· ${pct}%`;   // seen on the tab from the other sub-tabs too
   };
   status.classList.remove("err", "done");
   line.classList.remove("show");
@@ -3657,6 +3670,7 @@ $("#bench-run").onclick = async () => {
     showBenchRun(out, false);
   } finally {
     run.disabled = false; cancel.style.display = "none";
+    $("#models-bench-state").textContent = "";
     loadBenchRec();                                    // a recording that vanished meanwhile says so
     refreshBenchHistory();
   }

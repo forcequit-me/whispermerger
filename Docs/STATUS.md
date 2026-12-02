@@ -4489,6 +4489,67 @@ and Remove.
 tests), so neither the real detection nor real timings on a long recording; the owner's recording
 (it doesn't exist yet); the Windows voice; and other browsers.
 
+## Benchmark tab; a paused Batch row; Label Track's stacked rows; a real download (2026-12-02)
+
+Page tags `app.js?v=90`, `styles.css?v=51`, `labeltrack.js?v=29`.
+
+- **The Benchmark has a tab of its own** on the Models page, beside "Speech models" and
+  "Word-timing models": its button, "Also test on your own recording", the results table and
+  "History" moved there unchanged. The Speech models tab keeps the model list, "When Auto-detect
+  hears Portuguese" and "Languages I use". Switching tabs still only changes what is shown, so a
+  running Benchmark or download carries on. While a Benchmark runs, its tab reads "Benchmark · 40%"
+  (the percentage in muted text, as the other tabs show their counts); it goes back to "Benchmark"
+  when the run ends. **Choice made:** the open Models tab is remembered across a reload, like the
+  main tab (`modelsTab` in the page's saved settings, stored only when it isn't Speech).
+- **A paused Batch row.** Before: once the pause had landed (the GPU released), a running project or
+  file row already read "PAUSED 45%" in the grey chip; a file row's line read "Paused", a per-file
+  project's line "Ep04.mkv · paused", a joined project's "Paused". But from Pause until the current
+  track finished ("Pausing… (finishing the current track)" in the summary), the rows read "RUNNING
+  45%" with their track line. Now they read "PAUSING… 45%" in the same grey chip during that time,
+  then "PAUSED 45%". The lines are unchanged, and so is what the server sends.
+- **Label Track's stacked track rows** say why they are empty, in the middle of the row (11px):
+  "loading waveform…", or in red "The server isn't running: start it again. This page keeps
+  waiting for it." or "Couldn't draw the waveform: <reason>.". They ask again by themselves with the
+  editor's waveform's rules: after 1.5 s for a stopped or slow server; after 2, 4, 8… up to 30 s for
+  a refusal. A row stops asking once it has left the page (the stack closed or drawn again, or
+  another file loaded). **Not changed:** Label Track's main waveform. It loads the whole track's
+  audio through WaveSurfer rather than an overview, and it already registers the file again and
+  loads once more after a failure; bringing it to the same rules would mean rebuilding its loading.
+- **"Download all" line:** the speed and time left show only from 0.1 MB/s. A real download that
+  had just started or stalled read "0.0 MB/s · about 9h 41m 50s left".
+
+**CLI and MCP.** Nothing changed: no command, option, answer or tool. The Benchmark's behaviour and
+its `run-benchmark`, `get-benchmark`, `list-benchmarks` (and MCP) are as before.
+
+**Checked.** `node --check` on the page scripts; 692 tests pass. Headless, muted Edge against an own
+server on port 8775 (own upload, model, temp and settings folders, GPU hidden), with the Benchmark,
+Batch and Label Track's waveform answers staged in the browser; nothing transcribed and no
+Benchmark run. The three Models tabs at 1920, 1100 and 700 px: the panel and tab row at the same
+height on all three, the page never wider than the window, the Benchmark tab empty, with a staged
+run and history, and a staged run followed from the Speech tab ("Benchmark · 40%", then "· 73%")
+and back on the Benchmark tab with its bar, status and Cancel; the tab label cleared at the end; a
+reload reopened the Benchmark tab, and Speech again once chosen. Batch at 1100 and 700 px:
+per-file and joined projects, pausing, paused and running, before and after. Label Track with a
+generated three-track recording at 1400 and 700 px: the two stacked rows loading, refused (asked
+again after 2, 4 and 8 s), server stopped (every 1.5 s), no request in 5 s once the stack was closed,
+then drawn. **A real download** in each list, on the own server, models stored in a folder of its
+own (the Hugging Face and torch caches pointed there): "Whisper tiny" (78 MB)
+and the English word-timing model (378 MB, the smallest with the other torchaudio ones), each
+pictured at 1920, 1100 and 700 px before, downloading, canceled, resuming, done and removed. What
+the staged checks claimed held: each kind of button at one position down each list, in every state;
+Cancel at the same position while its text went from "connecting…" through "no data for 90 s,
+retrying (attempt 2)" to "13% of 78 MB"; in the word-timing grid the sizes at one position per grid
+column in every state; a done model's name green, back to normal after Remove; the page never
+wider than the window. Both downloads stalled at first ("connecting…", then one retry after 90 s)
+and finished by themselves. **Seen in the real thing, left as it is:** in the speech table a
+download (bar, text and Cancel) or a canceled row ("canceled", Resume, Remove) widens the actions
+column for the whole table, so every row's size moves left while it lasts (at 1920 px by 221 px
+while downloading and 63 px while canceled), then back. The sizes stay one column all the while.
+This is how the table was built, and the staged states show it too.
+
+**Not checked:** other browsers; a real batch paused part-way (the pause states were staged);
+a Label Track recording the server really can't read.
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.
