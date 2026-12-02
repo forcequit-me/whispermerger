@@ -151,7 +151,7 @@ def builtin_recording() -> Optional[tuple[Path, str]]:
     or the text is empty."""
     try:
         said = (RECORDING_DIR / "english.txt").read_text("utf-8-sig").strip()
-    except OSError:
+    except (OSError, ValueError):          # missing, unreadable, or not UTF-8 text
         return None
     audio = next((p for p in (RECORDING_DIR / f"english{x}" for x in RECORDING_FORMATS) if p.is_file()), None)
     return (audio, said) if audio and said else None

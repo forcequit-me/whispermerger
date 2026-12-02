@@ -322,8 +322,8 @@ A reload opens the tab you were on (only the tab: recordings, transcripts and ru
   recording in `backend/app/benchmark_recording/` when one is there, else a sentence read by a
   Windows voice; European Portuguese runs too when CAMÕES is downloaded and a pt-PT voice is
   installed. **Also test on your own recording** adds a recording of yours and the exact text of
-  what is said in it: every downloaded model is timed and scored on it too, as a second group in
-  the table. English-only models are left out for a recording in another language, and Auto-detect
+  what is said in it: every downloaded model that suits its language is timed and scored on it too, as a second group in
+  the table. English-only models are left out for a recording in another language, CAMÕES runs only for a European Portuguese one, and Auto-detect
   listens once per run. The recording, its track, language and text are remembered across
   restarts until **Remove**. Capitals and punctuation never count as errors. In English, numbers
   as words or digits, short forms ("won't", "will not"), titles, accents, "um", "uh" and "hmm" and
