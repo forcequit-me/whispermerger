@@ -4296,6 +4296,25 @@ Points 1, 2, 3, 5 and 6 of issue #42. Page tags `app.js?v=86`, `styles.css?v=47`
   default order: the best Match first, and among equal Matches the fastest (highest Speed), which is
   also how the table opens. "What it heard" doesn't sort. The choice holds until the page is reloaded.
 
+- **Follow-up: green names, no "Downloaded" word.** In both lists a downloaded model's name is green
+  (`--ok`) and the word "Downloaded" is gone; a model that isn't downloaded, or only partly ("Resume"),
+  keeps the normal colour. In the word-timing list only the language name turns green; its code
+  ("en") stays muted, like the speech list's accuracy and speed after the name. The name's hover text
+  says "Downloaded" (speech) or "Word timing for German · downloaded", and a hidden "(downloaded)"
+  is read out by screen readers; the tabs keep their "N of M downloaded" counts. "In use" stays as
+  words, in the place where Use would be (it stands for that button), and "canceled" is a note:
+  beside the buttons in the speech table, between the name and the size in the word-timing grid. So
+  a row's fixed area is now just the two button places (in the word-timing grid 156 px with its gaps, was 230 px). The
+  word-timing grid's columns are at least 410 px (was 400): a canceled "Norwegian Nynorsk" row needs
+  that to stay whole. Column counts are unchanged: three at full width, two at 1100 px, one at 700 px.
+  Three columns at 1100 px don't fit: each would be 327 px, leaving the name 118 px of the 140 px it
+  needs (65 px with "canceled"). `DESIGN.md` (Status Green) records the green name.
+  Page tags `app.js?v=87`, `styles.css?v=48`. Checked the same way as above (screenshots of both
+  lists at 1920, 1100 and 700 px with the same staged states; buttons and sizes each at one position;
+  a download's Cancel at one position across six text lengths and a refusal at 1440, 1100 and 700 px;
+  the page never wider than the window), and the worst case, a canceled "Norwegian Nynorsk", at every
+  window width from 640 to 1920 px in 20 px steps: the name never cut off.
+
 **CLI and MCP.** `get-benchmark` (CLI), `get_benchmark` (MCP) and `run-benchmark --wait` /
 `run_benchmark(wait=True)` now return the results in that default order: tests in the order they
 were run, within each the best match first, then the fastest. The rows and their fields are
