@@ -19,6 +19,14 @@ _TEMP.mkdir(exist_ok=True)
 tempfile.tempdir = os.environ["TEMP"] = os.environ["TMP"] = str(_TEMP)
 
 
+@pytest.fixture(autouse=True)
+def _own_settings(tmp_path_factory, monkeypatch):
+    """Each test remembers settings, the Benchmark's own recording and its history in a folder of its
+    own, so a test never reads or changes those of the app on this machine."""
+    from app import modelstore
+    monkeypatch.setattr(modelstore, "SETTINGS_FILE", tmp_path_factory.mktemp("settings") / "settings.json")
+
+
 @pytest.fixture(scope="session")
 def two_stream_file(tmp_path_factory) -> Path:
     """A 2-second .mkv with two audio streams (no video) — an OBS-like multi-track input."""

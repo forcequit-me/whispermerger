@@ -459,6 +459,19 @@ table.models .dl > .meta:not(.st) { white-space: normal; text-align: right; max-
 /* Benchmark results: the column headings sort each test's rows. */
 #bench-results button.sort { white-space: nowrap; background: none; border: none; padding: 0; color: inherit; font: inherit; cursor: pointer; }
 #bench-results button.sort:hover, #bench-results button.sort.on { color: var(--text); }
+/* A long recording's text and what a model heard of it scroll inside their cell. */
+#bench-results .bench-heard, #bench-results .bench-said { max-height: 6.5em; overflow-y: auto; overflow-wrap: anywhere; }
+#bench-results details summary { cursor: pointer; }
+#bench-results td.bench-model { white-space: nowrap; }
+/* The Benchmark's own recording and its History fold open under the results' buttons. */
+.bench-part { margin-top: 12px; }
+.bench-part > summary { cursor: pointer; }
+.bench-part > .row { margin-top: 8px; }
+.bench-help { max-width: 860px; font-size: 12px; }
+.bench-help p { margin: 6px 0; }
+.bench-note { margin-top: 8px; font-size: 12px; }
+.bench-text { margin-top: 10px; max-width: 860px; }
+.bench-text textarea { width: 100%; min-height: 80px; resize: vertical; }
 /* A refused model button's sentence wraps beside the buttons instead of widening the row. */
 .models .dl .err { white-space: normal; text-align: right; max-width: 360px; }
 /* A download's Cancel stays where it is while the text beside it changes length: the text wraps in a

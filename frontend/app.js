@@ -3485,7 +3485,101 @@ document.querySelectorAll(".tab-btn").forEach((b) => b.addEventListener("click",
 document.querySelectorAll(".tab-btn").forEach((b) => b.addEventListener("click", refreshCacheStats));
 refreshModels();
 
-// Benchmark: every downloaded speech model, cold load + transcription of a spoken test sentence.
+// Benchmark: every downloaded speech model, cold load + transcription of the built-in English test
+// and, when one is set, the person's own recording; each run that timed a model goes in the History.
+
+// The own recording, as the server remembers it ({path, file, track (0-based), language, text, found,
+// duration, tracks}), or null. Its text is saved as it is typed.
+let benchRec = null;
+const benchText = $("#bench-own-text"), benchLang = $("#bench-own-lang"), benchTrack = $("#bench-own-track");
+benchLang.append(...[...$("#opt-language").options].map((o) => el("option", { value: o.value, textContent: o.textContent })));
+const LONG_RECORDING_S = 600;
+
+function showBenchRec() {
+  const r = benchRec, note = $("#bench-own-note");
+  $("#bench-own-sum").textContent = r ? `· ${r.file}` : "";
+  $("#bench-own-pick").textContent = r ? "Choose another…" : "Choose recording…";
+  $("#bench-own-file").textContent = !r ? "" : r.found ? `${r.file} · ${fmtElapsed(r.duration)}` : r.file;
+  $("#bench-own-file").title = r ? r.path : "";
+  $("#bench-own-remove").style.display = r ? "" : "none";
+  $("#bench-own-track-field").style.display = r && r.tracks > 1 ? "" : "none";
+  if (r && r.tracks > 1) {
+    benchTrack.replaceChildren(...Array.from({ length: r.tracks }, (_, i) => el("option", { value: i, textContent: `Track ${i + 1}` })));
+    benchTrack.value = r.track;
+  }
+  if (r) benchLang.value = r.language || "";
+  if (r && document.activeElement !== benchText) benchText.value = r.text;
+  const gone = r && !r.found, long = r && r.found && r.duration > LONG_RECORDING_S;
+  note.className = gone ? "err bench-note" : "muted bench-note";
+  note.textContent = gone ? failText(`find ${r.file}`, `it is no longer at ${r.path}. Choose it again, or remove it. The built-in test runs either way`)
+    : long ? `This recording is ${Math.round(r.duration / 60)} minutes long, so the Benchmark will take a while: every model that suits its language transcribes all of it.` : "";
+  note.style.display = gone || long ? "" : "none";
+}
+
+// Saves the recording with `changes` ({path, track, language, text}); the error line goes after `at`.
+let benchSaving = Promise.resolve();
+function saveBenchRec(changes, at = $("#bench-own-pick")) {
+  const body = { path: benchRec?.path, track: benchRec?.track ?? 0, language: benchLang.value || null,
+                 text: benchText.value, ...changes };
+  benchSaving = benchSaving.then(async () => {
+    let msg = "";
+    try {
+      const r = await fetchTO("/api/benchmark/recording", { method: "PUT", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body) });
+      if (r.ok) { benchRec = (await r.json()).recording; showBenchRec(); }
+      else msg = failText("save the recording", await errorText(r));
+    } catch (e) { msg = failText("save the recording", noAnswer(e)); }
+    showError(at, msg);
+  });
+  return benchSaving;
+}
+
+async function loadBenchRec() {
+  try {
+    const r = await fetchTO("/api/benchmark/recording");
+    if (!r.ok) return;
+    benchRec = (await r.json()).recording;
+  } catch { return; }
+  if (benchRec) $("#bench-own").open = true;
+  showBenchRec();
+}
+
+$("#bench-own-pick").onclick = async () => {
+  const btn = $("#bench-own-pick");
+  showError(btn, "");
+  let res;
+  try { res = await fetch("/api/browse", { method: "POST" }); }
+  catch { showError(btn, failText("open the file picker", "the server didn't answer")); return; }
+  if (!res.ok) { showError(btn, failText("open the file picker", await errorText(res))); return; }
+  const { items, refused } = withAudio(await res.json());
+  showError(btn, refused);
+  // The first one chosen. Another file than the one set starts with no text: the old text is about the old file.
+  if (items.length) await saveBenchRec({ path: items[0].path, track: 0, ...(benchRec && benchRec.path !== items[0].path ? { text: "" } : {}) });
+};
+benchTrack.onchange = () => saveBenchRec({ track: +benchTrack.value }, $("#bench-own-remove"));
+benchLang.onchange = () => { if (benchRec) saveBenchRec({}, $("#bench-own-remove")); };
+let benchTyping = null;
+benchText.oninput = () => {
+  clearTimeout(benchTyping);
+  if (benchRec) benchTyping = setTimeout(() => saveBenchRec({}, benchText), 600);
+};
+// What is typed before the run starts is saved first, so the run compares with it.
+async function benchTextSaved() {
+  if (benchRec && benchText.value !== benchRec.text) { clearTimeout(benchTyping); await saveBenchRec({}, benchText); }
+  await benchSaving;
+}
+$("#bench-own-remove").onclick = async () => {
+  const btn = $("#bench-own-remove");
+  if (!(await confirmBox(`Forget ${benchRec.file} and its text? Runs then use the built-in test only.`, "Remove", true))) return;
+  let msg = "";
+  try {
+    const r = await fetchTO("/api/benchmark/recording", { method: "DELETE" });
+    if (r.ok) { benchRec = null; benchText.value = ""; benchLang.value = ""; showBenchRec(); }
+    else msg = failText("remove the recording", await errorText(r));
+  } catch (e) { msg = failText("remove the recording", noAnswer(e)); }
+  showError(btn, msg);
+};
+
 $("#bench-run").onclick = async () => {
   const run = $("#bench-run"), cancel = $("#bench-cancel"), status = $("#bench-status");
   const line = $("#bench-progress");
@@ -3499,6 +3593,7 @@ $("#bench-run").onclick = async () => {
   };
   status.classList.remove("err", "done");
   line.classList.remove("show");
+  await benchTextSaved();
   let r;
   try { r = await fetch("/api/benchmark", { method: "POST" }); }
   catch { fail(failText("start the Benchmark", "the server didn't answer")); return; }
@@ -3549,33 +3644,52 @@ $("#bench-run").onclick = async () => {
     // A canceled or failed run still shows the models it timed before it stopped.
     const out = await ask(`/api/benchmark/${job_id}`);
     if (!out) return;
-    const { expected, results } = out;
     const stopped = p.status === "error" ? failText("finish the Benchmark", p.error)
       : p.status === "canceled" ? capFirst(p.message || "canceled") : "";
-    if (stopped && !results.length) { p.status === "error" ? fail(stopped) : (status.textContent = stopped); return; }
-    const timed = new Set(results.map((x) => x.model)).size;
+    if (stopped && !out.results.length) { p.status === "error" ? fail(stopped) : (status.textContent = stopped); return; }
+    const timed = new Set(out.results.map((x) => x.model)).size;
     // Done: one line, as on the other tabs ("Done in 1m 35s · 17 models timed"), and the bar goes.
     if (!stopped) line.classList.remove("show");
     status.textContent = stopped ? stopped + (p.status === "error" ? " The models timed before that:" : " · the models timed before that:")
       : `Done in ${fmtElapsed(p.elapsed)} · ${timed} model${timed === 1 ? "" : "s"} timed`;
     status.classList.toggle("done", !stopped);
     if (p.status === "error") status.classList.add("err");
-    renderBench(expected, results);
+    showBenchRun(out, false);
   } finally {
     run.disabled = false; cancel.style.display = "none";
+    loadBenchRec();                                    // a recording that vanished meanwhile says so
+    refreshBenchHistory();
   }
 };
 
 // The results table, sorted by a heading: a click sorts each test's rows by that column, a second
-// click reverses it. By default the best Match first and, among equal Matches, the fastest.
+// click reverses it. By default the fewest word errors first and, among equal ones, the fastest.
+// The chosen sort is remembered with the page's settings, only when it isn't the default.
 const benchName = (x) => modelNames[x.model] || `Whisper ${x.model}`;
+const pctWer = (wer) => `${(wer * 100).toFixed(1)}%`;
+const WER_HELP = "Word error rate: the words a model got wrong, left out or added, as a share of the words said. Lower is better.";
 const BENCH_COLS = [   // heading, sort value, first click's direction (1: lowest first)
   ["Model", (x) => benchName(x).toLowerCase(), 1], ["Load", (x) => x.load_s, 1], ["Transcribe", (x) => x.transcribe_s, 1],
-  ["Speed", (x) => x.speed_x, -1], ["Match", (x) => x.match, -1]];
-let benchSort = { col: "Match", dir: -1 };
-const bestFirst = (a, b) => b.match - a.match || b.speed_x - a.speed_x;
+  ["Speed", (x) => x.speed_x, -1], ["Word errors", (x) => x.wer, 1]];
+const BENCH_SORT = { col: "Word errors", dir: 1 };
+let benchSort = BENCH_COLS.some(([h]) => h === SAVED.benchSort?.col) && [1, -1].includes(SAVED.benchSort?.dir)
+  ? SAVED.benchSort : BENCH_SORT;
+const bestFirst = (a, b) => a.wer - b.wer || b.speed_x - a.speed_x;
+const fmtDate = (iso) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 
-function renderBench(expected, results) {
+// A run's table: one just finished, or one opened from the History (`old`), with a line saying which.
+let benchShown = null;
+function showBenchRun(data, old) {
+  benchShown = data;
+  const shown = $("#bench-shown");
+  const how = { done: `done in ${fmtElapsed(data.elapsed_s)}`, canceled: "canceled", error: "failed" }[data.status] || data.status;
+  const lines = [...(old ? [`Run of ${fmtDate(data.date)} · ${how}`] : []), ...data.notes];
+  shown.replaceChildren(...lines.map((t) => el("div", { textContent: t })));
+  shown.style.display = lines.length ? "" : "none";
+  renderBench(data);
+}
+
+function renderBench(data) {
   const t = $("#bench-results");
   t.style.display = "";
   t.innerHTML = "";
@@ -3585,28 +3699,90 @@ function renderBench(expected, results) {
   const heading = ([h, , first]) => {
     const on = benchSort.col === h;
     const b = el("button", { className: "sort" + (on ? " on" : ""), textContent: h + (on ? (benchSort.dir < 0 ? " ↓" : " ↑") : ""),
-      title: `sort by ${h.toLowerCase()}` + (on ? " (click again to reverse)" : "") });
+      title: (h === "Word errors" ? WER_HELP + " " : "") + `Click to sort by ${h.toLowerCase()}` + (on ? ", again to reverse." : ".") });
     b.onclick = () => {
       const i = [...t.querySelectorAll("button.sort")].indexOf(b);
       benchSort = on ? { col: h, dir: -benchSort.dir } : { col: h, dir: first };
-      renderBench(expected, results);
+      if (benchSort.col === BENCH_SORT.col && benchSort.dir === BENCH_SORT.dir) delete SAVED.benchSort;
+      else SAVED.benchSort = benchSort;
+      saveSettings();
+      renderBench(data);
       t.querySelectorAll("button.sort")[i]?.focus();   // keep the keyboard on the heading after the table is redrawn
     };
     return el("td", { className: "meta" }, b);
   };
-  // One group per test sentence (English; European Portuguese when a CAMÕES model is downloaded).
-  for (const test of [...new Set(results.map((x) => x.test))]) {
-    t.append(el("tr", {}, el("td", { colSpan: 6 }, el("strong", { textContent: test }),
-      el("div", { className: "meta", textContent: `Said: "${expected[test]}"` }))));
+  // One group per test: the built-in English test, European Portuguese when a CAMÕES model is
+  // downloaded, and the person's own recording.
+  for (const about of data.tests.filter((a) => data.results.some((r) => r.test === a.test))) {
+    const own = about.source === "own";
+    const lang = !own ? "" : about.language_name + (about.detected != null ? ` (detected, ${Math.round(about.detected * 100)}% sure)`
+      : about.assumed ? " (taken as English: no downloaded model can detect a language)" : "");
+    const left = about.left_out?.length || 0;
+    const said = own ? el("details", { className: "meta" }, el("summary", { textContent: "What is said" }),
+      el("div", { className: "bench-said", textContent: about.said }))
+      : el("div", { className: "meta", textContent: `Said: "${about.said}"` });
+    t.append(el("tr", {}, el("td", { colSpan: 6 }, el("strong", { textContent: about.test, title: about.path || "" }),
+      ...(own ? [el("div", { className: "meta", textContent: `Your recording${about.track > 1 ? ` · track ${about.track}` : ""} · ${lang}`
+        + (left ? ` · ${left} model${left === 1 ? "" : "s"} left out (not for this language)` : "") })] : []), said)));
     t.append(el("tr", {}, ...BENCH_COLS.map(heading), el("td", { className: "meta", textContent: "What it heard" })));
-    for (const x of results.filter((r) => r.test === test).sort(order)) {
+    for (const x of data.results.filter((r) => r.test === about.test).sort(order)) {
       t.append(el("tr", {},
-        el("td", { textContent: benchName(x) }),
+        el("td", { className: "bench-model", textContent: benchName(x) }),
         el("td", { className: "size", textContent: `${x.load_s}s` }),
         el("td", { className: "size", textContent: `${x.transcribe_s}s` }),
         el("td", { className: "size", textContent: `${x.speed_x}× realtime`, title: `${x.audio_s}s of audio` }),
-        el("td", { className: "size", textContent: `${Math.round(x.match * 100)}%` }),
-        el("td", { className: "meta", textContent: x.heard })));
+        el("td", { className: "size", textContent: pctWer(x.wer), title: WER_HELP }),
+        el("td", { className: "meta" }, el("div", { className: "bench-heard", textContent: x.heard }))));
     }
   }
 }
+
+// The History: every run that timed a model, newest first. Show opens its table; Remove asks first.
+async function refreshBenchHistory() {
+  let data;
+  try {
+    const r = await fetchTO("/api/benchmarks");
+    if (!r.ok) return;
+    data = await r.json();
+  } catch { return; }
+  const list = $("#bench-history-list"), note = $("#bench-history-note");
+  const n = data.runs.length;
+  $("#bench-history-count").textContent = n ? `· ${n} run${n === 1 ? "" : "s"}` : "· none yet";
+  const bad = data.unreadable.length;
+  note.textContent = bad ? `${bad} kept run${bad === 1 ? " can't" : "s can't"} be read (damaged, or from a newer version of the app), so ${bad === 1 ? "it isn't" : "they aren't"} listed.` : "";
+  note.style.display = bad ? "" : "none";
+  list.replaceChildren(...data.runs.map((run) => {
+    const show = el("button", { className: "ghost", textContent: "Show" });
+    const remove = el("button", { className: "ghost danger", textContent: "Remove" });
+    const act = el("td", { className: "act" }, show, remove);
+    show.onclick = async () => {
+      let msg = "";
+      try {
+        const r = await fetchTO(`/api/benchmark/${run.id}`);
+        if (r.ok) showBenchRun(await r.json(), true); else msg = failText("open the run", await errorText(r));
+      } catch (e) { msg = failText("open the run", noAnswer(e)); }
+      showError(remove, msg);
+    };
+    remove.onclick = async () => {
+      if (!(await confirmBox(`Remove the run of ${fmtDate(run.date)} from the history?`, "Remove", true))) return;
+      let msg = "";
+      try {
+        const r = await fetchTO(`/api/benchmark/${run.id}`, { method: "DELETE" });
+        if (!r.ok) msg = failText("remove the run", await errorText(r));
+      } catch (e) { msg = failText("remove the run", noAnswer(e)); }
+      if (msg) { showError(remove, msg); return; }
+      if (benchShown?.id === run.id) { benchShown = null; $("#bench-results").style.display = "none"; $("#bench-shown").style.display = "none"; }
+      refreshBenchHistory();
+    };
+    const ended = { canceled: " (canceled)", error: " (failed)" }[run.status] || "";
+    const best = run.best ? `best: ${benchName(run.best)} · ${pctWer(run.best.wer)}` : "";
+    return el("tr", {},
+      el("td", { className: "size", textContent: fmtDate(run.date) }),
+      el("td", { textContent: run.tests.join(", ") + ended, title: run.recording ? run.recording.path : "" }),
+      el("td", { className: "size", textContent: `${run.models} model${run.models === 1 ? "" : "s"}` }),
+      el("td", { className: "meta", textContent: best, title: run.best ? `on ${run.best.test}` : "" }),
+      act);
+  }));
+}
+loadBenchRec();
+refreshBenchHistory();

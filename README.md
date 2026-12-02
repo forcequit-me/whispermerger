@@ -316,10 +316,21 @@ A reload opens the tab you were on (only the tab: recordings, transcripts and ru
   medium, small, base, tiny, and English-only distil-large-v3.5 / distil-large-v3 / medium.en /
   distil-medium.en / small.en / distil-small.en / base.en / tiny.en), saved across restarts.
   CAMÕES (full or compressed) isn't chosen app-wide — it's used automatically for Portuguese
-  (Portugal). **Benchmark** times each downloaded model on this machine — cold load,
-  transcription speed, and how much of a sentence read by a Windows voice it got right (English,
-  plus European Portuguese when CAMÕES is downloaded and a pt-PT voice is installed). A canceled
-  (or failed) Benchmark still shows the models it timed before it stopped.
+  (Portugal). **Benchmark** times each downloaded model on this machine (cold load and
+  transcription speed) and scores its **Word errors**: the words it got wrong, left out or added, as
+  a share of the words said (word error rate; lower is better). The built-in English test is the
+  recording in `backend/app/benchmark_recording/` when one is there, else a sentence read by a
+  Windows voice; European Portuguese runs too when CAMÕES is downloaded and a pt-PT voice is
+  installed. **Also test on your own recording** adds a recording of yours and the exact text of
+  what is said in it: every downloaded model that suits its language is timed and scored on it too, as a second group in
+  the table. English-only models are left out for a recording in another language, CAMÕES runs only for a European Portuguese one, and Auto-detect
+  listens once per run. The recording, its track, language and text are remembered across
+  restarts until **Remove**. Capitals and punctuation never count as errors. In English, numbers
+  as words or digits, short forms ("won't", "will not"), titles, accents, "um", "uh" and "hmm" and
+  text in brackets don't count either, but British and American spellings do. Every run that timed
+  a model goes in the **History** (`backend/tmp/benchmark_history/`, which Clear cache leaves
+  alone), where it can be shown again or removed. A canceled (or failed) Benchmark still shows,
+  and keeps, the models it timed before it stopped. The column the table is sorted by is remembered.
 
 ## From a terminal or an AI (CLI + MCP)
 
@@ -354,6 +365,9 @@ whispermerger answer <job or batch id> skip             :: when a run stops to a
 whispermerger models                                    :: with free disk space and the settings; also download-model, use-model
 whispermerger cancel-download align:nl                  :: stop a download (it resumes later); remove-model align:nl deletes it from disk
 whispermerger run-benchmark --wait                      :: time every downloaded speech model; without --wait: get-progress, get-benchmark
+whispermerger run-benchmark --recording talk.wav --text-file talk.txt --wait   :: also on a recording of yours, this run only
+whispermerger set-benchmark-recording talk.wav --text-file talk.txt --language en   :: remember it for every run; get-/clear-benchmark-recording
+whispermerger list-benchmarks                           :: the Benchmark history; get-benchmark <id>, remove-benchmark <id>
 whispermerger set-my-languages --languages en,pt        :: "Languages I use" (models shows it); no --languages empties it
 whispermerger set-auto-portuguese --variant pt-PT       :: what Auto-detect treats Portuguese as: pt-PT | pt-BR; no --variant = neither
 whispermerger set-pt-punctuation --on                   :: Portugal punctuation (also run large-v3); without --on it turns off
@@ -502,9 +516,10 @@ model as partial, and downloading it again carries on from there.
 **MCP server** (`backend/mcp_server.py`, stdio), for Claude Code, Claude Desktop or any MCP client.
 Tools: `add_files`, `transcribe`, `get_progress`, `answer`, `cancel`, `pause`, `resume`,
 `get_transcript`, `edit_lines`, `export`, `run_batch`, `get_batch`, `retry_batch`, `list_models`, `download_model`, `cancel_download`, `use_model`,
-`run_benchmark`, `get_benchmark`, `set_my_languages`, `set_auto_portuguese`, `set_pt_punctuation`,
-`cache_stats`, `status`, `release_gpu`, and `remove_model`, `clear_cache` and `shutdown` (all three marked
-destructive).
+`run_benchmark`, `get_benchmark`, `list_benchmarks`, `set_benchmark_recording`, `get_benchmark_recording`,
+`clear_benchmark_recording`, `set_my_languages`, `set_auto_portuguese`, `set_pt_punctuation`,
+`cache_stats`, `status`, `release_gpu`, and `remove_model`, `remove_benchmark`, `clear_cache` and
+`shutdown` (all four marked destructive).
 
 - Claude Code:
   ```bat
@@ -529,7 +544,7 @@ backend/app/
   extract.py    # ffmpeg: stream -> mono/16k/pcm_s16le (+ audition samples)
   transcribe.py # WhisperX (chosen model) + wav2vec2 align (GPU), cache-aware
   modelstore.py # model catalog, downloads (resumable, cancelable), chosen speech model
-  benchmark.py  # times each downloaded speech model on a Windows-voice sentence
+  benchmark.py  # times and scores (word error rate) each downloaded speech model; its history
   merge.py      # pure-python merge + conflict hierarchy
   cache.py      # SHA-256-keyed WhisperX-JSON cache
   export.py     # MergedOutput -> SRT/TXT/CSV/JSON (+ export_all for batch)
