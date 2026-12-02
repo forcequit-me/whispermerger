@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Callable, Iterator, Optional
 
 from . import NO_WINDOW
+from .leftovers import tie
 
 
 def unreadable(name: str) -> str:
@@ -34,6 +35,7 @@ STOP_CHECK_SECONDS = 0.1     # how often a running extraction looks at its stop 
 _running: dict = {}          # ffmpeg process -> the files it writes, while it runs (see stop_all)
 _stopped: set = set()        # the processes stop_all ended
 _running_lock = threading.Lock()
+_closing = False             # the server is ending (close): no extraction starts from then on
 
 
 def _end(proc: subprocess.Popen, outputs: list[Path]) -> None:
@@ -55,15 +57,32 @@ def stop_all() -> None:
         _end(proc, outputs)
 
 
+def close() -> None:
+    """The server is ending without Shutdown (Ctrl+C, Ctrl+Break): end every running
+    extraction and start no new one, so nothing waits for an ffmpeg before the process can exit."""
+    global _closing
+    with _running_lock:
+        _closing = True
+    stop_all()
+
+
 def _ffmpeg(args: list[str], src: str | Path, outputs: list[Path],
             stop: Optional[Callable[[], bool]] = None) -> None:
     """Run ffmpeg, writing `outputs`. When it fails, its command line and its own output go to the
     server log, and the run gets the plain sentence (unreadable) naming the file. While it runs,
     `stop()` is asked every STOP_CHECK_SECONDS: once it is true ffmpeg is ended, its partial outputs
     are deleted and ExtractionStopped is raised."""
+    if _closing:
+        raise ExtractionStopped()
     proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=NO_WINDOW)
+    tie(proc)                    # it ends with the server, however the server ends
     with _running_lock:
-        _running[proc] = outputs
+        closing = _closing       # close() may have come between the check above and here
+        if not closing:
+            _running[proc] = outputs
+    if closing:
+        _end(proc, outputs)
+        raise ExtractionStopped()
     try:
         while True:
             try:

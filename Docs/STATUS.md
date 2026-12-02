@@ -4190,6 +4190,77 @@ changed), other browsers, and a download text longer than the 240 px column hold
 145-character case.
 
 
+## Nothing left behind when the server stops another way than Shutdown (2026-12-02)
+
+A server ended hard (a crash, Task Manager's End task, `taskkill /F`) or by Ctrl+C left two things
+behind: an ffmpeg that ran on to the end of the file it was extracting, and that file's extracted
+audio in the system temp folder (one machine had 29 such folders). Now ffmpeg ends with the server,
+however the server ends, and a starting server removes the folders no running server owns.
+
+- **ffmpeg ends with the server.** Each extraction's ffmpeg is put in a Windows job object, made
+  the first time it is needed and set to end everything in it when it closes (`tie` in
+  `leftovers.py`, called by `_ffmpeg` in `extract.py`). Only the server holds that job, and Windows
+  closes it when the server process ends, for whatever reason, so nothing has to run at the end.
+  The server itself is not put in it: it still outlives the CLI or MCP client that started it, as
+  before. A server that already sits in a job of its own (a terminal, an IDE or a test runner may
+  put it in one) works the same: Windows nests the jobs. If the job can't be made or ffmpeg can't
+  be put in it, the server log says so once and the extraction runs as before.
+- **Ctrl+C or Ctrl+Break** in the server's console now ends a running extraction and lets the
+  server exit at once (`close` in `extract.py`, from the server's stop step in `main.py`). Before,
+  the server waited until ffmpeg had read the whole file, and an extraction asked for in that
+  moment started anyway.
+- **Other helper programs.** The audio load before transcribing (WhisperX's own ffmpeg) writes to
+  the server and ends by itself when the server is gone; the short clips, the track list (ffprobe)
+  and the Benchmark's speech (PowerShell) take a few seconds at most and end by themselves; a model
+  download already stops when the server goes away (`fetch.py`). None of them was tied. The file
+  and folder pickers and Open folder are not tied either: they belong to the user, not to a run.
+- **Left-over temp folders.** The app's folders in the system temp folder (`wm_pipe_`,
+  `wm_perfile_`, `wm_bench_`, `wm_diar_`) now name their owner: its process id and the moment that
+  process started. A process id alone is no proof, since Windows reuses ids, but not one together
+  with its start time. When the server starts, a side thread (the start doesn't wait for it)
+  removes each such folder whose owner no longer runs, whatever its age; a folder of a server or
+  test that still runs is never touched, and neither is one whose owner can't be asked. A folder
+  from before this change names no owner: it is removed only once nothing in it has changed for 24
+  hours (`UNOWNED_HOURS`). A folder with a file still open is left; the server log names what was
+  removed (count, size, names) and what couldn't be. The app's upload folder is cleared at start as
+  before.
+- **Tests** now use a temp folder of their own (`wm_test_temp` in the system temp folder, set in
+  `conftest.py`), so a test run never removes another server's folders.
+- **CLI and MCP.** No call, answer or exit code changed: Shutdown, `cancel` and `pause` behave as
+  before (Pause still lets an extraction finish; Cancel still ends it at once).
+
+**Live check**, own server on port 8772 started through the CLI (which exited, the server stayed),
+with its own temp, model and upload folders, no GPU visible and downloads off; a generated silent
+1.5-hour 4-track recording (2.1 GB, extraction about 6 s); `transcribe`, then `taskkill /F` on the
+server 2 s into the extraction:
+
+| | Before | After |
+| --- | --- | --- |
+| ffmpeg after the server was killed | ran on 4.35 s, to the end of the file | gone 0.19 s after the kill |
+| Left in the temp folder | 4 complete tracks, 692 MB | 4 partial tracks, 256 MB |
+| At the next start | left there | removed before the server answered (start 2.89 s, as before) |
+
+The server log said `[startup] removed 1 temp folder(s) left by servers no longer running (0.26 GB)`
+with its name. Removing 29 left-over folders took 0.13 s, and reading a system temp folder of 8,311
+entries 0.38 s, both on the side thread.
+
+**Checked.** 665 tests pass (16 new, `test_left_over.py`; 7 of them fail with the fixes switched
+off): a folder whose owner ended is removed, one of a running process is kept even when 10 days
+old, a reused process id doesn't keep a folder, a folder naming no owner goes only after a day
+unchanged, other folders are never touched, a folder with an open file is left and logged, the
+app's start removes left-overs; ffmpeg ends at once when its server is ended hard, on its own and
+inside a job of its own; the real server (uvicorn, through the venv's python.exe) ended hard, and
+its launcher ended hard; Ctrl+C in the server's own console ends ffmpeg, deletes what it wrote and
+the server exits; the real server's start removes only the folders that are nobody's; once the
+server is ending no extraction starts.
+
+**Not checked:** a real crash (only a hard kill stands in for one), closing a visible console
+window by its X (it ends the server, so the job ends ffmpeg, but it wasn't tried), a server run by
+an older copy of the app with a run paused for more than 24 hours (its folder names no owner and
+would be removed), and Windows 7 or older, where jobs can't be nested (a server already in a job
+would then log once that it couldn't tie ffmpeg, and ffmpeg would run on as before).
+
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.
