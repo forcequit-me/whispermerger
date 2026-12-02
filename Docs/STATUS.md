@@ -4261,6 +4261,68 @@ would be removed), and Windows 7 or older, where jobs can't be nested (a server 
 would then log once that it couldn't tie ffmpeg, and ffmpeg would run on as before).
 
 
+## Models page layout, Label Track's start area, Benchmark sorting (2026-12-02)
+
+Points 1, 2, 3, 5 and 6 of issue #42. Page tags `app.js?v=86`, `styles.css?v=47`.
+
+- **Model buttons have one width.** Every action button in both model lists ("Use", "Download",
+  "Resume", "Remove", "Cancel") is 72 px wide and never squeezed. Each row's actions now sit in fixed
+  places (`slots()` in `app.js`): the status word ("In use", "Downloaded", "canceled") in a 68 px
+  place, then two button places, an empty one keeping its width. So Use and Resume form one column,
+  and Download, Remove and Cancel the one at the right edge. "Benchmark downloaded models", its
+  Cancel and "Download all" keep their own widths (they look right beside the others).
+- **Word-timing sizes form a column.** The status word and buttons take a fixed-width area at the
+  row's right, so the size is right-aligned at the same place in every row of a grid column, a
+  downloading row's included. A refused action's sentence goes on a line under the row. To keep
+  every language name whole beside the wider area, a grid column is now at least 400 px wide (was
+  320): three columns at full width, two at 1100 px (was three), one at 700 px; the gaps inside a row
+  are 6 px (were 10). In the speech table the "used for Portuguese (Portugal)" note wraps (up to
+  150 px) so it doesn't take the names' room on a narrow window; under 800 px a download's text there
+  is 145 px wide (was 160), which keeps the names as roomy as before with the wider Cancel.
+- **Label Track's empty start area** is as wide as on the other tabs (capped at 1400 px). The tab
+  goes full width only while its waveform area (`#label-work`) is shown, i.e. once a file is loaded.
+- **The Models sub-tabs are the panel's top row.** One panel now holds the two tabs, in place of the
+  "SPEECH MODELS" / "WORD-TIMING MODELS" heading, with their counts; the open one is underlined in the
+  accent and a hairline runs under the row (the exception is written into `DESIGN.md`, Navigation).
+  The panel starts at the same height as the first panel on Batch (93 px from the top; 138 px at
+  700 px, where the header takes two lines), and switching tabs moves neither the panel nor the tab
+  row. Switching still only changes what is shown, so a running download keeps its live progress.
+  The "Loading models…" line moved inside the panel, under the tabs, so it doesn't push the panel down.
+  The tabs are buttons, as before (the page uses no tab roles elsewhere, so none were added).
+- **Benchmark results can be sorted.** The headings Model, Load, Transcribe, Speed and Match are
+  buttons: a click sorts each test's rows by that column, a second click reverses it, and the heading
+  in use shows an arrow (↓ highest first, ↑ lowest first). A first click on Speed or Match puts the
+  highest first; on Model (A to Z), Load or Transcribe, the lowest. Equal values fall back to the
+  default order: the best Match first, and among equal Matches the fastest (highest Speed), which is
+  also how the table opens. "What it heard" doesn't sort. The choice holds until the page is reloaded.
+
+**CLI and MCP.** `get-benchmark` (CLI), `get_benchmark` (MCP) and `run-benchmark --wait` /
+`run_benchmark(wait=True)` now return the results in that default order: tests in the order they
+were run, within each the best match first, then the fastest. The rows and their fields are
+unchanged; only their order is. The server sorts a copy (`best_first` in
+`backend/app/routes/api.py`), so a run still going, or one canceled or failed part-way, keeps
+working and returns what it timed, sorted. The MCP tool's description says so. Nothing else changed.
+
+**Checked.** `node --check` on both page scripts; 667 tests pass after merging main (651 on this branch before; two new: the order through the API,
+`get_benchmark` and `get-benchmark --json`; and that the sort leaves the run's own list alone).
+Headless, muted Edge against an own server on port 8771 (own upload and model folders, offline, no
+GPU), with the model list and the Benchmark's answers made up in the browser and every model action
+refused there, so nothing downloaded or ran: at 1920, 1100 and 700 px, both lists with a download
+running, a canceled download, a partial one (Resume and Remove), a refused action's sentence, the
+"In use" row and the CAMÕES "used for" row. Measured: each kind of button at one position down each
+list; one size position per grid column; the panel and tab row at the same height on both sub-tabs
+and level with Batch's first panel; no language name cut off; the page never wider than the window.
+A download's Cancel measured at six text lengths from "queued" to a 146-character retry reason,
+with a refused Cancel, in the grid and the table at 1440, 1100 and 700 px: the same position every
+time. Label Track's empty area 1356 px wide at 1920 (was 1876), and the page full width with the
+waveform area shown. Benchmark sorting by mouse and by keyboard (Enter on a focused heading; the
+focus stays on it after the table is redrawn), both directions, both test groups.
+
+**Not checked:** a real download or Benchmark run (none was started), Label Track with a real file
+loaded (the waveform area was shown by hand in the browser), and other browsers. Before and after
+screenshots are kept outside the repository.
+
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.

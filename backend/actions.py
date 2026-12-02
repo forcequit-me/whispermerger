@@ -1146,7 +1146,8 @@ def get_benchmark(job_id: str) -> dict:
     "canceled" or "error", the models timed before the run stopped. For each
     test sentence and model: load_s (seconds to load the model), transcribe_s, speed_x (times
     faster than real time), match (0 to 1, how much of the sentence it got right) and heard (the
-    text it wrote). "expected" is what was said."""
+    text it wrote). "expected" is what was said. Within each test the best match comes first, and
+    among equal matches the fastest."""
     return _api("GET", f"/api/benchmark/{job_id}")
 
 

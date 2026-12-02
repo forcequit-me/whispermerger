@@ -3278,7 +3278,8 @@ function modelAction(m, active) {
     const use = m.info.for_language ? el("span", { className: "meta", textContent: `used for ${m.info.languages}` })
       : m.kind === "whisper" && !inUse ? el("button", { className: "ghost", textContent: "Use", title: "make this the speech model every run uses" }) : "";
     if (use.tagName === "BUTTON") use.onclick = () => call("/use", "POST", "use this model");
-    return el("span", { className: "dl" }, refused, el("span", { className: "ok", textContent: inUse ? "In use" : "Downloaded" }), use, rm);
+    const useBtn = use.tagName === "BUTTON" ? use : "";
+    return slots(refused, useBtn ? "" : use, el("span", { className: "ok", textContent: inUse ? "In use" : "Downloaded" }), useBtn, rm);
   }
   // A download that stopped part-way leaves its files on disk: Resume continues it, Remove deletes them.
   const get = el("button", { className: "ghost", textContent: m.partial ? "Resume" : "Download",
@@ -3286,9 +3287,16 @@ function modelAction(m, active) {
   get.onclick = () => call("/download", "POST", m.partial ? "resume the download" : "download this model");
   const rm = m.partial ? el("button", { className: "ghost danger", textContent: "Remove", title: "delete the partial download from disk" }) : "";
   if (rm) rm.onclick = () => call("", "DELETE", "remove the partial download");
-  const note = d && d.status === "error" ? el("span", { className: "err", textContent: d.error })
-    : d && d.status === "canceled" ? el("span", { className: "meta", textContent: "canceled" }) : "";
-  return el("span", { className: "dl" }, refused || note, get, rm);
+  const note = d && d.status === "error" ? el("span", { className: "err", textContent: d.error }) : "";
+  const canceled = d && d.status === "canceled" ? el("span", { className: "meta", textContent: "canceled" }) : "";
+  return rm ? slots(refused || note, "", canceled, get, rm) : slots(refused || note, "", canceled, "", get);
+}
+
+// A row's actions in fixed places, so each kind lines up down the list: notes, the status word,
+// then two button places (Use or Resume; Download, Remove or Cancel). An empty place keeps its width.
+function slots(note, note2, status, first, last) {
+  const place = (x, cls) => (x ? (x.classList.add(cls), x) : el("span", { className: cls }));
+  return el("span", { className: "dl" }, note, note2, place(status || null, "st"), place(first || null, "slot"), place(last || null, "slot"));
 }
 
 // One row per section: Download all (what isn't on disk), Cancel all, and progress across the queue.
@@ -3529,27 +3537,53 @@ $("#bench-run").onclick = async () => {
       : `Done in ${fmtElapsed(p.elapsed)} · ${timed} model${timed === 1 ? "" : "s"} timed`;
     status.classList.toggle("done", !stopped);
     if (p.status === "error") status.classList.add("err");
-    const t = $("#bench-results");
-    t.style.display = "";
-    t.innerHTML = "";
-    // One group per test sentence (English; European Portuguese when a CAMÕES model is downloaded).
-    for (const test of [...new Set(results.map((x) => x.test))]) {
-      t.append(el("tr", {}, el("td", { colSpan: 6 }, el("strong", { textContent: test }),
-        el("div", { className: "meta", textContent: `Said: "${expected[test]}"` }))));
-      t.append(el("tr", {}, ...["Model", "Load", "Transcribe", "Speed", "Match", "What it heard"]
-        .map((h) => el("td", { className: "meta", textContent: h }))));
-      for (const x of results.filter((r) => r.test === test)) {
-        const name = (modelNames[x.model] || `Whisper ${x.model}`);
-        t.append(el("tr", {},
-          el("td", { textContent: name }),
-          el("td", { className: "size", textContent: `${x.load_s}s` }),
-          el("td", { className: "size", textContent: `${x.transcribe_s}s` }),
-          el("td", { className: "size", textContent: `${x.speed_x}× realtime`, title: `${x.audio_s}s of audio` }),
-          el("td", { className: "size", textContent: `${Math.round(x.match * 100)}%` }),
-          el("td", { className: "meta", textContent: x.heard })));
-      }
-    }
+    renderBench(expected, results);
   } finally {
     run.disabled = false; cancel.style.display = "none";
   }
 };
+
+// The results table, sorted by a heading: a click sorts each test's rows by that column, a second
+// click reverses it. By default the best Match first and, among equal Matches, the fastest.
+const benchName = (x) => modelNames[x.model] || `Whisper ${x.model}`;
+const BENCH_COLS = [   // heading, sort value, first click's direction (1: lowest first)
+  ["Model", (x) => benchName(x).toLowerCase(), 1], ["Load", (x) => x.load_s, 1], ["Transcribe", (x) => x.transcribe_s, 1],
+  ["Speed", (x) => x.speed_x, -1], ["Match", (x) => x.match, -1]];
+let benchSort = { col: "Match", dir: -1 };
+const bestFirst = (a, b) => b.match - a.match || b.speed_x - a.speed_x;
+
+function renderBench(expected, results) {
+  const t = $("#bench-results");
+  t.style.display = "";
+  t.innerHTML = "";
+  const [, value] = BENCH_COLS.find(([h]) => h === benchSort.col);
+  const order = (a, b) => { const va = value(a), vb = value(b);
+    return (va < vb ? -1 : va > vb ? 1 : 0) * benchSort.dir || bestFirst(a, b); };
+  const heading = ([h, , first]) => {
+    const on = benchSort.col === h;
+    const b = el("button", { className: "sort" + (on ? " on" : ""), textContent: h + (on ? (benchSort.dir < 0 ? " ↓" : " ↑") : ""),
+      title: `sort by ${h.toLowerCase()}` + (on ? " (click again to reverse)" : "") });
+    b.onclick = () => {
+      const i = [...t.querySelectorAll("button.sort")].indexOf(b);
+      benchSort = on ? { col: h, dir: -benchSort.dir } : { col: h, dir: first };
+      renderBench(expected, results);
+      t.querySelectorAll("button.sort")[i]?.focus();   // keep the keyboard on the heading after the table is redrawn
+    };
+    return el("td", { className: "meta" }, b);
+  };
+  // One group per test sentence (English; European Portuguese when a CAMÕES model is downloaded).
+  for (const test of [...new Set(results.map((x) => x.test))]) {
+    t.append(el("tr", {}, el("td", { colSpan: 6 }, el("strong", { textContent: test }),
+      el("div", { className: "meta", textContent: `Said: "${expected[test]}"` }))));
+    t.append(el("tr", {}, ...BENCH_COLS.map(heading), el("td", { className: "meta", textContent: "What it heard" })));
+    for (const x of results.filter((r) => r.test === test).sort(order)) {
+      t.append(el("tr", {},
+        el("td", { textContent: benchName(x) }),
+        el("td", { className: "size", textContent: `${x.load_s}s` }),
+        el("td", { className: "size", textContent: `${x.transcribe_s}s` }),
+        el("td", { className: "size", textContent: `${x.speed_x}× realtime`, title: `${x.audio_s}s of audio` }),
+        el("td", { className: "size", textContent: `${Math.round(x.match * 100)}%` }),
+        el("td", { className: "meta", textContent: x.heard })));
+    }
+  }
+}
