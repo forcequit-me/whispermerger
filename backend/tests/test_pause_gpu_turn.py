@@ -375,7 +375,7 @@ def test_label_track_paused_mid_speaker_lets_another_run_take_its_turn(rig, tmp_
 
 def test_a_benchmark_paused_between_models_lets_another_run_take_its_turn(rig, monkeypatch):
     monkeypatch.setattr(benchmark, "_tests", lambda tmp, names: [
-        ("English", benchmark.SENTENCE, np.zeros(16000, dtype=np.float32), "en", names)])
+        benchmark._test("English", "voice", benchmark.SENTENCE, np.zeros(16000, dtype=np.float32), "en", names)])
     job = _job_run(lambda progress: benchmark.run(progress, names=["small", "medium"]))
     other = None
     try:
@@ -529,7 +529,7 @@ def test_label_track_waiting_for_the_gpu_pauses_and_cancels_at_once(rig, tmp_pat
 
 def test_a_benchmark_waiting_for_the_gpu_pauses_and_cancels_at_once(rig, monkeypatch):
     monkeypatch.setattr(benchmark, "_tests", lambda tmp, names: [
-        ("English", benchmark.SENTENCE, np.zeros(16000, dtype=np.float32), "en", names)])
+        benchmark._test("English", "voice", benchmark.SENTENCE, np.zeros(16000, dtype=np.float32), "en", names)])
     transcribe.GPU_TURN.acquire()
     job = None
     try:

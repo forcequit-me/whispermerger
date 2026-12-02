@@ -149,6 +149,29 @@ def set_pt_punctuation(on: bool) -> None:
     SETTINGS_FILE.write_text(json.dumps({**_settings(), "pt_punctuation": bool(on)}, indent=2), "utf-8")
 
 
+def bench_recording() -> Optional[dict]:
+    """The recording of their own a person benchmarks every model on, beside the built-in test:
+    {"path", "track" (0-based among its audio tracks), "language" (None: detect it), "text" (what is
+    said in it)}; None when none is set."""
+    v = _settings().get("benchmark_recording")
+    if not (isinstance(v, dict) and isinstance(v.get("path"), str) and isinstance(v.get("track", 0), int)):
+        return None
+    lang = v.get("language")
+    return {"path": v["path"], "track": v.get("track", 0), "language": lang if isinstance(lang, str) else None,
+            "text": v["text"] if isinstance(v.get("text"), str) else ""}
+
+
+def set_bench_recording(value: Optional[dict]) -> None:
+    """Remember the Benchmark's own recording (see bench_recording), or forget it with None."""
+    settings = _settings()
+    if value is None:
+        settings.pop("benchmark_recording", None)
+    else:
+        settings["benchmark_recording"] = {k: value.get(k) for k in ("path", "track", "language", "text")}
+    SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    SETTINGS_FILE.write_text(json.dumps(settings, indent=2, ensure_ascii=False), "utf-8")
+
+
 def english_only(name: str) -> bool:
     return WHISPER_MODELS.get(name, {}).get("languages") == "English only"
 

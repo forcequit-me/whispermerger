@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>WhisperMerger</title>
   <link rel="icon" type="image/svg+xml" href="favicon.svg" />
-  <link rel="stylesheet" href="styles.css?v=47" />
+  <link rel="stylesheet" href="styles.css?v=48" />
 </head>
 <body>
   <header>
@@ -426,7 +426,7 @@
         <div class="row" style="margin-top:12px">
           <button id="bench-run" class="ghost">Benchmark downloaded models</button>
           <button id="bench-cancel" class="ghost" style="display:none">Cancel</button>
-          <span id="bench-status" class="muted">Times each downloaded model on this machine, on a sentence read by the Windows voice.</span>
+          <span id="bench-status" class="muted">Times each downloaded model on this machine and counts its word errors on a short English test.</span>
         </div>
         <div class="progress-wrap progress-compact" id="bench-progress">
           <div class="progress-line">
@@ -434,7 +434,38 @@
             <span class="progress-pct" id="bench-pct">0%</span>
           </div>
         </div>
+        <details id="bench-own" class="bench-part">
+          <summary class="muted">Also test on your own recording <span class="meta" id="bench-own-sum"></span></summary>
+          <div class="muted bench-help">
+            <p>Use a recording of clear speech, and paste exactly what is said in it, word for word. Every
+              downloaded model transcribes all of it on each run, so a long recording takes a while.</p>
+            <p>How the text is compared: a word that a model gets wrong, leaves out or adds counts as one error.
+              Capitals and punctuation never count. In English, these don't count either: numbers as words or
+              digits ("twenty-five", "25"), short forms ("won't", "will not"), titles ("Mr", "mister"), accents,
+              "um", "uh" and "hmm", and anything in brackets. British and American spellings ("colour", "color")
+              do count. In other languages, accents count, and so does a number written another way.
+              English-only models are left out for a recording in another language.</p>
+          </div>
+          <div class="row">
+            <button id="bench-own-pick" class="ghost">Choose recording…</button>
+            <span id="bench-own-file" class="meta field-note"></span>
+            <label class="field" id="bench-own-track-field" style="display:none"><span>Track</span>
+              <select id="bench-own-track"></select></label>
+            <label class="field" title="Auto-detect listens once per run, with a downloaded model that can tell languages apart."><span>Language</span>
+              <select id="bench-own-lang"></select></label>
+            <button id="bench-own-remove" class="ghost danger" style="display:none">Remove</button>
+          </div>
+          <div id="bench-own-note" class="muted bench-note" style="display:none"></div>
+          <label class="field bench-text"><span>What is said in the recording, word for word</span>
+            <textarea id="bench-own-text" rows="4" spellcheck="false" placeholder="Paste the text here"></textarea></label>
+        </details>
+        <div id="bench-shown" class="muted bench-note" style="display:none"></div>
         <table class="models" id="bench-results" style="display:none; margin-top:8px"></table>
+        <details id="bench-history" class="bench-part">
+          <summary class="muted">History <span class="meta" id="bench-history-count"></span></summary>
+          <div id="bench-history-note" class="muted bench-note" style="display:none"></div>
+          <table class="models" id="bench-history-list"></table>
+        </details>
         <div class="row" style="margin-top:12px">
           <label class="field" title="Whisper can't tell European from Brazilian Portuguese by ear. Portugal runs on CAMÕES."><span>When Auto-detect hears Portuguese</span>
             <select id="auto-portuguese">
@@ -463,7 +494,7 @@
     </section>
   </main>
 
-  <script src="app.js?v=86"></script>
+  <script src="app.js?v=87"></script>
   <script type="module" src="labeltrack.js?v=28"></script>
 </body>
 </html>
