@@ -4303,7 +4303,7 @@ unchanged; only their order is. The server sorts a copy (`best_first` in
 `backend/app/routes/api.py`), so a run still going, or one canceled or failed part-way, keeps
 working and returns what it timed, sorted. The MCP tool's description says so. Nothing else changed.
 
-**Checked.** `node --check` on both page scripts; 651 tests pass (two new: the order through the API,
+**Checked.** `node --check` on both page scripts; 667 tests pass after merging main (651 on this branch before; two new: the order through the API,
 `get_benchmark` and `get-benchmark --json`; and that the sort leaves the run's own list alone).
 Headless, muted Edge against an own server on port 8771 (own upload and model folders, offline, no
 GPU), with the model list and the Benchmark's answers made up in the browser and every model action
