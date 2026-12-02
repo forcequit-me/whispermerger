@@ -512,21 +512,49 @@ async function renderStack() {
   root.append(inner);
   for (const t of f.tracks) {
     if (t.track_index === activeTrack) continue;           // that one is the main waveform
-    const canvas = el("canvas", { width: vw, height: 44,
-      style: `display:block; flex:none; position:sticky; left:0; width:${vw}px; height:44px` });
+    const canvas = el("canvas", { width: vw, height: 44, style: `display:block; width:${vw}px; height:44px` });
+    // Until the row is drawn, its middle says why, as the editor's waveform does.
+    const msg = el("div", { className: "muted stack-msg" });
     inner.append(el("div", { className: "stack-row" },
-      el("span", { className: "stack-label", textContent: `track ${t.track_index + 1} · ${t.speaker}` }), canvas));
+      el("span", { className: "stack-label", textContent: `track ${t.track_index + 1} · ${t.speaker}` }),
+      el("div", { style: `position:sticky; left:0; flex:none; width:${vw}px` }, canvas, msg)));
     // The file's id is read at each request: it's a new one once registered again after a server restart.
-    stackRows.push({ canvas, key: `${f.file_id}:${t.track_index}`, f,
+    stackRows.push({ canvas, msg, key: `${f.file_id}:${t.track_index}`, f, refusals: 0,
                      url: () => `/api/peaks/${f.file_id}?track=${t.track_index}`, detail: null });
   }
   root.scrollLeft = ws.getScroll();
+  for (const r of stackRows) if (!stackPeaks.has(r.key)) rowSays(r, "loading waveform…");
   for (const r of stackRows) {
-    if (stackPeaks.has(r.key)) continue;
-    try { stackPeaks.set(r.key, (await (await window.withFiles([r.f], () => fetch(`${r.url()}&buckets=4000`))).json()).peaks); } catch { /* row stays blank */ }
+    await loadRow(r, token);
     if (token !== stackToken) return;                        // re-rendered meanwhile
   }
   drawStack();
+}
+
+function rowSays(r, text, err = false) {
+  r.msg.textContent = text; r.msg.classList.toggle("err", err); r.msg.style.display = text ? "" : "none";
+}
+
+// A row's whole-track peaks. While they can't be had, the row says why and asks again by itself:
+// soon for a stopped or slow server, less and less often for one that refuses. It stops asking
+// once the row has left the page (the stack was drawn again, closed, or another file loaded).
+async function loadRow(r, token) {
+  if (token !== stackToken || !r.canvas.isConnected) return;
+  if (stackPeaks.has(r.key)) { rowSays(r, ""); return; }
+  let peaks, why;
+  try {
+    const res = await window.withFiles([r.f], () => fetch(`${r.url()}&buckets=4000`));
+    if (!res.ok) throw new window.Refusal(await window.errorText(res));
+    peaks = (await res.json()).peaks;
+  } catch (e) { why = e; }
+  if (peaks) stackPeaks.set(r.key, peaks);
+  if (token !== stackToken || !r.canvas.isConnected) return;
+  if (peaks) { rowSays(r, ""); return; }
+  const refused = why instanceof window.Refusal;
+  rowSays(r, refused ? window.failText("draw the waveform", why.message) : window.waitingText(why, 0),
+          refused || window.serverGone(why));
+  setTimeout(async () => { await loadRow(r, token); if (stackPeaks.has(r.key)) drawStack(); },
+             refused ? Math.min(30000, 2000 * 2 ** r.refusals++) : 1500);
 }
 
 // Redraw the stacked rows for the part of the file on screen.
