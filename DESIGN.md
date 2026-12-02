@@ -251,7 +251,9 @@ is wrong.
 - **Status chips** (Batch): running → blue, done → green, failed → red, queued and canceled → muted
   grey. A project that finished with failed or canceled files says how many are done ("1 of 3
   done"): red when one failed, grey when they were only canceled. From a row's cancel until it has
-  really stopped, its chip reads "Canceling…", grey like canceled, and its own X is off.
+  really stopped, its chip reads "Canceling…", grey like canceled, and its own X is off. After
+  Pause, a running row's chip reads "Pausing…" until the current track has finished, then "Paused",
+  both grey like queued; the row keeps its percentage.
 
 ### Cards / Containers
 - **Panel** is the only container. Corner 10px, panel surface (#1c1f26), 1px hairline border, 16px
@@ -271,9 +273,11 @@ is wrong.
 - **Tabs** in the header: ghost pill buttons, muted at rest, raised-surface + hairline + primary
   text when active. Four tabs (Batch, Transcribe & Merge, Label Track, Edit Transcript). No
   underline, no accent bar. A reload opens the tab that was open last (Batch at first).
-- **Sub-tabs** (the Models tab's Speech / Word-timing): the one exception to "no accent bar". They are
+- **Sub-tabs** (the Models tab's Speech / Word-timing / Benchmark): the one exception to "no accent bar". They are
   the panel's top row, in place of its heading: plain muted text, the open one in primary text with a
-  2px signal-blue line under it, and a hairline under the whole row.
+  2px signal-blue line under it, and a hairline under the whole row. Speech and Word-timing show their
+  counts after the name, in muted text ("· 3 of 17 downloaded"); Benchmark shows its percentage the
+  same way while a Benchmark runs ("· 40%"). A reload opens the sub-tab that was open last (Speech at first).
 
 ### Confirm Box
 - **Use:** every "are you sure?" question (Clear cache, Shutdown, Remove speaker, Detect again,
@@ -305,9 +309,10 @@ is wrong.
   lines, file rows, Done lines), and "45% transcribed" for the share of a track done where it follows
   that while running. A running Batch row's own progress leads its line as "45% done". A language
   chosen by hand shows no certainty. The editor's waveform, while its overview can't be fetched, says
-  so on the line beside "Waveform" in the same words ("The server isn't running: start it again. This
+  so in the middle of its empty box, in the same words ("The server isn't running: start it again. This
   page keeps waiting for it." in red, or "Couldn't draw the waveform: <reason>." when the server
-  refuses), and asks again by itself and whenever the waveform is zoomed or scrolled.
+  refuses), and asks again by itself and whenever the waveform is zoomed or scrolled. Label Track's
+  stacked track rows say the same in the middle of each row, in 11px, and ask again by themselves.
 - **Not errors:** progress notes ("Scanning folder…", "Pausing… (finishing the current track)")
   stay muted grey.
 
