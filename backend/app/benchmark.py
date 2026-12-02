@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from . import NO_WINDOW, modelstore
+from .leftovers import owned
 from .transcribe import BATCH_SIZE, COMPUTE_TYPE, DEVICE, _gpu_turn, _load_model, chunk_progress, unload_models
 
 SENTENCE = ("Let's move the quarterly review to Thursday afternoon, and make sure the budget numbers "
@@ -103,7 +104,7 @@ def run(progress: Callable[[float, str], None], names: Optional[list[str]] = Non
     is timed, so a run that is canceled or fails part-way still has what it measured."""
     names = names or [n for n in modelstore.WHISPER_MODELS
                       if modelstore.is_installed(modelstore.whisper_entry(n))]
-    with tempfile.TemporaryDirectory(prefix="wm_bench_") as tmp:
+    with tempfile.TemporaryDirectory(prefix=owned("wm_bench_")) as tmp:
         progress(0.0, "Speaking the test sentences")
         tests = _tests(Path(tmp), names)
     results = [] if results is None else results
