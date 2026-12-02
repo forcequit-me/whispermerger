@@ -144,7 +144,7 @@ def test_the_built_in_recording_is_used_once_both_files_are_there(fake):
 
 def test_a_text_file_that_is_not_utf8_text_leaves_the_windows_voice(fake):
     _silent_wav(fake.dir / "english.wav")
-    (fake.dir / "english.txt").write_bytes(b"café au lait")        # Latin-1, not UTF-8
+    (fake.dir / "english.txt").write_bytes(bytes([0x63, 0x61, 0x66, 0xE9]))   # "caf" plus a Latin-1 e-acute: not UTF-8
     assert benchmark.builtin_recording() is None
 
 
