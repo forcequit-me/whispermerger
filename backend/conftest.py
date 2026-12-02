@@ -12,6 +12,11 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent))  # ensure `app` is importable
 # app.main wipes its upload dir on import; give tests their own so a running app keeps its files
 os.environ.setdefault("WM_UPLOAD_DIR", tempfile.mkdtemp(prefix="wm_test_uploads_"))
+# ...and clears the app's left-over folders in the temp folder: tests (and servers they start) get a
+# temp folder of their own, so a test run never touches the folders of the servers on this machine
+_TEMP = Path(tempfile.gettempdir()) / "wm_test_temp"
+_TEMP.mkdir(exist_ok=True)
+tempfile.tempdir = os.environ["TEMP"] = os.environ["TMP"] = str(_TEMP)
 
 
 @pytest.fixture(scope="session")

@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from .extract import ExtractionStopped, extract_ahead, extract_tracks, loudness_profile, span_rms
+from .leftovers import owned
 from .merge import MergeOptions, merge
 from .models import InputSource, MergedOutput
 from .silence import NUMBER_REACH, TrackSilence
@@ -135,7 +136,7 @@ def run_merge_pipeline(
     profiles: list = []                        # per-track loudness, for the bleed `preferred` pick
     silences: list[TrackSilence] = []          # per-track silence, for the lines' safe cut times
     detect = (options or MergeOptions()).detect_conflicts
-    tmpdir = Path(tempfile.mkdtemp(prefix="wm_pipe_"))
+    tmpdir = Path(tempfile.mkdtemp(prefix=owned("wm_pipe_")))
     finished = threading.Event()
     stop = lambda: finished.is_set() or bool(cancel_pending and cancel_pending())
     ahead = _stopped_is_cancel(
@@ -210,7 +211,7 @@ def run_per_file_pipeline(
         return bool(is_cancelled and is_cancelled())
 
     detect = (options or MergeOptions()).detect_conflicts
-    tmpdir = Path(tempfile.mkdtemp(prefix="wm_perfile_"))
+    tmpdir = Path(tempfile.mkdtemp(prefix=owned("wm_perfile_")))
     finished = threading.Event()
     extract_secs: dict[int, float] = {}
 
