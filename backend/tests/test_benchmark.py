@@ -30,3 +30,15 @@ def test_benchmark_times_each_model_and_scores_the_text(monkeypatch, tmp_path):
 
 def test_match_score_ignores_case_and_punctuation():
     assert benchmark.match_score(benchmark.SENTENCE.upper().replace(",", "")) == 1.0
+
+
+def test_best_first_sorts_a_copy_and_keeps_the_tests_in_their_order():
+    """A run still going keeps filling its own list: the answer is a sorted copy of it."""
+    from app.routes.api import best_first
+    rows = [{"test": "English", "model": "a", "match": 0.9, "speed_x": 50.0},
+            {"test": "European Portuguese", "model": "b", "match": 1.0, "speed_x": 5.0},
+            {"test": "English", "model": "c", "match": 0.9, "speed_x": 60.0},
+            {"test": "English", "model": "d", "match": 1.0, "speed_x": 1.0}]
+    before = list(rows)
+    assert [r["model"] for r in best_first(rows)] == ["d", "c", "a", "b"]
+    assert rows == before and best_first([]) == []

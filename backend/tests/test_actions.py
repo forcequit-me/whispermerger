@@ -525,6 +525,28 @@ def test_benchmark_runs_and_reports(api, monkeypatch, capsys):
     assert json.loads(capsys.readouterr().out)["results"][0]["speed_x"] == 22.0
 
 
+def test_get_benchmark_lists_best_match_first_then_fastest(api, monkeypatch, capsys):
+    """Within each test (kept in the order they ran), the best Match comes first and, among equal
+    Matches, the fastest; the page, get-benchmark and get_benchmark show the same order."""
+    from app import modelstore
+    def row(test, model, match, speed):
+        return {"test": test, "model": model, "load_s": 1.0, "transcribe_s": 0.5, "audio_s": 11.0,
+                "speed_x": speed, "match": match, "heard": ""}
+    timed = [row("English", "tiny", 0.8, 90.0), row("English", "small", 1.0, 20.0),
+             row("European Portuguese", "camoes", 0.9, 10.0), row("English", "medium", 1.0, 30.0),
+             row("European Portuguese", "large-v3", 0.95, 5.0), row("English", "base", 0.8, 60.0)]
+    monkeypatch.setattr(routes.api.benchmark, "run", lambda progress, results: list(timed))
+    monkeypatch.setattr(modelstore, "is_installed", lambda e: True)
+    order = [("English", "medium"), ("English", "small"), ("English", "tiny"), ("English", "base"),
+             ("European Portuguese", "large-v3"), ("European Portuguese", "camoes")]
+    job_id = actions.run_benchmark()["job_id"]
+    _until(lambda: actions.get_progress(job_id)["status"] == "done")
+    assert [(r["test"], r["model"]) for r in actions.get_benchmark(job_id)["results"]] == order
+    assert cli.main(["--json", "get-benchmark", job_id]) == 0
+    assert [(r["test"], r["model"]) for r in json.loads(capsys.readouterr().out)["results"]] == order
+    assert [r["model"] for r in timed] == ["tiny", "small", "camoes", "medium", "large-v3", "base"]
+
+
 def test_get_benchmark_refuses_the_id_of_a_transcription(api, two_stream_file):
     """A transcription job's id isn't read as a Benchmark run (its transcript as the "results")."""
     job = actions.transcribe([str(two_stream_file)], wait=True)["job_id"]
