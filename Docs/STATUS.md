@@ -4220,7 +4220,7 @@ however the server ends, and a starting server removes the folders no running se
   with its start time. When the server starts, a side thread (the start doesn't wait for it)
   removes each such folder whose owner no longer runs, whatever its age; a folder of a server or
   test that still runs is never touched, and neither is one whose owner can't be asked. A folder
-  from before this change names no owner: it is removed only once nothing in it has changed for 24
+  from before this change names no owner: it is removed only once nothing in it has changed for 72
   hours (`UNOWNED_HOURS`). A folder with a file still open is left; the server log names what was
   removed (count, size, names) and what couldn't be. The app's upload folder is cleared at start as
   before.
@@ -4256,7 +4256,7 @@ server is ending no extraction starts.
 
 **Not checked:** a real crash (only a hard kill stands in for one), closing a visible console
 window by its X (it ends the server, so the job ends ffmpeg, but it wasn't tried), a server run by
-an older copy of the app with a run paused for more than 24 hours (its folder names no owner and
+an older copy of the app with a run paused for more than 72 hours (its folder names no owner and
 would be removed), and Windows 7 or older, where jobs can't be nested (a server already in a job
 would then log once that it couldn't tie ffmpeg, and ffmpeg would run on as before).
 
