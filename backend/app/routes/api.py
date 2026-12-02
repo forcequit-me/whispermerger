@@ -1347,4 +1347,12 @@ def benchmark_result(request: Request, job_id: str) -> dict:
         raise HTTPException(404, f"{job_id} isn't a Benchmark run")
     return {"status": job.status,
             "expected": {"English": benchmark.SENTENCE, "European Portuguese": benchmark.PT_SENTENCE},
-            "results": job.result or request.app.state.benchmarks.get(job_id, [])}
+            "results": best_first(job.result or request.app.state.benchmarks.get(job_id, []))}
+
+
+def best_first(results: list[dict]) -> list[dict]:
+    """The Benchmark's rows in the order the page shows by default: tests in the order they were run,
+    and within each the best Match first, the fastest first among equal Matches. A new list, so a
+    run still filling its own keeps going undisturbed."""
+    tests = list(dict.fromkeys(r["test"] for r in results))
+    return sorted(results, key=lambda r: (tests.index(r["test"]), -r["match"], -r["speed_x"]))

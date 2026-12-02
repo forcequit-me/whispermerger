@@ -269,6 +269,9 @@ is wrong.
 - **Tabs** in the header: ghost pill buttons, muted at rest, raised-surface + hairline + primary
   text when active. Four tabs (Batch, Transcribe & Merge, Label Track, Edit Transcript). No
   underline, no accent bar. A reload opens the tab that was open last (Batch at first).
+- **Sub-tabs** (the Models tab's Speech / Word-timing): the one exception to "no accent bar". They are
+  the panel's top row, in place of its heading: plain muted text, the open one in primary text with a
+  2px signal-blue line under it, and a hairline under the whole row.
 
 ### Confirm Box
 - **Use:** every "are you sure?" question (Clear cache, Shutdown, Remove speaker, Detect again,
