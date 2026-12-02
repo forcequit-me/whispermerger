@@ -191,6 +191,20 @@ def test_peaks_drops_its_temp_wav(client, two_stream_file):
     assert not list((client.app.state.upload_dir / "peaks").glob("*.wav"))
 
 
+def test_peaks_of_a_moved_recording_say_so(client, two_stream_file, tmp_path):
+    """A recording moved, renamed or deleted since it was added: the waveform's request is refused
+    with a reason the editor shows ("Couldn't draw the waveform: ..."), not a bare server error, and
+    without the header that would make the page register the file again."""
+    import shutil
+    moved = Path(shutil.copy(two_stream_file, tmp_path / "moved.mkv"))
+    file_id = _add(client, moved)[0]["file_id"]
+    moved.unlink()
+    r = client.get(f"/api/peaks/{file_id}?buckets=50")
+    assert r.status_code == 404
+    assert r.json()["detail"] == "the recording is no longer where it was"
+    assert "x-unknown-file" not in r.headers
+
+
 def test_peaks_windows_come_from_one_downmix(client, two_stream_file, monkeypatch):
     """The editor's waveform: the first call keeps fine peaks with the file; the whole file and
     any zoomed-in window are then answered from them without making the downmix again."""

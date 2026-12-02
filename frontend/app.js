@@ -580,13 +580,15 @@ function buildWaveform(container, preview) {
   const ruler = el("canvas", { style: "display:block; width:100%; height:18px" });
   // Line edges go on their own canvas, so the playhead's frames never redraw them.
   const overlay = el("canvas", { height: 120, style: "position:absolute; top:18px; left:0; height:120px; pointer-events:none; display:none" });
+  // Until the waveform is drawn, the empty box says why in its middle: loading, a stopped server, a refusal.
+  const boxMsg = el("div", { className: "muted wave-msg" });
   // The view stays over the stretch scrolled to (sticky) and is drawn for it.
-  const view = el("div", { style: "position:sticky; left:0" }, ruler, canvas, overlay);
+  const view = el("div", { style: "position:sticky; left:0" }, ruler, canvas, overlay, boxMsg);
   const spacer = el("div", {}, view);
   scroller.append(spacer);
   const zoom = el("input", { type: "range", min: 0, max: 1000, step: 1, title: `horizontal zoom: the whole file, up to ${WAVE_MAX_PPS} px a second` });
   const vzoom = el("input", { type: "range", min: 1, max: 20, value: kept.amp, step: 0.5, title: "vertical (amplitude) zoom — for quiet audio" });
-  const status = el("span", { className: "muted", textContent: "loading waveform…" });
+  const status = el("span", { className: "muted" });   // the hint once drawn, or why a play failed
   let duration = kept.duration || preview.duration || 1, playhead = 0, raf = 0;
   let vw = 600, pps = 1, zmax = 1, fetching = false, fetchTimer = 0;
 
@@ -722,11 +724,14 @@ function buildWaveform(container, preview) {
 
   const HINT = "click to play · zoom for precision";
   const note = (text, err = false) => { status.textContent = text; status.classList.toggle("err", err); };
+  const inBox = (text, err = false) => {
+    boxMsg.textContent = text; boxMsg.classList.toggle("err", err); boxMsg.style.display = text ? "" : "none";
+  };
   // The whole-file overview gives the length and the first drawing. While it is missing (the server
-  // is stopped or slow, or refuses), the line says why and it is asked for again: by itself, for as
+  // is stopped or slow, or refuses), the box says why and it is asked for again: by itself, for as
   // long as this waveform is on the page, and at once when the waveform is zoomed or scrolled.
   let asking = false, retry = 0, refusals = 0, why = ["loading waveform…"];
-  const showOverview = () => { note(HINT); layout(); draw(); };
+  const showOverview = () => { inBox(""); note(HINT); layout(); draw(); };
   const loadOverview = () => {
     if (asking || kept.over) return;
     asking = true;
@@ -741,21 +746,20 @@ function buildWaveform(container, preview) {
         if (kept.over) return showOverview();   // got meanwhile, by the waveform drawn before this one
         const refused = e instanceof Refusal;
         why = refused ? [failText("draw the waveform", e.message), true] : [waitingText(e, 0), serverGone(e)];
-        note(...why);
+        inBox(...why);
         // A stopped or busy server is asked again soon; one that refuses, less and less often.
         retry = setTimeout(() => { if (scroller.isConnected) loadOverview(); },
           refused ? Math.min(30000, 2000 * 2 ** refusals++) : 1500);
       })
       .finally(() => { asking = false; });
   };
-  // A line or a moment that can't play says why here; the next try puts back what was there.
+  // A line or a moment that can't play says why beside "Waveform"; the next try puts back the hint.
   container._say = (msg) => {
     if (msg) note(msg, true);
-    else if (kept.over) note(HINT);
-    else note(...why);
+    else note(kept.over ? HINT : "");
   };
-  if (kept.over) note(HINT);
-  else loadOverview();
+  if (kept.over) { inBox(""); note(HINT); }
+  else { inBox(...why); loadOverview(); }
   scroller.addEventListener("wheel", loadOverview, { passive: true });   // too narrow to scroll until it has a length
 
   canvas.onclick = (e) => {
@@ -1907,6 +1911,28 @@ function labelPercents(msg) {
   return parts.join(" · ").replace(/^(Transcribing .*\(\d+\/\d+\) · [^·]+ \d+%)$/, "$1 sure");
 }
 window.labelPercents = labelPercents;
+// A running Batch row's line says what is happening now; the row's own percentage is in its heading.
+// The server's line has the track ("track 1/2" on a file, "Transcribing track 1/2" on a project joined
+// into one transcript), the speaker, what Auto-detect chose, and on a joined project the share of the
+// track done; a project's line starts with the name of the file it is on. Here it reads "Track 1 of 2 ·
+// Speaker 1 · 45% transcribed · English 97% sure", anything else (waiting for another run) after it.
+// A line with no track in it (extracting audio, paused, a question, a download) reads as before.
+function batchNow(msg) {
+  const parts = (msg || "").split(" · ");
+  const at = parts.findIndex((p) => /^(Transcribing )?track \d+\/\d+$/i.test(p));
+  if (at < 0 || at + 1 >= parts.length) return labelPercents(capFirst(msg || ""));
+  const [, n, of] = parts[at].match(/(\d+)\/(\d+)$/);
+  const rest = parts.slice(at + 2);
+  const share = rest.filter((p) => /^\d+%$/.test(p));
+  const other = rest.filter((p) => !/^\d+%$/.test(p));
+  const lang = other.length && !/^waiting /.test(other[0]) ? [sayCertainty(other.shift())] : [];
+  return [...parts.slice(0, at), `Track ${n} of ${of}`, parts[at + 1],
+    ...share.map((p) => `${p} transcribed`), ...lang, ...other].join(" · ");
+}
+window.batchNow = batchNow;
+// A running row's own progress, the figure its bar shows, beside its name and chip; "" otherwise. A
+// row being canceled keeps its old line, which already holds it.
+const rowPct = (r, pct) => (r.status === "running" && !r.canceling ? `${pct}%` : "");
 
 // Map a progress message to its pipeline stage so the stepper can light up.
 function stageOf(msg) {
@@ -2926,6 +2952,7 @@ function projectHead(p, i, id, btn, ended, meta) {
   return el("div", { className: "batch-item-head" },
     el("span", { className: "bi-name", textContent: p.name }),
     el("span", { className: `chip-status ${meta.cls}`, textContent: meta.label }),
+    el("span", { className: "bi-pct", textContent: rowPct(p, Math.round((p.progress || 0) * 100)) }),
     el("div", { className: "spacer" }),
     el("span", { className: "muted bi-elapsed", textContent: fmtElapsed(p.elapsed) }),
     wroteFiles(p) ? openFolderBtn(id, i) : "",
@@ -2995,7 +3022,8 @@ function projectDetail(p, meta, pct) {
       textContent: `${labelPercents(capFirst(p.message || "done"))}${p.output_dir ? " · " + p.output_dir : ""}` });
   }
   if (p.status === "running") {
-    return el("div", { className: "bi-msg muted", textContent: `${pct}% done · ${labelPercents(p.message || "")}` });
+    return el("div", { className: "bi-msg muted",
+      textContent: p.canceling ? `${pct}% done · ${labelPercents(p.message || "")}` : batchNow(p.message) });
   }
   return el("div", { className: "bi-msg muted", textContent: capFirst(p.message || meta.label) });
 }
@@ -3035,6 +3063,7 @@ function updateBatchItem(card, p, i, id, btn, ended) {
   const chip = head.querySelector(".chip-status");
   chip.className = `chip-status ${meta.cls}`;
   chip.textContent = meta.label;
+  head.querySelector(".bi-pct").textContent = rowPct(p, pct);
   head.querySelector(".bi-elapsed").textContent = fmtElapsed(p.elapsed);
   const folder = head.querySelector(".bi-folder");
   if (wroteFiles(p) && !folder) head.insertBefore(openFolderBtn(id, i), head.querySelector(".bi-open, .bi-act"));
@@ -3106,7 +3135,8 @@ function fileActionBtn(f, pidx, fidx, id, btn, ended) {
 function fileDetailText(f, meta, pct) {
   return f.error ? f.error
     : (f.status === "done" ? labelPercents(capFirst(f.message || "done"))
-       : (f.status === "running" ? `${pct}% done · ${labelPercents(f.message || "")}` : capFirst(f.message || meta.label)));
+       : (f.status === "running" ? (f.canceling ? `${pct}% done · ${labelPercents(f.message || "")}` : batchNow(f.message))
+          : capFirst(f.message || meta.label)));
 }
 
 // Per-file read-vs-GPU split, shown once extraction has been measured (running or done): the real
@@ -3130,13 +3160,8 @@ function buildBatchFile(f, pidx, fidx, id, btn, ended) {
 
   const head = el("div", { className: "bf-head" },
     el("span", { className: "bf-name", textContent: f.name, title: f.name }),
-    el("span", { className: `chip-status ${meta.cls}`, textContent: meta.label }));
-  // Multi-track files: show which track is transcribing (track 2/5) so progress is legible even
-  // before the bar moves. Single-track files have nothing useful to show here.
-  if (f.status === "running" && f.tracks > 1) {
-    head.append(el("span", { className: "muted bf-trk",
-      textContent: `track ${f.track || 1}/${f.tracks}` }));
-  }
+    el("span", { className: `chip-status ${meta.cls}`, textContent: meta.label }),
+    el("span", { className: "bf-pct", textContent: rowPct(f, pct) }));
   head.append(el("div", { className: "spacer" }), msg);
   if (f.status === "done") head.append(openResultBtn(`/api/batch/${id}/project/${pidx}/file/${fidx}/result`));
   head.append(fileActionBtn(f, pidx, fidx, id, btn, ended));
@@ -3161,14 +3186,7 @@ function updateBatchFile(row, f, pidx, fidx, id, btn, ended) {
   const chip = head.querySelector(".chip-status");
   chip.className = `chip-status ${meta.cls}`;
   chip.textContent = meta.label;
-
-  let trk = head.querySelector(".bf-trk");
-  if (f.status === "running" && f.tracks > 1) {
-    if (!trk) { trk = el("span", { className: "muted bf-trk" }); head.insertBefore(trk, head.querySelector(".spacer")); }
-    trk.textContent = `track ${f.track || 1}/${f.tracks}`;
-  } else if (trk) {
-    trk.remove();
-  }
+  head.querySelector(".bf-pct").textContent = rowPct(f, pct);
 
   const detail = fileDetailText(f, meta, pct);
   const msg = head.querySelector(".bf-msg");
