@@ -113,6 +113,13 @@ def _allow_full_torch_load() -> None:
 # same 7 min clip on a free 3080 Ti, 2026-11-09. Jobs share no GPU lock, so the hard unload only
 # happens when no other thread is mid-transcription; otherwise the old behaviour (drop references).
 _loaded: list = []                 # pipelines _load_model built and hasn't unloaded yet
+# Each CTranslate2 model object that has run leaves about 18 MB on the GPU when it is deleted, its
+# own worker thread's CUDA state, whatever the model's size. With a new object for every load, the
+# server kept ~320 MB more after each Benchmark run (18 loads) and 36 MB more for each Portugal
+# track with punctuation (two loads), so the batch size shrank run after run (3080 Ti, 2026-12-03).
+# So each speech model's object is built once and kept: unload_model() frees its weights, and the
+# next load reads them back into the same object (its load_model()), which leaves nothing behind.
+_kept: dict[tuple, object] = {}    # (model path, compute type, device) -> faster-whisper model
 _gpu_users: dict[int, int] = {}    # thread id -> transcriptions it has in progress
 _gpu_users_lock = threading.Lock()
 
@@ -174,7 +181,12 @@ def _build_model(model_name: str, compute_type: str, device: str):
     _allow_full_torch_load()
     # A catalog model may name its own repo and precision (e.g. an int8 conversion).
     compute_type = modelstore.WHISPER_MODELS.get(model_name, {}).get("compute_type", compute_type)
-    pipe = whisperx.load_model(modelstore.model_path(model_name), device, compute_type=compute_type)
+    key = (modelstore.model_path(model_name), compute_type, device)
+    kept = _kept.get(key)
+    if kept is not None and not kept.model.model_is_loaded:
+        kept.model.load_model()
+    pipe = whisperx.load_model(key[0], device, compute_type=compute_type, model=kept)
+    _kept[key] = pipe.model
     # A conversion without preprocessor_config.json gets faster-whisper's 80-band default; large-v3
     # derivatives (e.g. CAMOES int8) need 128. Take the band count from the model itself.
     wm = pipe.model
