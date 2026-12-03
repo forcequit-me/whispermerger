@@ -426,3 +426,22 @@ def test_word_timing_off_skips_alignment_and_has_its_own_cache_entry(monkeypatch
     assert "word_timing" not in plain and plain["segments"][0]["words"] == []
     assert transcribe.transcribe_track(wav, cache=cache, language="is", word_timing=False)["word_timing"] is False
     assert transcribe.transcribe_track(wav, cache=cache, language="is") == plain
+
+
+def test_word_timing_says_it_started(monkeypatch, tmp_path):
+    """Word timing has no progress of its own: the hook hears aligning=True once the track is
+    transcribed and before word timing starts, and not at all on a run without word timing."""
+    _auto_detect(monkeypatch, tmp_path, {"en": 0.9})
+    class Hooked(_FakeModel):                          # the progress hook wraps __call__
+        def __call__(self, inputs, *a, **k):
+            return iter(())
+    monkeypatch.setattr(transcribe, "_load_model", lambda *a: Hooked("en"))
+    events = []
+    monkeypatch.setattr(whisperx, "align", lambda segs, *a, **k: (events.append("align"), {"segments": segs})[1])
+    hook = lambda f, waiting=False, detected=None, aligning=False: events.append((f, aligning)) if aligning else None
+    with transcribe.chunk_progress(hook):
+        transcribe.transcribe_track(tmp_path / "x.wav", language="en")
+        assert events == [(1.0, True), "align"]
+        events.clear()
+        transcribe.transcribe_track(tmp_path / "x.wav", language="en", word_timing=False)
+        assert events == []
