@@ -428,6 +428,9 @@ table.models td.act { text-align: right; white-space: nowrap; }
   color: var(--muted); padding: 6px 10px 8px; margin-bottom: -1px; }
 .subtab:hover { color: var(--text); }
 .subtab.active { color: var(--text); border-bottom-color: var(--accent); }
+/* Below this width the three labels no longer fit on one line (with "· 17 of 17", "· 40 of 40" and a
+   running Benchmark's "· 99%"): the two counts give way, kept in the tabs' hover text. */
+@media (max-width: 760px) { #models-speech-count, #models-align-count { display: none; } }
 table.models tr.grp td { padding: 14px 8px 4px; color: var(--muted); font-size: 11px; text-transform: uppercase;
   letter-spacing: .6px; border-bottom: 1px solid var(--line); }
 table.models td .mname { margin-right: 8px; }
@@ -441,7 +444,7 @@ table.models td .mname { margin-right: 8px; }
 .models-grid .mg-item { flex-wrap: wrap; }
 .models-grid .dl-live { flex-basis: 100%; }
 /* Row height is set by the action buttons, so keep them small in the model lists. */
-table.models td.act button, .models-grid .mg-item button { flex: none; font-size: 12px; padding: 4px 6px; width: 72px; }
+table.models td.act button, table.models .dl-under button, .models-grid .mg-item button { flex: none; font-size: 12px; padding: 4px 6px; width: 72px; }
 /* Every row's actions sit in the same two places (see slots() in app.js), each of a fixed width, so
    the buttons and the sizes form columns. "In use" stands in the first place, where Use would be. */
 .models .dl .slot { flex: none; width: 72px; }
@@ -450,7 +453,7 @@ table.models td.act button, .models-grid .mg-item button { flex: none; font-size
 .models .got { color: var(--ok); }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 /* A note beside them ("used for …") wraps, so it doesn't take the names' room on a narrow window. */
-table.models .dl > .meta:not(.st) { white-space: normal; text-align: right; max-width: 150px; }
+table.models .dl:not(.dl-live) > .meta:not(.st) { white-space: normal; text-align: right; max-width: 150px; width: max-content; }
 /* In the word-timing grid the places are items of the row itself; a note goes on a line under it. */
 .models-grid .dl:not(.dl-live) { display: contents; }
 .models-grid .dl:not(.dl-live) > :not(.st):not(.slot) { order: 1; flex-basis: 100%; max-width: none; }
@@ -482,16 +485,22 @@ table.models .dl > .meta:not(.st) { white-space: normal; text-align: right; max-
 .models .dl-live { align-items: flex-start; }
 .models .dl-live .bar { margin-top: 10px; }
 .models .dl-live .meta { min-width: 0; padding-top: 4px; text-align: left; white-space: normal; overflow-wrap: anywhere; }
-table.models .dl-live .meta { width: 240px; }
-table.models td.act:has(.dl-live) { vertical-align: top; }
 .models-grid .mg-item:has(.dl-live) { align-content: flex-start; }
-.models-grid .dl-live { flex-wrap: wrap; }
-.models-grid .dl-live .meta { flex: 1 1 0; }
-.models-grid .dl-live .err { order: 1; flex-basis: 100%; max-width: none; }
-@media (max-width: 800px) {
-  table.models .dl-live .bar { width: 70px; }
-  table.models .dl-live .meta { width: 145px; }
-}
+.models .dl-live { flex-wrap: wrap; }
+.models .dl-live .meta { flex: 1 1 0; }
+.models .dl-live .err { order: 1; flex-basis: 100%; max-width: none; }
+/* Speech table: a download (bar, text, Cancel) or a red sentence goes on a line under its row (see
+   renderModels), and "canceled" beside the name, so the size and buttons columns keep their width.
+   Those two columns take only what they need; the names' column takes the rest. */
+table.models td.size, table.models td.act { width: 1px; }
+table.models tr.has-line td { border-bottom: none; }
+table.models tr.dl-line td { padding-top: 0; }
+table.models .dl-under { display: flex; flex-direction: column; align-items: stretch; }
+table.models .dl-under > .dl-live { display: flex; }
+table.models .dl-under > .err { max-width: none; text-align: right; }
+table.models td > .st { float: right; margin-left: 8px; }
+/* On a narrow window the "used for" note may shrink, as it did when the table shared out its width. */
+@media (max-width: 800px) { table.models .dl:not(.dl-live) > .meta:not(.st) { width: auto; } }
 
 /* The editor's waveform box, before the waveform is drawn: why it isn't yet, in its middle. */
 .wave-msg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
