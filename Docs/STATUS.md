@@ -4550,6 +4550,54 @@ This is how the table was built, and the staged states show it too.
 **Not checked:** other browsers; a real batch paused part-way (the pause states were staged);
 a Label Track recording the server really can't read.
 
+## Models page: a speech download on a line of its own; tabs without counts in a narrow window (2026-12-03)
+
+Page tags `app.js?v=91`, `styles.css?v=52`.
+
+- **Speech list: a download no longer moves the sizes.** Before, a download's bar, text and Cancel
+  sat in the row's last cell, which widened that column for the whole table, so every size moved
+  left while a download ran (at 1920 px by 203 px), while one read "canceled" (58 px), and further
+  while a refused action's red sentence showed (293 px; 425 px during a download). Now, as in the
+  word-timing list, a download's bar, text and Cancel go on a line of their own under the model's
+  row, and the row keeps its two button places, empty. A red sentence (a refused action, or the reason
+  a download failed) goes on a line under the row too, right-aligned, and "canceled" sits beside the
+  name at the right of its cell, just left of the size. The size and button columns now take only the
+  width they need and the names' column takes the rest. As a result, the sizes sit closer to the
+  buttons than before, also with nothing downloading (at 1920 px, 112 to 118 px further right). Cancel on the download's line
+  is at the same place as Download and Remove in the other rows. The "used for Portuguese (Portugal)"
+  note keeps its look: up to 150 px wide in a wide window; in a window 800 px wide or narrower it may
+  narrow further, as before.
+- **Models tabs: no counts in a narrow window.** In a window 760 px wide or narrower, the two
+  "N of M downloaded" counts are hidden, so each tab label stays on one line. With the widest labels
+  ("17 of 17", "40 of 40" and a running Benchmark's "· 99%") the labels start to wrap at 756 px; with
+  today's usual counts, at 704 px. The counts stay in each tab's hover text and in the label a screen
+  reader reads ("Speech models · 3 of 17 downloaded"). The Benchmark's "· 40%" shows at every width.
+
+**CLI and MCP.** Nothing changed: only the page's layout.
+
+**Checked.** `node --check` on the page scripts; 692 tests pass. Headless, muted Edge against an own
+server on port 8777 (own upload, model, cache and temp folders, offline, GPU hidden), with the model
+list staged in the browser and every model action answered there, so nothing downloaded. The page
+before the change was served in the same browser from the last commit for the before measurements.
+States staged in each list at 1920, 1100 and 700 px: nothing downloading, one download with each of
+"connecting…", "13% of 78 MB · 1.2 MB/s · about 1m left", "no data for 90 s, retrying (attempt 2)"
+and a 152-character retry reason, a download with a refused Cancel, two downloads at once, a canceled
+download, a refused Download, a failed download, and the "In use" row; once with CAMÕES downloaded
+(its "used for" note shown) and once without. In the speech list, measured left edges, identical in
+every state: sizes at 1239 / 679 / 370 px (CAMÕES downloaded) and 1397 / 837 / 437 px (not), at
+1920 / 1100 / 700 px; Use, Resume and "In use" at 1461 / 901 / 501 px; Download, Remove and every
+Cancel at 1541 / 981 / 581 px. The word-timing list measured the same before and after. No name cut
+off, the page never wider than the window. The tabs at 1920, 1100, 900, 800 and 700 px, with and
+without a running Benchmark, and at every width from 600 to 1200 px in 4 px steps with the widest
+labels: always one line.
+
+**Seen, left as it is:** the lists are rebuilt on every refresh while a download runs (about once a
+second), and the keyboard focus on a model button is lost each time. The same happened before this
+change; the new line doesn't cause it.
+
+**Not checked:** a real download (none was started), and other browsers. Before and after
+screenshots are kept outside the repository.
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.
