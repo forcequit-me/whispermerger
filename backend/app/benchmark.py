@@ -220,6 +220,19 @@ def _own_test(tmp: Path, rec: dict, names: list[str]) -> dict:
     return t
 
 
+def warm_up(names: list[str], test: dict) -> None:
+    """Load the smallest of `names` and transcribe `test` with it (its first 30 s), untimed. The first
+    model a server loads and runs pays the GPU's one-time start-up: on a 3080 Ti (2026-12-03),
+    large-v3 went first after a start and took 7.6 s to load, at 8x real time; on the next run
+    3.1 s, at 17x. The first model timed then compares with the rest."""
+    smallest = min(names, key=lambda n: modelstore.WHISPER_MODELS.get(n, {}).get("size_mb", 0))
+    try:
+        _transcribe_counted(_load_model(smallest, COMPUTE_TYPE, DEVICE), test["audio"][:16000 * 30],
+                            batch_size=BATCH_SIZE, language=test["lang"])
+    finally:
+        unload_models()
+
+
 def _can_detect(name: str) -> bool:
     """Whether a model can tell the language: not English-only, not made for one language."""
     return not modelstore.english_only(name) and "for_language" not in modelstore.WHISPER_MODELS.get(name, {})
@@ -267,6 +280,11 @@ def run(progress: Callable[[float, str], None], names: Optional[list[str]] = Non
         else:
             _set_language(own, "en", _models_for("en", names), names, assumed=True)
     results = [] if results is None else results
+    warming = "Warming up the GPU"
+    progress(0.0, warming)
+    with chunk_progress(lambda f, waiting=False, detected=None: progress(
+            0.0, "Waiting for the current transcription to finish" if waiting else warming)), _gpu_turn():
+        warm_up(names, tests[0])
     for i, name in enumerate(names):
         step = f"Benchmarking {modelstore.whisper_entry(name).name} ({i + 1}/{len(names)})"
         progress(i / len(names), step)            # outside the GPU turn: a pause lands here, between models
