@@ -1,0 +1,44 @@
+"""A running Batch row's line (batchNow in app.js, run in Node), from messages a real batch sent. A
+project that makes one transcript per file starts its line with the name of the file it is on; that
+name stays as it is written, whatever the server says after it."""
+
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+APP_JS = Path(__file__).resolve().parents[2] / "frontend" / "app.js"
+
+# (the server's message, the names of the project's files, what the row's line reads)
+CASES = [
+    ("batch_p1.mkv · extracting audio", ["batch_p1.mkv", "batch_p2.mkv"], "batch_p1.mkv · Extracting audio"),
+    ("batch_p2.mkv · paused", ["batch_p1.mkv", "batch_p2.mkv"], "batch_p2.mkv · Paused"),
+    ("batch_p1.mkv · track 1/2 · Speaker 1 · English 100%", ["batch_p1.mkv"],
+     "batch_p1.mkv · Track 1 of 2 · Speaker 1 · English 100% sure"),
+    ("ep04 · track 2/2 · Speaker 2", ["ep04"], "ep04 · Track 2 of 2 · Speaker 2"),
+    ("Transcribing track 1/4 · Speaker 1 · English 100% · 14%", [],
+     "Track 1 of 4 · Speaker 1 · 14% transcribed · English 100% sure"),
+    ("extracting audio · batch_j1.mkv", [], "Extracting audio · batch_j1.mkv"),
+    ("track 1/2 · Speaker 1 · waiting for another run to finish", [],
+     "Track 1 of 2 · Speaker 1 · waiting for another run to finish"),
+    ("extracting audio", [], "Extracting audio"),
+]
+
+
+def _page(cases):
+    src = APP_JS.read_text("utf-8")
+    start = src.index("const capFirst")
+    helpers = src[start:src.index("\n", src.index("window.capFirst", start))]
+    code = src[src.index("const sayCertainty"):src.index("window.batchNow = batchNow;")]
+    script = ("const window = {};\n" + helpers + "\n" + code + "\n" +
+              f"const CASES = {json.dumps(cases)};\n"
+              "process.stdout.write(JSON.stringify(CASES.map(([msg, names]) => batchNow(msg, names))));\n")
+    run = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8", check=True)
+    return json.loads(run.stdout)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs Node to run the page's code")
+def test_a_running_rows_line_keeps_the_file_name_as_written():
+    assert _page(CASES) == [want for _, _, want in CASES]

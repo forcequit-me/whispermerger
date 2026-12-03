@@ -588,6 +588,7 @@ def test_a_benchmark_canceled_or_failed_part_way_keeps_what_it_timed(api, monkey
             return {"segments": [{"text": " " + benchmark.SENTENCE}]}
 
     monkeypatch.setattr(benchmark, "_load_model", lambda name, *a: Model(name))
+    monkeypatch.setattr(benchmark, "warm_up", lambda names, test: None)   # the first transcription is the first model's
 
     def first_model_then(stop):
         reached.clear(), go.clear()

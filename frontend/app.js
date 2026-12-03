@@ -1918,7 +1918,10 @@ window.labelPercents = labelPercents;
 // track done; a project's line starts with the name of the file it is on. Here it reads "Track 1 of 2 ·
 // Speaker 1 · 45% transcribed · English 97% sure", anything else (waiting for another run) after it.
 // A line with no track in it (extracting audio, paused, a question, a download) reads as before.
-function batchNow(msg) {
+// `names`: the project's files; the one its line starts with stays as it is written.
+function batchNow(msg, names = []) {
+  const name = names.find((n) => (msg || "").startsWith(`${n} · `));
+  if (name) return `${name} · ${batchNow(msg.slice(name.length + 3))}`;
   const parts = (msg || "").split(" · ");
   const at = parts.findIndex((p) => /^(Transcribing )?track \d+\/\d+$/i.test(p));
   if (at < 0 || at + 1 >= parts.length) return labelPercents(capFirst(msg || ""));
@@ -3027,7 +3030,8 @@ function projectDetail(p, meta, pct) {
   }
   if (p.status === "running") {
     return el("div", { className: "bi-msg muted",
-      textContent: p.canceling ? `${pct}% done · ${labelPercents(p.message || "")}` : batchNow(p.message) });
+      textContent: p.canceling ? `${pct}% done · ${labelPercents(p.message || "")}`
+        : batchNow(p.message, (p.files || []).map((f) => f.name)) });
   }
   return el("div", { className: "bi-msg muted", textContent: capFirst(p.message || meta.label) });
 }
