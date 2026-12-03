@@ -4866,8 +4866,11 @@ that.
 that model's object yet (`model_built` in `transcribe.py`, which works out the `_kept` key in the
 same place as `_build_model`). If not, it builds the model once, untimed, and unloads it again.
 A model built earlier (by the warm-up, an earlier Benchmark or a transcription) needs no extra
-step. So **Load** (`load_s`) is always the time to read the model's weights onto the GPU, for every
-model and in every run. The first Benchmark after a server start takes longer in all: 65.6 s
+step. So **Load** (`load_s`) is the time to read the model's weights onto the GPU and set up its
+voice detection (WhisperX builds that on every load, as before), for every model and in every run.
+One rare exception: a model removed and downloaded again at a newer revision while the server runs
+still counts as built, its weights can't be read back into the old object, and a new one is built
+inside the timed load, so that model's Load includes a build in that one run. The first Benchmark after a server start takes longer in all: 65.6 s
 instead of 45.6 s with 17 models (each set-up reads the weights once more). Its elapsed time
 ("Done in …") includes the set-up; `load_s` and the speed figures don't.
 

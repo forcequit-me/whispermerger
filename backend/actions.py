@@ -1179,7 +1179,7 @@ def get_benchmark(job_id: str) -> dict:
     """Results of a Benchmark run: one started with run_benchmark, or one in the history by its id
     (list_benchmarks), also after a restart. Complete once "status" is done; when it is "canceled"
     or "error" (failed), the models timed before the run stopped. For each test and model: load_s
-    (seconds to read the model's weights onto the GPU; a model the server hasn't loaded since it
+    (seconds to read the model's weights onto the GPU and set up its voice detection; a model the server hasn't loaded since it
     started is first set up untimed, so runs in the history from before 2026-12-03 may show longer
     loads, which included that set-up), transcribe_s, speed_x (times faster than real time), wer (word
     error rate: the words substituted, left out or added, divided by the words said; 0 is perfect,
