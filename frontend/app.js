@@ -3641,14 +3641,17 @@ $("#bench-own-remove").onclick = async () => {
 };
 
 $("#bench-run").onclick = async () => {
-  const status = $("#bench-status");
+  const status = $("#bench-status"), run = $("#bench-run");
+  // Off from the click: the first run after a server start waits about 10 s for the speech library
+  // to load before the server answers, and a second click meanwhile started a second Benchmark.
+  run.disabled = true;
   status.classList.remove("err", "done");
   $("#bench-progress").classList.remove("show");
   await benchTextSaved();
   let r;
   try { r = await fetch("/api/benchmark", { method: "POST" }); }
-  catch { benchFail(failText("start the Benchmark", "the server didn't answer")); return; }
-  if (!r.ok) { benchFail(failText("start the Benchmark", await errorText(r))); return; }
+  catch { run.disabled = false; benchFail(failText("start the Benchmark", "the server didn't answer")); return; }
+  if (!r.ok) { run.disabled = false; benchFail(failText("start the Benchmark", await errorText(r))); return; }
   followBench((await r.json()).job_id);
 };
 // A failed or refused run's sentence shows in the error red; anything else in the usual grey.
