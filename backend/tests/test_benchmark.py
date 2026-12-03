@@ -120,6 +120,18 @@ def test_without_the_built_in_recording_the_windows_voice_reads_the_sentence(fak
                               "language": "en", "language_name": "English"}]
 
 
+def test_the_smallest_model_warms_the_gpu_up_untimed_before_the_first_is_timed(fake, monkeypatch):
+    """The first model a server loads and runs pays the GPU's one-time start-up (on a real card it
+    loaded twice as slowly and ran half as fast); the smallest model takes that first, untimed, so
+    the first model timed compares with the rest."""
+    loads, steps = [], []
+    monkeypatch.setattr(benchmark, "_load_model", lambda name, *a: loads.append(name) or _Model(name, fake.heard))
+    out = benchmark.run(lambda f, m: steps.append(m), names=["large-v3", "small", "tiny"])
+    assert loads == ["tiny", "large-v3", "small", "tiny"]
+    assert [r["model"] for r in out] == ["large-v3", "small", "tiny"]
+    assert steps.index("Warming up the GPU") < steps.index("Benchmarking Whisper large-v3 (1/3)")
+
+
 def test_the_built_in_recording_is_used_once_both_files_are_there(fake):
     said = "Peter Piper picked a peck of pickled peppers."
     fake.heard.update(small=said, medium="Peter Piper picked a pack of pickled peppers")
