@@ -3400,6 +3400,17 @@ function modelActionOf(m, active) {
   act.querySelectorAll("button").forEach((b) => (b.dataset.model = m.id));
   return act;
 }
+// Which of a model's buttons (`texts`: their labels, in the row's order) takes the focus after a
+// rebuild: the one with the same label, else the one in the same place counted from the row's end.
+// Never Remove in place of another button: a key pressed as a download ends would delete the model
+// just downloaded. Then the row's other button (Use, Resume), or none (-1).
+function focusAfter(texts, keep) {
+  const same = texts.indexOf(keep.text);
+  if (same >= 0) return same;
+  const at = Math.max(0, texts.length - 1 - keep.fromEnd);
+  return texts[at] !== "Remove" ? at : texts.findIndex((t) => t !== "Remove");
+}
+window.focusAfter = focusAfter;
 
 function renderModels(data) {
   data.models.forEach((m) => { downloadNames[m.id] = m.name; if (m.kind === "whisper") modelNames[m.id.slice(8)] = m.name; });
@@ -3446,8 +3457,7 @@ function renderModels(data) {
   }
   if (keep) {
     const now = modelButtons(keep.id).filter((b) => !b.disabled);
-    const to = now.find((b) => b.textContent === keep.text) || now[Math.max(0, now.length - 1 - keep.fromEnd)];
-    to?.focus({ preventScroll: true });
+    now[focusAfter(now.map((b) => b.textContent), keep)]?.focus({ preventScroll: true });
   }
 }
 
