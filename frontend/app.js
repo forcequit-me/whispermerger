@@ -3397,11 +3397,19 @@ function renderModels(data) {
       // "accuracy" follows a rating ("good accuracy"), not a phrase with a comma ("near CAMÕES, no punctuation").
       const acc = m.info.accuracy.includes(",") ? m.info.accuracy : `${m.info.accuracy} accuracy`;
       const meta = `${acc} · ${m.info.speed}` + (m.info.for_language ? ` · ${m.info.languages}` : "");
-      w.append(el("tr", {}, el("td", {}, el("span", { className: "mname" + (m.installed ? " got" : ""), textContent: m.name,
+      // A download's bar, text and Cancel, and a red sentence, go on a line under the row, and
+      // "canceled" goes beside the name: in the row's last cell they would widen that column for
+      // every row, and every size would move. The row keeps its two (empty) button places.
+      let act = modelAction(m, data.active);
+      const under = act.classList.contains("dl-live") ? [act] : [...act.querySelectorAll(":scope > .err")];
+      const st = act.querySelector(":scope > .st");
+      if (under[0] === act) act = slots("", "", "", "");
+      w.append(el("tr", { className: under.length ? "has-line" : "" }, el("td", {}, el("span", { className: "mname" + (m.installed ? " got" : ""), textContent: m.name,
         title: m.installed ? "Downloaded" : "" }, m.installed ? downloadedText() : ""),
-        el("span", { className: "meta", textContent: meta })),
+        el("span", { className: "meta", textContent: meta }), st || ""),
         el("td", { className: "size", textContent: fmtSize(m.size_mb) }),
-        el("td", { className: "act" }, modelAction(m, data.active))));
+        el("td", { className: "act" }, act)));
+      if (under.length) w.append(el("tr", { className: "dl-line" }, el("td", { colSpan: 3 }, el("div", { className: "dl-under" }, ...under))));
     } else {
       const lang = m.name.replace(/ word timing$/, "");
       a.append(el("div", { className: "mg-item" },
@@ -3414,6 +3422,9 @@ function renderModels(data) {
   for (const [kind, id] of [["whisper", "#models-speech-count"], ["align", "#models-align-count"]]) {
     const of = data.models.filter((m) => m.kind === kind);
     $(id).textContent = `· ${of.filter((m) => m.installed).length} of ${of.length} downloaded`;
+    // A narrow window hides the count (styles.css); the hover text and the label read out keep it.
+    const tab = $(id).parentElement, label = `${tab.firstChild.textContent.trim()} ${$(id).textContent}`;
+    tab.title = label; tab.setAttribute("aria-label", label);
   }
 }
 
