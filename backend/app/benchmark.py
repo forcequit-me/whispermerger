@@ -371,19 +371,22 @@ def kept(run_id: str) -> Optional[dict]:
 
 def summary(run: dict) -> dict:
     """What the history list shows of a run: when, what was tested, how many models, the best one
-    (on the person's recording when there was one, else on the first test that timed a model)."""
+    (on the person's recording when there was one, else on the first test that timed a model) and
+    how many models share its word error rate on that test ("tied", 1 when no other model does: the
+    best is then only the fastest of them)."""
     tests = run["tests"]
     own = next((t for t in tests if t.get("source") == "own"), None)
-    best = None
+    best = tied = None
     for t in sorted(tests, key=lambda t: t.get("source") != "own"):
         rows = sorted((r for r in run["results"] if r.get("test") == t.get("test")), key=rank)
         if rows:
             best = {"test": t["test"], "model": rows[0]["model"], "wer": rows[0]["wer"]}
+            tied = sum(r["wer"] == best["wer"] for r in rows)
             break
     return {"id": run["id"], "date": run.get("date"), "status": run.get("status"), "elapsed_s": run.get("elapsed_s"),
             "tests": [t.get("test") for t in tests],
             "recording": {"file": own.get("file"), "path": own.get("path")} if own else None,
-            "models": len({r.get("model") for r in run["results"]}), "best": best}
+            "models": len({r.get("model") for r in run["results"]}), "best": best, "tied": tied}
 
 
 def history() -> tuple[list[dict], list[str]]:

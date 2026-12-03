@@ -162,8 +162,8 @@ def test_per_file_pipeline_reports_chunks_per_track(tmp_path):
     run_per_file_pipeline([PreparedSource(input=src, path=str(wav))], stub, [0],
                           on_start=noop, on_track=noop, on_done=noop, on_error=noop, on_skip=noop,
                           is_file_cancelled=lambda i: False, on_chunk=lambda *a: chunks.append(a))
-    # last two: waiting for the GPU, what Auto-detect chose
-    assert chunks == [(0, 0, 2, 0.5, False, None), (0, 1, 2, 0.5, False, None)]
+    # last three: waiting for the GPU, what Auto-detect chose, word timing started
+    assert chunks == [(0, 0, 2, 0.5, False, None, False), (0, 1, 2, 0.5, False, None, False)]
 
 
 def test_models_unload_for_real_unless_another_thread_is_transcribing():
@@ -296,3 +296,25 @@ def test_bleed_from_maps_each_files_tracks_to_merge_outputs():
         Track(track_index=0, speaker="Desk", bleed_from=[1]), Track(track_index=1, speaker="Mic")])
     assert _bleed_from([a, b]) == [[], [0], [3], []]
     assert _bleed_from([a]) == [[], [0]]
+
+
+def test_word_timing_is_on_the_track_line(tmp_path):
+    """Once a track is transcribed, its line says word timing has started, where the share was, and
+    the bar stays where transcription left it."""
+    from app.transcribe import _chunk
+    seen = []
+
+    def stub(path):
+        _chunk.fn(0.0, detected="English 100%")
+        _chunk.fn(1.0)
+        _chunk.fn(1.0, aligning=True)
+        return {"language": "en", "language_probability": 1.0, "segments": []}
+
+    import numpy as np, soundfile as sf
+    wav = tmp_path / "a.wav"
+    sf.write(wav, np.zeros(16000, dtype=np.float32), 16000)
+    src = InputSource(filename="a.wav", duration=1.0, tracks=[Track(track_index=0, speaker="S1")])
+    run_merge_pipeline([PreparedSource(input=src, path=str(wav))], stub,
+                       progress_cb=lambda f, m: seen.append((round(f, 2), m)))
+    assert seen[-3:-1] == [(0.9, "Transcribing track 1/1 · S1 · English 100% · 100%"),
+                           (0.9, "Transcribing track 1/1 · S1 · English 100% · word timing")]
