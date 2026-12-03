@@ -203,6 +203,64 @@ def test_models_unload_for_real_unless_another_thread_is_transcribing():
     th.join()
 
 
+def test_a_model_loaded_again_reuses_its_object(monkeypatch):
+    """Each CTranslate2 model object that has run leaves ~18 MB on the GPU when deleted, so a model
+    loaded again (after a Pause, release-gpu, another model, the next Benchmark run) reads its
+    weights back into the object it had: one object per model, never a new one per load."""
+    import pytest
+    import torch
+    import whisperx
+    from app import transcribe as t
+
+    built = []
+
+    class CT2:                                         # ctranslate2.models.Whisper
+        model_is_loaded = True
+        n_mels = 80
+        def unload_model(self): self.model_is_loaded = False
+        def load_model(self): self.model_is_loaded = True
+
+    class FW:                                          # faster-whisper's model
+        def __init__(self, name):
+            self.name, self.model, self.feat_kwargs = name, CT2(), {"feature_size": 80}
+            built.append(self)
+
+    def fake_load(name, device, compute_type=None, model=None):
+        return type("Pipe", (), {"model": model or FW(name)})()
+
+    monkeypatch.setattr(whisperx, "load_model", fake_load)
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    monkeypatch.setattr(t, "_fit_batch", lambda cap: cap)
+    monkeypatch.setattr(t, "_kept", {}, raising=False)
+    monkeypatch.setattr(t, "_loaded", [])
+    t._load_model.cache_clear()
+    try:
+        first = t._load_model("tiny", "float16", "cuda").model
+        t.unload_models()                              # Pause / release-gpu
+        assert not first.model.model_is_loaded
+        assert t._load_model("tiny", "float16", "cuda").model is first and first.model.model_is_loaded
+        other = t._load_model("base", "float16", "cuda").model   # another model replaces it in the cache
+        assert other is not first and not first.model.model_is_loaded
+        assert t._load_model("tiny", "float16", "cuda").model is first and first.model.model_is_loaded
+        assert not other.model.model_is_loaded and [m.name for m in built] == ["tiny", "base"]
+        # Its files gone from where it read them (removed, downloaded again at a newer revision):
+        # the kept object can't read them back, so a new one is built.
+        t.unload_models()
+        first.model.load_model = lambda: (_ for _ in ()).throw(OSError("model.bin is gone"))
+        assert t._load_model("tiny", "float16", "cuda").model is not first
+        assert [m.name for m in built] == ["tiny", "base", "tiny"]
+        # The rest of the pipeline fails after the weights were read back: they are unloaded again,
+        # since nothing else would (the object is in no list that Pause or release-gpu unloads).
+        again = t._load_model("tiny", "float16", "cuda").model
+        t.unload_models()
+        monkeypatch.setattr(whisperx, "load_model", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("CUDA out of memory")))
+        with pytest.raises(RuntimeError):
+            t._load_model("tiny", "float16", "cuda")
+        assert not again.model.model_is_loaded
+    finally:
+        t._load_model.cache_clear()
+
+
 def test_batch_size_fits_free_vram(monkeypatch):
     """#37: the batch shrinks to what fits the VRAM left after the model loads, never above the cap."""
     import torch

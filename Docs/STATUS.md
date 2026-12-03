@@ -4771,6 +4771,91 @@ paused, the end of the run, and a reload while paused and while pausing.
 **Not checked:** a real run on the GPU (word timing on a real track, and a real Benchmark paused and
 resumed); other browsers.
 
+## GPU memory left behind by each model load: fixed (2026-12-03)
+
+The fault seen in "The Benchmark and Batch rows in a real run on the GPU" above: the server kept about 300 to 400 MB more GPU memory after every
+Benchmark run, so the batch size of the large models shrank run after run until a restart.
+
+**Cause.** Each CTranslate2 model object (the speech library under faster-whisper) runs on its own
+worker thread, and once it has run, deleting it leaves about 18 MB on the GPU (which part of
+CTranslate2 holds them wasn't found, see Not checked). The amount is the same for tiny and large-v3, for encoding and for decoding, and with both of
+CTranslate2's allocators (`cub_caching` and the default here, `cuda_malloc_async`). A model object
+that was loaded but never ran leaves nothing, and the same object unloaded and loaded again leaves
+nothing. `_build_model` made a new object for every load, so every load cost 18 MB until the server
+stopped. A Benchmark with all 17 catalog models downloaded loads 18 models (the 17 and the
+warm-up): 18 × 18 MB ≈ 320 MB.
+
+The guess written above (a memory cache for each of the app's worker threads) was wrong. Running
+the app's work on new threads with the model kept loaded added nothing (six runs, each on a new
+thread: +0 MB); loading again on one long-lived thread grew as much as on new threads (+16 to
+20 MB per load). CTranslate2's source (v4.4.0) agrees on the allocator: its cache is one per
+worker thread, and `unload_model` empties it.
+
+**Ordinary work leaked too, wherever a model loads again.** Single transcriptions and a batch that
+use one model load it once, so they don't grow: three single files and a two-file batch, then
+release-gpu, left 360 MB against 342 MB before (one load). Every reload added 18 MB: after a
+Pause, after release-gpu, after a change of model. Portugal runs with the punctuation option load
+CAMÕES and large-v3 for every track, so they added 36 MB per track (a two-track file: 72 MB).
+
+**Fix.** `transcribe.py` keeps each speech model's faster-whisper object (`_kept`, one per model,
+precision and device). Unloading still frees its weights (`unload_model`, as before). The next load
+of that model reads them back into the same object (CTranslate2's `load_model`) and hands it to
+WhisperX (`load_model(..., model=...)`), which builds the rest of the pipeline as before. The server
+then holds about 18 MB more for each speech model it has used since it started, and no more: about
+300 MB on top of its base after a Benchmark of 17 models (626 MB in all in the table), the same as
+one run cost before, and nothing more after later runs. If a kept object can't read its weights
+back (the model was removed and downloaded again at a newer revision, so its files are elsewhere),
+a new object is built for it. If the rest of the pipeline fails after the weights were read back,
+they are unloaded again, since no Pause or release-gpu would reach them. New test in
+`test_pipeline.py` (fails on the old code).
+
+**Changed with it: the Benchmark's Load column.** A model's load time is now a first build the
+first time the server loads it (the object, its tokenizer, and faster-whisper's look at Hugging Face
+for a newer revision when online) and from then on only its weights read back. So in the first
+Benchmark after a server start the smallest model, which the warm-up built, shows a reload while
+the others show a first build, and from the second Benchmark on every model shows a reload. How much
+the two differ wasn't measured. A kept model also isn't checked for a newer revision again until the
+server restarts.
+
+**Measured** on a 3080 Ti (12 GB), own server, with no model loaded unless the row says so. Other
+programs held about 0.5 GB of the card during the after runs, and 1.5 to 2.5 GB more during most of
+the before runs; the batch size depends on what is free.
+
+| | Before | After |
+|---|---|---|
+| Server's GPU memory, fresh start | 0 MB | 0 MB |
+| After Benchmark run 1, 2, 3 | 646, 964, 1,288 MB | 626, 626, 626 MB |
+| Batch size, large-v3, runs 1, 2, 3 | 14, 13, 12 | 14, 13, 13 |
+| Batch size, CAMÕES, runs 1, 2, 3 | 13, 12, 11 | 13, 13, 13 |
+| Batch size of the next transcription (large-v3) | 11 | 13 |
+| After 3 Benchmarks, 2 transcriptions, release-gpu | 1,310 MB | 628 MB |
+| Portugal with punctuation, two-track file, release-gpu | +72 MB | +0 MB |
+| 10-minute test file, fresh server (1st, 2nd run) | 47.1 s, 29.1 s | 46.8 s, 24.7 s |
+| 10-minute test file after 3 Benchmarks (1st, 2nd run) | 31.2 s, 27.0 s | 24.9 s, 20.3 s |
+
+Large-v3's batch size still drops from 14 to 13 once, after the first Benchmark: the 17 kept
+objects (about 300 MB) are then on the card when large-v3 is loaded. It stays at 13 after that.
+The test file's times (word timing included) varied more from run to run than any batch-size effect,
+so a slowdown from batch 11 could not be measured on it; 2026-11-09 measured +22% at batch 8.
+
+**Pause, Resume, Cancel, release-gpu.** Checked on the fixed server: a two-file job paused at 46%
+("paused · GPU released", server back to 628 MB), resumed and finished (85 lines); a Cancel landed
+in about 4 s; release-gpu unloaded the speech and word-timing models (4,942 to 628 MB).
+
+**CLI and MCP.** No command, option, answer or exit code changed. `release-gpu`'s
+`gpu_memory_mb_after` is now the same after every release instead of growing. Nothing Ingest
+calls changed.
+
+**Checked.** 701 tests pass after merging main. The fallback to a new object and the unload after
+a failed pipeline were added in review and are covered by the test only, not run on the GPU. Standalone experiments, each in a process of its own: load, run and
+unload the tiny model six times on one thread, on new threads, and without running; CTranslate2
+alone with each allocator, with encoding only and decoding only, with large-v3, and with one object
+reloaded.
+
+**Not checked:** which CUDA resource inside CTranslate2's worker thread holds the 18 MB (its
+source destroys its cuBLAS and cuDNN handles and its stream when the thread ends); other cards and
+drivers; a Benchmark with Auto-detect on an own recording after the fix (the same loading code).
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.
