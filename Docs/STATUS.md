@@ -4972,8 +4972,9 @@ went on with the next model.
 the test server, and spoken to over stdio with the official `mcp` client: 33 tools listed.
 `set_benchmark_recording` (a 91 s English recording, its text from a file, English) and
 `get_benchmark_recording` gave it back; `run_benchmark` returned a job id; `pause` during model 2
-gave `{"pausing": true}`, `get_progress` read "pausing: the track being transcribed (Label Track:
-the speaker, Benchmark: the model) finishes first" and then "paused · GPU released" 6.9 s later;
+gave `{"pausing": true}`, `get_progress` gave `paused` "pausing: the track being transcribed (Label
+Track: the speaker, Benchmark: the model) finishes first" and then "GPU released" 6.9 s later
+(`message` "paused · GPU released");
 `status` named the run in `busy_with` as `paused`; `resume` and then `cancel` (landed in 1.9 s);
 `get_benchmark` of the canceled run gave its timed models; `clear_benchmark_recording` and
 `get_benchmark_recording` gave `"recording": null`; `run_benchmark` with `wait` returned the done
@@ -5059,7 +5060,7 @@ Load in seconds (621.40: "After" in the section above):
 | camoes | 2.81 | 2.68 | 3.09 | 2.87 | 2.70 |
 | camoes-int8 | 1.47 | 1.40 | 1.62 | 1.75 | 1.39 |
 
-Runs 1 and 2 differ by about as much as runs 2 and 3: up to 0.41 s on the large models (runs 2 and
+Runs 1 and 2 differ by about as much as runs 2 and 3: up to 0.41 s on the large and medium models (runs 2 and
 3: up to 0.39 s), and up to 0.11 s on the small ones (small.en, distil-medium.en; distil-medium.en
 differed by 0.11 s on 621.40 too). Run 1 is slower than both later runs for 7 models and faster
 for 3, each time within that spread.
