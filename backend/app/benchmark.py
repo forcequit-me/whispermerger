@@ -296,7 +296,9 @@ def run(progress: Callable[[float, str], None], names: Optional[list[str]] = Non
             (i + f) / len(names), "Waiting for the current transcription to finish" if waiting else step))
         with chunk_progress(report), _gpu_turn():
             try:
-                unload_models()                   # every model starts cold, so load times compare
+                # Every model starts unloaded. Its load time is a first build the first time the
+                # server loads it, and from then on only its weights read back (transcribe._kept).
+                unload_models()
                 t0 = time.perf_counter()
                 model = _load_model(name, COMPUTE_TYPE, DEVICE)
                 load_s = time.perf_counter() - t0
