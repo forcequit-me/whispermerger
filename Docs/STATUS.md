@@ -4926,6 +4926,182 @@ counts the warm-up's loads now counts the set-ups too; `test_pipeline.py` checks
 recording and Auto-detect (the detecting model is set up the same way); how long the set-up takes
 with Hugging Face online (faster-whisper looks for a newer revision then; these runs were offline).
 
+## The new features of 2 and 3 December in a real run on the GPU, driver 621.47 (2026-12-03)
+
+Nine things built in the last two days and so far checked only with tests or with answers staged
+in a browser, run for real on a 3080 Ti (12 GB) with NVIDIA driver 621.47 (the earlier runs were
+on 621.40). About 12 minutes of GPU time in all. Nothing else used the card: it held 0.6 to 0.7 GB
+with the test server stopped. Page tag `app.js?v=94` after the fix below.
+
+**How.** An own server with its own upload, temp, settings, cache and history folders, in two
+set-ups one after the other. (A) Reading the 17 downloaded speech models where they are, with
+Hugging Face set to offline, and every request that downloads, cancels a download of or removes a
+model blocked in the browser (none was sent). (B) Its own empty model folder, online, so that real
+downloads and removals touched only its own files; a copy of the `small` speech model was put in it.
+Downloaded in all: Whisper tiny (78 MB) twice, the English word-timing model (378 MB) twice
+(once canceled part-way and finished by a batch, once again after a Remove), and a 5 MB Norwegian
+video under CC BY 3.0 from Wikimedia Commons (no installed Windows voice speaks Norwegian), of which
+2 minutes of audio were kept. The Norwegian word-timing model (3.9 GB) was never downloaded. Test
+audio: two English texts the Windows voices wrote to files, and from them with ffmpeg a 1.5-minute
+two-track file and 20-minute two-track files (two speakers taking turns). Browser: headless,
+muted Chrome; the checks marked (Edge) below were seen in headless, muted Edge before the switch to
+Chrome. Nothing was played aloud.
+
+**1. A question and a model download in the middle of a real batch: works.**
+- (a) Batch, Auto-detect, Whisper tiny, the English word-timing model canceled at 41% on the Models
+  page beforehand (Edge). After track 1 was transcribed the row read "Downloading English word
+  timing · 0% of 378 MB · connecting…", then from 43% up to 98% (the part already on disk was kept),
+  then "Downloaded English word timing · loading it", then "Track 2 of 2 · Speaker 2", then "Done in
+  33s · English 100% sure". All 16 lines of the transcript have word times.
+- (b) Norwegian, with "Languages I use" set to English. From the CLI (offline set-up): `transcribe
+  --wait` returned `"status": "waiting for your answer"` and `question.text` "This sounds like
+  Norwegian (89% sure). Its word-timing model is a 3.9 GB download that isn't on this computer yet."
+  with the three choices; `answer <job_id> skip` finished it in 9 s as "Norwegian 89% (no word
+  timing)", lines without word times. In a Batch row (Whisper small): "norsk3.mkv · Waiting for your
+  answer: This sounds like Norwegian (92% sure). …" with "Download it (3.9 GB) and continue",
+  "Continue without word timing" and "Use this language instead:"; Continue without word timing
+  finished it: "Done in 4s · Norwegian 92% sure (no word timing)". Whisper tiny heard the same clip
+  as Norwegian 65%, Swedish 29%, which is why the Batch row used small.
+
+**2. Reloading the page while a Benchmark runs: works** (Edge, then again in Chrome). Reloaded during
+model 2 of 17: the tab showed "Benchmarking Whisper large-v2 (2/17)", the bar at 6%, "· 6%" on the
+tab, Pause and Cancel. Reloaded while paused: "Paused · GPU released", Resume and Cancel, and Resume
+went on with the next model.
+
+**3. The Benchmark's MCP tools: work.** `mcp_server.py` started as a client starts it, pointed at
+the test server, and spoken to over stdio with the official `mcp` client: 33 tools listed.
+`set_benchmark_recording` (a 91 s English recording, its text from a file, English) and
+`get_benchmark_recording` gave it back; `run_benchmark` returned a job id; `pause` during model 2
+gave `{"pausing": true}`, `get_progress` gave `paused` "pausing: the track being transcribed (Label
+Track: the speaker, Benchmark: the model) finishes first" and then "GPU released" 6.9 s later
+(`message` "paused · GPU released");
+`status` named the run in `busy_with` as `paused`; `resume` and then `cancel` (landed in 1.9 s);
+`get_benchmark` of the canceled run gave its timed models; `clear_benchmark_recording` and
+`get_benchmark_recording` gave `"recording": null`; `run_benchmark` with `wait` returned the done
+run after 37.6 s; `list_benchmarks` listed both with `tied`; `remove_benchmark` gave `{"removed":
+true}` and a second time the error "404: unknown job: no Benchmark run has that id in the history".
+
+**4. A real download on the Models page: works.** Speech, Whisper tiny (Edge): the bar, "13% of 78
+MB · 10 MB/s" and Cancel on a line of their own under the "Whisper tiny" row; Cancel at 13% left
+"canceled" beside the name with Resume and Remove; Resume went on from 13%. The count read "1 of 17
+downloaded" during the download and "2 of 17 downloaded" after it, and "1 of 17" after a Remove
+(Chrome). Word timing, English (Edge, then Chrome): the bar, text and Cancel in its place in the
+list, Cancel at about 4%, Resume, Cancel again at 41%; after a Remove, a download to the end; the count
+went "1 of 40", "0 of 40", "1 of 40".
+
+**5. "word timing" on a real track: works.** Whisper tiny, Auto-detect, 20-minute two-track files;
+the line stood about 10 s per track (9.1 to 11.3 s).
+- Batch, a project that makes one transcript per file: the file row read "Track 1 of 2 · Speaker 1 ·
+  word timing · English 100% sure" (11.3 s, then 9.1 s on track 2) and the project line "long1.mkv
+  · Track 1 of 2 · Speaker 1 · word timing · English 100% sure".
+- Batch, a project joined into one transcript: "Track 1 of 2 · Speaker 1 · word timing · English
+  100% sure" (9.6 s, then 9.8 s).
+- Transcribe & Merge: "Transcribing track 1/2 · Speaker 1 · English 100% sure · word timing" (10.1 s,
+  then 9.8 s); `get-progress` on the same job at the same time: "Transcribing track 1/2 · Speaker 1 ·
+  English 100% · word timing", percent 45 (95 on track 2).
+- Cancel on Transcribe & Merge 2 s into word timing: the button read "Canceling…", the line stayed
+  as it was and the cancel landed when the track's word timing ended, 8.1 s later: "Canceled · 1 of
+  2 tracks transcribed, kept for a retry". As designed (word timing has no steps to stop at).
+
+**6. Pause on the Benchmark tab, and the focus on the Models page: work.**
+- Pause while a model is being timed (Edge, then Chrome): "Pausing…" and not clickable at once, the
+  status line "Pausing… (finishing the current model)", then "Resume" with "Paused · GPU released"
+  1.7 to 5 s later; the clock stopped; the server held no model (626 MB on a server that had built
+  all 17 model objects, 412 MB on a fresh one).
+  Resume went on with the next model. A pause from `pause <job_id>` on the CLI showed as "Pausing…"
+  and then "Resume" on the page; Cancel while paused ended the run at once ("Canceled · the models
+  timed before that:").
+- First Benchmark after a server start (Edge): Pause clicked as large-v3's untimed set-up began
+  landed 7.8 s later, after its set-up, timed load and test (large-v3 loaded twice: the server log
+  has two batch-size lines for it). Resume, then Cancel clicked as large-v2's set-up began: landed
+  2.8 s later, after one load of large-v2 (the set-up) and before the timed one; large-v2 is not in
+  the results.
+- Focus (keys only, Enter on the focused button): Download, then Cancel, then after Cancel part-way
+  Resume, then Cancel again (Edge). When the download of a speech model ended, the focus went from
+  Cancel to Use, not Remove (Chrome). Enter on Remove moved it to Download (Chrome). When the
+  English word-timing download ended, the row had only Remove and the focus was let go (Chrome).
+
+**7. A speech model used, removed, downloaded again and used again: works.** No server restart
+between: Whisper tiny transcribed the 1.5-minute file (4.2 s); `release-gpu` (898 to 364 MB);
+another model chosen, then Remove on tiny: its folder was gone from the model folder at once; Download
+again, Use, and tiny transcribed another file (5.1 s, English 100%). No error in the server log.
+
+**8 and 9. Memory and the Load column on the new driver: unchanged.** A fresh server (offline
+set-up), three Benchmarks in a row with the built-in English and European Portuguese tests, 17
+models. The card held 645 MiB before run 1 (the test server not yet using it), then 1,293, 1,277 and
+1,267 MiB after runs 1, 2 and 3.
+
+| | 621.40 | 621.47 |
+|---|---|---|
+| Server's GPU memory after runs 1, 2, 3 | 626, 626, 626 MB | 626, 626, 626 MB |
+| Batch size, large-v3, runs 1, 2, 3 | 14, 13, 13 | 14, 13, 13 |
+| Batch size, CAMÕES, runs 1, 2, 3 | 13, 13, 13 | 13, 13, 13 |
+| Run's elapsed time, runs 1, 2, 3 | 65.6 s, 36.0 s, not measured | 65.4 s, 39.1 s, 38.4 s |
+
+Load in seconds (621.40: "After" in the section above):
+
+| Model | 621.40 run 1 | 621.40 run 2 | 621.47 run 1 | 621.47 run 2 | 621.47 run 3 |
+|---|---|---|---|---|---|
+| tiny.en | 0.12 | 0.12 | 0.12 | 0.12 | 0.12 |
+| tiny | 0.12 | 0.12 | 0.16 | 0.14 | 0.12 |
+| base.en | 0.18 | 0.17 | 0.21 | 0.18 | 0.19 |
+| base | 0.18 | 0.18 | 0.18 | 0.21 | 0.21 |
+| distil-small.en | 0.37 | 0.33 | 0.39 | 0.36 | 0.35 |
+| small.en | 0.50 | 0.46 | 0.60 | 0.49 | 0.47 |
+| small | 0.46 | 0.50 | 0.50 | 0.46 | 0.51 |
+| distil-medium.en | 0.83 | 0.72 | 0.82 | 0.71 | 0.76 |
+| medium.en | 1.34 | 1.41 | 1.43 | 1.37 | 1.43 |
+| medium | 1.40 | 1.46 | 1.61 | 1.41 | 1.34 |
+| distil-large-v3 | 1.49 | 1.43 | 1.38 | 1.32 | 1.62 |
+| distil-large-v3.5 | 1.37 | 1.49 | 1.43 | 1.39 | 1.51 |
+| large-v3-turbo | 1.38 | 1.43 | 1.59 | 1.59 | 1.42 |
+| large-v2 | 2.87 | 2.66 | 2.77 | 3.18 | 2.79 |
+| large-v3 | 3.12 | 2.73 | 2.53 | 2.92 | 2.78 |
+| camoes | 2.81 | 2.68 | 3.09 | 2.87 | 2.70 |
+| camoes-int8 | 1.47 | 1.40 | 1.62 | 1.75 | 1.39 |
+
+Runs 1 and 2 differ by about as much as runs 2 and 3: up to 0.41 s on the large and medium models (runs 2 and
+3: up to 0.39 s), and up to 0.11 s on the small ones (small.en, distil-medium.en; distil-medium.en
+differed by 0.11 s on 621.40 too). Run 1 is slower than both later runs for 7 models and faster
+for 3, each time within that spread.
+
+**Fixed: a second click on "Benchmark downloaded models" started a second Benchmark.** On the first
+Benchmark after a server start the server takes about 9.5 s to answer (it loads the speech library
+first). Until then the button stayed clickable and the tab unchanged; two clicks 1 s apart started
+two runs, the page followed both, and after both were canceled the tab still read "Benchmark · 0%".
+The button is now off from the click, as Run batch and Transcribe & Merge already were, and on again
+if the start is refused or gets no answer. New test `test_bench_run_button.py` (the click handler in
+Node: off while the start is asked; on again after a refusal and after no answer). Seen in the real
+run in Chrome: the button off at once, one request, one run, and after its Cancel the tab label
+cleared.
+
+**Seen, not changed:**
+- **A download started by a run doesn't show on an open Models page.** The list reloads when the
+  page loads, on a click on a main tab and after a model button, and keeps refreshing each second
+  only while it already knows of a download. A download that a batch starts while the Models page
+  is open (check 1a) shows there only after a click on a main tab; switching between Speech models
+  and Word-timing models doesn't reload it. Options: (1) leave it; (2) also reload the list while
+  the Models page is open whenever `/api/gpu`, which other parts of the page already ask, lists a
+  download (one more request a second, only while something downloads; the list request itself
+  takes about 10 s the first time after a server start); (3) reload it on a sub-tab click as well
+  (cheap, but nothing shows while you watch without clicking).
+- During the wait of the first Benchmark after a server start, the status line keeps its idle
+  sentence; only the button is off. A "Starting…" line would say why; not added.
+- Batch and Transcribe & Merge share the result cache across set-ups: a file transcribed earlier
+  with the same model gives "Reused saved result" and no question, as designed.
+
+**CLI and MCP.** No command, option, answer or exit code changed. Nothing Ingest calls changed; the
+answers it reads (`status`, `release-gpu`, `transcribe --wait` with `question` and its `text`,
+`answer`, `get-progress`) were seen with the fields it expects.
+
+**Checked.** `node --check` on the page scripts; 704 tests pass (one new).
+
+**Not checked:** a pause and a cancel during a model's set-up in Chrome (seen in Edge only), and the
+Speech list's Cancel part-way and Resume in Chrome (Edge only; the download to the end and Remove
+were seen in Chrome); Opera and other browsers; the Benchmark's set-up time with Hugging Face
+online (set-up A was offline); a word-timing download over 1.5 GB answered with "download" (not
+allowed in this run).
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.
