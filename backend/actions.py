@@ -1145,8 +1145,8 @@ def _numbered(answer: dict) -> dict:
 
 def run_benchmark(wait: bool = False, recording: Optional[str] = None, text: Optional[str] = None,
                   text_file: Optional[str] = None, language: Optional[str] = None, track: int = 1) -> dict:
-    """Time every downloaded speech model on this machine: each loads from cold and transcribes the
-    built-in English test (the recording that ships with the app, or else a sentence spoken by a
+    """Time every downloaded speech model on this machine: each loads onto the GPU from unloaded
+    and transcribes the built-in English test (the recording that ships with the app, or else a sentence spoken by a
     Windows voice; a European Portuguese sentence too, when a model and a voice for it are
     installed) and, when there is one, a recording of your own. It uses the GPU, so it waits for a
     running transcription first. Every run that timed a model is kept in the history (list_benchmarks).
@@ -1179,7 +1179,9 @@ def get_benchmark(job_id: str) -> dict:
     """Results of a Benchmark run: one started with run_benchmark, or one in the history by its id
     (list_benchmarks), also after a restart. Complete once "status" is done; when it is "canceled"
     or "error" (failed), the models timed before the run stopped. For each test and model: load_s
-    (seconds to load the model), transcribe_s, speed_x (times faster than real time), wer (word
+    (seconds to read the model's weights onto the GPU and set up its voice detection; a model the server hasn't loaded since it
+    started is first set up untimed, so runs in the history from before 2026-12-03 may show longer
+    loads, which included that set-up), transcribe_s, speed_x (times faster than real time), wer (word
     error rate: the words substituted, left out or added, divided by the words said; 0 is perfect,
     and it can go above 1) and heard (the text it wrote). Capitals and punctuation never count as
     errors; in English, numbers written as words or digits, contractions ("won't", "will not"),

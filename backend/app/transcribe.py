@@ -178,13 +178,24 @@ def _load_model(model_name: str, compute_type: str, device: str):
         return _build_model(model_name, compute_type, device)
 
 
+def _kept_key(model_name: str, compute_type: str, device: str) -> tuple:
+    """A model's key in _kept. A catalog model may name its own repo and precision (e.g. an int8
+    conversion)."""
+    compute_type = modelstore.WHISPER_MODELS.get(model_name, {}).get("compute_type", compute_type)
+    return modelstore.model_path(model_name), compute_type, device
+
+
+def model_built(model_name: str, compute_type: str, device: str) -> bool:
+    """Whether this server has built the model's object (kept in _kept, its weights loaded or not)."""
+    return _kept_key(model_name, compute_type, device) in _kept
+
+
 def _build_model(model_name: str, compute_type: str, device: str):
     import whisperx
     _release_loaded()                  # the cache is replacing its model: free the old one's VRAM
     _allow_full_torch_load()
-    # A catalog model may name its own repo and precision (e.g. an int8 conversion).
-    compute_type = modelstore.WHISPER_MODELS.get(model_name, {}).get("compute_type", compute_type)
-    key = (modelstore.model_path(model_name), compute_type, device)
+    key = _kept_key(model_name, compute_type, device)
+    compute_type = key[1]
     kept = _kept.get(key)
     if kept is not None and not kept.model.model_is_loaded:
         try:
