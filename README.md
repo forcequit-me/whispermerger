@@ -53,8 +53,10 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   the command line and MCP (`--no-word-timing`, see below): about half the time per file and no
   word-timing model needed, for the same words with longer lines and no word-level times.
   Word timing has no percentage of its own: once a track is transcribed, its progress line says
-  `word timing` where the share transcribed was (in Batch, "Track 1 of 2 · Speaker 1 · word
-  timing"). `get-progress` and `get-batch` give the same text in `message`.
+  `word timing` (in place of the share transcribed on Transcribe & Merge and on a project joined
+  into one transcript; in Batch, "Track 1 of 2 · Speaker 1 · word timing"; Label Track is
+  unchanged). `get-progress` and `get-batch` add ` · word timing` to `message` (for example
+  `track 1/2 · Speaker 1 · word timing`); a run with `--no-word-timing` never says it.
   **Portuguese** comes in two: *Portugal* runs on CAMÕES (INESC-ID's large-v3 fine-tune on 425 h
   of European Portuguese, ~35% fewer errors than large-v3 on their benchmark) and *Brazil* on the
   chosen speech model; results are labeled `pt-PT` / `pt-BR`. Whisper can't tell the two apart
@@ -88,7 +90,8 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   the model and continues exactly where it left off. **The clocks freeze while paused** — elapsed,
   per-file "done in Xs", and the read-vs-GPU split all exclude paused time, so the timings stay
   honest no matter how long you step away. The status line spells out which stage you're in
-  ("Pausing… (current track finishes)" → "Paused · GPU released"). The trade for freeing the card is
+  ("Pausing… (finishing the current track)", for a Benchmark "Pausing… (finishing the current
+  model)" → "Paused · GPU released"). The trade for freeing the card is
   a one-time model reload (a few seconds up to ~30 s) on resume.
 - **Single-track labeling (v2)** — for one mixed track with multiple speakers (interview,
   podcast, collab): silero-VAD auto-detects speech on a WaveSurfer waveform (each region padded by
@@ -337,7 +340,7 @@ A reload opens the tab you were on (only the tab: recordings, transcripts and ru
   a model goes in the **History** (`backend/tmp/benchmark_history/`, which Clear cache leaves
   alone), where it can be shown again or removed. Each run there names the model with the fewest
   word errors; when several have that rate, it says how many and names the fastest of them ("17
-  models at 0% · fastest: Whisper tiny.en"). A canceled (or failed) Benchmark still shows,
+  models at 0.0% · fastest: Whisper tiny.en"). A canceled (or failed) Benchmark still shows,
   and keeps, the models it timed before it stopped. **Pause**, beside Cancel, stops a Benchmark once the model being timed is done
   ("Pausing…" until then) and frees the GPU; **Resume** goes on with the next model. A pause or
   resume from the command line shows on the tab too, and the tab picks up a Benchmark that is
