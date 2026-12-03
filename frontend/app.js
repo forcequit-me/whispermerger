@@ -3545,7 +3545,7 @@ document.querySelectorAll(".tab-btn").forEach((b) => b.addEventListener("click",
 document.querySelectorAll(".tab-btn").forEach((b) => b.addEventListener("click", refreshCacheStats));
 refreshModels();
 
-// Benchmark: every downloaded speech model, cold load + transcription of the built-in English test
+// Benchmark: every downloaded speech model, load + transcription of the built-in English test
 // and, when one is set, the person's own recording; each run that timed a model goes in the History.
 
 // The own recording, as the server remembers it ({path, file, track (0-based), language, text, found,
