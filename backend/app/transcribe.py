@@ -115,10 +115,13 @@ def _allow_full_torch_load() -> None:
 _loaded: list = []                 # pipelines _load_model built and hasn't unloaded yet
 # Each CTranslate2 model object that has run leaves about 18 MB on the GPU when it is deleted,
 # whatever the model's size (which part of CTranslate2 holds them isn't known). With a new object for every load, the
-# server kept ~320 MB more after each Benchmark run (18 loads) and 36 MB more for each Portugal
-# track with punctuation (two loads), so the batch size shrank run after run (3080 Ti, 2026-12-03).
+# server kept ~320 MB more after each Benchmark run (18 loads with all 17 models downloaded) and
+# 36 MB more for each Portugal track with punctuation (two loads), so the batch size shrank run
+# after run (3080 Ti, 2026-12-03).
 # So each speech model's object is built once and kept: unload_model() frees its weights, and the
 # next load reads them back into the same object (its load_model()), which leaves nothing behind.
+# A pipeline dropped without an unload (another thread mid-transcription, which the GPU turn rules
+# out today) would now stay loaded in here until its model loads again.
 _kept: dict[tuple, object] = {}    # (model path, compute type, device) -> faster-whisper model
 _gpu_users: dict[int, int] = {}    # thread id -> transcriptions it has in progress
 _gpu_users_lock = threading.Lock()
@@ -188,7 +191,12 @@ def _build_model(model_name: str, compute_type: str, device: str):
             kept.model.load_model()
         except Exception:              # its files are no longer where it read them (the model was
             kept = None                # removed and downloaded again at a newer revision): a new object
-    pipe = whisperx.load_model(key[0], device, compute_type=compute_type, model=kept)
+    try:
+        pipe = whisperx.load_model(key[0], device, compute_type=compute_type, model=kept)
+    except Exception:                  # the rest of the pipeline failed (no memory for the VAD model):
+        if kept is not None:           # the weights read back above are in no list that unloads them
+            kept.model.unload_model()
+        raise
     _kept[key] = pipe.model
     # A conversion without preprocessor_config.json gets faster-whisper's 80-band default; large-v3
     # derivatives (e.g. CAMOES int8) need 128. Take the band count from the model itself.

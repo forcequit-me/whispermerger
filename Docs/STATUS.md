@@ -4782,7 +4782,8 @@ CTranslate2 holds them wasn't found, see Not checked). The amount is the same fo
 CTranslate2's allocators (`cub_caching` and the default here, `cuda_malloc_async`). A model object
 that was loaded but never ran leaves nothing, and the same object unloaded and loaded again leaves
 nothing. `_build_model` made a new object for every load, so every load cost 18 MB until the server
-stopped. A Benchmark run loads 18 models (17 and the warm-up): 18 × 18 MB ≈ 320 MB.
+stopped. A Benchmark with all 17 catalog models downloaded loads 18 models (the 17 and the
+warm-up): 18 × 18 MB ≈ 320 MB.
 
 The guess written above (a memory cache for each of the app's worker threads) was wrong. Running
 the app's work on new threads with the model kept loaded added nothing (six runs, each on a new
@@ -4800,11 +4801,21 @@ CAMÕES and large-v3 for every track, so they added 36 MB per track (a two-track
 precision and device). Unloading still frees its weights (`unload_model`, as before). The next load
 of that model reads them back into the same object (CTranslate2's `load_model`) and hands it to
 WhisperX (`load_model(..., model=...)`), which builds the rest of the pipeline as before. The server
-then holds about 18 MB per speech model it has used since it started, and no more: about 300 MB
-after a Benchmark of 17 models, the same as one run cost before, and nothing more after later
-runs. If a kept object can't read its weights back (the model was removed and downloaded again at
-a newer revision, so its files are elsewhere), a new object is built for it. New test in
+then holds about 18 MB more for each speech model it has used since it started, and no more: about
+300 MB on top of its base after a Benchmark of 17 models (626 MB in all in the table), the same as
+one run cost before, and nothing more after later runs. If a kept object can't read its weights
+back (the model was removed and downloaded again at a newer revision, so its files are elsewhere),
+a new object is built for it. If the rest of the pipeline fails after the weights were read back,
+they are unloaded again, since no Pause or release-gpu would reach them. New test in
 `test_pipeline.py` (fails on the old code).
+
+**Changed with it: the Benchmark's Load column.** A model's load time is now a first build the
+first time the server loads it (the object, its tokenizer, and faster-whisper's look at Hugging Face
+for a newer revision when online) and from then on only its weights read back. So in the first
+Benchmark after a server start the smallest model, which the warm-up built, shows a reload while
+the others show a first build, and from the second Benchmark on every model shows a reload. How much
+the two differ wasn't measured. A kept model also isn't checked for a newer revision again until the
+server restarts.
 
 **Measured** on a 3080 Ti (12 GB), own server, with no model loaded unless the row says so. Other
 programs held about 0.5 GB of the card during the after runs, and 1.5 to 2.5 GB more during most of
@@ -4835,8 +4846,8 @@ in about 4 s; release-gpu unloaded the speech and word-timing models (4,942 to 6
 `gpu_memory_mb_after` is now the same after every release instead of growing. Nothing Ingest
 calls changed.
 
-**Checked.** 701 tests pass after merging main. The fallback to a new object was added in review
-and is covered by the test only, not run on the GPU. Standalone experiments, each in a process of its own: load, run and
+**Checked.** 701 tests pass after merging main. The fallback to a new object and the unload after
+a failed pipeline were added in review and are covered by the test only, not run on the GPU. Standalone experiments, each in a process of its own: load, run and
 unload the tiny model six times on one thread, on new threads, and without running; CTranslate2
 alone with each allocator, with encoding only and decoding only, with large-v3, and with one object
 reloaded.

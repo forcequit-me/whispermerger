@@ -207,6 +207,7 @@ def test_a_model_loaded_again_reuses_its_object(monkeypatch):
     """Each CTranslate2 model object that has run leaves ~18 MB on the GPU when deleted, so a model
     loaded again (after a Pause, release-gpu, another model, the next Benchmark run) reads its
     weights back into the object it had: one object per model, never a new one per load."""
+    import pytest
     import torch
     import whisperx
     from app import transcribe as t
@@ -248,6 +249,14 @@ def test_a_model_loaded_again_reuses_its_object(monkeypatch):
         first.model.load_model = lambda: (_ for _ in ()).throw(OSError("model.bin is gone"))
         assert t._load_model("tiny", "float16", "cuda").model is not first
         assert [m.name for m in built] == ["tiny", "base", "tiny"]
+        # The rest of the pipeline fails after the weights were read back: they are unloaded again,
+        # since nothing else would (the object is in no list that Pause or release-gpu unloads).
+        again = t._load_model("tiny", "float16", "cuda").model
+        t.unload_models()
+        monkeypatch.setattr(whisperx, "load_model", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("CUDA out of memory")))
+        with pytest.raises(RuntimeError):
+            t._load_model("tiny", "float16", "cuda")
+        assert not again.model.model_is_loaded
     finally:
         t._load_model.cache_clear()
 
