@@ -4550,6 +4550,115 @@ This is how the table was built, and the staged states show it too.
 **Not checked:** other browsers; a real batch paused part-way (the pause states were staged);
 a Label Track recording the server really can't read.
 
+## The Benchmark and Batch rows in a real run on the GPU (2026-12-03)
+
+What 2026-12-02 checked only with answers staged in the browser, run for real on a 3080 Ti: about
+22 minutes of GPU time in all. Page tag `app.js?v=91`.
+
+**How.** An own server on port 8776 with its own upload, temp, settings, cache and history folders,
+reading the 17 downloaded speech models where they are, with Hugging Face set to offline; headless,
+muted Edge, with every request that downloads, cancels a download of or removes a model blocked in
+the browser (one deliberate test request was blocked; no model file changed during the work). Test
+audio only: two English texts the Windows voice wrote to files, and from them with ffmpeg a
+two-track file, a 20m 37s recording and four 45-minute two-track files (two speakers taking turns).
+
+**Benchmark, checked and working.** A full run (17 models, the built-in English sentence and the
+European Portuguese one) takes 43 s. The bar moves, the tab reads "Benchmark · 41%" from the Speech
+models tab and goes back to "Benchmark" at the end, "Done in 43s · 17 models timed" appears, the
+table is sorted fewest word errors first, then fastest, every run lands in History and Show opens
+it ("Run of Dec 3, 2026, 12:41 AM · done in 43s"). Word errors match what the models heard: every
+model 0% on the English sentence; on the Portuguese one 0% for both CAMÕES models, 2.9% for the
+multilingual large, medium, small and turbo models (one word in 35: "econômico" for "económico"),
+14.3% for base and 17.1% for tiny. On a 100-word recording of our own: 1% to 5% (every model wrote
+"60 km" for "sixty kilometres"; others "Northridge" or "afternoon" for "after noon"). With English
+chosen, and with Auto-detect on Track 2 of the two-track file ("track 2 · English (detected, 100%
+sure) · 2 models left out (not for this language)"), the second group is right, with the same word
+errors as the same audio in a file of its own. The recording, track, language and text are kept
+across a server restart, and so is the History. The 20-minute recording: the over-10-minutes
+sentence shows; the bar moves within a model (2%, 4%, 5%, 6% while large-v3 transcribes); Pause
+lands when the model in progress finishes (14.7 s after it was asked), the line reads "Paused ·
+GPU released", the clock stops and the GPU memory goes back to idle; Resume goes on with the next
+model; Cancel lands part-way through a model (0.5 s from the page, 2.7 s from `cancel`), and the
+canceled run is kept in History with the models it timed. A recording with no text is refused in
+red; a remembered recording that was deleted is said in red, the built-in test still runs and the
+result says "gone.wav wasn't tested". From the CLI: `run-benchmark --wait` with a real Ctrl+C
+stops at once (exit 130), says the run goes on and how to follow, cancel and read it, and the run
+carries on; `get-benchmark <id>` (also after a restart), `list-benchmarks`, `remove-benchmark`
+(a second time: 404, exit 1), `set-`, `get-` and `clear-benchmark-recording`; while a run goes,
+`status` names it in `busy_with` and `release-gpu` refuses. A Benchmark started while a batch runs
+takes turns with it and its timings are unaffected. Batch size on a freshly started server:
+large-v3 and large-v2 14, CAMÕES 13, every other model 16.
+
+**Fixed: the first model timed after a server start looked twice as slow.** The first model a
+server loads and runs pays the GPU's one-time start-up. Large-v3, first in the list, showed 7.6 s
+to load at 7.9x real time on the first run after a start, and 3.1 s at 16.6x on the next run (the
+other models repeated within about 10%). With Auto-detect the model that detects goes first and
+paid it instead. Now each run first loads the smallest model and transcribes the first test with
+it, untimed (`warm_up` in `benchmark.py`; the line reads "Warming up the GPU"); right after a
+restart large-v3 now shows 2.9 s at 18.4x. It adds about 5 s to a run, most of it the start-up
+that was counted against the first model before. New test in `test_benchmark.py`; two tests that
+count model loads skip the warm-up.
+
+**Fixed: a project's line changed the case of its file's name.** A project that makes one
+transcript per file starts its line with the file it is on. Without a track in the line the whole
+line went through capFirst, so "batch_p1.mkv · extracting audio" read "Batch_p1.mkv · extracting
+audio" (and "Batch_p2.mkv · paused"), while the same line read "batch_p1.mkv · Track 1 of 2 · …"
+once the track started. `batchNow` now keeps the name as written: "batch_p1.mkv · Extracting audio",
+"batch_p2.mkv · Paused". New test `test_batch_row_lines.py` (the page's code in Node, on messages
+the real server sent); seen in the real run after the fix for extracting audio.
+
+**Batch rows, checked and working.** Three real batches from the page: a per-file project and a
+joined project with Auto-detect; the same with English chosen and a Benchmark started just before;
+a per-file project with one file canceled and then the batch. Every server message and what the
+row showed once the page caught up (one poll, under a second, behind):
+
+- file `extracting audio`: "Extracting audio"; project `<file> · extracting audio`: "<file> ·
+  Extracting audio" (after the fix).
+- file `track 1/2 · Speaker 1 · English 100%`: "RUNNING 45%", "Track 1 of 2 · Speaker 1 · English
+  100% sure"; project `<file> · track 1/2 · …`: the same after the file name. With a language
+  chosen there is no language at the end.
+- joined `Transcribing track 1/4 · Speaker 1 · English 100% · 59%`: "Track 1 of 4 · Speaker 1 · 59%
+  transcribed · English 100% sure"; chosen language `Transcribing track 1/4 · Speaker 1 · 0%`:
+  "Track 1 of 4 · Speaker 1 · 0% transcribed".
+- `… · waiting for another run to finish` (file, per-file project and joined project): the line
+  above with "waiting for another run to finish" at the end.
+- done: "Done in 1m 24s · English 100% sure", "Reused saved result · English 100% sure", project
+  "2 done · <folder>", joined "Done in 2m 46s · English 100% sure · <folder>".
+- Pause on the page at the start of a track: the rows read "PAUSING… 75%" / "PAUSING… 50%" and the
+  summary "Pausing… (finishing the current track)" until that track ended, then "Paused · GPU
+  released" (30.1 s after the click). A pause that lands at the start of the next file reads
+  "PAUSED 0%" and "Paused" on that file. Resume goes on with the next project.
+- Cancel of one file: "CANCELING… 12% done · track 1/2 · Speaker 1" with its X off, landed in 2.2 s,
+  then "CANCELED Canceled" and the next file started. Cancel batch landed in 2.4 s ("Canceled" on
+  each row); Cancel of a paused batch from the CLI at once.
+- At 700 px the page never scrolls sideways (685 or 700 px wide) and nothing is cut.
+
+**Seen, not changed:**
+- **GPU memory left behind by each Benchmark run.** The server keeps about 300 to 400 MB more after
+  every Benchmark run (the card's used memory went 1.7, 2.1, 2.4 GB over three runs; the server
+  held 646 MB with no model loaded), so the batch size of the large models shrinks run after run
+  (large-v3 14, 13, 12; CAMÕES 13, 12, 11) until the server restarts, and later transcriptions get
+  smaller batches too. Likely the speech library keeps a memory cache for each worker thread, and
+  each run is a new thread; it has no call to empty it. Needs a look of its own.
+- **Word timing says nothing.** After a 45-minute track is transcribed, word timing takes 25 to 30 s
+  in which the row stands still ("RUNNING 45%" on a file, "100% transcribed" on a joined project):
+  the server sends no message for it.
+- The Benchmark tab has no Pause button; a pause from the CLI or MCP shows on the page only in the
+  status line. A row being canceled keeps the server's own wording ("0% done · Transcribing track
+  1/4 · Speaker 1 · 0% transcribed"), as designed. When every model has 0% word errors, History's
+  "best" is the fastest (tiny.en on the built-in sentence).
+
+**CLI and MCP.** No command, option, answer or exit code changed. While a Benchmark warms up,
+`get-progress` reads "Warming up the GPU". Nothing Ingest calls changed.
+
+**Checked.** `node --check` on `app.js`; the whole test suite (see the merge commit).
+
+**Not checked:** a question from Auto-detect and a download in the middle of a batch (both would
+need a word-timing model that isn't downloaded, and the run must not download or change models);
+the paused per-file project line after the fix in a real run (the test covers that message); a
+page reloaded while a Benchmark runs; the MCP tools (only the CLI, which shares their code); other
+browsers.
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.
