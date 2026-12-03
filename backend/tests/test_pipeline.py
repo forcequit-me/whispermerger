@@ -235,8 +235,10 @@ def test_a_model_loaded_again_reuses_its_object(monkeypatch):
     monkeypatch.setattr(t, "_loaded", [])
     t._load_model.cache_clear()
     try:
+        assert not t.model_built("tiny", "float16", "cuda")
         first = t._load_model("tiny", "float16", "cuda").model
         t.unload_models()                              # Pause / release-gpu
+        assert t.model_built("tiny", "float16", "cuda") and not t.model_built("base", "float16", "cuda")
         assert not first.model.model_is_loaded
         assert t._load_model("tiny", "float16", "cuda").model is first and first.model.model_is_loaded
         other = t._load_model("base", "float16", "cuda").model   # another model replaces it in the cache

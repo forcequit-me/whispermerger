@@ -4856,6 +4856,73 @@ reloaded.
 source destroys its cuBLAS and cuDNN handles and its stream when the thread ends); other cards and
 drivers; a Benchmark with Auto-detect on an own recording after the fix (the same loading code).
 
+## The Benchmark's Load column measures the same thing in every run (2026-12-03)
+
+Follows "GPU memory left behind by each model load: fixed" above, where a model's Load figure was
+a first build the first time the server loaded that model and only its weights read back after
+that.
+
+**What changed.** Before it times a model's load, the Benchmark checks whether the server has built
+that model's object yet (`model_built` in `transcribe.py`, which works out the `_kept` key in the
+same place as `_build_model`). If not, it builds the model once, untimed, and unloads it again.
+A model built earlier (by the warm-up, an earlier Benchmark or a transcription) needs no extra
+step. So **Load** (`load_s`) is always the time to read the model's weights onto the GPU, for every
+model and in every run. The first Benchmark after a server start takes longer in all: 65.6 s
+instead of 45.6 s with 17 models (each set-up reads the weights once more). Its elapsed time
+("Done in …") includes the set-up; `load_s` and the speed figures don't.
+
+The set-up runs in the same GPU turn as the timed load, and reports to the job's checkpoint when it
+ends, so a Cancel lands before the timed load. A Pause waits for the end of the model in progress,
+as before, which is now one load longer for a model being set up. The progress line and bar are
+unchanged: during the set-up the line already reads "Benchmarking <model> (n/17)".
+
+Runs in the History from before this change may show longer Load figures, because those included
+the set-up.
+
+**CLI and MCP.** No command, option, field or exit code changed. `load_s` keeps its name and place
+in `get-benchmark`, `run-benchmark --wait` and the history; the descriptions of `run_benchmark` and
+`get_benchmark` (MCP and the CLI's help) and the README's Benchmark part say what it measures now.
+Nothing Ingest calls changed.
+
+**Measured** on a 3080 Ti (12 GB), own server started fresh, two Benchmarks in a row with the
+built-in English and European Portuguese tests, Load in seconds.
+
+| Model | Before, run 1 | Before, run 2 | After, run 1 | After, run 2 |
+|---|---|---|---|---|
+| tiny.en | 0.20 | 0.12 | 0.12 | 0.12 |
+| tiny | 0.15 | 0.13 | 0.12 | 0.12 |
+| base.en | 0.28 | 0.19 | 0.18 | 0.17 |
+| base | 0.31 | 0.20 | 0.18 | 0.18 |
+| distil-small.en | 0.43 | 0.35 | 0.37 | 0.33 |
+| small.en | 0.55 | 0.48 | 0.50 | 0.46 |
+| small | 0.54 | 0.48 | 0.46 | 0.50 |
+| distil-medium.en | 0.83 | 0.70 | 0.83 | 0.72 |
+| medium.en | 1.55 | 1.33 | 1.34 | 1.41 |
+| medium | 1.41 | 1.44 | 1.40 | 1.46 |
+| distil-large-v3 | 1.55 | 1.35 | 1.49 | 1.43 |
+| distil-large-v3.5 | 1.54 | 1.35 | 1.37 | 1.49 |
+| large-v3-turbo | 1.42 | 1.55 | 1.38 | 1.43 |
+| large-v2 | 2.72 | 3.02 | 2.87 | 2.66 |
+| large-v3 | 2.96 | 2.62 | 3.12 | 2.73 |
+| camoes | 2.93 | 2.86 | 2.81 | 2.68 |
+| camoes-int8 | 1.47 | 1.54 | 1.47 | 1.40 |
+| Run's elapsed time | 45.6 s | 36.2 s | 65.6 s | 36.0 s |
+| Server's GPU memory after the run | 626 MB | 626 MB | 626 MB | 626 MB |
+
+Before, the small models' first build showed: tiny.en, base.en and base loaded 0.1 s slower in
+run 1 than in run 2 (half to two thirds more), while tiny, built by the warm-up, didn't. For the
+large models the build was within the run-to-run spread (up to about 0.4 s). After, both runs agree
+within that spread for every model.
+
+**Checked.** 703 tests pass (two new in `test_benchmark.py`: on a server that has built nothing,
+each model is built once untimed and then loaded for timing, a second run builds nothing, and
+`load_s` leaves out the set-up; a Cancel after a set-up lands before the timed load). The test that
+counts the warm-up's loads now counts the set-ups too; `test_pipeline.py` checks `model_built`.
+
+**Not checked:** a Cancel or Pause during a set-up on the GPU (tests only); a Benchmark with an own
+recording and Auto-detect (the detecting model is set up the same way); how long the set-up takes
+with Hugging Face online (faster-whisper looks for a newer revision then; these runs were offline).
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.
