@@ -328,7 +328,7 @@ A reload opens the tab you were on (only the tab: recordings, transcripts and ru
   (Portugal). **Benchmark**, on its own tab, times each downloaded model on this machine (load and
   transcription speed) and scores its **Word errors**: the words it got wrong, left out or added, as
   a share of the words said (word error rate; lower is better). **Load** is the time to read the
-  model's weights onto the GPU. A model the server hasn't loaded since it started is first set up
+  model's weights onto the GPU and set up its voice detection. A model the server hasn't loaded since it started is first set up
   untimed, so the first Benchmark after a start takes longer in all, but its Load figures compare
   with every later run. Runs in the History from before 2026-12-03 may show longer Load figures,
   because those included the set-up. The built-in English test is the
