@@ -4720,8 +4720,10 @@ Page tags `app.js?v=93`, `styles.css?v=53`, `labeltrack.js?v=29`.
 - **Keyboard focus on the Models page.** The lists are rebuilt about once a second while a download
   runs, and a model button with the focus lost it each time. Now it keeps it: the same button, or,
   when that button is gone, the button now in its place in that model's row, counted from the row's
-  end (Download becomes Cancel; after Remove, Download). When a download ends, the focus on its
-  Cancel goes to the button now last in the row: Remove for a finished model. Download all keeps it
+  end (Download becomes Cancel; after Remove, Download). The focus never moves onto Remove from
+  another button, so that Enter pressed as a download ends can't delete the model just downloaded:
+  when a download ends or is canceled, the focus on its Cancel goes to Use or Resume, and in a row
+  that then has only Remove (a word-timing model) it is let go. Download all keeps it
   too; when it hides because everything is downloading, the focus goes to Cancel all, and back.
   Focus anywhere else is left alone.
 - **History: ties.** A run's line in History read "best: Whisper tiny.en · 0.0%" when all 17 models
@@ -4751,7 +4753,9 @@ says the same. `get-progress` and `get-batch` give "word timing" in `message` as
 value and no other field changed. Pause and resume for a Benchmark were already there: no new
 command. Nothing Ingest calls changed.
 
-**Checked.** `node --check` on the page scripts; 699 tests pass (five new). New tests: the hook says word timing started
+**Checked.** `node --check` on the page scripts; 700 tests pass (six new). The rule that the focus
+never moves onto Remove was added in review, after the browser check below, and is covered by a test
+of its own in Node (`test_models_focus.py`), not seen in a browser. New tests: the hook says word timing started
 (and not without word timing), the merged and per-file lines, the Batch rows of a per-file and a
 joined project, the row text from those messages in Node (also as a row being canceled and on
 Transcribe & Merge), History's `tied`, and `tied` in the CLI and MCP answers. Headless, muted Edge
