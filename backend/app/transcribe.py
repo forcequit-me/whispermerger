@@ -245,8 +245,8 @@ def _drop_align() -> None:
 
 # Per-chunk progress while a track transcribes (#33). The pipeline sets a callback for its thread;
 # transcribe_track reports the share of VAD chunks done (0..1) through it, fn(0.0, waiting=True)
-# while it waits for another run to finish with the GPU (GPU_TURN), and fn(0.0, detected="English 97%")
-# once Auto-detect has chosen the language.
+# while it waits for another run to finish with the GPU (GPU_TURN), fn(0.0, detected="English 97%")
+# once Auto-detect has chosen the language, and fn(1.0, aligning=True) when word timing starts.
 _chunk = threading.local()
 
 
@@ -681,6 +681,8 @@ def transcribe_track(
             detected = result.get("language", "en")
             entry = modelstore.align_entry(detected) if word_timing and has_align_model(detected) else None
             if entry:
+                if fn := getattr(_chunk, "fn", None):    # word timing has no progress of its own: say it started
+                    fn(1.0, aligning=True)
                 modelstore.ensure(entry)
                 align_model, metadata = _load_align(detected, device)
                 segments = whisperx.align(

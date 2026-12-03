@@ -1021,3 +1021,28 @@ def test_a_rerun_batch_clock_counts_that_run(two_stream_file, tmp_path):
         took = _t.time() - t0
         assert batch.status is Status.DONE
         assert 0.25 <= batch.elapsed <= took + 0.05, (rerun, batch.elapsed, took)
+
+
+def test_rows_say_when_word_timing_starts(two_stream_file, tmp_path):
+    """Once a track is transcribed, its rows say word timing started: the file and its per-file
+    project, and a joined project. Its status and percentage stay what transcription left them."""
+    from app.transcribe import _chunk
+    for proj in (_perfile_project(two_stream_file), ProjectInput("Joined", [_prepared(two_stream_file, "a.mkv", 2.0)])):
+        batch, seen = BatchRegistry().create([proj]), []
+
+        def stub(wav):
+            _chunk.fn(1.0)
+            before = batch.projects[0].progress
+            _chunk.fn(1.0, aligning=True)
+            ps = batch.projects[0]
+            f = ps.files[0] if ps.files else None
+            seen.append((ps.status, ps.message, ps.progress == before, f and (f.status, f.message)))
+            return _stub(wav)
+
+        run_batch(batch, [proj], stub, output_mode="folder", output_folder=str(tmp_path / proj.name))
+        running = Status.RUNNING
+        if proj.per_file:
+            assert seen[0] == (running, "a.mkv · track 1/1 · Speaker 1 · word timing", True,
+                               (running, "track 1/1 · Speaker 1 · word timing"))
+        else:
+            assert seen[0] == (running, "Transcribing track 1/1 · Speaker 1 · word timing", True, None)

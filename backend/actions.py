@@ -1197,8 +1197,9 @@ def list_benchmarks() -> dict:
     """The Benchmark history, newest first: every run that timed at least one model, kept across
     restarts. For each: id (for get_benchmark and remove_benchmark), date, status (done, canceled
     or error), elapsed_s, tests (their names), recording (file and path of your own recording, or
-    null), models (how many were timed) and best (the model with the fewest word errors, on your
-    recording when there was one). "unreadable" lists the ids of history files that can't be read
+    null), models (how many were timed), best (the model with the fewest word errors, on your
+    recording when there was one; the fastest of them when several tie) and tied (how many models
+    have best's word error rate on that test, 1 when no other model does). "unreadable" lists the ids of history files that can't be read
     (damaged, or from a newer version of the app); remove_benchmark removes them too."""
     return _api("GET", "/api/benchmarks")
 

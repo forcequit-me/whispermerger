@@ -254,6 +254,15 @@ def _run(run_id, date, **kw):
                         {"test": "English", "model": "medium", "wer": 0.1, "speed_x": 5.0}], **kw}
 
 
+def test_the_history_says_how_many_models_tie_with_the_best(tmp_path):
+    """Several models at the fewest word errors: best is the fastest of them, and tied says how many."""
+    rows = [{"test": "English", "model": m, "wer": w, "speed_x": x}
+            for m, w, x in (("large-v3", 0.0, 4.0), ("tiny.en", 0.0, 40.0), ("small", 0.0, 12.0), ("base", 0.1, 30.0))]
+    out = benchmark.summary(_run("d" * 32, "2026-12-03T09:00:00+00:00", results=rows))
+    assert out["best"] == {"test": "English", "model": "tiny.en", "wer": 0.0} and out["tied"] == 3
+    assert benchmark.summary(_run("e" * 32, "", results=[]))["best"] is None
+
+
 def test_the_history_keeps_lists_reads_and_removes_runs():
     a, b = "a" * 32, "b" * 32
     benchmark.keep(_run(a, "2026-12-01T10:00:00+00:00"))
@@ -265,6 +274,7 @@ def test_the_history_keeps_lists_reads_and_removes_runs():
     assert runs[0]["recording"] == {"file": "talk.wav", "path": "D:\\talk.wav"} and runs[0]["models"] == 2
     assert runs[0]["best"] == {"test": "talk.wav", "model": "small", "wer": 0.3}  # on the person's recording
     assert runs[1]["best"] == {"test": "English", "model": "medium", "wer": 0.1} and runs[1]["recording"] is None
+    assert runs[0]["tied"] == runs[1]["tied"] == 1                              # no other model at its rate
     assert benchmark.kept(a)["results"][0]["model"] == "small" and benchmark.kept("c" * 32) is None
     assert benchmark.kept("../settings") is None and not benchmark.forget("../settings")
     assert benchmark.forget(a) and not benchmark.forget(a)
