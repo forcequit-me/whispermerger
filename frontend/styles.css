@@ -407,8 +407,8 @@ table.models td.act { text-align: right; white-space: nowrap; }
 .models .dl .bar { width: 140px; height: 8px; }
 .models .ok { color: var(--ok); }
 /* Models tab: Speech / Word-timing sub-tabs, compact grouped speech rows, word-timing grid. */
-/* The two sub-tabs are the panel's top row: the open one underlined in the accent, a hairline under the row. */
-.subtabs { display: flex; gap: 4px; margin: -6px 0 12px; border-bottom: 1px solid var(--line); }
+/* The sub-tabs are the panel's top row, centred: the open one underlined in the accent, a hairline under the row. */
+.subtabs { display: flex; justify-content: center; gap: 4px; margin: -6px 0 12px; border-bottom: 1px solid var(--line); }
 /* Label Track busy line: a real percent when known, otherwise a sliding bar. */
 .busy { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
 .busy .bar { flex: 1; height: 6px; max-width: 420px; position: relative; }
@@ -428,9 +428,6 @@ table.models td.act { text-align: right; white-space: nowrap; }
   color: var(--muted); padding: 6px 10px 8px; margin-bottom: -1px; }
 .subtab:hover { color: var(--text); }
 .subtab.active { color: var(--text); border-bottom-color: var(--accent); }
-/* Below this width the three labels no longer fit on one line (with "· 17 of 17", "· 40 of 40" and a
-   running Benchmark's "· 99%"): the two counts give way, kept in the tabs' hover text. */
-@media (max-width: 760px) { #models-speech-count, #models-align-count { display: none; } }
 table.models tr.grp td { padding: 14px 8px 4px; color: var(--muted); font-size: 11px; text-transform: uppercase;
   letter-spacing: .6px; border-bottom: 1px solid var(--line); }
 table.models td .mname { margin-right: 8px; }
