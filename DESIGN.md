@@ -277,7 +277,10 @@ is wrong.
   the panel's top row, in place of its heading: plain muted text, the open one in primary text with a
   2px signal-blue line under it, and a hairline under the whole row. Speech and Word-timing show their
   counts after the name, in muted text ("· 3 of 17 downloaded"); Benchmark shows its percentage the
-  same way while a Benchmark runs ("· 40%"). A reload opens the sub-tab that was open last (Speech at first).
+  same way while a Benchmark runs ("· 40%"). In a window 760px wide or narrower the two counts are
+  hidden so each label stays on one line; they remain in the tab's hover text and in the label a
+  screen reader reads. The Benchmark's percentage shows at every width. A reload opens the sub-tab
+  that was open last (Speech at first).
 
 ### Confirm Box
 - **Use:** every "are you sure?" question (Clear cache, Shutdown, Remove speaker, Detect again,
