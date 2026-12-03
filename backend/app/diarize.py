@@ -249,7 +249,7 @@ def transcribe_regions(
 
             # The wait for the GPU says so, and is a checkpoint (pause and cancel at once); Auto-detect's
             # choice joins the line. The speaker's own chunks aren't reported: it runs to the end.
-            def on_chunk(f, waiting=False, detected=None, frac=done / total, line=line) -> None:
+            def on_chunk(f, waiting=False, detected=None, aligning=False, frac=done / total, line=line) -> None:
                 if progress and (waiting or detected or not f):
                     progress(frac, f"{line} · {WAITING}" if waiting else
                              f"{line} · {detected}" if detected else line)

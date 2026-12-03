@@ -24,6 +24,7 @@ from .silence import NUMBER_REACH, TrackSilence
 from .transcribe import chunk_progress
 
 WAITING = "waiting for another run to finish"   # shown while another job has the GPU
+WORD_TIMING = "word timing"                     # shown once a track is transcribed, while its words are timed
 
 # transcribe_fn(audio_path) -> WhisperX output dict ({"segments": [...]})
 TranscribeFn = Callable[[str], dict]
@@ -153,12 +154,12 @@ def run_merge_pipeline(
                 report(done_weight / total_weight, label)
 
                 # ponytail: chunks fill 90% of the track's share; word timing (no progress hook) the rest
-                def on_chunk(f: float, waiting=False, detected=None, w=p.input.duration, d=done_weight,
-                             label=[label]) -> None:
+                def on_chunk(f: float, waiting=False, detected=None, aligning=False, w=p.input.duration,
+                             d=done_weight, label=[label]) -> None:
                     if detected:                   # what Auto-detect chose stays on this track's line
                         label[0] += f" · {detected}"
-                    report((d + 0.9 * f * w) / total_weight,
-                           f"{label[0]} · {WAITING if waiting else f'{int(f * 100)}%'}")
+                    now = WAITING if waiting else WORD_TIMING if aligning else f"{int(f * 100)}%"
+                    report((d + 0.9 * f * w) / total_weight, f"{label[0]} · {now}")
 
                 with chunk_progress(on_chunk):     # moves the bar while this track transcribes
                     outputs.append(transcribe_fn(str(wavs[track.track_index])))
@@ -256,9 +257,9 @@ def run_per_file_pipeline(
                     if is_file_cancelled(i):         # after: a pause parks above until the file is canceled
                         raise _FileCancelled()
                     on_track(i, j, len(selected), track.speaker)
-                    # on_chunk(i, j, tracks, share of this track's chunks done) while it transcribes
-                    report_chunk = (lambda f, waiting=False, detected=None, i=i, j=j, n=len(selected):
-                                    on_chunk(i, j, n, f, waiting, detected)) if on_chunk else None
+                    # on_chunk(i, j, tracks, share of this track's chunks done, ...) while it transcribes
+                    report_chunk = (lambda f, waiting=False, detected=None, aligning=False, i=i, j=j, n=len(selected):
+                                    on_chunk(i, j, n, f, waiting, detected, aligning)) if on_chunk else None
                     with chunk_progress(report_chunk):
                         outputs.append(transcribe_fn(str(wavs[track.track_index])))
                     if detect:

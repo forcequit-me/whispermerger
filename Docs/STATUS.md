@@ -4707,9 +4707,73 @@ the paused per-file project line after the fix in a real run (the test covers th
 page reloaded while a Benchmark runs; the MCP tools (only the CLI, which shares their code); other
 browsers.
 
+## Models tabs centred, the counts beside Download all; focus kept; ties in History; word timing on the row; Pause for the Benchmark (2026-12-03)
+
+Page tags `app.js?v=93`, `styles.css?v=53`, `labeltrack.js?v=29`.
+
+- **Models tabs.** The three tabs sit in the middle of the panel; the line under them keeps its full
+  width. Their labels are "Speech models", "Word-timing models" and "Benchmark" (with "· 41%" while
+  a Benchmark runs). The counts left the tab labels: "17 of 17 downloaded" and "7 of 40 downloaded"
+  now show in grey at the start of each tab's Download all line. That line now shows also when nothing is left
+  to download, with only the count. The rule that hid the counts at 760 px and narrower, and the
+  tabs' hover text and screen-reader label that repeated them, are gone.
+- **Keyboard focus on the Models page.** The lists are rebuilt about once a second while a download
+  runs, and a model button with the focus lost it each time. Now it keeps it: the same button, or,
+  when that button is gone, the button now in its place in that model's row, counted from the row's
+  end (Download becomes Cancel; after Remove, Download). The focus never moves onto Remove from
+  another button, so that Enter pressed as a download ends can't delete the model just downloaded:
+  when a download ends or is canceled, the focus on its Cancel goes to Use or Resume, and in a row
+  that then has only Remove (a word-timing model) it is let go. Download all keeps it
+  too; when it hides because everything is downloading, the focus goes to Cancel all, and back.
+  Focus anywhere else is left alone.
+- **History: ties.** A run's line in History read "best: Whisper tiny.en · 0.0%" when all 17 models
+  had 0% word errors, though tiny.en was only the fastest of them. With a tie it now reads "17
+  models at 0.0% · fastest: Whisper tiny.en"; with none, "best: <model> · <rate>" as before.
+- **Word timing on the row.** Once a track is transcribed, the server now says word timing has
+  started, in place of the share transcribed: "track 1/2 · Speaker 1 · word timing" on a Batch file,
+  "<file> · track 1/2 · …" on a project that makes one transcript per file, and "Transcribing track
+  1/2 · Speaker 1 · word timing" on a joined project or a Transcribe & Merge job. Batch rows read
+  "Track 1 of 2 · Speaker 1 · word timing · English 97% sure"; a row being canceled and the Transcribe
+  & Merge progress line read "… · English 97% sure · word timing". The percentage is unchanged:
+  it stays where transcription left it (90% of the track's share). Label Track is unchanged. A run
+  without word timing (`--no-word-timing`, as Ingest runs) never sends it.
+- **Pause on the Benchmark tab**, before Cancel, as on the Batch page: "Pause"; after the click
+  "Pausing…" and not clickable until the model being timed is done, the status line "Pausing…
+  (finishing the current model)"; then "Resume", with "Paused · GPU released" as before. Resume
+  goes on with the next model. Cancel works in every state. A pause or resume from the CLI or MCP
+  shows at the next poll. **New:** the tab now picks up a Benchmark already running when the page
+  loads (after a reload, or one started from the CLI or MCP), with its bar, status, Pause and Cancel.
+  It asks `/api/gpu` once, when the page loads. A refused Pause or Resume shows its reason in red
+  beside the button, as Cancel does.
+
+**CLI and MCP.** `list-benchmarks` (and the MCP tool) has a new field per run, `tied`: how many models
+have `best`'s word error rate on that test (1 when no other model does). `best` keeps its shape and
+meaning; the plain-text output prints `tied=` with the run's other values, and the tool's description
+says the same. `get-progress` and `get-batch` give "word timing" in `message` as above; no `status`
+value and no other field changed. Pause and resume for a Benchmark were already there: no new
+command. Nothing Ingest calls changed.
+
+**Checked.** `node --check` on the page scripts; 700 tests pass (six new). The rule that the focus
+never moves onto Remove was added in review, after the browser check below, and is covered by a test
+of its own in Node (`test_models_focus.py`), not seen in a browser. New tests: the hook says word timing started
+(and not without word timing), the merged and per-file lines, the Batch rows of a per-file and a
+joined project, the row text from those messages in Node (also as a row being canceled and on
+Transcribe & Merge), History's `tied`, and `tied` in the CLI and MCP answers. Headless, muted Edge
+against an own server on port 8778 (own folders, offline, GPU hidden), with the model list, the
+Benchmark and its history answered in the browser, so nothing downloaded or ran: the tabs at 1920,
+1100, 760, 700 and 600 px, with and without "· 41%", with some, all and one downloading, centred
+(equal space each side), one line each, no sideways scroll, counts right; focus kept on Download,
+moved to Cancel, kept on Cancel and Remove, moved to Download after Remove, left on a dropdown, kept
+on Download all, moved to Cancel all and back; History with and without a tie; Pause, the click in
+flight, pausing, paused, Resume, a pause and resume from elsewhere, a refused pause, Cancel while
+paused, the end of the run, and a reload while paused and while pausing.
+
+**Not checked:** a real run on the GPU (word timing on a real track, and a real Benchmark paused and
+resumed); other browsers.
+
 ## GPU memory left behind by each model load: fixed (2026-12-03)
 
-The fault seen in the real run above: the server kept about 300 to 400 MB more GPU memory after every
+The fault seen in "The Benchmark and Batch rows in a real run on the GPU" above: the server kept about 300 to 400 MB more GPU memory after every
 Benchmark run, so the batch size of the large models shrank run after run until a restart.
 
 **Cause.** Each CTranslate2 model object (the speech library under faster-whisper) runs on its own

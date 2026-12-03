@@ -133,6 +133,8 @@ def test_the_history_lists_reads_after_a_restart_and_removes_runs(api, models, m
     assert by_id[second]["recording"] == {"file": "two_stream.mkv", "path": str(two_stream_file)}
     assert by_id[second]["tests"] == ["English", "two_stream.mkv"] and by_id[second]["models"] == 3
     assert by_id[second]["best"]["test"] == "two_stream.mkv" and by_id[second]["best"]["wer"] == 0.0
+    assert by_id[second]["tied"] == sum(r["wer"] == 0.0 for r in actions.get_benchmark(second)["results"]
+                                        if r["test"] == "two_stream.mkv")
     assert by_id[first]["recording"] is None and by_id[first]["status"] == "done" and by_id[first]["date"]
 
     _restart(monkeypatch)                                            # the runs are no longer in memory
@@ -141,7 +143,9 @@ def test_the_history_lists_reads_after_a_restart_and_removes_runs(api, models, m
     assert [r["model"] for r in old["results"] if r["test"] == "two_stream.mkv"][2] == "small.en"
     assert cli.main(["--json", "get-benchmark", first]) == 0 and json.loads(capsys.readouterr().out)["id"] == first
 
-    assert first in str(_mcp("list_benchmarks", {}))
+    listed = _mcp("list_benchmarks", {}).content[0].text
+    assert first in listed and '"tied"' in listed
+    assert cli.main(["list-benchmarks"]) == 0 and "tied=" in capsys.readouterr().out   # beside best, in plain text
     assert cli.main(["remove-benchmark", first]) == 0
     capsys.readouterr()
     assert [r["id"] for r in actions.list_benchmarks()["runs"]] == [second]

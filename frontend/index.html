@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>WhisperMerger</title>
   <link rel="icon" type="image/svg+xml" href="favicon.svg" />
-  <link rel="stylesheet" href="styles.css?v=52" />
+  <link rel="stylesheet" href="styles.css?v=53" />
 </head>
 <body>
   <header>
@@ -415,8 +415,8 @@
     <section id="tab-models" class="tab">
       <div class="panel">
       <div class="subtabs" id="models-subtabs">
-        <button class="subtab active" data-sub="speech">Speech models <span class="meta" id="models-speech-count"></span></button>
-        <button class="subtab" data-sub="align">Word-timing models <span class="meta" id="models-align-count"></span></button>
+        <button class="subtab active" data-sub="speech">Speech models</button>
+        <button class="subtab" data-sub="align">Word-timing models</button>
         <button class="subtab" data-sub="bench">Benchmark <span class="meta" id="models-bench-state"></span></button>
       </div>
       <div id="models-load" class="muted" style="display:none; margin-bottom:10px"></div>
@@ -451,6 +451,7 @@
       <div id="models-benchp" style="display:none">
         <div class="row">
           <button id="bench-run" class="ghost">Benchmark downloaded models</button>
+          <button id="bench-pause" class="ghost" style="display:none">Pause</button>
           <button id="bench-cancel" class="ghost" style="display:none">Cancel</button>
           <span id="bench-status" class="muted">Times each downloaded model on this machine and counts its word errors on a short English test.</span>
         </div>
@@ -497,7 +498,7 @@
     </section>
   </main>
 
-  <script src="app.js?v=92"></script>
+  <script src="app.js?v=93"></script>
   <script type="module" src="labeltrack.js?v=29"></script>
 </body>
 </html>
