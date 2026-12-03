@@ -325,9 +325,13 @@ A reload opens the tab you were on (only the tab: recordings, transcripts and ru
   medium, small, base, tiny, and English-only distil-large-v3.5 / distil-large-v3 / medium.en /
   distil-medium.en / small.en / distil-small.en / base.en / tiny.en), saved across restarts.
   CAMÕES (full or compressed) isn't chosen app-wide — it's used automatically for Portuguese
-  (Portugal). **Benchmark**, on its own tab, times each downloaded model on this machine (cold load and
+  (Portugal). **Benchmark**, on its own tab, times each downloaded model on this machine (load and
   transcription speed) and scores its **Word errors**: the words it got wrong, left out or added, as
-  a share of the words said (word error rate; lower is better). The built-in English test is the
+  a share of the words said (word error rate; lower is better). **Load** is the time to read the
+  model's weights onto the GPU. A model the server hasn't loaded since it started is first set up
+  untimed, so the first Benchmark after a start takes longer in all, but its Load figures compare
+  with every later run. Runs in the History from before 2026-12-03 may show longer Load figures,
+  because those included the set-up. The built-in English test is the
   recording in `backend/app/benchmark_recording/` when one is there, else a sentence read by a
   Windows voice; European Portuguese runs too when CAMÕES is downloaded and a pt-PT voice is
   installed. **Also test on your own recording** adds a recording of yours and the exact text of

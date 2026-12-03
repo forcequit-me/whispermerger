@@ -2,6 +2,7 @@
 
 import json
 import random
+import time
 import wave
 
 import numpy as np
@@ -27,15 +28,17 @@ class _Model:
 def fake(monkeypatch, tmp_path):
     """No voice, no audio decoding, no GPU: each model "hears" what `fake.heard` says, by model name
     or by (name, Whisper language). `fake.spoken` and `fake.loaded` record what was read aloud and
-    which audio files were loaded. No built-in recording unless a test puts one in fake.dir."""
+    which audio files were loaded. `fake.built`: the models this "server" has built (as in
+    transcribe._kept), added by the stub load. No built-in recording unless a test puts one in fake.dir."""
     class F:
-        heard, spoken, loaded = {}, [], []
+        heard, spoken, loaded, built = {}, [], [], set()
         dir = tmp_path / "benchmark_recording"
     monkeypatch.setattr(benchmark, "synthesize", lambda dest, text=benchmark.SENTENCE: F.spoken.append(text) or dest)
     monkeypatch.setattr(benchmark, "synthesize_onecore", lambda dest, text, lang: None)
     monkeypatch.setattr(whisperx, "load_audio", lambda p: F.loaded.append(str(p)) or np.zeros(16000 * 10, dtype=np.float32))
     monkeypatch.setattr(benchmark, "unload_models", lambda: None)
-    monkeypatch.setattr(benchmark, "_load_model", lambda name, *a: _Model(name, F.heard))
+    monkeypatch.setattr(benchmark, "_load_model", lambda name, *a: F.built.add(name) or _Model(name, F.heard))
+    monkeypatch.setattr(benchmark, "model_built", lambda name, *a: name in F.built)
     monkeypatch.setattr(benchmark, "RECORDING_DIR", F.dir)
     return F
 
@@ -114,7 +117,7 @@ def test_without_the_built_in_recording_the_windows_voice_reads_the_sentence(fak
     assert [r["model"] for r in out] == ["small", "medium"] and all(r["test"] == "English" for r in out)
     assert out[0]["wer"] == 0.0 and out[1]["wer"] > 0.8 and "match" not in out[0]
     assert all(r["audio_s"] == 10.0 and r["load_s"] >= 0 and r["speed_x"] > 0 for r in out)
-    assert [s for s in steps if s.startswith("Benchmarking")] == [
+    assert list(dict.fromkeys(s for s in steps if s.startswith("Benchmarking"))) == [   # a set-up repeats its line
         "Benchmarking Whisper small (1/2)", "Benchmarking Whisper medium (2/2)"]
     assert info["tests"] == [{"test": "English", "source": "voice", "said": benchmark.SENTENCE,
                               "language": "en", "language_name": "English"}]
@@ -125,11 +128,49 @@ def test_the_smallest_model_warms_the_gpu_up_untimed_before_the_first_is_timed(f
     loaded twice as slowly and ran half as fast); the smallest model takes that first, untimed, so
     the first model timed compares with the rest."""
     loads, steps = [], []
-    monkeypatch.setattr(benchmark, "_load_model", lambda name, *a: loads.append(name) or _Model(name, fake.heard))
+    monkeypatch.setattr(benchmark, "_load_model",
+                        lambda name, *a: loads.append(name) or fake.built.add(name) or _Model(name, fake.heard))
     out = benchmark.run(lambda f, m: steps.append(m), names=["large-v3", "small", "tiny"])
-    assert loads == ["tiny", "large-v3", "small", "tiny"]
+    assert loads == ["tiny", "large-v3", "large-v3", "small", "small", "tiny"]   # tiny: built by the warm-up
     assert [r["model"] for r in out] == ["large-v3", "small", "tiny"]
     assert steps.index("Warming up the GPU") < steps.index("Benchmarking Whisper large-v3 (1/3)")
+
+
+def test_each_model_is_set_up_once_untimed_so_its_load_is_only_its_weights(fake, monkeypatch):
+    """A model's first load since the server started also builds its object (transcribe._kept), and
+    later loads only read its weights back. So a model not built yet is built once, untimed, before
+    its load is timed: load_s is the same measure in every run and for every model."""
+    loads = []
+
+    def load(name, *a):
+        loads.append(name)
+        if name not in fake.built:                     # the build: slow, and never in load_s
+            time.sleep(0.3)
+            fake.built.add(name)
+        return _Model(name, fake.heard)
+    monkeypatch.setattr(benchmark, "_load_model", load)
+    first = benchmark.run(lambda f, m: None, names=["large-v3", "small", "tiny"])
+    assert loads == ["tiny", "large-v3", "large-v3", "small", "small", "tiny"]
+    loads.clear()
+    second = benchmark.run(lambda f, m: None, names=["large-v3", "small", "tiny"])
+    assert loads == ["tiny", "large-v3", "small", "tiny"]                       # nothing built again
+    assert all(r["load_s"] < 0.2 for r in first + second)
+
+
+def test_a_cancel_after_a_models_set_up_lands_before_its_timed_load(fake, monkeypatch):
+    """The untimed set-up reports to the job's checkpoint, so a Cancel asked meanwhile waits for no
+    more than that one load."""
+    loads, seen = [], []
+    monkeypatch.setattr(benchmark, "_load_model",
+                        lambda name, *a: loads.append(name) or fake.built.add(name) or _Model(name, fake.heard))
+
+    def progress(f, m):
+        seen.append(m)
+        if seen.count("Benchmarking Whisper large-v3 (1/2)") == 2:
+            raise RuntimeError("canceled")             # what the job's checkpoint raises on Cancel
+    with pytest.raises(RuntimeError, match="canceled"):
+        benchmark.run(progress, names=["large-v3", "small"])
+    assert loads == ["small", "large-v3"]              # the warm-up, then large-v3's set-up only
 
 
 def test_the_built_in_recording_is_used_once_both_files_are_there(fake):

@@ -24,7 +24,7 @@ from typing import Callable, Optional
 from . import NO_WINDOW, modelstore
 from .leftovers import owned
 from .transcribe import (BATCH_SIZE, COMPUTE_TYPE, DEVICE, _gpu_turn, _load_model, _transcribe_counted,
-                         choose_language, chunk_progress, language_probs, unload_models)
+                         choose_language, chunk_progress, language_probs, model_built, unload_models)
 
 SENTENCE = ("Let's move the quarterly review to Thursday afternoon, and make sure the budget numbers "
             "are final before then. If anything changes, send me a message and I'll update the calendar.")
@@ -296,8 +296,13 @@ def run(progress: Callable[[float, str], None], names: Optional[list[str]] = Non
             (i + f) / len(names), "Waiting for the current transcription to finish" if waiting else step))
         with chunk_progress(report), _gpu_turn():
             try:
-                # Every model starts unloaded. Its load time is a first build the first time the
-                # server loads it, and from then on only its weights read back (transcribe._kept).
+                # Every model starts unloaded, and its load time is its weights read onto the GPU.
+                # The first load of a model since the server started also builds its object (kept
+                # in transcribe._kept, with its tokenizer and a look online for a newer revision),
+                # so a model not built yet is built here first, untimed, and unloaded again.
+                if not model_built(name, COMPUTE_TYPE, DEVICE):
+                    _load_model(name, COMPUTE_TYPE, DEVICE)
+                    report(0.0)                   # a checkpoint: a Cancel lands before the timed load
                 unload_models()
                 t0 = time.perf_counter()
                 model = _load_model(name, COMPUTE_TYPE, DEVICE)
