@@ -242,6 +242,12 @@ def test_a_model_loaded_again_reuses_its_object(monkeypatch):
         assert other is not first and not first.model.model_is_loaded
         assert t._load_model("tiny", "float16", "cuda").model is first and first.model.model_is_loaded
         assert not other.model.model_is_loaded and [m.name for m in built] == ["tiny", "base"]
+        # Its files gone from where it read them (removed, downloaded again at a newer revision):
+        # the kept object can't read them back, so a new one is built.
+        t.unload_models()
+        first.model.load_model = lambda: (_ for _ in ()).throw(OSError("model.bin is gone"))
+        assert t._load_model("tiny", "float16", "cuda").model is not first
+        assert [m.name for m in built] == ["tiny", "base", "tiny"]
     finally:
         t._load_model.cache_clear()
 

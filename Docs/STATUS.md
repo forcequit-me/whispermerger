@@ -4777,8 +4777,8 @@ The fault seen in "The Benchmark and Batch rows in a real run on the GPU" above:
 Benchmark run, so the batch size of the large models shrank run after run until a restart.
 
 **Cause.** Each CTranslate2 model object (the speech library under faster-whisper) runs on its own
-worker thread, and once it has run, deleting it leaves about 18 MB on the GPU: that thread's CUDA
-state. The amount is the same for tiny and large-v3, for encoding and for decoding, and with both of
+worker thread, and once it has run, deleting it leaves about 18 MB on the GPU (which part of
+CTranslate2 holds them wasn't found, see Not checked). The amount is the same for tiny and large-v3, for encoding and for decoding, and with both of
 CTranslate2's allocators (`cub_caching` and the default here, `cuda_malloc_async`). A model object
 that was loaded but never ran leaves nothing, and the same object unloaded and loaded again leaves
 nothing. `_build_model` made a new object for every load, so every load cost 18 MB until the server
@@ -4802,7 +4802,9 @@ of that model reads them back into the same object (CTranslate2's `load_model`) 
 WhisperX (`load_model(..., model=...)`), which builds the rest of the pipeline as before. The server
 then holds about 18 MB per speech model it has used since it started, and no more: about 300 MB
 after a Benchmark of 17 models, the same as one run cost before, and nothing more after later
-runs. New test in `test_pipeline.py` (fails on the old code).
+runs. If a kept object can't read its weights back (the model was removed and downloaded again at
+a newer revision, so its files are elsewhere), a new object is built for it. New test in
+`test_pipeline.py` (fails on the old code).
 
 **Measured** on a 3080 Ti (12 GB), own server, with no model loaded unless the row says so. Other
 programs held about 0.5 GB of the card during the after runs, and 1.5 to 2.5 GB more during most of
@@ -4833,7 +4835,8 @@ in about 4 s; release-gpu unloaded the speech and word-timing models (4,942 to 6
 `gpu_memory_mb_after` is now the same after every release instead of growing. Nothing Ingest
 calls changed.
 
-**Checked.** 695 tests pass. Standalone experiments, each in a process of its own: load, run and
+**Checked.** 701 tests pass after merging main. The fallback to a new object was added in review
+and is covered by the test only, not run on the GPU. Standalone experiments, each in a process of its own: load, run and
 unload the tiny model six times on one thread, on new threads, and without running; CTranslate2
 alone with each allocator, with encoding only and decoding only, with large-v3, and with one object
 reloaded.
