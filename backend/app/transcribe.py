@@ -113,8 +113,8 @@ def _allow_full_torch_load() -> None:
 # same 7 min clip on a free 3080 Ti, 2026-11-09. Jobs share no GPU lock, so the hard unload only
 # happens when no other thread is mid-transcription; otherwise the old behaviour (drop references).
 _loaded: list = []                 # pipelines _load_model built and hasn't unloaded yet
-# Each CTranslate2 model object that has run leaves about 18 MB on the GPU when it is deleted, its
-# own worker thread's CUDA state, whatever the model's size. With a new object for every load, the
+# Each CTranslate2 model object that has run leaves about 18 MB on the GPU when it is deleted,
+# whatever the model's size (which part of CTranslate2 holds them isn't known). With a new object for every load, the
 # server kept ~320 MB more after each Benchmark run (18 loads) and 36 MB more for each Portugal
 # track with punctuation (two loads), so the batch size shrank run after run (3080 Ti, 2026-12-03).
 # So each speech model's object is built once and kept: unload_model() frees its weights, and the
@@ -184,7 +184,10 @@ def _build_model(model_name: str, compute_type: str, device: str):
     key = (modelstore.model_path(model_name), compute_type, device)
     kept = _kept.get(key)
     if kept is not None and not kept.model.model_is_loaded:
-        kept.model.load_model()
+        try:
+            kept.model.load_model()
+        except Exception:              # its files are no longer where it read them (the model was
+            kept = None                # removed and downloaded again at a newer revision): a new object
     pipe = whisperx.load_model(key[0], device, compute_type=compute_type, model=kept)
     _kept[key] = pipe.model
     # A conversion without preprocessor_config.json gets faster-whisper's 80-band default; large-v3
