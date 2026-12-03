@@ -52,6 +52,9 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   Merge, and Batch: for the whole batch, or per project under "Override output settings") or from
   the command line and MCP (`--no-word-timing`, see below): about half the time per file and no
   word-timing model needed, for the same words with longer lines and no word-level times.
+  Word timing has no percentage of its own: once a track is transcribed, its progress line says
+  `word timing` where the share transcribed was (in Batch, "Track 1 of 2 · Speaker 1 · word
+  timing"). `get-progress` and `get-batch` give the same text in `message`.
   **Portuguese** comes in two: *Portugal* runs on CAMÕES (INESC-ID's large-v3 fine-tune on 425 h
   of European Portuguese, ~35% fewer errors than large-v3 on their benchmark) and *Brazil* on the
   chosen speech model; results are labeled `pt-PT` / `pt-BR`. Whisper can't tell the two apart
@@ -76,8 +79,9 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   **Restart** any finished project or file: while the batch is still running it re-queues to run when
   the GPU frees up; once the batch is done it starts immediately. Caching makes unchanged files
   instant. Single Transcribe/Label jobs are cancelable too.
-- **Pause & resume** — pause the **whole batch** or a **single Transcribe & Merge job** mid-run. The
-  track currently transcribing finishes (its transcription and word timing), then the model is
+- **Pause & resume** — pause the **whole batch**, a **single Transcribe & Merge job** or a
+  **Benchmark** (Pause beside Cancel on its tab) mid-run. The
+  track currently transcribing finishes (its transcription and word timing; a Benchmark: the model being timed), then the model is
   **unloaded from the GPU** (VRAM returns to ~0, so the card is free for other work, and other runs
   take their turn, while you're paused) and the queue halts. A run still waiting for the GPU pauses
   at once; Cancel doesn't wait for the track. **Resume** reloads
@@ -306,7 +310,8 @@ A reload opens the tab you were on (only the tab: recordings, transcripts and ru
   Remove, on tabs of their own: **Speech models** (one line each, grouped Multilingual / English only /
   One language) and **Word-timing models** (a compact grid by language, with its code). A third tab,
   **Benchmark**, is described below. Downloads show progress, can be canceled, and resume where they stopped (also after a
-  dropped connection). **Download all** per section (with total size and free disk space first) and
+  dropped connection). Each of the two tabs says how many of its models are downloaded ("7 of 40
+  downloaded"), on the line of its Download all. **Download all** per section (with total size and free disk space first) and
   **Cancel all**; two download at a time, the rest wait as *queued*, with overall progress and time
   left. Each shows whether it's connecting, downloading or retrying (and why); errors no retry can fix
   (missing file, no access, disk full) fail at once with the reason. A run that needs a missing model
@@ -330,8 +335,13 @@ A reload opens the tab you were on (only the tab: recordings, transcripts and ru
   as words or digits, short forms ("won't", "will not"), titles, accents, "um", "uh" and "hmm" and
   text in brackets don't count either, but British and American spellings do. Every run that timed
   a model goes in the **History** (`backend/tmp/benchmark_history/`, which Clear cache leaves
-  alone), where it can be shown again or removed. A canceled (or failed) Benchmark still shows,
-  and keeps, the models it timed before it stopped. The column the table is sorted by is remembered.
+  alone), where it can be shown again or removed. Each run there names the model with the fewest
+  word errors; when several have that rate, it says how many and names the fastest of them ("17
+  models at 0% · fastest: Whisper tiny.en"). A canceled (or failed) Benchmark still shows,
+  and keeps, the models it timed before it stopped. **Pause**, beside Cancel, stops a Benchmark once the model being timed is done
+  ("Pausing…" until then) and frees the GPU; **Resume** goes on with the next model. A pause or
+  resume from the command line shows on the tab too, and the tab picks up a Benchmark that is
+  already running when the page opens. The column the table is sorted by is remembered.
   While a Benchmark runs, its tab shows the percentage done, so it can be followed from the other
   tabs. Switching tabs doesn't stop a Benchmark or a download. The Models page reopens on the tab that was open.
 

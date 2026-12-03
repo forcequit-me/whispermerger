@@ -22,7 +22,7 @@ from . import modelstore
 from .export import ExportOptions, export_all, export_times
 from .merge import MergeOptions
 from .models import MergedOutput
-from .pipeline import WAITING, PreparedSource, run_merge_pipeline, run_per_file_pipeline
+from .pipeline import WAITING, WORD_TIMING, PreparedSource, run_merge_pipeline, run_per_file_pipeline
 from .jobs import WAITING_ANSWER, canceled_message, fmt_duration
 from .transcribe import asking, cache_tally, holding_gpu_turn, reused_since
 
@@ -404,12 +404,13 @@ def _process_project(
                 _recalc_project(ps)
 
             def on_chunk(i: int, j: int, total_tracks: int, frac: float, waiting: bool = False,
-                         detected: Optional[str] = None) -> None:
+                         detected: Optional[str] = None, aligning: bool = False) -> None:
                 # Moves the row within a track; transcription is 90% of it, word timing the rest.
                 files[i].progress = (j + 0.9 * frac) / max(total_tracks, 1)
                 if detected:                             # what Auto-detect chose stays on the track's line
                     label[i] += f" · {detected}"
-                files[i].message = f"{label[i]} · {WAITING}" if waiting else label[i]
+                files[i].message = (f"{label[i]} · {WAITING}" if waiting else
+                                    f"{label[i]} · {WORD_TIMING}" if aligning else label[i])
                 _recalc_project(ps)
                 # Waiting for the GPU is a checkpoint too (it reports every half second): a pause
                 # or a cancel takes effect now, not after the other run and then this track.

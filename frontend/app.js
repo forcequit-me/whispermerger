@@ -1915,8 +1915,9 @@ window.labelPercents = labelPercents;
 // A running Batch row's line says what is happening now; the row's own percentage is in its heading.
 // The server's line has the track ("track 1/2" on a file, "Transcribing track 1/2" on a project joined
 // into one transcript), the speaker, what Auto-detect chose, and on a joined project the share of the
-// track done; a project's line starts with the name of the file it is on. Here it reads "Track 1 of 2 ·
-// Speaker 1 · 45% transcribed · English 97% sure", anything else (waiting for another run) after it.
+// track done, or "word timing" once the track is transcribed; a project's line starts with the name of
+// the file it is on. Here it reads "Track 1 of 2 · Speaker 1 · 45% transcribed · English 97% sure"
+// ("· word timing" in place of the share), anything else (waiting for another run) after it.
 // A line with no track in it (extracting audio, paused, a question, a download) reads as before.
 // `names`: the project's files; the one its line starts with stays as it is written.
 function batchNow(msg, names = []) {
@@ -1927,11 +1928,12 @@ function batchNow(msg, names = []) {
   if (at < 0 || at + 1 >= parts.length) return labelPercents(capFirst(msg || ""));
   const [, n, of] = parts[at].match(/(\d+)\/(\d+)$/);
   const rest = parts.slice(at + 2);
-  const share = rest.filter((p) => /^\d+%$/.test(p));
-  const other = rest.filter((p) => !/^\d+%$/.test(p));
+  const isStep = (p) => /^\d+%$/.test(p) || p === "word timing";
+  const share = rest.filter(isStep);
+  const other = rest.filter((p) => !isStep(p));
   const lang = other.length && !/^waiting /.test(other[0]) ? [sayCertainty(other.shift())] : [];
   return [...parts.slice(0, at), `Track ${n} of ${of}`, parts[at + 1],
-    ...share.map((p) => `${p} transcribed`), ...lang, ...other].join(" · ");
+    ...share.map((p) => p.endsWith("%") ? `${p} transcribed` : p), ...lang, ...other].join(" · ");
 }
 window.batchNow = batchNow;
 // A running row's own progress, the figure its bar shows, beside its name and chip; "" otherwise. A
@@ -3326,7 +3328,8 @@ function slots(note, note2, first, last) {
   return el("span", { className: "dl" }, note, note2, place(first), place(last));
 }
 
-// One row per section: Download all (what isn't on disk), Cancel all, and progress across the queue.
+// One row per section: how many are downloaded, Download all (what isn't on disk), Cancel all, and
+// progress across the queue.
 // The buttons are built once and their labels updated in place: the 1 s refresh would otherwise
 // swap a button out between mouse-down and mouse-up and the click would be lost.
 function renderGroup(kind, models, free) {
@@ -3337,6 +3340,7 @@ function renderGroup(kind, models, free) {
   const post = (ms, path, what) => Promise.all(ms.map((m) => modelRequest(m, path, "POST", what))).then(refreshModels);
   if (!box.firstChild) {
     box.all = el("button", { className: "ghost" });
+    box.count = el("span", { className: "meta" });
     box.cancel = el("button", { className: "ghost", textContent: "Cancel all" });
     box.meta = el("span", { className: "meta" });
     box.all.onclick = async () => {
@@ -3351,13 +3355,19 @@ function renderGroup(kind, models, free) {
         post(missing, "/download", "download this model");
     };
     box.cancel.onclick = () => post(box.state.active, "/cancel", "cancel the download");
-    box.append(box.all, box.cancel, box.meta);
+    box.append(box.count, box.all, box.cancel, box.meta);
   }
   box.state = { missing, active, free };
+  box.count.textContent = `${group.filter((m) => m.installed).length} of ${group.length} downloaded`;
   const mb = missing.reduce((s, m) => s + m.size_mb, 0);
   box.all.textContent = `Download all (${missing.length} model${missing.length === 1 ? "" : "s"} · ${fmtSize(mb)})`;
+  const had = document.activeElement;
   box.all.style.display = missing.length ? "" : "none";
   box.cancel.style.display = box.meta.style.display = active.length ? "" : "none";
+  // Download all hidden once everything is downloading (or Cancel all once nothing is): the focus
+  // goes to the other one, if it shows.
+  const other = had === box.all ? box.cancel : had === box.cancel ? box.all : null;
+  if (other && had.style.display === "none" && other.style.display !== "none") other.focus({ preventScroll: true });
   if (active.length) {
     const total = active.reduce((s, m) => s + (m.download.total || m.size_mb * 1e6), 0);
     const done = active.reduce((s, m) => s + m.download.done, 0);
@@ -3369,7 +3379,7 @@ function renderGroup(kind, models, free) {
     if (speed >= 5e4) parts.push(`${(speed / 1e6).toFixed(1)} MB/s`, `about ${fmtElapsed((total - done) / speed)} left`);
     box.meta.textContent = parts.join(" · ");
   }
-  box.style.display = missing.length || active.length ? "" : "none";
+  box.style.display = "";
 }
 
 const modelNames = {};   // short name -> display name, for the benchmark table
@@ -3382,9 +3392,24 @@ const speechGroup = (m) => m.info.for_language ? "One language"
 // A downloaded model's name is green; this says so to a screen reader, which doesn't see colour.
 const downloadedText = () => el("span", { className: "sr-only", textContent: " (downloaded)" });
 
+// A model's buttons in both lists, each marked with its model's id by modelActionOf.
+const modelButtons = (id) => [...document.querySelectorAll("#models-whisper button, #models-align button")]
+  .filter((b) => b.dataset.model === id);
+function modelActionOf(m, active) {
+  const act = modelAction(m, active);
+  act.querySelectorAll("button").forEach((b) => (b.dataset.model = m.id));
+  return act;
+}
+
 function renderModels(data) {
   data.models.forEach((m) => { downloadNames[m.id] = m.name; if (m.kind === "whisper") modelNames[m.id.slice(8)] = m.name; });
   const w = $("#models-whisper"), a = $("#models-align");
+  // The lists are rebuilt on every refresh (each second during a download). A model button that has
+  // the focus keeps it: the same button, or else the one now in its place for that model (Download
+  // becomes Cancel), counted from the row's end. Focus anywhere else stays where it is.
+  const had = document.activeElement, id = had?.dataset?.model;
+  const keep = id && (w.contains(had) || a.contains(had))
+    ? { id, text: had.textContent, fromEnd: modelButtons(id).reverse().indexOf(had) } : null;
   w.innerHTML = a.innerHTML = "";
   let group = null;
   for (const m of data.models) {
@@ -3400,7 +3425,7 @@ function renderModels(data) {
       // A download's bar, text and Cancel, and a red sentence, go on a line under the row, and
       // "canceled" goes beside the name: in the row's last cell they would widen that column for
       // every row, and every size would move. The row keeps its two (empty) button places.
-      let act = modelAction(m, data.active);
+      let act = modelActionOf(m, data.active);
       const under = act.classList.contains("dl-live") ? [act] : [...act.querySelectorAll(":scope > .err")];
       const st = act.querySelector(":scope > .st");
       if (under[0] === act) act = slots("", "", "", "");
@@ -3416,15 +3441,13 @@ function renderModels(data) {
         el("span", { className: "mg-name" + (m.installed ? " got" : ""), title: `Word timing for ${lang}` + (m.installed ? " · downloaded" : "") },
           lang, m.installed ? downloadedText() : "", " ", el("span", { className: "meta", textContent: m.info.language })),
         el("span", { className: "size", textContent: fmtSize(m.size_mb) }),
-        modelAction(m, data.active)));
+        modelActionOf(m, data.active)));
     }
   }
-  for (const [kind, id] of [["whisper", "#models-speech-count"], ["align", "#models-align-count"]]) {
-    const of = data.models.filter((m) => m.kind === kind);
-    $(id).textContent = `· ${of.filter((m) => m.installed).length} of ${of.length} downloaded`;
-    // A narrow window hides the count (styles.css); the hover text and the label read out keep it.
-    const tab = $(id).parentElement, label = `${tab.firstChild.textContent.trim()} ${$(id).textContent}`;
-    tab.title = label; tab.setAttribute("aria-label", label);
+  if (keep) {
+    const now = modelButtons(keep.id).filter((b) => !b.disabled);
+    const to = now.find((b) => b.textContent === keep.text) || now[Math.max(0, now.length - 1 - keep.fromEnd)];
+    to?.focus({ preventScroll: true });
   }
 }
 
@@ -3608,32 +3631,60 @@ $("#bench-own-remove").onclick = async () => {
 };
 
 $("#bench-run").onclick = async () => {
-  const run = $("#bench-run"), cancel = $("#bench-cancel"), status = $("#bench-status");
-  const line = $("#bench-progress");
-  // A failed or refused run's sentence shows in the error red; anything else in the usual grey.
-  const fail = (msg) => { status.textContent = msg; status.classList.add("err"); };
+  const status = $("#bench-status");
+  status.classList.remove("err", "done");
+  $("#bench-progress").classList.remove("show");
+  await benchTextSaved();
+  let r;
+  try { r = await fetch("/api/benchmark", { method: "POST" }); }
+  catch { benchFail(failText("start the Benchmark", "the server didn't answer")); return; }
+  if (!r.ok) { benchFail(failText("start the Benchmark", await errorText(r))); return; }
+  followBench((await r.json()).job_id);
+};
+// A failed or refused run's sentence shows in the error red; anything else in the usual grey.
+function benchFail(msg) { $("#bench-status").textContent = msg; $("#bench-status").classList.add("err"); }
+
+// A running Benchmark: its bar, status line, Pause and Cancel, then its results. Also a run already
+// going when the page loads (started before a reload, or from the CLI or MCP).
+async function followBench(job_id) {
+  const run = $("#bench-run"), cancel = $("#bench-cancel"), pause = $("#bench-pause"), status = $("#bench-status");
+  const line = $("#bench-progress"), fail = benchFail;
   // The bar and percent under the buttons, as on Transcribe & Merge; the clock is in the status line.
   const setBar = (frac) => {
     const pct = Math.round((frac || 0) * 100);
     $("#bench-bar").style.width = `${pct}%`;
     $("#bench-pct").textContent = `${pct}%`;
-    $("#models-bench-state").textContent = `· ${pct}%`;   // seen on the tab from the other sub-tabs too
+    $("#models-bench-state").textContent = `· ${pct}%`;   // seen on the tab from the other sub-tabs too
   };
-  status.classList.remove("err", "done");
-  line.classList.remove("show");
-  await benchTextSaved();
-  let r;
-  try { r = await fetch("/api/benchmark", { method: "POST" }); }
-  catch { fail(failText("start the Benchmark", "the server didn't answer")); return; }
-  if (!r.ok) { fail(failText("start the Benchmark", await errorText(r))); return; }
-  const { job_id } = await r.json();
   run.disabled = true; cancel.style.display = ""; cancel.disabled = false;
   setBar(0); line.classList.add("show");
   showError(cancel, "");
+  // Pause and Resume, as on the Batch page. The pause lands when the model being timed is done:
+  // until then "Pausing…", not clickable. A pause or resume from elsewhere shows at the next poll.
+  // `asked` counts Pause and Resume clicks, so a poll sent before one doesn't undo its label.
+  let canceling = false, asking = false, asked = 0;
+  const syncPause = (p) => {
+    if (asking) return;
+    pause.textContent = !p.paused ? "Pause" : p.gpu_freed ? "Resume" : "Pausing…";
+    pause.disabled = canceling || (p.paused && !p.gpu_freed);
+  };
+  pause.style.display = ""; pause.disabled = false; pause.textContent = "Pause";
+  showError(pause, "");
+  pause.onclick = async () => {
+    const resume = pause.textContent === "Resume", was = pause.textContent;
+    asking = true; asked++;
+    pause.disabled = true; pause.textContent = resume ? "Resuming…" : "Pausing…";
+    const what = resume ? "resume the Benchmark" : "pause the Benchmark";
+    if (!await sendControl(`/api/${resume ? "resume" : "pause"}/${job_id}`, what, (msg) => showError(pause, msg))) {
+      pause.disabled = canceling; pause.textContent = was;
+    }
+    asking = false; asked++;
+  };
   cancel.onclick = async () => {
-    cancel.disabled = true;
+    cancel.disabled = canceling = pause.disabled = true;
     if (!await sendControl(`/api/cancel/${job_id}`, "cancel the Benchmark", (msg) => showError(cancel, msg))) {
-      cancel.disabled = false;
+      cancel.disabled = canceling = false;
+      pause.disabled = pause.textContent === "Pausing…";
     }
   };
   let fails = 0;
@@ -3660,15 +3711,19 @@ $("#bench-run").onclick = async () => {
     }
   };
   try {
-    let p;
+    let p, first = true;
     do {
-      await new Promise((res) => setTimeout(res, 700));
+      if (!first) await new Promise((res) => setTimeout(res, 700));   // the first at once: a run found paused shows Resume
+      first = false;
+      const at = asked;
       p = await ask(`/api/progress/${job_id}`);
       if (!p) return;
       setBar(p.progress);
-      status.textContent = capFirst(p.message || p.status) + (p.elapsed ? " · " + fmtElapsed(p.elapsed) : "");
+      if (at === asked) syncPause(p);
+      const now = p.paused && !p.gpu_freed ? "Pausing… (finishing the current model)" : capFirst(p.message || p.status);
+      status.textContent = now + (p.elapsed ? " · " + fmtElapsed(p.elapsed) : "");
     } while (p.status === "queued" || p.status === "running");
-    cancel.style.display = "none";
+    cancel.style.display = pause.style.display = "none";
     // A canceled or failed run still shows the models it timed before it stopped.
     const out = await ask(`/api/benchmark/${job_id}`);
     if (!out) return;
@@ -3684,12 +3739,20 @@ $("#bench-run").onclick = async () => {
     if (p.status === "error") status.classList.add("err");
     showBenchRun(out, false);
   } finally {
-    run.disabled = false; cancel.style.display = "none";
+    run.disabled = false; cancel.style.display = pause.style.display = "none";
     $("#models-bench-state").textContent = "";
     loadBenchRec();                                    // a recording that vanished meanwhile says so
     refreshBenchHistory();
   }
-};
+}
+// A Benchmark already running when the page loads is followed here like one started on it.
+(async () => {
+  try {
+    const r = await fetchTO("/api/gpu");
+    const going = r.ok && (await r.json()).busy_with.find((x) => x.kind === "benchmark");
+    if (going && !$("#bench-run").disabled) followBench(going.id);
+  } catch { /* no server yet: nothing to follow */ }
+})();
 
 // The results table, sorted by a heading: a click sorts each test's rows by that column, a second
 // click reverses it. By default the fewest word errors first and, among equal ones, the fastest.
@@ -3804,7 +3867,9 @@ async function refreshBenchHistory() {
       refreshBenchHistory();
     };
     const ended = { canceled: " (canceled)", error: " (failed)" }[run.status] || "";
-    const best = run.best ? `best: ${benchName(run.best)} · ${pctWer(run.best.wer)}` : "";
+    // Several models at the fewest word errors: the first is only the fastest of them.
+    const best = !run.best ? "" : run.tied > 1 ? `${run.tied} models at ${pctWer(run.best.wer)} · fastest: ${benchName(run.best)}`
+      : `best: ${benchName(run.best)} · ${pctWer(run.best.wer)}`;
     return el("tr", {},
       el("td", { className: "size", textContent: fmtDate(run.date) }),
       el("td", { textContent: run.tests.join(", ") + ended, title: run.recording ? run.recording.path : "" }),
