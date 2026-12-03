@@ -4707,14 +4707,14 @@ the paused per-file project line after the fix in a real run (the test covers th
 page reloaded while a Benchmark runs; the MCP tools (only the CLI, which shares their code); other
 browsers.
 
-## Models tabs centred with the counts inside; focus kept; ties in History; word timing on the row; Pause for the Benchmark (2026-12-03)
+## Models tabs centred, the counts beside Download all; focus kept; ties in History; word timing on the row; Pause for the Benchmark (2026-12-03)
 
 Page tags `app.js?v=93`, `styles.css?v=53`, `labeltrack.js?v=29`.
 
 - **Models tabs.** The three tabs sit in the middle of the panel; the line under them keeps its full
   width. Their labels are "Speech models", "Word-timing models" and "Benchmark" (with "· 41%" while
-  a Benchmark runs). The counts moved into the tabs: "17 of 17 downloaded" and "7 of 40 downloaded"
-  in grey at the start of the line with Download all. That line now shows also when nothing is left
+  a Benchmark runs). The counts left the tab labels: "17 of 17 downloaded" and "7 of 40 downloaded"
+  now show in grey at the start of each tab's Download all line. That line now shows also when nothing is left
   to download, with only the count. The rule that hid the counts at 760 px and narrower, and the
   tabs' hover text and screen-reader label that repeated them, are gone.
 - **Keyboard focus on the Models page.** The lists are rebuilt about once a second while a download
