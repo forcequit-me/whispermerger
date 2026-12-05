@@ -5231,6 +5231,76 @@ tiny, worked with Tab and Enter only (12 Tabs from the top of the page to its Do
 downloads and a first try of check 3 whose script read the word-timing row wrongly (it waited while
 the download above ran to its cut-short end). GPU time was about 1.5 minutes.
 
+## A downloaded model is set up from its files, with no request to Hugging Face (2026-12-05)
+
+The first Benchmark after a server start took 75.4 s on a server with Hugging Face online (17
+speech models, the built-in English and European Portuguese tests), and 65.4 s on 3 December on a
+test server with Hugging Face set to offline (same models, same driver).
+
+**Cause.** The first time a server sets up a speech model, faster-whisper finds the model's files
+by its name, and with Hugging Face online it first asks Hugging Face which revision is current: one
+request per model (`GET /api/models/<repo>/revision/main`). Offline it reads the local copy at once.
+The app never asked for this: it is the library's default, and the app downloads models only
+through the Models page and the runs' own downloads. If a model had a newer revision on Hugging
+Face, that request would also have downloaded it, inside the load, with no progress line or Cancel.
+Word-timing models from Hugging Face (all languages except English, French, German, Spanish and
+Italian, which are torchaudio files) did the same through transformers on every load, with more
+requests. The voice detection model is a file inside WhisperX and needs no network.
+
+**Measured** with copies of four downloaded models (tiny, base, small, distil-small.en, 1.0 GB) in
+an own model folder, an own server on a 3080 Ti, two first Benchmarks per set-up, each after a fresh
+start. The copies' revisions were checked to be Hugging Face's current ones first, so nothing
+downloaded.
+- Each model's request took 0.15 to 0.46 s (0.44 to 0.46 s for the first, which also opens the
+  connection), and 0.16 to 0.95 s in a separate check of the same four. Offline: no request.
+- Each model's first set-up, in seconds, runs a and b:
+
+| Model | Before, online | Before, offline | After, online | After, offline |
+|---|---|---|---|---|
+| small | 0.83, 0.77 | 0.62, 0.60 | 0.67, 0.63 | 0.69, 0.75 |
+| base | 0.41, 0.42 | 0.25, 0.30 | 0.30, 0.29 | 0.28, 0.26 |
+| distil-small.en | 0.62, 0.59 | 0.47, 0.49 | 0.51, 0.45 | 0.57, 0.44 |
+| tiny (first; includes the library's start) | 8.52, 8.46 | 8.54, 7.56 | 7.84, 9.03 | 8.17, 8.93 |
+| Run's elapsed time | 15.7, 15.4 s | 15.3, 14.3 s | 14.7, 15.9 s | 15.5, 15.8 s |
+| Requests to Hugging Face | 4, 4 | 0, 0 | 0, 0 | 0, 0 |
+
+Later runs took 4.0 to 4.5 s in every set-up. With four models the request adds about 0.9 s to a
+run, which is within the run-to-run spread (the two offline runs before the fix differed by 1 s).
+With 17 models, 0.15 to 0.95 s each comes to 2.6 to 16 s, which covers the 10 s measured; the 17
+models weren't run online here, since a server online must not use the main model folder.
+
+The Portuguese word-timing model (CPU, only its small files copied, so that nothing could
+download): loading its processor and settings by name sent 18 to 21 requests and took 3.9 to 5.8 s;
+from its folder, none, in 1.3 s. With Hugging Face unreachable but not set to offline, the first of
+those requests was retried 5 times over about 23 s.
+
+**Fix.** A downloaded speech model is now set up from its files alone (`local_files_only` in
+`transcribe._build_model`). A downloaded Hugging Face word-timing model is loaded from its folder
+(`modelstore.local_dir`, used by `transcribe._load_align`). Every load goes through these two:
+Transcribe & Merge, Batch, Auto-detect's language check, the Benchmark and its warm-up. A model
+that isn't downloaded is found by name and downloaded as before (the runs download it first, with
+their progress line). After the fix, online first Benchmarks sent no request (table above), and
+the Portuguese word-timing model loaded from its folder with every request blocked (46 letters in
+its vocabulary); English still loads its torchaudio file.
+
+**Changed with it.** A model updated on Hugging Face after it was downloaded is no longer fetched
+when it loads; Remove and Download on the Models page get the current revision. If updates are
+wanted, a cheaper way than a request on every load is a "Check for updates" on the Models page that
+asks once per downloaded model and offers a download for each one that changed.
+
+**CLI and MCP.** No command, option, answer or exit code changed. Nothing Ingest calls changed.
+
+**Checked.** 707 tests pass. Two are new in `test_local_model_load.py`: the libraries' own file
+look-up runs against a made-up model folder with every request recorded and refused; a downloaded
+speech model and a downloaded Portuguese word-timing model load with no request, English needs
+none, and a speech model and a Dutch word-timing model that aren't downloaded still go to Hugging
+Face. Both failed before the fix (the request for tiny's revision; a `HEAD` for the Portuguese
+model's `config.json`).
+
+**Not checked:** a first Benchmark online with all 17 models (see above); Portuguese word timing in
+a real transcription on the GPU (the model was loaded on the CPU only); a Benchmark with Hugging
+Face unreachable but not set to offline.
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.
