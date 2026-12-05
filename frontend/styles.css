@@ -498,6 +498,14 @@ table.models .dl-under { display: flex; flex-direction: column; align-items: str
 table.models .dl-under > .dl-live { display: flex; }
 table.models .dl-under > .err { max-width: none; text-align: right; }
 table.models td > .st { float: right; margin-left: 8px; }
+/* A model beside Whisper: its credit on a second, smaller line; the licence's name links to it. */
+table.models .credit { font-size: 11px; margin-top: 2px; }
+table.models .credit a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+table.models .credit a:hover { color: var(--text); }
+/* A language the speech model in use doesn't cover (its tracks use Whisper large-v3): warning colour,
+   in "Languages I use" and in the language dropdowns. */
+.my-langs button.lang-fallback { color: var(--overlap); border-color: var(--overlap); }
+option.lang-fallback { color: var(--overlap); }
 /* On a narrow window the "used for" note may shrink, as it did when the table shared out its width. */
 @media (max-width: 800px) { table.models .dl:not(.dl-live) > .meta:not(.st) { width: auto; } }
 
