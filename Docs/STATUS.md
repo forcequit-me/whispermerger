@@ -5111,13 +5111,18 @@ only while it already knew of a download, so a download that a transcription, a 
 started stayed unseen until a click on a main tab. Now (`pollModels` in `app.js`):
 - While the Models page is the one shown (any of its three sub-tabs), the list is asked every 3 s.
   While something downloads it is asked every 1 s, on any page, as before. On another page with
-  nothing downloading, these checks stop.
-- A 3 s check redraws the lists only when something other than the free disk space changed, so it
-  doesn't take a click, a tooltip or an open dropdown with it. The keyboard focus rule for model
+  nothing downloading, these checks stop. As before, a check that fails during a download drops back
+  to these rules: every 3 s on the Models page, none on another page, even if the download goes on.
+  The checks run whenever the Models tab is selected, also when the browser window is minimised or
+  behind another one.
+- A 3 s check redraws the lists only when something other than the free disk space changed, or when
+  the error line was showing, so it doesn't take a click, a tooltip or an open dropdown with it. The keyboard focus rule for model
   buttons is unchanged (never onto Remove from another button).
 - A check that gets no answer shows the "Couldn't load the model list" line and the page keeps
-  checking, so the line goes away by itself once the server answers. A retry that fails the same way
-  leaves the "Try again" button, and the focus on it, in place.
+  checking, so the line goes away by itself once the server answers. An automatic retry that fails
+  the same way leaves the "Try again" button, and the focus on it, in place; so does a click on it,
+  once the list has loaded at least once. After a server restart, an open Models page asks the new
+  server for the list by itself, so the speech library loads there without a click.
 - A 3 s check whose answer arrives after the list was asked again (after a button click, say) is
   dropped, so an older answer doesn't undo what the click showed.
 
@@ -5129,11 +5134,12 @@ start. A Benchmark already running when the page loads is picked up as before.
 **CLI and MCP.** No change: `run_benchmark` waits for the same answer. Nothing Ingest calls changed.
 
 **Seen, not changed:**
-- With the keyboard focus on a model's Download button, a run that starts downloading that model
-  moves the focus to Cancel (the button now in its place), so Enter would cancel the run's download.
+- With the keyboard focus on a model's Download or Resume button, a run that starts downloading that
+  model moves the focus to Cancel (the button now in its place), so Enter would cancel the run's download.
   This already happened while another download was keeping the list refreshed; now it can happen
   with no other download.
-- The open Models page now adds one request line to `backend/tmp/server.log` every 3 s.
+- The open Models page now adds one request line to `backend/tmp/server.log` every 3 s. The log is
+  only rotated when the server starts and is over 10 MB, so these lines build up while it runs.
 
 **Checked.** `node --check` on `app.js`; 705 tests pass (new `test_models_poll.py` runs the checking
 rules in Node; `test_bench_run_button.py` now also reads the status line). Page tag `app.js?v=95`.
