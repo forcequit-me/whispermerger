@@ -199,3 +199,106 @@ def test_fetch_quits_when_the_server_goes_away(tmp_path):
     proc.stdin.close()                             # the server process ends
     assert proc.wait(timeout=10) == 1
     server.shutdown()
+
+
+class _CutsShort(_SlowRanged):
+    """The first `cuts` GETs state the full remaining length, send 512 KB of it and close the
+    connection (what download.pytorch.org did at 229 of 378 MB); later GETs serve the rest."""
+    cuts = 0
+    seen: list = []
+
+    def do_GET(self):
+        start = int(self.headers["Range"].split("=")[1].rstrip("-")) if self.headers.get("Range") else 0
+        type(self).seen.append(start)
+        if len(type(self).seen) > type(self).cuts:
+            return super().do_GET()
+        self.send_response(206 if start else 200)
+        self.send_header("Content-Length", str(len(PAYLOAD) - start))
+        if start:
+            self.send_header("Content-Range", f"bytes {start}-{len(PAYLOAD) - 1}/{len(PAYLOAD)}")
+        self.end_headers()
+        self.wfile.write(PAYLOAD[start:start + 524288])
+        self.wfile.flush()
+        self.close_connection = True
+
+
+def _serve(handler, cuts):
+    handler.cuts, handler.seen = cuts, []
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def test_fetch_cut_short_keeps_the_part_and_resumes(tmp_path):
+    """A response that ends before its stated length is not a finished file: the .part stays
+    (not renamed to the model's name), and the next fetch asks for the rest and completes."""
+    from app import fetch
+    server = _serve(_CutsShort, cuts=2)                   # the first download and its first resume
+    url, dest = f"http://127.0.0.1:{server.server_port}/m.pt", tmp_path / "m.pt"
+    part = tmp_path / "m.pt.part"
+    with pytest.raises(ConnectionError):
+        fetch.fetch_url(url, str(dest))                   # 200, cut at 512 KB
+    assert not dest.exists() and part.stat().st_size == 524288
+    with pytest.raises(ConnectionError):
+        fetch.fetch_url(url, str(dest))                   # 206 resume, cut again
+    assert not dest.exists() and part.stat().st_size == 2 * 524288
+    fetch.fetch_url(url, str(dest))
+    assert _CutsShort.seen == [0, 524288, 2 * 524288]
+    assert dest.read_bytes() == PAYLOAD and not part.exists()
+    server.shutdown()
+
+
+def test_fetch_without_a_stated_size_keeps_todays_behaviour(tmp_path):
+    """No Content-Length and no size from HEAD: nothing to compare with, so whatever came is kept."""
+    from app import fetch
+
+    class _NoLength(_SlowRanged):
+        def do_GET(self):
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(PAYLOAD[:1000])
+            self.close_connection = True
+
+    server = _serve(_NoLength, cuts=0)
+    dest = tmp_path / "m.pt"
+    fetch.fetch_url(f"http://127.0.0.1:{server.server_port}/m.pt", str(dest))
+    assert dest.read_bytes() == PAYLOAD[:1000]
+    server.shutdown()
+
+
+def test_fetch_checks_the_head_size_when_the_response_has_none(tmp_path):
+    from app import fetch
+
+    class _NoLength(_SlowRanged):
+        def do_GET(self):
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(PAYLOAD[:1000])
+            self.close_connection = True
+
+    server = _serve(_NoLength, cuts=0)
+    dest = tmp_path / "m.pt"
+    with pytest.raises(ConnectionError):
+        fetch.fetch_url(f"http://127.0.0.1:{server.server_port}/m.pt", str(dest), size=len(PAYLOAD))
+    assert not dest.exists()
+    server.shutdown()
+
+
+def test_download_cut_short_is_retried_and_resumed_not_marked_done(tmp_path, monkeypatch):
+    """The Models page went from 60% to "(downloaded)" on a cut-short file. Now it says retrying,
+    resumes from the kept part, and is done only with the whole file."""
+    server = _serve(_CutsShort, cuts=1)
+    monkeypatch.setattr(torch.hub, "get_dir", lambda: str(tmp_path))
+    e = ms.ModelEntry("align:short", "align", "Short test", 2, url=f"http://127.0.0.1:{server.server_port}/m.pt")
+    d = ms.DownloadManager().start(e)
+    notes = []
+    end = time.time() + 30
+    while d.active and time.time() < end:
+        if d.status == "retrying" and d.note not in notes:
+            notes.append(d.note)
+        time.sleep(0.02)
+    assert d.status == "done", d.error
+    assert notes and notes[0].startswith("error: ConnectionError") and notes[0].endswith("retrying (attempt 2)")
+    assert _CutsShort.seen == [0, 524288]                 # resumed from the kept part, not from 0
+    assert e.dest.read_bytes() == PAYLOAD
+    server.shutdown()

@@ -6,7 +6,7 @@ cache, and URL downloads keep a `.part` file and continue with an HTTP Range req
 
 Usage: python -m app.fetch '<json spec>'
   {"kind": "hf", "repo": "...", "files": ["config.json", ...]}
-  {"kind": "url", "url": "...", "dest": "C:/.../file.pt"}
+  {"kind": "url", "url": "...", "dest": "C:/.../file.pt", "size": 377664473}   (size optional)
 """
 
 from __future__ import annotations
@@ -25,7 +25,9 @@ def fetch_hf(repo: str, files: list[str]) -> None:
         hf_hub_download(repo, name)
 
 
-def fetch_url(url: str, dest: str) -> None:
+def fetch_url(url: str, dest: str, size: int = 0) -> None:
+    """`size`: the file's full size from the HEAD request (0 = unknown), used when the response
+    doesn't state its own length."""
     dest_p = Path(dest)
     part = dest_p.with_name(dest_p.name + ".part")
     dest_p.parent.mkdir(parents=True, exist_ok=True)
@@ -33,9 +35,15 @@ def fetch_url(url: str, dest: str) -> None:
     req = urllib.request.Request(url, headers={"Range": f"bytes={have}-"} if have else {})
     with urllib.request.urlopen(req, timeout=60) as resp:
         mode = "ab" if have and resp.status == 206 else "wb"   # server ignored Range -> restart
+        length = resp.headers.get("Content-Length")
+        expected = ((have if mode == "ab" else 0) + int(length)) if length else size
         with open(part, mode) as out:
             while chunk := resp.read(1 << 20):
                 out.write(chunk)
+    # urllib raises nothing when a response ends before its stated length: check it here, or a
+    # cut-short file gets the model's name. The .part stays, and the retry resumes from it.
+    if part.stat().st_size < expected:
+        raise ConnectionError("the server closed the connection before the end of the file")
     part.replace(dest_p)
 
 
@@ -52,4 +60,4 @@ if __name__ == "__main__":
     if spec["kind"] == "hf":
         fetch_hf(spec["repo"], spec["files"])
     else:
-        fetch_url(spec["url"], spec["dest"])
+        fetch_url(spec["url"], spec["dest"], spec.get("size", 0))
