@@ -3507,7 +3507,7 @@ async function refreshModels(idle) {
   renderModels(data);
   renderGroup("whisper", data.models, data.disk_free);
   renderGroup("align", data.models, data.disk_free);
-  annotateLanguages(data.models, data.variants);
+  annotateLanguages(data.models, data.variants, data.active);
   renderMyLanguages(data);
   fillersFromModels(data);
   $("#auto-portuguese").value = data.auto_portuguese || "";
@@ -3544,7 +3544,7 @@ function modelAction(m, active) {
     rm.onclick = () => call("", "DELETE", "remove this model");
     // A one-language model (CAMÕES) is used automatically for its language, not chosen app-wide.
     const use = m.info.for_language ? el("span", { className: "meta", textContent: `used for ${m.info.languages}` })
-      : m.kind === "whisper" && !inUse ? el("button", { className: "ghost", textContent: "Use", title: "make this the speech model every run uses" }) : "";
+      : m.kind !== "align" && !inUse ? el("button", { className: "ghost", textContent: "Use", title: "make this the speech model every run uses" }) : "";
     if (use.tagName === "BUTTON") use.onclick = () => call("/use", "POST", "use this model");
     // The name is green for downloaded (see renderModels); "In use" stands where Use would be.
     const first = use.tagName === "BUTTON" ? use : inUse ? el("span", { className: "ok", textContent: "In use" }) : "";
@@ -3574,7 +3574,8 @@ function slots(note, note2, first, last) {
 // swap a button out between mouse-down and mouse-up and the click would be lost.
 function renderGroup(kind, models, free) {
   const box = $(`#models-${kind}-all`);
-  const group = models.filter((m) => m.kind === kind);
+  // The Speech tab lists the Whisper models and the models beside Whisper ("speech") together.
+  const group = models.filter((m) => m.kind === kind || (kind === "whisper" && m.kind === "speech"));
   const missing = group.filter((m) => !m.installed && !isDownloading(m));
   const active = group.filter(isDownloading);
   const post = (ms, path, what) => Promise.all(ms.map((m) => modelRequest(m, path, "POST", what))).then(refreshModels);
@@ -3626,8 +3627,36 @@ const modelNames = {};   // short name -> display name, for the benchmark table
 const downloadNames = {};   // model id ("align:de") -> display name, for the Shutdown box
 
 // Speech models grouped by what they cover; the catalog is already in this order.
-const speechGroup = (m) => m.info.for_language ? "One language"
+const speechGroup = (m) => m.kind === "speech"
+  ? (m.info.english_only ? "Other engines · English only" : "Other engines · several languages")
+  : m.info.for_language ? "One language"
   : m.info.languages === "English only" ? "English only" : `Multilingual · ${m.info.languages}`;
+
+// Language code -> name, from the word-timing models (filled by renderModels); the browser names
+// the rest. "pt-PT" and "pt-BR" are named by their dropdown option.
+const langNames = {};
+const displayNames = (() => { try { return new Intl.DisplayNames(["en"], { type: "language" }); } catch { return null; } })();
+function langName(code) {
+  if (langNames[code]) return langNames[code];
+  try { return displayNames?.of(code) || code; } catch { return code; }
+}
+
+// The language codes in `codes` that the speech model in use (`model`, from the list) doesn't
+// cover; a run in one of them uses Whisper large-v3 for that track. None with a Whisper model in
+// use. European Portuguese ("pt-PT") always runs on CAMÕES, so it is never one of them.
+function notCovered(model, codes) {
+  if (!model || model.kind !== "speech") return [];
+  return codes.filter((c) => c && c !== "pt-PT" && !model.info.languages.includes(c.split("-")[0]));
+}
+
+// The line under "Languages I use" for those languages (`names`), or "" for none:
+// "Cohere Transcribe doesn't cover Swedish; Swedish recordings use Whisper large-v3."
+function fallbackNote(model, names) {
+  if (!names.length) return "";
+  const list = names.length < 2 ? names[0] : `${names.slice(0, -1).join(", ")} or ${names.at(-1)}`;
+  return `${model} doesn't cover ${list}; ${names.length < 2 ? `${names[0]} recordings use` : "recordings in those languages use"} Whisper large-v3.`;
+}
+window.fallbackNote = fallbackNote;
 
 // A downloaded model's name is green; this says so to a screen reader, which doesn't see colour.
 const downloadedText = () => el("span", { className: "sr-only", textContent: " (downloaded)" });
@@ -3654,6 +3683,7 @@ window.focusAfter = focusAfter;
 
 function renderModels(data) {
   data.models.forEach((m) => { downloadNames[m.id] = m.name; if (m.kind === "whisper") modelNames[m.id.slice(8)] = m.name; });
+  data.models.forEach((m) => { if (m.kind === "align") langNames[m.info.language] = m.name.replace(/ word timing$/, ""); });
   const w = $("#models-whisper"), a = $("#models-align");
   // The lists are rebuilt on every refresh (each second during a download). A model button that has
   // the focus keeps it: the same button, or else the one now in its place for that model (Download
@@ -3664,8 +3694,7 @@ function renderModels(data) {
   w.innerHTML = a.innerHTML = "";
   let group = null;
   for (const m of data.models) {
-    if (m.kind === "speech") continue;   // speech models beside Whisper: not listed on this page yet
-    if (m.kind === "whisper") {
+    if (m.kind === "whisper" || m.kind === "speech") {
       if (speechGroup(m) !== group) {
         group = speechGroup(m);
         w.append(el("tr", { className: "grp" }, el("td", { colSpan: 3, textContent: group })));
@@ -3673,7 +3702,12 @@ function renderModels(data) {
       // One line: name, then accuracy · speed (and the language, for a one-language model).
       // "accuracy" follows a rating ("good accuracy"), not a phrase with a comma ("near CAMÕES, no punctuation").
       const acc = m.info.accuracy.includes(",") ? m.info.accuracy : `${m.info.accuracy} accuracy`;
-      const meta = `${acc} · ${m.info.speed}` + (m.info.for_language ? ` · ${m.info.languages}` : "");
+      // A model beside Whisper: how many languages (their names on hover), and where it runs if not
+      // on the graphics card; its credit goes on a second small line.
+      const other = m.kind === "speech";
+      const langs = other && !m.info.english_only ? m.info.languages : [];
+      const meta = `${acc} · ${m.info.speed}` + (m.info.for_language ? ` · ${m.info.languages}` : "")
+        + (langs.length ? ` · ${langs.length} languages` : "") + (other && m.info.device === "processor" ? " · runs on the processor" : "");
       // A download's bar, text and Cancel, and a red sentence, go on a line under the row, and
       // "canceled" goes beside the name: in the row's last cell they would widen that column for
       // every row, and every size would move. The row keeps its two (empty) button places.
@@ -3683,7 +3717,8 @@ function renderModels(data) {
       if (under[0] === act) act = slots("", "", "", "");
       w.append(el("tr", { className: under.length ? "has-line" : "" }, el("td", {}, el("span", { className: "mname" + (m.installed ? " got" : ""), textContent: m.name,
         title: m.installed ? "Downloaded" : "" }, m.installed ? downloadedText() : ""),
-        el("span", { className: "meta", textContent: meta }), st || ""),
+        el("span", { className: "meta", textContent: meta, title: langs.map(langName).sort().join(", ") }), st || "",
+        other ? credit(m.info) : ""),
         el("td", { className: "size", textContent: fmtSize(m.size_mb) }),
         el("td", { className: "act" }, act)));
       if (under.length) w.append(el("tr", { className: "dl-line" }, el("td", { colSpan: 3 }, el("div", { className: "dl-under" }, ...under))));
@@ -3702,6 +3737,14 @@ function renderModels(data) {
   }
 }
 
+// A model beside Whisper's credit line ("NVIDIA · CC BY 4.0 · 8-bit conversion by handy-computer"),
+// its licence's name a link to the licence.
+function credit(info) {
+  const parts = info.credit.split(" · ").map((p) => p === info.licence
+    ? el("a", { href: info.licence_url, target: "_blank", rel: "noopener", textContent: p }) : p);
+  return el("div", { className: "meta credit" }, ...parts.flatMap((p, i) => (i ? [" · ", p] : [p])));
+}
+
 // Speech / Word-timing / Benchmark sub-tabs. Only visibility changes, so downloads and a Benchmark
 // keep their live progress. The open one is remembered like the main tab (Speech, the default, isn't stored).
 const MODELS_SUBS = { speech: "#models-speech", align: "#models-alignp", bench: "#models-benchp" };
@@ -3718,18 +3761,22 @@ document.querySelectorAll("#models-subtabs .subtab").forEach((b) => {
 });
 if (MODELS_SUBS[SAVED.modelsTab]) showModelsSub(SAVED.modelsTab);
 
-// Language dropdowns say up front when picking a language means a download (and how big).
-function annotateLanguages(models, variants = {}) {
+// Language dropdowns say up front when picking a language means a download (and how big), and,
+// with a model beside Whisper in use, which languages it doesn't cover: those use Whisper large-v3
+// (the option in the warning colour, the note after its name).
+function annotateLanguages(models, variants = {}, active = "") {
   const byId = Object.fromEntries(models.map((m) => [m.id, m]));
   for (const sel of LANG_SELECTS) {
     for (const o of $(sel)?.options || []) {
       if (!o.value) continue;
       o.dataset.base ||= o.textContent;
+      const fallback = notCovered(byId[active], [o.value]).length > 0;
       // a plain language needs its word-timing model; a variant (pt-PT) may also need its speech model
-      const need = (variants[o.value] || [`align:${o.value}`]).map((id) => byId[id])
-        .filter((m) => m && !m.installed && !isDownloading(m));
+      const need = [...(variants[o.value] || [`align:${o.value}`]), ...(fallback ? ["whisper:large-v3"] : [])]
+        .map((id) => byId[id]).filter((m) => m && !m.installed && !isDownloading(m));
       const mb = need.reduce((n, m) => n + m.size_mb, 0);
-      o.textContent = mb ? `${o.dataset.base} · ${fmtSize(mb)} download` : o.dataset.base;
+      o.textContent = o.dataset.base + (fallback ? " · uses Whisper large-v3" : "") + (mb ? ` · ${fmtSize(mb)} download` : "");
+      o.classList.toggle("lang-fallback", fallback);
     }
   }
 }
@@ -3737,10 +3784,16 @@ function annotateLanguages(models, variants = {}) {
 // "Languages I use": a button per language (click to remove) and a dropdown to add one, from
 // every language that has a word-timing model. Rebuilt only when the list changes, so the 1 s
 // refresh during downloads doesn't close the dropdown.
+// With a model beside Whisper in use, a language it doesn't cover shows in the warning colour, and
+// a line under the list says those recordings use Whisper large-v3.
 function renderMyLanguages(data) {
   const mine = data.my_languages || [], box = $("#my-languages"), add = $("#my-languages-add");
-  if (box.dataset.sig === mine.join(",") && add.options.length) return;
-  box.dataset.sig = mine.join(",");
+  const model = data.models.find((m) => m.id === data.active);
+  // Portuguese, when Auto-detect treats it as Portugal's, runs on CAMÕES whatever is in use.
+  const off = notCovered(model, mine.map((c) => (c === "pt" && data.auto_portuguese === "pt-PT" ? "pt-PT" : c)));
+  const sig = [mine.join(","), data.active, data.auto_portuguese].join("|");
+  if (box.dataset.sig === sig && add.options.length) return;
+  box.dataset.sig = sig;
   const names = Object.fromEntries(data.models.filter((m) => m.kind === "align")
     .map((m) => [m.info.language, m.name.replace(/ word timing$/, "")]));
   const save = async (value) => {
@@ -3750,9 +3803,11 @@ function renderMyLanguages(data) {
   };
   box.innerHTML = add.innerHTML = "";
   box.append(...mine.map((c) => Object.assign(
-    el("button", { className: "ghost", textContent: `${names[c] || c} ×`, title: "remove from the languages I use" }),
+    el("button", { className: "ghost" + (off.includes(c) ? " lang-fallback" : ""), textContent: `${names[c] || c} ×`,
+      title: "remove from the languages I use" + (off.includes(c) ? ` · ${model.name} doesn't cover it` : "") }),
     { onclick: () => save(mine.filter((x) => x !== c)) })));
   if (!mine.length) box.append(el("span", { className: "muted", textContent: "none chosen: Auto-detect accepts any language" }));
+  $("#my-languages-note").textContent = fallbackNote(model?.name, off.map((c) => names[c] || langName(c)));
   add.append(el("option", { value: "", textContent: "Add a language…" }),
     ...Object.entries(names).filter(([c]) => !mine.includes(c))
       .map(([c, n]) => el("option", { value: c, textContent: n })));
