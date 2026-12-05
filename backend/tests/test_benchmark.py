@@ -30,12 +30,12 @@ def fake(monkeypatch, tmp_path):
     or by (name, Whisper language). `fake.spoken` and `fake.loaded` record what was read aloud and
     which audio files were loaded. `fake.built`: the models this "server" has built (as in
     transcribe._kept), added by the stub load. No built-in recording unless a test puts one in fake.dir.
-    `fake.card`: the graphics card's used memory in MB, as the sampler reads it (a test may change it)."""
+    `fake.card`: the server process's graphics memory in MB, as the sampler reads it (a test may change it)."""
     class F:
         heard, spoken, loaded, built = {}, [], [], set()
         dir = tmp_path / "benchmark_recording"
         card = [3000.0]
-    monkeypatch.setattr(benchmark, "_card_used_mb", lambda: F.card[0])
+    monkeypatch.setattr(benchmark, "_process_used_mb", lambda: F.card[0])
     monkeypatch.setattr(benchmark, "synthesize", lambda dest, text=benchmark.SENTENCE: F.spoken.append(text) or dest)
     monkeypatch.setattr(benchmark, "synthesize_onecore", lambda dest, text, lang: None)
     monkeypatch.setattr(whisperx, "load_audio", lambda p: F.loaded.append(str(p)) or np.zeros(16000 * 10, dtype=np.float32))
@@ -177,7 +177,7 @@ def test_a_cancel_after_a_models_set_up_lands_before_its_timed_load(fake, monkey
 
 
 def test_each_row_says_how_much_graphics_memory_the_model_took(fake, monkeypatch):
-    """gpu_mb: the most the card's used memory rose above where it was just before the timed load,
+    """gpu_mb: the most the server process's graphics memory rose above where it was just before the timed load,
     while the model loaded and transcribed. A rise that lasts 0.15 s during the transcription is caught."""
     class Spiky(_Model):
         def transcribe(self, audio, batch_size, language):
@@ -226,14 +226,37 @@ def test_a_model_with_two_tests_has_one_figure_the_most_it_used(fake, monkeypatc
 
 
 def test_without_a_graphics_card_reading_gpu_mb_is_null(fake, monkeypatch):
-    monkeypatch.setattr(benchmark, "_card_used_mb", lambda: None)
+    monkeypatch.setattr(benchmark, "_process_used_mb", lambda: None)
     out = benchmark.run(lambda f, m: None, names=["small"])
     assert out[0]["gpu_mb"] is None and out[0]["load_s"] >= 0
 
 
+def test_the_reading_is_the_process_counter_in_mb_not_the_whole_card(monkeypatch):
+    """The process's own counter (MiB) converted to MB of 1,000,000 bytes; torch's whole-card reading,
+    which counts other programs once the card is nearly full, is never asked."""
+    import torch
+    monkeypatch.setattr(benchmark, "_has_cuda", lambda: True)
+    monkeypatch.setattr(torch.cuda, "mem_get_info", lambda *a: pytest.fail("whole-card reading used"))
+    counter = [1000]
+    monkeypatch.setattr(benchmark, "gpu_memory_mb", lambda: counter[0])
+    assert benchmark._process_used_mb() == pytest.approx(1048.576)
+    peak = benchmark._PeakMemory()
+    counter[0] = 1000 + 4336                           # large-v3's rise; another program's 4 GB isn't in it
+    peak.stop()
+    assert peak.rise() == 4547
+    monkeypatch.setattr(benchmark, "gpu_memory_mb", lambda: None)
+    assert benchmark._process_used_mb() is None
+
+
+def test_without_cuda_the_reading_is_none(monkeypatch):
+    monkeypatch.setattr(benchmark, "_has_cuda", lambda: False)
+    monkeypatch.setattr(benchmark, "gpu_memory_mb", lambda: 0)
+    assert benchmark._process_used_mb() is None
+
+
 def test_the_sampler_reads_the_card_ten_or_more_times_a_second(monkeypatch):
     reads = []
-    monkeypatch.setattr(benchmark, "_card_used_mb", lambda: reads.append(time.perf_counter()) or 100.0)
+    monkeypatch.setattr(benchmark, "_process_used_mb", lambda: reads.append(time.perf_counter()) or 100.0)
     peak = benchmark._PeakMemory()
     time.sleep(0.5)
     peak.stop()
