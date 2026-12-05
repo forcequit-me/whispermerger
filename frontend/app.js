@@ -3240,30 +3240,56 @@ function updateBatchFile(row, f, pidx, fidx, id, btn, ended) {
 // Models tab — what's on disk, downloads (progress + Cancel, resumable), removal
 // =======================================================================================
 const LANG_SELECTS = ["#opt-language", "#batch-language", "#label-language"];
-let modelsPoll = null;
+// modelsAsked counts the requests for the list; modelsDrawn is the list on screen, as text.
+let modelsPoll = null, modelsAsked = 0, modelsDrawn = "";
 
 const fmtSize = (mb) => (mb >= 1000 ? `${(mb / 1000).toFixed(1)} GB` : `${mb} MB`);
 const isDownloading = (m) => !!(m.download && m.download.active);   // queued, connecting, downloading or retrying
 
-async function refreshModels() {
+// When the list is asked again: each second while something downloads, for live progress. Otherwise
+// every few seconds while the Models page is the one shown, so a download that a run starts (here, or
+// from the CLI or MCP) appears on it.
+const MODELS_IDLE_MS = 3000;
+function pollModels(downloading) {
+  const shown = () => $("#tab-models").classList.contains("active");
+  clearTimeout(modelsPoll);
+  if (downloading) modelsPoll = setTimeout(refreshModels, 1000);
+  else if (shown()) modelsPoll = setTimeout(() => { if (shown()) refreshModels(true); }, MODELS_IDLE_MS);
+}
+
+// `idle` (true only from the timer above): a check that redraws nothing when nothing changed, so it
+// doesn't take a click, a tooltip or an open dropdown with it.
+async function refreshModels(idle) {
   let data;
   const load = $("#models-load");
+  const at = ++modelsAsked;
   // Until the list has loaded once, say so: the first call takes about 10 s.
-  if (!$("#models-whisper").rows.length) { load.className = "muted"; load.replaceChildren("Loading models…"); load.style.display = ""; }
+  if (idle !== true && !$("#models-whisper").rows.length) { load.className = "muted"; load.replaceChildren("Loading models…"); load.style.display = ""; }
   // first call loads the speech library on the server (~10 s), hence the long timeout
   let why = "";
   try {
     const r = await fetchTO("/api/models", {}, 60000);
     if (r.ok) data = await r.json(); else why = await errorText(r);
   } catch { why = "the server didn't answer"; }
+  if (idle === true && at !== modelsAsked) return;     // asked again since: this answer may be older
   if (!data) {
-    const again = el("button", { className: "ghost", textContent: "Try again" });
-    again.onclick = refreshModels;
-    load.className = "err"; load.replaceChildren(`Couldn't load the model list: ${why}. `, again);
-    load.style.display = "";
+    const text = `Couldn't load the model list: ${why}. `;
+    // Built once: a check that fails the same way leaves "Try again", and the focus on it, alone.
+    if (load.style.display === "none" || load.firstChild?.textContent !== text) {
+      const again = el("button", { className: "ghost", textContent: "Try again" });
+      again.onclick = refreshModels;
+      load.className = "err"; load.replaceChildren(text, again);
+      load.style.display = "";
+    }
+    pollModels(false);
     return;
   }
+  const shownError = load.style.display !== "none";
   load.style.display = "none";
+  // Free disk space moves all the time and isn't drawn: not a change.
+  const list = JSON.stringify({ ...data, disk_free: 0 });
+  if (idle === true && !shownError && list === modelsDrawn) return pollModels(false);
+  modelsDrawn = list;
   renderModels(data);
   renderGroup("whisper", data.models, data.disk_free);
   renderGroup("align", data.models, data.disk_free);
@@ -3271,8 +3297,7 @@ async function refreshModels() {
   renderMyLanguages(data);
   $("#auto-portuguese").value = data.auto_portuguese || "";
   $("#pt-punctuation").checked = !!data.pt_punctuation;
-  clearTimeout(modelsPoll);
-  if (data.models.some(isDownloading)) modelsPoll = setTimeout(refreshModels, 1000);   // live progress
+  pollModels(data.models.some(isDownloading));
 }
 
 // A refused model button's sentence, by model id. The lists are rebuilt on every refresh, so the
@@ -3646,6 +3671,7 @@ $("#bench-run").onclick = async () => {
   // to load before the server answers, and a second click meanwhile started a second Benchmark.
   run.disabled = true;
   status.classList.remove("err", "done");
+  status.textContent = "Starting…";   // until followBench or a failure says more
   $("#bench-progress").classList.remove("show");
   await benchTextSaved();
   let r;
