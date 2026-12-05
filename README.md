@@ -331,7 +331,13 @@ A reload opens the tab you were on (only the tab: recordings, transcripts and ru
   model's weights onto the GPU and set up its voice detection. A model the server hasn't loaded since it started is first set up
   untimed, so the first Benchmark after a start takes longer in all, but its Load figures compare
   with every later run. Runs in the History from before 2026-12-03 may show longer Load figures,
-  because those included the set-up. The built-in English test is the
+  because those included the set-up. **GPU memory** is the graphics memory the model used: the
+  most the card's used memory rose above its level just before the model loaded, while the model
+  loaded and transcribed. It is read 50 times a second for the whole card, because Windows doesn't
+  report one program's own use. So another program taking or freeing graphics memory meanwhile
+  changes the figure, and a transcription shorter than a tenth of a second may read low. Runs in the
+  History from before 2026-12-05 show a dash there. `get-benchmark` gives it per test and model as
+  `gpu_mb`, in MB, beside `load_s`; it is null for those older runs and without a CUDA card. The built-in English test is the
   recording in `backend/app/benchmark_recording/` when one is there, else a sentence read by a
   Windows voice; European Portuguese runs too when CAMÕES is downloaded and a pt-PT voice is
   installed. **Also test on your own recording** adds a recording of yours and the exact text of
