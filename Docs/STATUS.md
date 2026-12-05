@@ -5231,6 +5231,44 @@ tiny, worked with Tab and Enter only (12 Tabs from the top of the page to its Do
 downloads and a first try of check 3 whose script read the word-timing row wrongly (it waited while
 the download above ran to its cut-short end). GPU time was about 1.5 minutes.
 
+## A word-timing download cut short by the server is resumed, not counted as downloaded (2026-12-05)
+
+**The fault** (seen earlier today, see "Seen, not changed" in the section above): the server stopped
+sending the English word-timing model at 229 of 378 MB, and the Models page went from "60% of
+378 MB" to "English (downloaded)". The file can't be read, so a run that needs it would fail.
+
+**The cause, confirmed:** the five word-timing models from torchaudio's server (English, French,
+German, Spanish, Italian) are fetched by `fetch_url` in `backend/app/fetch.py`. It reads until the
+connection ends and then gives the `.part` file the model's name. Python's `urllib` raises no error
+when a response ends before the length the server stated: its read code has a comment saying it
+ideally would, but doesn't, to stay compatible. So the fetch ended without an error, and the app
+found the file in place and called it downloaded. Hugging Face downloads were never affected; they
+check their own sizes.
+
+**The fix:** `fetch_url` now compares the size of the `.part` file with the size the server stated:
+the response's own length (added to the kept part when the server resumes it), or, if the response
+states none, the size from the `HEAD` request the app already makes before each download. A shorter
+file keeps its `.part` name and the fetch ends with an error, which the existing retry treats like
+any dropped connection: the row reads "error: ConnectionError: the server closed the connection
+before the end of the file, retrying (attempt 2)" and the next attempt asks the server for the rest.
+A server that keeps cutting the file without sending any new bytes ends in an error after 4 tries,
+as before. When no size is known at all, the file is kept as it is today.
+
+**What was checked:** four new tests in `backend/tests/test_modelstore.py`, each with a local test
+server that states the full length, sends 512 KB and closes the connection. Before the fix the
+cut-short file got the model's name and the download ended "done" without a retry; now the `.part`
+stays, a resumed request cut short again is caught too, the next request resumes from the kept part
+and the finished file matches byte for byte, and the download row says "retrying" before "done". A
+response with no stated size is still kept as it is, and the size from `HEAD` is used when the
+response states none. Full test suite without the GPU: 709 passed. No real download was made.
+
+**Not changed:** a file cut short before this fix still counts as downloaded; Remove and Download
+on the Models page replaces it. The app only checks that the file exists. A cheap check would be
+that the file opens as a zip file (the format these model files are saved in; it reads only the end
+of the file, under 1 ms): three of the five complete files (English, French, Spanish) were checked
+and are zip files, German and Italian were not on hand. It isn't built because it ties "downloaded"
+to the file format and the download tests' fake model files would need to become zip files.
+
 ## A downloaded model is set up from its files, with no request to Hugging Face (2026-12-05)
 
 The first Benchmark after a server start took 75.4 s on a server with Hugging Face online (17
