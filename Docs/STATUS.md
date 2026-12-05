@@ -5855,7 +5855,7 @@ loading the processor. Whole suite: 747 pass, exit code 0.
 page or the server's `run_benchmark`, which use the same `benchmark.run`; LM Studio itself as the
 other program (the stand-in was a PyTorch process).
 
-## 2026-12-05: Engine worker for the speech models beside Whisper
+## Engine worker for the speech models beside Whisper (2026-12-05)
 
 The 12 speech models beside Whisper can now run, in a worker process of their own. Nothing in a
 transcription uses them yet: the pipeline, Use and Benchmark are later pieces, and Use on a
@@ -5944,7 +5944,7 @@ parliament speech for pt), compared with the language round's text:
   watch had read the free memory, and said "an unknown amount is free". The run now waits for the
   watch, and the test checks it.
 
-Whole suite: see the merge commit.
+Whole suite after merging main: 797 pass, exit code 0.
 
 **Not checked:** a true cold start (empty file and shader caches); batch fitting with LM Studio
 itself holding memory (a PyTorch process stood in); group sizes 2, 3, 5, 6 and 7 for the models
