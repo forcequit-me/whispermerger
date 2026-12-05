@@ -299,7 +299,7 @@ def run(progress: Callable[[float, str], None], names: Optional[list[str]] = Non
                 # Every model starts unloaded, and its load time is its weights read onto the GPU
                 # (and the rest of the pipeline, its voice detection, built as on every load).
                 # The first load of a model since the server started also builds its object (kept
-                # in transcribe._kept, with its tokenizer and a look online for a newer revision),
+                # in transcribe._kept, with its tokenizer, read from its files on disk),
                 # so a model not built yet is built here first, untimed, and unloaded again.
                 if not model_built(name, COMPUTE_TYPE, DEVICE):
                     _load_model(name, COMPUTE_TYPE, DEVICE)
