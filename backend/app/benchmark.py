@@ -25,7 +25,8 @@ from typing import Callable, Optional
 from . import NO_WINDOW, modelstore
 from .leftovers import owned
 from .transcribe import (BATCH_SIZE, COMPUTE_TYPE, DEVICE, _gpu_turn, _load_model, _transcribe_counted,
-                         choose_language, chunk_progress, language_probs, model_built, unload_models)
+                         choose_language, chunk_progress, gpu_memory_mb, language_probs, model_built,
+                         unload_models)
 
 SENTENCE = ("Let's move the quarterly review to Thursday afternoon, and make sure the budget numbers "
             "are final before then. If anything changes, send me a message and I'll update the calendar.")
@@ -244,31 +245,38 @@ def _can_detect(name: str) -> bool:
 SAMPLE_S = 0.02     # 50 reads a second: a rise that lasts 0.1 s is read about five times
 
 
-def _card_used_mb() -> Optional[float]:
-    """The graphics memory in use as PyTorch reads it (torch.cuda.mem_get_info), in MB (1,000,000 bytes,
-    like the Models page's sizes; nvidia-smi and Task Manager count MiB, about 5% less). On a Windows
-    display card this is the server process's own memory plus a fixed amount, without other programs'
-    memory while the card has room: another program taking 2 or 3 GB during large-v3's turn left the
-    figure as it was. Once the card is nearly full it counts theirs too: with 4 GB taken (about 9.7 of
-    12 GB in use) large-v3 read 9,388 MB instead of 4,547 (2026-12-05). None without a CUDA card."""
+def _process_used_mb() -> Optional[float]:
+    """The graphics memory this process (the server, which runs the model) holds, in MB (1,000,000
+    bytes, like the Models page's sizes): Windows' "GPU Process Memory" counter, read by
+    transcribe.gpu_memory_mb() in MiB and converted (1 MiB = 1.048576 MB). It counts only this
+    process, so other programs on the card don't change it, whether the card has room or is nearly
+    full. Until 2026-12-05 the Benchmark read the card's used memory with torch.cuda.mem_get_info()
+    instead, which counted other programs too once the card was nearly full (large-v3 read 9,388 MB
+    instead of 4,547 with another program holding 4 GB). None without a CUDA card or where the
+    counter can't be read."""
+    if not _has_cuda():
+        return None
+    mib = gpu_memory_mb()
+    return None if mib is None else mib * 1.048576
+
+
+@lru_cache(maxsize=1)
+def _has_cuda() -> bool:
     try:
         import torch
-        if not torch.cuda.is_available():
-            return None
-        free, total = torch.cuda.mem_get_info()
-        return (total - free) / 1e6
+        return torch.cuda.is_available()
     except Exception:
-        return None
+        return False
 
 
 class _PeakMemory:
-    """How far the server's graphics memory (see _card_used_mb) rises above where it is when this
-    starts: a small thread reads it every SAMPLE_S (one driver call, so the timings it runs beside stay
-    as they were). Other programs' memory doesn't count unless the card is nearly full, and a rise
-    shorter than SAMPLE_S can be missed."""
+    """How far the server's own graphics memory (see _process_used_mb) rises above where it is when
+    this starts: a small thread reads it every SAMPLE_S (one counter read of about 1 ms, so the
+    timings it runs beside stay as they were). Other programs' memory doesn't count, and a rise shorter
+    than SAMPLE_S can be missed."""
 
     def __init__(self):
-        self.base = _card_used_mb()
+        self.base = _process_used_mb()
         self.peak = self.base
         self._lock = threading.Lock()
         self._stop = threading.Event()
@@ -282,7 +290,7 @@ class _PeakMemory:
             self._read()
 
     def _read(self) -> None:
-        used = _card_used_mb()
+        used = _process_used_mb()
         if used is not None:
             with self._lock:
                 self.peak = max(self.peak, used)
