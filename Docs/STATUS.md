@@ -5352,9 +5352,12 @@ unloaded), `benchmark._PeakMemory` reads the card's used memory with `torch.cuda
 and starts a small thread that reads it again every 20 ms (50 times a second). The figure is the
 highest reading above that first one while the model loads and runs all its tests, in whole MB of
 1,000,000 bytes, like the Models page's sizes. A model that runs two tests gets one figure, the same
-on each of its rows. Limits: the reading covers the whole card (Windows has a per-program counter,
-`\GPU Process Memory(*)\Dedicated Usage`, which this doesn't use), so another program taking or
-freeing graphics memory during a model's turn changes it; a rise shorter than 20 ms can be missed.
+on each of its rows. Limits: the reading is the server process's own memory (corrected later the same
+day: this said it covered the whole card). Another program taking or freeing graphics memory during a
+model's turn doesn't change it while the card has room, but once the card is nearly full it does, and
+the figure reads too high (see "The batch size sees other programs' graphics memory" below). Windows
+has a per-program counter, `\GPU Process Memory(*)\Dedicated Usage`, which this doesn't use. A rise
+shorter than 20 ms can be missed.
 It covers the speech model and its voice detection only: the Benchmark loads no word-timing or
 speaker model, so a full transcription can need more. When free graphics memory is short the app
 lowers the batch size (16 by default), and the same model then reads lower.
@@ -5429,7 +5432,8 @@ per-test version, passes now); 716 tests pass. The page and the figures in MB we
 the card after the change.
 
 **Not checked:** a recording of the person's own in the Benchmark on the card (the test above covers
-it without one); a run with another program loading a model mid-run (the figure would include it).
+it without one). A run with another program taking memory mid-run was checked later the same day
+(see below): the figure leaves it out while the card has room.
 At 700 px and narrower the table was already wider than the window before this change (695 px);
 with the column it is 716 px.
 
@@ -5618,6 +5622,98 @@ Models list's first request: the speech library's import of `Wav2Vec2ForCTC` fai
 request worked. It didn't happen with the same requests sent from the command line, nor in three
 shorter browser runs (two on `main`, one on this branch), and the code it fails in isn't touched
 here, so the cause is unknown. The Models tab's next refresh loaded the list.
+
+## The batch size sees other programs' graphics memory; the Benchmark's figure described as it is (2026-12-05)
+
+**The finding.** A spike the same day (section S3 of the engine spike's notes) found that on this
+machine (3080 Ti 12 GB, Windows, driver 621.47) PyTorch's free-memory reading,
+`torch.cuda.mem_get_info()`, counts only the calling process until the card is nearly full. It also
+found that running out of graphics memory raises no error: Windows moves the overflow into system
+memory and the run slows down. The app picks its batch size from that reading (`transcribe._fit_batch`,
+once per speech-model load), so it couldn't see LM Studio or another program holding memory, while
+`Startup.bat` and the README said the app uses less when other apps hold GPU memory.
+
+**Reproduced.** A stand-in Python process took 2 to 6 GB of graphics memory with PyTorch and touched
+all of it 5 times a second, as a working program would. Own server on port 8789 with its own upload,
+temp, settings, cache and history folders; large-v3 read from the downloaded models with Hugging Face
+offline; a 10-minute English track (mono, 16 kHz) transcribed with word timing, three times per
+server start, the cache cleared before each. Times are the job's `elapsed`; run 1 includes the
+model's load. Shared memory is the highest `\GPU Adapter Memory(*)\Shared Usage` (Windows' counter,
+read once a second) above its first reading: it rose 9 MiB in a minute with no run, and about 100 MiB
+in a run that didn't spill.
+
+| Code | Other program holds | Batch | Run 1 | Run 2 | Run 3 | Shared memory | Card peak |
+|---|---|---|---|---|---|---|---|
+| Before | nothing | 14 | 31.0 s | 13.6 s | not run | not read | not read |
+| Before | 3 GB, in use | 14 | 248.3 s | 28.0 s | 41.3 s | +937 MiB (spilled) | 12,009 MiB |
+| After | nothing | 15 | 26.8 s | 14.0 s | 13.3 s | +125 MiB | 10,049 MiB |
+| After | 3 GB, in use | 6 | 28.5 s | 15.5 s | 15.4 s | +86 MiB | 10,969 MiB |
+
+- Before the fix with 3 GB held, the run was 2 to 3 times slower (run 1, with the load, 248 s against 31 s) and Windows moved
+  0.9 GB into system memory. After it, the batch drops to 6 and the run is 14% slower than on a free
+  card, with no spill.
+- On a free card the fix picked 15 where the old code picked 14: at that start the desktop and
+  other programs held 1.0 GB against 1.2 GB at the earlier one, and the whole-card reading follows
+  that, where PyTorch's doesn't. 15 ran as fast as 14 and didn't spill (peak 10.0 of 12 GB). At the
+  1.2 GB the first reading saw, the new code gives 14, the same as before.
+- A stand-in that held memory without touching it didn't slow the old code: Windows moves an idle
+  program's memory out instead (2 GB: batch 14, 26.9 and 17.9 s; 3 GB: batch 14, 30.8 and 13.6 s).
+  A program at work, like LM Studio answering, keeps its memory on the card.
+- The two readings side by side, large-v3 loaded in a script (GB free, PyTorch against nvidia-smi):
+  nothing held 7.60 against 7.32; 2 GB held 7.60 against 4.93; 4 GB held 2.91 against 2.55; 6 GB held
+  3.18 against 0.73. So PyTorch starts to count other programs somewhere between 7.6 and 9.9 GB of the
+  card in use, and at 4 and 6 GB held the old code already picked a small batch (1 and 2).
+
+**What changed.** `_fit_batch` takes the whole card's free memory from one call,
+`nvidia-smi --id=GPU-<uuid> --query-gpu=memory.used,memory.total` (`transcribe._card_free_gb`, the
+card picked by PyTorch's device UUID), 41 to 45 ms once per model load. NVML from Python (`pynvml`)
+isn't installed in the app's `.venv`, so this adds no dependency. The margin went from 0.9 to 0.6 GB:
+the 0.3 GB it kept for the desktop and other programs is now inside the reading (on the free card
+nvidia-smi read 0.28 GB less free than PyTorch), and the other 0.6 GB is the speech model's growth on
+its first run, as before. Where nvidia-smi can't be read (missing, an error, no answer within 10 s, or
+an answer that isn't two numbers), PyTorch's reading less 0.3 GB stands in, which gives the old batch
+sizes. `mem_get_info` stays in the Benchmark, and `torch.cuda.memory_allocated` for the word-timing
+model's reserve, where the server's own use is what counts. Like before, the batch size is read once
+per model load, so a program that takes memory mid-run is seen at the next load.
+
+**The Benchmark's GPU memory figure.** The section above (and the README, the `get_benchmark`
+description and the column's tooltip) said it covered the whole card, other programs included.
+Measured through `benchmark.run` itself, with a stand-in that took memory right after the model's
+first reading and held it through the model's turn (the built-in English test):
+
+| Model | Nothing held | 2 GB | 3 GB | 4 GB | 6 GB |
+|---|---|---|---|---|---|
+| small | 956, 956 MB | 956, 956 MB | | | |
+| large-v3 | 4,547 MB | 4,513 MB | 4,547 MB | 9,388 MB | 10,144 MB |
+
+With 2 or 3 GB held (the card at up to about 9 of 12 GB) the figure is the server's own; with 4 GB
+(about 9.7 GB in use) it counts the other program and reads twice as high. With 6 GB held, large-v3's
+test also took 10.5 s instead of 0.8 s (spilled). The method stays; the texts now say what it measures:
+the docstrings of `_card_used_mb` and `_PeakMemory` and a comment in `benchmark.py`, the `get_benchmark`
+description in `actions.py` (also the MCP tool's and `get-benchmark --help`), the README's GPU memory
+paragraph, the column's tooltip (`GPU_HELP`, page tag `app.js?v=99`) and the section above (its Limits
+and Not checked). The batch-size sentences in `Startup.bat` and the README were left as they are: they
+are true now.
+
+**CLI and MCP.** No answer changes shape or meaning. `get_benchmark`'s description text changed;
+`gpu_mb` is measured as before. `release-gpu`'s `gpu_memory_mb_before` and `gpu_memory_mb_after` and
+`status`'s `gpu_memory_mb` are untouched (they read the per-process Windows counter). With another
+program holding memory, `transcribe`, `run_batch` and `run_benchmark` now run at a smaller batch
+size, so they are a little slower than on a free card instead of several times slower.
+
+**Checked.** New tests in `test_pipeline.py` (they fail on the old code): the batch comes from the
+whole-card reading (14 on a free card, 5 with 3 GB held that PyTorch doesn't see, never above the
+cap or below 1, a loaded word-timing model already counted); without it, PyTorch's reading less
+0.3 GB (14 for 7.6 GB free), and the cap without CUDA; the reading asks nvidia-smi about this card
+and gives none when nvidia-smi is missing, times out or answers `[N/A]`. Whole GPU-free suite: 745 pass (743
+before), exit code 0. In headless Opera (no Chrome on this machine)
+the page loads `app.js?v=99` and its tooltip text is the new one; this server's history had no
+Benchmark run, so the hover over a table wasn't shown.
+
+**Not checked:** LM Studio itself (the stand-in is a PyTorch process, LM Studio uses its own engine);
+another card, driver or Linux, where PyTorch's reading may already see the whole card (the fix reads
+the whole card either way); a machine with two NVIDIA cards (the UUID picks the one the app uses, not
+tried); how much a desktop that grows by more than the margin mid-run costs.
 
 ## Not started / deferred
 
