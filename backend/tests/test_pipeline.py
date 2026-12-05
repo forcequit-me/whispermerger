@@ -264,23 +264,75 @@ def test_a_model_loaded_again_reuses_its_object(monkeypatch):
 
 
 def test_batch_size_fits_free_vram(monkeypatch):
-    """#37: the batch shrinks to what fits the VRAM left after the model loads, never above the cap."""
+    """#37: the batch shrinks to what fits the whole card's free VRAM after the model loads, never
+    above the cap. Figures measured with large-v3 loaded on a 12 GB card, 2026-12-05."""
     import torch
     from app import transcribe as t
-    gb = lambda free: monkeypatch.setattr(torch.cuda, "mem_get_info", lambda *a: (free * 1e9, 12.9e9))
+    card = lambda free: monkeypatch.setattr(t, "_card_free_gb", lambda: free)
+    monkeypatch.setattr(torch.cuda, "mem_get_info", lambda *a: (7.6e9, 12.9e9))   # blind to other programs
     monkeypatch.setattr(torch.cuda, "memory_allocated", lambda *a: 0)   # no word-timing model loaded yet
-    gb(7.6); assert t._fit_batch(16) == 14          # free 12 GB card with large-v3 loaded (16 spilled)
-    gb(7.6); assert t._fit_batch(24) == 14          # 24 would spill: capped by memory
-    gb(4.0); assert t._fit_batch(16) == 4           # another app holds ~3.6 GB
-    gb(0.3); assert t._fit_batch(16) == 1           # never below 1
+    card(7.32); assert t._fit_batch(16) == 14       # free card (16 spilled)
+    card(7.32); assert t._fit_batch(24) == 14       # 24 would spill: capped by memory
+    card(4.1); assert t._fit_batch(16) == 5         # another program holds 3 GB, which PyTorch doesn't see
+    card(0.3); assert t._fit_batch(16) == 1         # never below 1
     monkeypatch.setattr(torch.cuda, "memory_allocated", lambda *a: 1.3e9)   # word-timing model already in
-    gb(6.3); assert t._fit_batch(16) == 14          # its memory is already out of "free"
+    card(6.0); assert t._fit_batch(16) == 14        # its memory is already out of "free"
 
     class Pipe:                                     # the cap is applied to every transcribe call
         fit_batch = 4
         def transcribe(self, audio, batch_size=None, language=None):
             return {"batch_size": batch_size}
     assert t._transcribe_counted(Pipe(), [], batch_size=16) == {"batch_size": 4}
+
+
+def test_batch_size_without_nvidia_smi(monkeypatch):
+    """Where the whole card can't be read, PyTorch's free VRAM stands in, less the 0.3 GB it reads
+    above nvidia-smi on a free card, so a free card still gets 14; without CUDA the cap is used."""
+    import torch
+    from app import transcribe as t
+    monkeypatch.setattr(t, "_card_free_gb", lambda: None)
+    monkeypatch.setattr(torch.cuda, "memory_allocated", lambda *a: 0)
+    monkeypatch.setattr(torch.cuda, "mem_get_info", lambda *a: (7.6e9, 12.9e9))
+    assert t._fit_batch(16) == 14
+    monkeypatch.setattr(torch.cuda, "mem_get_info", lambda *a: (4.0e9, 12.9e9))
+    assert t._fit_batch(16) == 4
+
+    def no_cuda(*a):
+        raise RuntimeError("no CUDA")
+    monkeypatch.setattr(torch.cuda, "mem_get_info", no_cuda)
+    assert t._fit_batch(16) == 16
+
+
+def test_card_free_reading(monkeypatch):
+    """The whole-card reading asks nvidia-smi about the card this process uses (used and total MiB)
+    and gives None when nvidia-smi is missing, fails or answers something else."""
+    import subprocess
+    import torch
+    from app import transcribe as t
+
+    class Props:
+        uuid = "f192d0e1-4599-2c72-9d0e-ef396c75fb21"
+    monkeypatch.setattr(torch.cuda, "current_device", lambda: 0)
+    monkeypatch.setattr(torch.cuda, "get_device_properties", lambda i: Props())
+    asked = []
+
+    def smi(answer):
+        def run(cmd, **kw):
+            asked.append(cmd)
+            if isinstance(answer, Exception):
+                raise answer
+            return subprocess.CompletedProcess(cmd, 0, stdout=answer)
+        monkeypatch.setattr(t.subprocess, "run", run)
+
+    smi("5311, 12288\n")
+    assert abs(t._card_free_gb() - (12288 - 5311) * 2**20 / 1e9) < 1e-9     # 7.32 GB
+    assert "--id=GPU-f192d0e1-4599-2c72-9d0e-ef396c75fb21" in asked[-1]
+    smi(FileNotFoundError("nvidia-smi"))
+    assert t._card_free_gb() is None
+    smi(subprocess.TimeoutExpired("nvidia-smi", 10))
+    assert t._card_free_gb() is None
+    smi("[N/A], [N/A]\n")
+    assert t._card_free_gb() is None
 
 
 def test_model_loads_never_overlap_and_a_meta_load_is_retried(monkeypatch):

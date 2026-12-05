@@ -245,9 +245,12 @@ SAMPLE_S = 0.02     # 50 reads a second: a rise that lasts 0.1 s is read about f
 
 
 def _card_used_mb() -> Optional[float]:
-    """The graphics card's used memory in MB (1,000,000 bytes, like the Models page's sizes; nvidia-smi
-    and Task Manager count MiB, about 5% less), for the whole card: this reading covers other
-    programs' memory too. None without a CUDA card."""
+    """The graphics memory in use as PyTorch reads it (torch.cuda.mem_get_info), in MB (1,000,000 bytes,
+    like the Models page's sizes; nvidia-smi and Task Manager count MiB, about 5% less). On a Windows
+    display card this is the server process's own memory plus a fixed amount, without other programs'
+    memory while the card has room: another program taking 2 or 3 GB during large-v3's turn left the
+    figure as it was. Once the card is nearly full it counts theirs too: with 4 GB taken (about 9.7 of
+    12 GB in use) large-v3 read 9,388 MB instead of 4,547 (2026-12-05). None without a CUDA card."""
     try:
         import torch
         if not torch.cuda.is_available():
@@ -259,9 +262,9 @@ def _card_used_mb() -> Optional[float]:
 
 
 class _PeakMemory:
-    """How far the card's used memory rises above where it is when this starts: a small thread reads
-    it every SAMPLE_S (one driver call, so the timings it runs beside stay as they were). It is a
-    whole-card figure, so another program taking or freeing memory meanwhile counts too, and a rise
+    """How far the server's graphics memory (see _card_used_mb) rises above where it is when this
+    starts: a small thread reads it every SAMPLE_S (one driver call, so the timings it runs beside stay
+    as they were). Other programs' memory doesn't count unless the card is nearly full, and a rise
     shorter than SAMPLE_S can be missed."""
 
     def __init__(self):
@@ -366,7 +369,7 @@ def run(progress: Callable[[float, str], None], names: Optional[list[str]] = Non
                     _load_model(name, COMPUTE_TYPE, DEVICE)
                     report(0.0)                   # a checkpoint: a Cancel lands before the timed load
                 unload_models()
-                # Its graphics memory: the most the card's use rises above this point while it loads
+                # Its graphics memory: the most the server's use rises above this point while it loads
                 # and runs all its tests, one figure per model on each of its rows. Memory the speech
                 # engine keeps after one test stays in use for the next, so a per-test figure would
                 # not be that test's own.
