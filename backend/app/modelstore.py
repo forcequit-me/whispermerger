@@ -151,9 +151,23 @@ ENGINE_MODELS = {
                                       "parakeet-unified-en-0.6b-Q8_0.gguf", "843b1b175ace04f5a89d379c79e2518c0d065b25",
                                       731, ["en"], False, "very good", "fastest", "NVIDIA", _NVIDIA_OML),
 }
-for _m in ENGINE_MODELS.values():
+# Graphics memory each model's worker process reached at batch 1, 4 and 8 (MiB, its own counter, its
+# Vulkan start-up included), on 30 s pieces, the longest the app sends: the 2026-12-05 spike (S4).
+# A smaller batch doesn't always need less: Cohere, both Qwen3 models and Canary-Qwen need the most
+# at 1. app.engines fits the batch from these. Phonon runs on the processor and has none.
+_GPU_PEAK_MIB = {
+    "parakeet-ultra": (882, 1287, 1845), "cohere-transcribe": (4410, 3988, 4171),
+    "canary-1b-v2": (1716, 1818, 2024), "canary-180m-flash": (762, 827, 915),
+    "voxtral-mini-3b": (5683, 6138, 7088), "voxtral-realtime-4b": (6263, 7068, 6923),
+    "qwen3-asr-1.7b": (3936, 3183, 3668), "qwen3-asr-0.6b": (2826, 1893, 2368),
+    "granite-4.1-2b": (3379, 3623, 3965), "canary-qwen-2.5b": (5588, 5500, 4726),
+    "parakeet-unified-en-0.6b": (862, 1231, 1742),
+}
+for _key, _m in ENGINE_MODELS.items():
     _m["english_only"] = _m["languages"] == ["en"]
     _m.setdefault("device", "gpu")
+    if _key in _GPU_PEAK_MIB:
+        _m["gpu_peak_mib"] = dict(zip((1, 4, 8), _GPU_PEAK_MIB[_key]))
 
 # App-wide settings that survive restarts (tmp/uploads is wiped at startup; this file isn't).
 SETTINGS_FILE = BACKEND_DIR / "tmp" / "settings.json"
