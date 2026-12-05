@@ -290,10 +290,16 @@ def _tracks(merged: dict) -> list[tuple]:
 def _own_language(merged: dict, seg: dict) -> Optional[str]:
     """The language of the track a line comes from, or None when that can't be told. Its track is
     the one of its speaker in the file its start falls in (files joined one after another: each has
-    its own tracks); without that, the speaker's recorded language, when it has only one."""
+    its own tracks). A transcript with no files recorded (a Label Track result, an older transcript)
+    uses the speaker's recorded language instead, when it has only one. A name no track has gets None,
+    even if a language was once recorded under it: a rename updates the tracks, and older files may
+    not have renamed the recorded languages."""
     spk = seg.get("speaker")
-    mine = [(at, lang) for s, at, lang in _tracks(merged) if s == spk]
-    if mine:
+    tracks = _tracks(merged)
+    if tracks:
+        mine = [(at, lang) for s, at, lang in tracks if s == spk]
+        if not mine:
+            return None
         t = seg.get("start") or 0.0
         at = max((a for a, _ in mine if a <= t), default=min(a for a, _ in mine))
         found = {lang for a, lang in mine if a == at}

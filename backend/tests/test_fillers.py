@@ -371,3 +371,106 @@ def test_a_batch_writes_its_files_without_them_when_on(api, monkeypatch, two_str
     assert b["status"] == "done"
     txt = next(tmp_path.rglob("*.txt")).read_text("utf-8")
     assert "Hello" in txt and "Um" not in txt
+
+
+# --- after the second review ---------------------------------------------------------------------
+
+def _page_fn(name: str) -> str:
+    """One top-level function of app.js, as written there."""
+    src = APP_JS.read_text("utf-8")
+    a = src.index(f"function {name}(")
+    a = src.rindex("\n", 0, a) + 1                # "async function" too
+    return src[a:src.index("\n}\n", a) + 3]
+
+
+def _node(script: str):
+    return json.loads(subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8",
+                                     check=True).stdout)
+
+
+def _stale():
+    """Alice (English) renamed to Carol in the tracks; the recorded languages still say Alice. Bo: German."""
+    return {"sources": [{"filename": "a.mov", "duration": 10.0, "tracks": [
+                {"track_index": 0, "speaker": "Carol"}, {"track_index": 1, "speaker": "Bo"}]}],
+            "languages": [{"speaker": "Alice", "language": "en"}, {"speaker": "Bo", "language": "de"}]}
+
+
+def test_a_name_no_track_has_uses_the_fallback_even_if_a_language_was_recorded_under_it():
+    lists = fillers.lists(None)
+    m = _stale()
+    assert fillers.line_words(m, {"speaker": "Carol"}, lists, []) == EN
+    assert fillers.line_words(m, {"speaker": "Alice"}, lists, []) == {"hmm"}     # not Alice's old list
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs Node to run the page's code")
+def test_the_page_gives_a_stale_name_the_fallback_too():
+    src = APP_JS.read_text("utf-8")
+    code = src[src.index("// --- Filler words"):src.index("// --- end of filler words")]
+    out = _node(code + f"\nconst M = {json.dumps(_stale())}, L = {json.dumps(fillers.lists(None))};\n"
+                "process.stdout.write(JSON.stringify(['Carol', 'Alice'].map((s) => "
+                "[...lineFillerWords(M, {speaker: s, start: 0}, L, [])].sort())));\n")
+    assert out == [sorted(EN), ["hmm"]]
+
+
+def _label_track_result():
+    """A Label Track result: no files recorded, one language per speaker."""
+    return {"version": "1.0", "sources": [],
+            "languages": [{"speaker": "Ana", "language": "en"}, {"speaker": "Bo", "language": "de"}],
+            "segments": [_seg("Ana", 1.0, 2.0, "Um, we went"), _seg("Bo", 3.0, 4.0, "Ja, äh, gut")]}
+
+
+def test_a_rename_keeps_the_list_of_a_transcript_with_no_files(tmp_path):
+    f = tmp_path / "t.json"
+    f.write_text(json.dumps(_label_track_result()), "utf-8")
+    out = tmp_path / "e.json"
+    actions.edit_lines(str(f), rename_from="Ana", rename_to="Host", out=str(out))
+    merged = json.loads(out.read_text("utf-8"))
+    assert merged["languages"][0] == {"speaker": "Host", "language": "en"}
+    assert fillers.line_words(merged, merged["segments"][0], fillers.lists(None), []) == EN
+    modelstore.set_remove_fillers(True)
+    assert actions.get_transcript(str(out))["lines"][0]["text"] == "We went"
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs Node to run the page's code")
+def test_the_pages_rename_keeps_the_list_of_a_transcript_with_no_files():
+    """Rename globally, and a track's name changed on Transcribe & Merge: the lines, the tracks and the
+    recorded languages all take the new name."""
+    out = _node(_page_fn("renameSpeaker") + f"\nconst M = {json.dumps({**_joined('Ana', 'Bo'), **{'languages': [{'speaker': 'Ana', 'language': 'en'}, {'speaker': 'Bo', 'language': 'de'}]}, 'segments': [{'speaker': 'Ana'}, {'speaker': 'Bo'}]})};\n"
+                "const hit = renameSpeaker(M, 'Ana', 'Host'), miss = renameSpeaker(M, 'Nobody', 'X');\n"
+                "process.stdout.write(JSON.stringify({hit, miss, M}));\n")
+    assert (out["hit"], out["miss"]) == (True, False)
+    m = out["M"]
+    assert [s["speaker"] for s in m["segments"]] == ["Host", "Bo"]
+    assert [t["speaker"] for src in m["sources"] for t in src["tracks"]] == ["Host", "Bo"]
+    assert m["languages"] == [{"speaker": "Host", "language": "en"}, {"speaker": "Bo", "language": "de"}]
+
+
+def test_the_safe_cut_note_counts_only_the_lines_written(api, tmp_path):
+    f = _transcript(tmp_path)
+    merged = json.loads(f.read_text("utf-8"))
+    for s in (merged["segments"][0], merged["segments"][2]):                 # the "Uh." line has none
+        s.update(safe_start=s["start"] - 0.1, safe_end=s["end"] + 0.1)
+    f.write_text(json.dumps(merged), "utf-8")
+    assert actions.export(str(f), out=str(tmp_path / "off"), formats=["txt"], safe_cut=True)["note"].startswith("1 of 3 lines")
+    modelstore.set_remove_fillers(True)
+    assert "note" not in actions.export(str(f), out=str(tmp_path / "on"), formats=["txt"], safe_cut=True)
+    assert actions.export(str(f), out=str(tmp_path / "raw"), formats=["txt"], safe_cut=True,
+                          raw=True)["note"].startswith("1 of 3 lines")
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs Node to run the page's code")
+def test_a_focus_redraws_the_list_only_when_it_changed():
+    """The page asks for the setting and lists on every window focus; the same answer draws nothing,
+    so a click on a word's x button isn't lost to a rebuilt button."""
+    answer = {"on": True, "words": fillers.lists(None), "my_languages": ["en"], "defaults": fillers.DEFAULTS}
+    out = _node("let FILLERS = { on: false, words: {}, mine: [] }, draws = 0, redraws = 0, answer;\n"
+                "const renderFillers = () => draws++, redrawEditors = () => redraws++;\n"
+                "const fetch = async () => ({ ok: true, json: async () => JSON.parse(JSON.stringify(answer)) });\n"
+                + _page_fn("refreshFillers") +
+                f"\nanswer = {json.dumps(answer)};\n"
+                "(async () => { const n = [];\n"
+                "  await refreshFillers(); n.push([draws, redraws]);\n"
+                "  await refreshFillers(); n.push([draws, redraws]);\n"
+                "  answer.on = false; await refreshFillers(); n.push([draws, redraws]);\n"
+                "  process.stdout.write(JSON.stringify(n)); })();\n")
+    assert out == [[1, 1], [1, 1], [2, 2]]

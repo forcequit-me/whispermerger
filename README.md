@@ -328,8 +328,11 @@ A reload opens the tab you were on (only the tab: recordings, transcripts and ru
   setting on keeps its hidden filler words where they were. Each line uses the list of the language
   its own track was transcribed in (Auto-detect's choice for that track; with files joined, its
   speaker's track in the file the line falls in), so changing a line's speaker moves it to that
-  speaker's list. Where that can't be told (a speaker name no track has, two tracks with one name in
-  one file in different languages, or a transcript file from elsewhere), only words on the lists of
+  speaker's list. A speaker renamed everywhere (**Rename globally**, a track's name on Transcribe &
+  Merge, or `edit-lines` with a rename) keeps its list, also in a Label Track result, which records
+  no files. Where that can't be told (a speaker name no track has, including a name a track had
+  before a rename; two tracks with one name in one file in different languages; or a transcript file
+  from elsewhere), only words on the lists of
   all its languages are removed, or of all of **Languages I use** when it records none; with
   neither, nothing is removed. An open page picks up a change made from the command line or MCP
   when its window is next focused.
