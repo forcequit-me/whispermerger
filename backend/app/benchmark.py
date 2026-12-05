@@ -3,8 +3,8 @@
 The built-in English test is the recording that ships in RECORDING_DIR when it is there, else a
 fixed sentence spoken by the Windows voice; a European Portuguese sentence is spoken too when a
 model and a voice for it are present. A person can add their own recording and the text of what is
-said in it. Each model is timed loading (reading the model into VRAM) and transcribing, and scored
-by its word error rate against what was said. Every run that timed a model is kept in the history.
+said in it. Each model is timed loading (reading the model into VRAM) and transcribing, scored
+by its word error rate against what was said, and its graphics memory is measured (see _PeakMemory). Every run that timed a model is kept in the history.
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ import os
 import re
 import subprocess
 import tempfile
+import threading
 import time
 import unicodedata
 from datetime import datetime
@@ -238,6 +239,71 @@ def _can_detect(name: str) -> bool:
     return not modelstore.english_only(name) and "for_language" not in modelstore.WHISPER_MODELS.get(name, {})
 
 
+# --- graphics memory ---------------------------------------------------------------------------
+
+SAMPLE_S = 0.02     # 50 reads a second: a rise that lasts 0.1 s is read about five times
+
+
+def _card_used_mb() -> Optional[float]:
+    """The graphics card's used memory in MB (MiB, as nvidia-smi counts them), for the whole card:
+    other programs' memory too, since Windows doesn't give one program's own figure. None without a
+    CUDA card."""
+    try:
+        import torch
+        if not torch.cuda.is_available():
+            return None
+        free, total = torch.cuda.mem_get_info()
+        return (total - free) / 2 ** 20
+    except Exception:
+        return None
+
+
+class _PeakMemory:
+    """How far the card's used memory rises above where it is when this starts: a small thread reads
+    it every SAMPLE_S (one driver call, so the timings it runs beside stay as they were). It is a
+    whole-card figure, so another program taking or freeing memory meanwhile counts too, and a rise
+    shorter than SAMPLE_S can be missed."""
+
+    def __init__(self):
+        self.base = _card_used_mb()
+        self.peak = self.base
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._thread = None
+        if self.base is not None:
+            self._thread = threading.Thread(target=self._run, name="bench-gpu-memory", daemon=True)
+            self._thread.start()
+
+    def _run(self) -> None:
+        while not self._stop.wait(SAMPLE_S):
+            self._read()
+
+    def _read(self) -> None:
+        used = _card_used_mb()
+        if used is not None:
+            with self._lock:
+                self.peak = max(self.peak, used)
+
+    def rise(self) -> Optional[int]:
+        """The highest reading so far above the first one, in whole MB; None without a card."""
+        if self.base is None:
+            return None
+        self._read()
+        with self._lock:
+            return max(round(self.peak - self.base), 0)
+
+    def restart_from(self, rise: Optional[int]) -> None:
+        """Forget readings above `rise` (a model's load, before its next test is transcribed)."""
+        if self.base is not None and rise is not None:
+            with self._lock:
+                self.peak = self.base + rise
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread:
+            self._thread.join()
+
+
 # --- the run -----------------------------------------------------------------------------------
 
 def run(progress: Callable[[float, str], None], names: Optional[list[str]] = None,
@@ -294,6 +360,7 @@ def run(progress: Callable[[float, str], None], names: Optional[list[str]] = Non
         # so the bar moves during a long recording and Cancel stops it there.
         report = (lambda f, waiting=False, detected=None, i=i, step=step: progress(
             (i + f) / len(names), "Waiting for the current transcription to finish" if waiting else step))
+        memory = None
         with chunk_progress(report), _gpu_turn():
             try:
                 # Every model starts unloaded, and its load time is its weights read onto the GPU
@@ -305,9 +372,13 @@ def run(progress: Callable[[float, str], None], names: Optional[list[str]] = Non
                     _load_model(name, COMPUTE_TYPE, DEVICE)
                     report(0.0)                   # a checkpoint: a Cancel lands before the timed load
                 unload_models()
+                # Its graphics memory: the most the card's use rises above this point while it loads
+                # and transcribes (each test on its own, from the load's own rise).
+                memory = _PeakMemory()
                 t0 = time.perf_counter()
                 model = _load_model(name, COMPUTE_TYPE, DEVICE)
                 load_s = time.perf_counter() - t0
+                loaded = memory.rise()
                 if name == detector:
                     progress(i / len(names), f"Detecting the language of {own['about']['test']}")
                     probs = language_probs(model, own["audio"])
@@ -318,6 +389,7 @@ def run(progress: Callable[[float, str], None], names: Optional[list[str]] = Non
                     _set_language(own, code, _models_for(code, names), names, detected=sure)
                 mine = [t for t in tests if name in t["models"]]
                 for k, t in enumerate(mine):
+                    memory.restart_from(loaded)
                     t1 = time.perf_counter()
                     out = _transcribe_counted(model, t["audio"], k / len(mine), (k + 1) / len(mine),
                                               batch_size=BATCH_SIZE, language=t["lang"])
@@ -326,10 +398,12 @@ def run(progress: Callable[[float, str], None], names: Optional[list[str]] = Non
                     audio_s = len(t["audio"]) / 16000
                     results.append({"test": t["about"]["test"], "model": name, "load_s": round(load_s, 2),
                                     "transcribe_s": round(t2 - t1, 2), "audio_s": round(audio_s, 1),
-                                    "speed_x": round(audio_s / max(t2 - t1, 1e-6), 1),
+                                    "speed_x": round(audio_s / max(t2 - t1, 1e-6), 1), "gpu_mb": memory.rise(),
                                     "wer": round(_edits(t["ref"], tidy(heard, t["lang"])) / max(len(t["ref"]), 1), 4),
                                     "heard": heard})
             finally:
+                if memory:
+                    memory.stop()
                 model = None
                 unload_models()                   # leave VRAM free; the chosen model loads on the next run
     return results
@@ -374,6 +448,9 @@ def kept(run_id: str) -> Optional[dict]:
     if not _readable(run):
         raise ValueError(f"the history's file for {run_id} can't be read: it is damaged, or from a newer "
                          "version of the app")
+    for row in run["results"]:               # kept before 2026-12-05: no graphics memory measured
+        if isinstance(row, dict):
+            row.setdefault("gpu_mb", None)
     return run
 
 

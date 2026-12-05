@@ -5339,6 +5339,87 @@ model's `config.json`).
 a real transcription on the GPU (the model was loaded on the CPU only); a Benchmark with Hugging
 Face unreachable but not set to offline.
 
+## The Benchmark records each model's graphics memory (2026-12-05)
+
+**What it shows.** The Benchmark table (and a past run opened from its History) has a **GPU memory**
+column next to Load, in MB or GB like the Models page's sizes. Its heading sorts like the others,
+and its tooltip says how it is measured. Runs kept before this change have no figure and show a
+dash (they sort as the largest). On a window narrower than 800 px the column headings wrap onto
+two lines, so the extra column doesn't make the page wider than the window at 760 px.
+
+**How it measures.** For each model, just before its timed load (after the previous model was
+unloaded), `benchmark._PeakMemory` reads the card's used memory with `torch.cuda.mem_get_info()`
+and starts a small thread that reads it again every 20 ms (50 times a second). The figure is the
+highest reading above that first one, while the model loads and transcribes a test, in MiB (as
+nvidia-smi counts them), rounded to whole MB. For a model that runs two tests, each test's figure
+starts from the load's own rise, so the Portuguese figure doesn't carry over the English one.
+Limits: it is a whole-card figure (Windows with this driver gives no per-program figure), so
+another program taking or freeing graphics memory during a model's turn changes it; a rise shorter
+than 20 ms can be missed; with no CUDA card it is null.
+
+**CLI and MCP.** `get_benchmark` (and `run_benchmark` with wait) gives `gpu_mb` in each result,
+between `speed_x` and `wer` in the stored row; it is null for runs kept before this change (filled
+in when a history file is read, nothing rewritten on disk) and without a CUDA card. Every other
+field and answer is unchanged. Both tool descriptions and the README say what it is.
+
+**Numbers.** Own server on its own port with its own folders, the 17 downloaded models read where
+they are, Hugging Face offline, no download, cancel or remove request sent (set-up A). The built-in
+test was the sentence read by the Windows voice (about 12 s; no recording ships in the checkout).
+Card idle apart from 4.5 to 5.4 GB held by other programs. Figures from the first run (MB), the
+reference measured by hand with nvidia-smi at about 4 samples a second in brackets:
+
+| Model | gpu_mb | Reference |  | Model | gpu_mb | Reference |
+|---|---|---|---|---|---|---|
+| large-v3 | 4,352 | 4,911 |  | distil-large-v3.5 | 2,272 | 1,881 |
+| large-v2 | 4,356 | 4,766 |  | small | 928 | 1,062 |
+| CAMÕES (Portuguese test) | 4,388 | 4,370 |  | distil-medium.en | 1,376 | 958 |
+| CAMÕES compressed (Portuguese test) | 2,434 | 2,603 |  | small.en | 930 | 812 |
+| medium | 2,338 | 2,568 |  | base | 486 | 614 |
+| large-v3-turbo | 2,400 | 2,470 |  | tiny | 336 | 498 |
+| distil-large-v3 | 2,274 | 2,332 |  | distil-small.en | 736 | 454 |
+| medium.en | 2,308 | 2,294 |  | base.en | 484 | 401 |
+|  |  |  |  | tiny.en | 322 | 97 (under-read) |
+
+large-v3-turbo, distil-large-v3, medium.en and both CAMÕES models are within 7% of the
+reference; large-v3, large-v2 and medium read 9 to 11% lower, and small, base and tiny 13 to 33%
+lower; distil-large-v3.5, distil-medium.en, distil-small.en, small.en and base.en read higher (by
+15 to 62%), and tiny.en, which the reference under-read, too. A second run gave the same figures
+within 85 MB for the nine models compared (tiny, tiny.en, base, base.en, small, small.en,
+distil-small.en, medium, large-v3). Not explained: the reference figure's baseline isn't known exactly, and
+the speech library keeps some freed memory in its own cache between models. The Portuguese test's
+figures are 150 to 280 MB above the same model's English ones.
+
+**Sampling doesn't slow the timing.** Two runs of all 17 models with sampling on and two with the
+thread made to read only at the start, after the load and after each test (the interval set to an
+hour for the check, then put back). English test, summed over the 17 models:
+
+| | Load, s | Transcribe, s |
+|---|---|---|
+| Sampling on, run 1 / run 2 | 17.52 / 17.20 | 5.01 / 4.90 |
+| Sampling off, run 1 / run 2 | 17.15 / 15.92 | 4.66 / 5.01 |
+
+Per small model the two settings agree within the run-to-run spread (tiny 0.12 to 0.13 s load and
+0.12 to 0.16 s transcription either way; small 0.50 to 0.55 s and 0.31 to 0.39 s). The lower load
+total in the last run came mostly from large-v3 (2.80 s against 3.13 to 3.22 s), while another
+program freed about 1.9 GB of graphics memory during the sampling-off runs. With sampling off the
+figures read up to 240 MB lower (medium 110 to 150 MB, large-v3 210 to 240 MB, tiny the same):
+the rise the thread catches between the start and end readings.
+
+**Checked.** 715 tests pass (711 before). New in `test_benchmark.py`: each row's `gpu_mb` is the
+peak above the reading before the load, including a 0.15 s rise during the transcription; null
+without a card; the thread reads 10 or more times a second; a history file without the field reads
+with it null (never 0). `test_actions.py` checks the field through `run-benchmark --wait --json`.
+Over MCP (`mcp_server.py` against the test server, official client): 33 tools, `gpu_mb` in the
+`get_benchmark` and `run_benchmark` descriptions, the new run with figures and an old-format run
+with null in every row. In headless, muted Opera: the column with "322 MB", "1.4 GB" and so on for
+the new run and a dash for the old one, the sort by it, its tooltip, and the page width at 1280,
+760 and 700 px.
+
+**Not checked:** a recording of the person's own in the Benchmark (the figure is taken the same
+way, per test); a run with another program loading a model mid-run (the figure would include it).
+At 700 px and narrower the table was already wider than the window before this change (695 px);
+with the column it is 716 px.
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.

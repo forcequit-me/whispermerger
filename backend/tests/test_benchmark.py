@@ -29,10 +29,13 @@ def fake(monkeypatch, tmp_path):
     """No voice, no audio decoding, no GPU: each model "hears" what `fake.heard` says, by model name
     or by (name, Whisper language). `fake.spoken` and `fake.loaded` record what was read aloud and
     which audio files were loaded. `fake.built`: the models this "server" has built (as in
-    transcribe._kept), added by the stub load. No built-in recording unless a test puts one in fake.dir."""
+    transcribe._kept), added by the stub load. No built-in recording unless a test puts one in fake.dir.
+    `fake.card`: the graphics card's used memory in MB, as the sampler reads it (a test may change it)."""
     class F:
         heard, spoken, loaded, built = {}, [], [], set()
         dir = tmp_path / "benchmark_recording"
+        card = [3000.0]
+    monkeypatch.setattr(benchmark, "_card_used_mb", lambda: F.card[0])
     monkeypatch.setattr(benchmark, "synthesize", lambda dest, text=benchmark.SENTENCE: F.spoken.append(text) or dest)
     monkeypatch.setattr(benchmark, "synthesize_onecore", lambda dest, text, lang: None)
     monkeypatch.setattr(whisperx, "load_audio", lambda p: F.loaded.append(str(p)) or np.zeros(16000 * 10, dtype=np.float32))
@@ -171,6 +174,46 @@ def test_a_cancel_after_a_models_set_up_lands_before_its_timed_load(fake, monkey
     with pytest.raises(RuntimeError, match="canceled"):
         benchmark.run(progress, names=["large-v3", "small"])
     assert loads == ["small", "large-v3"]              # the warm-up, then large-v3's set-up only
+
+
+def test_each_row_says_how_much_graphics_memory_the_model_took(fake, monkeypatch):
+    """gpu_mb: the most the card's used memory rose above where it was just before the timed load,
+    while the model loaded and transcribed. A rise that lasts 0.15 s during the transcription is caught."""
+    class Spiky(_Model):
+        def transcribe(self, audio, batch_size, language):
+            fake.card[0] = 3000.0 + self.weights + 700
+            time.sleep(0.15)
+            fake.card[0] = 3000.0 + self.weights
+            return super().transcribe(audio, batch_size, language)
+    sizes = {"small": 400, "tiny": 50}
+
+    def load(name, *a):
+        fake.built.add(name)
+        fake.card[0] = 3000.0 + sizes[name]
+        m = Spiky(name, fake.heard)
+        m.weights = sizes[name]
+        return m
+    monkeypatch.setattr(benchmark, "_load_model", load)
+    monkeypatch.setattr(benchmark, "unload_models", lambda: fake.card.__setitem__(0, 3000.0))
+    out = benchmark.run(lambda f, m: None, names=["small", "tiny"])
+    assert {r["model"]: r["gpu_mb"] for r in out} == {"small": 1100, "tiny": 750}
+    assert all(isinstance(r["gpu_mb"], int) for r in out)
+
+
+def test_without_a_graphics_card_reading_gpu_mb_is_null(fake, monkeypatch):
+    monkeypatch.setattr(benchmark, "_card_used_mb", lambda: None)
+    out = benchmark.run(lambda f, m: None, names=["small"])
+    assert out[0]["gpu_mb"] is None and out[0]["load_s"] >= 0
+
+
+def test_the_sampler_reads_the_card_ten_or_more_times_a_second(monkeypatch):
+    reads = []
+    monkeypatch.setattr(benchmark, "_card_used_mb", lambda: reads.append(time.perf_counter()) or 100.0)
+    peak = benchmark._PeakMemory()
+    time.sleep(0.5)
+    peak.stop()
+    assert len(reads) >= 6                             # 0.5 s at 10 a second or more, plus the first read
+    assert peak.rise() == 0
 
 
 def test_the_built_in_recording_is_used_once_both_files_are_there(fake):
@@ -321,6 +364,17 @@ def test_the_history_keeps_lists_reads_and_removes_runs():
     assert benchmark.forget(a) and not benchmark.forget(a)
     assert [r["id"] for r in benchmark.history()[0]] == [b]
     assert benchmark.history_dir() == modelstore.SETTINGS_FILE.parent / "benchmark_history"
+
+
+def test_a_run_kept_before_gpu_mb_existed_reads_with_it_null():
+    """Runs kept before 2026-12-05 have no gpu_mb: they still read, the field null (never 0)."""
+    old, new = "a" * 32, "b" * 32
+    benchmark.keep(_run(old, "2026-12-01T10:00:00+00:00"))
+    benchmark.keep(_run(new, "2026-12-05T10:00:00+00:00", results=[
+        {"test": "English", "model": "small", "wer": 0.2, "speed_x": 10.0, "gpu_mb": 1062}]))
+    assert [r["gpu_mb"] for r in benchmark.kept(old)["results"]] == [None, None]
+    assert benchmark.kept(new)["results"][0]["gpu_mb"] == 1062
+    assert [r["id"] for r in benchmark.history()[0]] == [new, old]
 
 
 def test_a_damaged_or_newer_history_file_is_left_out_and_said():
