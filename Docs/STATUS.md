@@ -5884,7 +5884,7 @@ error line.
 **Graphics memory.** The catalogue now holds each model's measured peak at batch 1, 4 and 8
 (`gpu_peak_mib`, from the spike's S4 table). Before the worker starts, the largest batch (8, 4 or
 1) is picked whose need fits the whole card's free memory (`transcribe._card_free_gb`, from
-nvidia-smi). The need at a batch size is the highest peak at that size or smaller, plus 0.4 GB, plus
+nvidia-smi). The need at a batch size is the highest peak at that size or smaller, plus 0.6 GB, plus
 1.3 GB kept for word timing. When even batch 1 doesn't fit, nothing starts and the error is "<model>
 needs about X GB free on the graphics card, Y GB is free; close other programs using it". Running out
 of memory gives no error on this engine, only a much slower run. So while the worker lives, a watch
@@ -5928,7 +5928,9 @@ parliament speech for pt), compared with the language round's text:
   that also ran CUDA). After each worker ended, its counter read 0 and the card was back to
   1,480 to 1,519 MiB.
 - Qwen3-ASR 1.7B peaked at 4,328 MiB at batch 2, a size the spike didn't measure: 392 MiB above its
-  highest measured peak, and 11 MiB above its need before the word-timing room.
+  highest measured peak, and 11 MiB above its need before the word-timing room with the margin
+  then at 0.4 GB. The margin is now 0.6 GB, because a track's last group can be any size from 1 to 7.
+  The figures below were measured with 0.4 GB; with 0.6 GB, Parakeet Ultra's message says 2.8 GB.
 - Two models in a row (`engines.load_model`, 8 English pieces each): Parakeet Ultra took 715 MiB
   after load and peaked at 1,318 MiB; Voxtral Mini 3B 5,302 and 6,867; Parakeet Ultra again 715 and
   1,318, the same as the first time. (In one process, the spike saw Parakeet Ultra peak at 3,655 MiB

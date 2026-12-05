@@ -240,7 +240,7 @@ def test_spill_watch_ends_the_run_with_the_memory_message(model_file, monkeypatc
     filler["on"] = True
     t = time.time()
     with pytest.raises(EngineMemoryError,
-                       match=r"^Parakeet Ultra needs about 2\.6 GB free on the graphics card, 0\.8 GB is free; "
+                       match=r"^Parakeet Ultra needs about 2\.8 GB free on the graphics card, 0\.8 GB is free; "
                              r"close other programs using it$"):
         m.transcribe([_piece(0, 1, code=0.5)], language="en")
     assert time.time() - t < 5
@@ -292,11 +292,11 @@ def test_need_counts_smaller_batches_too():
 
 @pytest.mark.parametrize("key, free, batch", [
     ("parakeet-ultra", 10.0, 8),
-    ("voxtral-mini-3b", 9.2, 8),     # 7.43 + 0.4 + 1.3 = 9.13
-    ("voxtral-mini-3b", 9.0, 4),     # 6.44 + 0.4 + 1.3 = 8.14
-    ("voxtral-mini-3b", 8.0, 1),     # 5.96 + 0.4 + 1.3 = 7.66
-    ("cohere-transcribe", 6.5, 8),   # batch 1's peak is the highest: if 1 fits, 8 does too
-    ("canary-qwen-2.5b", 7.6, 8),
+    ("voxtral-mini-3b", 9.4, 8),     # 7.43 + 0.6 + 1.3 = 9.33
+    ("voxtral-mini-3b", 9.0, 4),     # 6.44 + 0.6 + 1.3 = 8.34
+    ("voxtral-mini-3b", 8.0, 1),     # 5.96 + 0.6 + 1.3 = 7.86
+    ("cohere-transcribe", 6.6, 8),   # batch 1's peak is the highest: if 1 fits, 8 does too
+    ("canary-qwen-2.5b", 7.8, 8),
     ("parakeet-ultra", None, 8),     # free memory unknown: the largest, the spill watch guards it
     ("phonon-2.5", 0.1, 1),          # the processor: always one piece at a time
 ])
@@ -307,15 +307,15 @@ def test_fit_batch(key, free, batch):
 def test_fit_batch_message_when_nothing_fits():
     with pytest.raises(EngineMemoryError) as exc:
         engines.fit_batch("voxtral-mini-3b", 5.5)
-    assert str(exc.value) == ("Voxtral Mini 3B needs about 7.7 GB free on the graphics card, 5.5 GB is free; "
+    assert str(exc.value) == ("Voxtral Mini 3B needs about 7.9 GB free on the graphics card, 5.5 GB is free; "
                               "close other programs using it")
-    assert engines.fit_batch("voxtral-mini-3b", 6.4, reserve_gb=0) == 1   # word timing already on the card
+    assert engines.fit_batch("voxtral-mini-3b", 6.6, reserve_gb=0) == 1   # word timing already on the card
 
 
 def test_load_refuses_before_starting_a_worker_when_nothing_fits(model_file, monkeypatch):
     monkeypatch.setattr(engines, "_card_free_gb", lambda: 2.0)
     started = []
     monkeypatch.setattr(engines.subprocess, "Popen", lambda *a, **k: started.append(a))
-    with pytest.raises(EngineMemoryError, match="Granite Speech 4.1 2B needs about 5.2 GB free"):
+    with pytest.raises(EngineMemoryError, match="Granite Speech 4.1 2B needs about 5.4 GB free"):
         EngineModel("granite-4.1-2b", str(model_file), engine=STANDIN).load()
     assert not started

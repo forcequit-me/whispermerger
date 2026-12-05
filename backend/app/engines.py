@@ -37,8 +37,10 @@ from .engine_worker import process_gpu_mib
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 BATCHES = (8, 4, 1)          # the batch sizes measured (modelstore's gpu_peak_mib); largest first
 # Added to each measured peak: the whole card rose by up to 0.36 GB more than the worker's own peak in
-# the spike's runs (other programs moving in between, or memory the counter doesn't show).
-MARGIN_GB = 0.4
+# the spike's runs (other programs moving in between, or memory the counter doesn't show). And only
+# batch 1, 4 and 8 were measured, while a track's last group can be any size from 1 to 7: Qwen3-ASR
+# 1.7B at batch 2 peaked at 4,328 MiB, 392 MiB above its highest measured peak (2026-12-05).
+MARGIN_GB = 0.6
 # Room kept for one word-timing model (transcribe.ALIGN_MODEL_GB): it loads after the text is
 # written and stays on the card.
 ALIGN_RESERVE_GB = 1.3
