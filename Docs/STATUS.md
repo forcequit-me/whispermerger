@@ -5411,7 +5411,7 @@ safe cut times; which list a line uses (own language, variant, renamed speaker, 
 the same text, stored text and lists; `get_transcript`, `edit_lines` and `export` off (as before)
 and on, and with `--raw`; the page's export route; a Batch run writing its files without them; the
 new commands through the CLI with `--json`; `list_models` keeping its keys. Full suite without the
-GPU: TESTCOUNT passed. In the browser (Opera, own server on port 8786, a test transcript in Edit
+GPU, after merging main: 728 passed. In the browser (Opera, own server on port 8786, a test transcript in Edit
 Transcript): turning it on hid "Um," and "uh," in the text boxes and left the "Uh."-only line empty;
 typing on the end of a line stored the hidden "Um," with the edit; the export through the server
 left out the filler-only line and started the first line at its first remaining word; adding "so"

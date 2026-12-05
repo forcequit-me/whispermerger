@@ -27,7 +27,7 @@ let answers = [];                          // one per pending request, oldest fi
 const fetchTO = () => { asks++; return new Promise((res, rej) => answers.push({ res, rej })); };
 const errorText = async () => "refused";
 const renderModels = () => { draws++; els["#models-whisper"].rows = [1]; };
-const renderGroup = () => {}, annotateLanguages = () => {}, renderMyLanguages = () => {};
+const renderGroup = () => {}, annotateLanguages = () => {}, renderMyLanguages = () => {}, fillersFromModels = () => {};
 """
 
 CASES = """
