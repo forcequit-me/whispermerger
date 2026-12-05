@@ -5485,15 +5485,18 @@ can't tell a list from a pause, so "apples, um, oranges" becomes "apples oranges
   or ends at its first or last remaining word, so the word timings stay consistent (a line whose
   times were changed by hand keeps them). The editor's Start and End boxes keep showing the stored
   times, so they can differ from the export by the length of that word.
-- *Which list a line uses:* the language its speaker's track was transcribed in, as the transcript
+- *Which list a line uses:* the language its own track was transcribed in, as the transcript
   records it (with Auto-detect, the language it chose for that track; pt-PT and pt-BR use the
-  Portuguese list). A track that mixes languages uses its one recorded language's list. Where the
-  transcript doesn't say (a speaker renamed since, or an SRT / TXT / CSV from elsewhere), only words
-  on the lists of all the transcript's languages are used, or of all of "Languages I use" when it
+  Portuguese list). With files joined, that is its speaker's track in the file its start falls in
+  (see "Changed after review"). A track that mixes languages uses its one recorded language's list.
+  Where that can't be told (a speaker name no track has, or an SRT / TXT / CSV from elsewhere), only
+  words on the lists of all the transcript's languages are used, or of all of "Languages I use" when it
   records none; with neither, nothing is removed. Never a union of lists: Spanish "em" is the
   Portuguese word "in", and English "er" is the German "he".
 - *CLI / MCP shapes:* nothing new is added to `list_models`, `status` or any other answer. With the
-  setting off nothing changes at all (the existing tests pass unchanged). With it on, a caller of
+  setting off nothing changes at all (the existing tests pass; the one test file changed,
+  `test_models_poll.py`, only gets a stand-in for `fillersFromModels`, which the Models refresh now
+  calls). With it on, a caller of
   `get-transcript` sees the same keys, each line's `text` without the filler words, `start` / `end`
   moved to the first / last remaining word where a filler began or ended the line, and an empty
   `text` for a line that held only filler words; `--raw` gives the stored text.
@@ -5511,6 +5514,57 @@ typing on the end of a line stored the hidden "Um," with the edit; the export th
 left out the filler-only line and started the first line at its first remaining word; adding "so"
 showed the amber line and the reset button; "you know" was refused in red beside the list; at 760 px
 the controls wrap cleanly; turning it off showed every word again, the edit included.
+
+**Changed after review:**
+- *Which list a line uses (fixed):* two tracks with one speaker name used the first track's list for
+  every line, so with files joined and Auto-detect choosing English and then German, German lines
+  lost "er" ("he"). A line now finds its own track from the transcript's files (`sources`: each file
+  starts where the one before ends, its selected tracks paired in order with `languages`) by its
+  speaker and its start time. Renames by `edit-lines` already updated the tracks' names, and the
+  page's **Rename globally** now does too, so a renamed speaker keeps its list. Changing one line's
+  speaker moves it to that speaker's list. The fallback rule is now used only where the track can't
+  be told: a speaker name no track has, two tracks of one name in one file in different languages,
+  or no files recorded.
+- *Safe cut times (fixed):* where a filler word started or ended a line, `start` / `end` moved but
+  `safe_start` / `safe_end` didn't, so a Safe cut export still began before the "um". That side's
+  safe cut time now moves to the middle of the gap between the removed word and the remaining word,
+  at most 0.2 s from the word (the merge's own safe cut reach). By the word timings that is never
+  inside the filler word, and it lies inside the stretch the line already covered, so it cuts into
+  no other speaker's line that the old time didn't. Its `unsafe_cut_start` / `unsafe_cut_end` flag,
+  which was about the old time, goes. A line without safe cut times gets none. Lines without word
+  timings (SRT / TXT / CSV imports, word timing off) and lines retimed by hand keep all their times.
+  A line widened to cover a number is not an exception: the number's word moves with the edge, so
+  only a filler word at the other edge moves that edge.
+- *`edit-lines` with a rename and a text edit in one call (fixed):* the rename came first, so the
+  text was matched against the renamed line's list (none, in a transcript of two languages) and
+  replaced the stored text, losing the hidden filler words. The list is now taken before the rename:
+  the one `get-transcript` showed. The page has no such order problem: each text box keeps the list
+  it was drawn with until the table is drawn again.
+- *Wording:* `edit-lines` help says what get_transcript shows after an edit (a typed filler word is
+  hidden, a comma just before a hidden filler word may be hidden, a capital comes back) instead of
+  "saved as you wrote it". `transcribe --out` and `run-batch` help and the README say their files
+  leave out filler words too and that they have no `--raw` (export the result with `--raw`): adding
+  `--raw` to `run-batch` would mean carrying it through the batch's stored run settings. The Models
+  tab's note no longer says the commas around a filler word always go ("a, um b" shows "a, b"). The
+  Show control says what is shown doesn't change what Export writes, instead of "Export writes every
+  line". The Export summary's **Lines** counts only the lines written, and a new **Filler words** row
+  says "kept", "left out", or how many filler-only lines are left out. The README example adds
+  "ah" (not on the default list) instead of "erm".
+- *Also in the README and on the Models tab:* exported and Batch files, JSON included, don't contain
+  the removed words, so turning the setting off can't bring them back there. An open page now
+  picks up a change to the setting or the lists made from the CLI or MCP when its window is next
+  focused (one small request on each focus).
+- *Checked:* 4 new tests and 2 changed ones in `test_fillers.py`, all failing on the code before
+  the fix: a German line of a joined transcript keeps "Er" (also renamed, and the fallback cases);
+  the page's copy gives the same lists in Node; the safe cut times of a moved edge (gap, 0.2 s
+  reach, touching words, none made up); a Safe cut TXT export starting at 1.35 s rather than 0.9 s;
+  rename plus text in one `edit-lines` call keeping "Um,". In the browser (Opera, own server on
+  port 8788, a joined English and German transcript in Edit Transcript): "Er kommt, äh, morgen"
+  shows "Er kommt morgen", also after Rename globally; "a, um b" shows "a, b"; the Export summary
+  says Lines 3 (not 4) and "left out, with 1 line that held nothing else"; the Show control's new
+  text; the server's Safe cut TXT starts the first line at 1.35 s; turning the setting off from
+  outside and focusing the window showed every word again. Full suite without the GPU, after
+  merging main: 737 passed.
 
 **Not checked / seen:** no real transcription was run (the rules work on text and word lists, which
 the tests cover). On a just-started server, the long browser script three times got a 500 from the

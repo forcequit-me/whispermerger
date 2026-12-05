@@ -836,6 +836,10 @@ function buildToolbar(container, merged) {
   renameBtn.onclick = () => {
     if (!to.value.trim()) return;
     merged.segments.forEach((s) => { if (s.speaker === from.value) s.speaker = to.value.trim(); });
+    // The tracks too (as edit-lines' rename), so each line still finds its track's filler word list.
+    (merged.sources || []).forEach((src) => (src.tracks || []).forEach((t) => {
+      if (t.speaker === from.value) t.speaker = to.value.trim();
+    }));
     to.value = "";
     renderEditor(container, merged);
   };
@@ -897,11 +901,11 @@ const SHOW = {
 function setShow(container, show) { container._show = show; container._keep = new WeakSet(); }
 
 // Show: all lines, only the flagged ones, or only those that can't be cut in silence. A view only:
-// edits work on the full list, and Export always writes every line.
+// edits work on the full list, and what is shown doesn't change what Export writes.
 function buildShowSwitch(container, merged) {
   const included = merged.segments.filter((s) => !container._disabled.has(s.speaker));
   const n = (f) => included.filter(f).length.toLocaleString();
-  const pick = el("select", { title: "Show only some of the lines. Editing works the same; Export always writes every line." },
+  const pick = el("select", { title: "Show only some of the lines. Editing works the same, and what is shown doesn't change what Export writes." },
     el("option", { value: "", textContent: `All lines (${included.length.toLocaleString()})` }),
     el("option", { value: "flagged", textContent: `Flagged lines (${n(SHOW.flagged)})`,
       title: "Lines flagged as an overlap, a possible bleed or a backchannel" }),
@@ -913,7 +917,7 @@ function buildShowSwitch(container, merged) {
   if (container._show) {
     const shown = included.filter((s) => SHOW[container._show](s) || container._keep.has(s)).length;
     out.append(el("span", { className: "muted",
-      textContent: `${shown.toLocaleString()} of ${included.length.toLocaleString()} lines shown · Export writes every line` }));
+      textContent: `${shown.toLocaleString()} of ${included.length.toLocaleString()} lines shown · Export doesn't depend on this` }));
   }
   return out;
 }
@@ -1122,14 +1126,40 @@ function restoreText(stored, shown, words) {
   out[0][0] = lead;
   return out.map(([s, t]) => s + t).join("") + tail;
 }
-// The filler words of one line: its speaker's track language's list; where the transcript doesn't
-// say, only words on the list of every language it records (or of "Languages I use" when it records none).
+// The filler words of one line: the list of its own track's language (its speaker's track in the file
+// its start falls in); where that can't be told, only words on the list of every language the
+// transcript records (or of "Languages I use" when it records none). As _tracks, _own_language and
+// line_words in fillers.py.
 const fillerBase = (c) => (typeof c === "string" && c ? c.split("-")[0].toLowerCase() : null);
+function fillerTracks(merged) {
+  const out = [];
+  let base = 0;
+  for (const src of merged.sources || []) {
+    if (!src || typeof src !== "object") return [];
+    for (const t of src.tracks || []) if (t && typeof t === "object" && t.selected !== false) out.push([t.speaker, base]);
+    base += src.duration || 0;
+  }
+  const langs = merged.languages || [];
+  if (!out.length || langs.length !== out.length) return [];
+  return out.map(([s, at], k) => [s, at, langs[k] && typeof langs[k] === "object" ? fillerBase(langs[k].language) : null]);
+}
+function fillerOwnLanguage(merged, seg) {
+  const mine = fillerTracks(merged).filter(([s]) => s === seg.speaker);
+  let found;
+  if (mine.length) {
+    const t = seg.start || 0, starts = mine.map(([, a]) => a), before = starts.filter((a) => a <= t);
+    const at = before.length ? Math.max(...before) : Math.min(...starts);
+    found = new Set(mine.filter(([, a]) => a === at).map(([, , l]) => l));
+  } else {
+    found = new Set((merged.languages || []).filter((x) => x && typeof x === "object" && x.speaker === seg.speaker)
+      .map((x) => fillerBase(x.language)));
+  }
+  return found.size === 1 ? [...found][0] : null;
+}
 function lineFillerWords(merged, seg, lists, mine) {
-  const langs = (merged.languages || []).filter((x) => x && fillerBase(x.language))
-    .map((x) => [x.speaker, fillerBase(x.language)]);
-  const own = langs.filter(([s]) => s === seg.speaker).map(([, l]) => l);
-  let cands = own.length ? [own[0]] : [...new Set(langs.map(([, l]) => l))];
+  const own = fillerOwnLanguage(merged, seg);
+  let cands = own ? [own] : [...new Set((merged.languages || []).filter((x) => x && typeof x === "object")
+    .map((x) => fillerBase(x.language)).filter(Boolean))];
   if (!cands.length) cands = [...new Set((mine || []).map(fillerBase).filter(Boolean))];
   if (!cands.length) return new Set();
   const sets = cands.map((c) => new Set(lists[c] || []));
@@ -1586,11 +1616,17 @@ function buildExportPanel(container, merged) {
     const segs = merged.segments.filter((s) => !container._disabled.has(s.speaker));
     if (!segs.length) { fail.textContent = failText("export", "every speaker is toggled off, so there is nothing to export"); return; }
     const hidden = distinctSpeakers(merged).filter((s) => container._disabled.has(s));
-    const changed = segs.filter((s) => changedByHand.has(s) || (s.flags || []).includes("edited")).length;
-    const untimed = segs.filter((s) => (s.flags || []).includes("no_timing")).length;
-    const safe = segs.filter((s) => s.safe_start != null && s.safe_end != null).length;
+    // With "Remove filler words" on, the server leaves out a line that held only filler words: the
+    // summary counts the lines that are written.
+    const fillerOnly = (s) => FILLERS.on && !!(s.text || "").trim() &&
+      !cleanText(s.text, lineFillerWords(merged, s, FILLERS.words, FILLERS.mine)).trim();
+    const written = segs.filter((s) => !fillerOnly(s));
+    const changed = written.filter((s) => changedByHand.has(s) || (s.flags || []).includes("edited")).length;
+    const untimed = written.filter((s) => (s.flags || []).includes("no_timing")).length;
+    const safe = written.filter((s) => s.safe_start != null && s.safe_end != null).length;
     const dir = folder.value.trim();
-    if (!(await confirmExport({ fmts, options, hidden, changed, untimed, safe, lines: segs.length, folder: dir }))) return;
+    if (!(await confirmExport({ fmts, options, hidden, changed, untimed, safe, lines: written.length,
+      fillerOnly: segs.length - written.length, folder: dir }))) return;
     done.replaceChildren();
     container._exported = null;
     const out = { ...merged, segments: segs }, base = filename.value || "transcript";
@@ -1628,7 +1664,7 @@ function buildExportPanel(container, merged) {
 
 // What will shape the export, shown before writing it. "Don't show again" is remembered in this
 // browser only.
-function confirmExport({ fmts, options: o, hidden, changed, untimed, safe, lines, folder }) {
+function confirmExport({ fmts, options: o, hidden, changed, untimed, safe, lines, fillerOnly, folder }) {
   // Lines loaded without timing would be written at 00:00:00 in any format that carries times.
   const timedFmts = fmts.filter((f) => f !== "txt" || o.txt_timestamps).map((f) => f.toUpperCase());
   const noTiming = untimed && timedFmts.length
@@ -1651,6 +1687,8 @@ function confirmExport({ fmts, options: o, hidden, changed, untimed, safe, lines
     ["Speaker names", !o.show_speakers ? "off" : srt && o.label_on_change ? "on, in SRT only when the speaker changes" : "on every line"],
     ["Timestamps in TXT", !fmts.includes("txt") ? "TXT only (not exported)" : o.txt_timestamps ? "on" : "off"],
     ["Hidden speakers", hidden.length ? `${hidden.join(", ")} (left out)` : "none"],
+    ["Filler words", !FILLERS.on ? "kept" : !fillerOnly ? "left out"
+      : `left out, with ${fillerOnly.toLocaleString()} line${fillerOnly > 1 ? "s" : ""} that held nothing else`],
     ["Lines edited, added or retimed", changed.toLocaleString()],
   ];
   const skip = el("input", { type: "checkbox" });
@@ -3786,6 +3824,8 @@ $("#fillers-add").onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault
 $("#fillers-add-btn").onclick = addFiller;
 $("#fillers-reset").onclick = () => saveFillerWords($("#fillers-lang").value, null);
 $("#fillers-lang").onchange = () => { $("#fillers-err").textContent = ""; renderFillers(); };
+// A change made from the command line or MCP shows when the window is next focused.
+window.addEventListener("focus", refreshFillers);
 $("#remove-fillers").onchange = async (e) => {
   await saveSetting("/api/settings/remove-fillers", e.target.checked, $("#fillers-on-err"));
   await refreshFillers();
