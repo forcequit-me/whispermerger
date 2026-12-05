@@ -1123,46 +1123,67 @@ def list_models(kind: str = "speech", installed_only: bool = False) -> dict:
     "auto_portuguese" (see set_auto_portuguese) and "pt_punctuation" (see set_pt_punctuation).
     "disk_free_mb" is the free space on the drive models download to. A model with "partial" has
     a stopped download on disk: download_model resumes it, remove_model deletes it.
+    Speech models are the Whisper models ("whisper:large-v3") and the models beside Whisper, run
+    by another engine ("speech:parakeet-ultra"). Each speech model also has "engine"
+    ("faster-whisper", "transcribe.cpp" or "phonon"), "languages" (the language codes it is offered
+    for; null for a Whisper model: every language Whisper knows, or English only), "english_only",
+    "needs_language" (it must be told the language) and "credit" (maker, licence and changes; null
+    for Whisper). A model beside Whisper can be downloaded and removed, but not put in use yet.
 
     kind: "speech" (speech-to-text, default), "word-timing" (one per language, for word-level
     timing; about 40, mostly not downloaded) or "all".
     installed_only: only models already on disk."""
-    want = {"speech": "whisper", "word-timing": "align", "all": None}
+    want = {"speech": ("whisper", "speech"), "word-timing": ("align",), "all": None}
     if kind not in want:
         raise ActionError('kind is "speech", "word-timing" or "all"')
     d = _api("GET", "/api/models", timeout=120)
-    models = [m for m in d["models"] if want[kind] in (None, m["kind"]) and (m["installed"] or not installed_only)]
+    group = [m for m in d["models"] if want[kind] is None or m["kind"] in want[kind]]
+    models = [m for m in group if m["installed"] or not installed_only]
     return {"active": d["active"], "my_languages": d["my_languages"],
             "auto_portuguese": d["auto_portuguese"], "pt_punctuation": d["pt_punctuation"],
             "disk_free_mb": round(d["disk_free"] / 1e6),
-            "downloaded": f"{sum(m['installed'] for m in d['models'] if want[kind] in (None, m['kind']))} "
-                          f"of {sum(1 for m in d['models'] if want[kind] in (None, m['kind']))}",
+            "downloaded": f"{sum(m['installed'] for m in group)} of {len(group)}",
             "models": [{"id": m["id"], "name": m["name"], "size_mb": m["size_mb"], "installed": m["installed"],
                         "partial": m["partial"],
-                        "download": (m["download"] or {}).get("text") if (m["download"] or {}).get("active") else None}
+                        "download": (m["download"] or {}).get("text") if (m["download"] or {}).get("active") else None,
+                        **_speech_fields(m)}
                        for m in models]}
 
 
+def _speech_fields(m: dict) -> dict:
+    """What list_models adds for a speech model (none for a word-timing model)."""
+    info = m["info"]
+    if m["kind"] == "speech":
+        return {"engine": info["engine"], "languages": info["languages"], "english_only": info["english_only"],
+                "needs_language": info["needs_language"], "credit": info["credit"]}
+    if m["kind"] == "whisper":
+        return {"engine": "faster-whisper", "languages": None, "english_only": info["languages"] == "English only",
+                "needs_language": False, "credit": None}
+    return {}
+
+
 def download_model(model_id: str) -> dict:
-    """Start downloading a model by id (from list_models, e.g. "whisper:medium" or "align:nl"). Several queue up."""
+    """Start downloading a model by id (from list_models, e.g. "whisper:medium", "speech:canary-1b-v2"
+    or "align:nl"). Several queue up."""
     return _api("POST", f"/api/models/{urllib.parse.quote(model_id, safe='')}/download")
 
 
 def use_model(model_id: str) -> dict:
-    """Make a downloaded speech model (e.g. "whisper:large-v3") the one every run uses."""
+    """Make a downloaded speech model (e.g. "whisper:large-v3") the one every run uses. A model
+    beside Whisper (e.g. "speech:parakeet-ultra") is refused for now: running one is not available yet."""
     return _api("POST", f"/api/models/{urllib.parse.quote(model_id, safe='')}/use")
 
 
 def cancel_download(model_id: str) -> dict:
-    """Stop a model download that is queued or running. What was downloaded stays on disk, so
-    download_model carries on from there; remove_model deletes it."""
+    """Stop a model download that is queued or running (e.g. "speech:phonon-2.5"). What was
+    downloaded stays on disk, so download_model carries on from there; remove_model deletes it."""
     return _api("POST", f"/api/models/{urllib.parse.quote(model_id, safe='')}/cancel")
 
 
 def remove_model(model_id: str) -> dict:
-    """DESTRUCTIVE: delete a model's files from disk, a partial download included. Refused for the
-    speech model in use (choose another with use_model first) and for a model that is downloading
-    (cancel_download first)."""
+    """DESTRUCTIVE: delete a model's files from disk, a partial download included (e.g.
+    "whisper:medium" or "speech:qwen3-asr-0.6b"). Refused for the speech model in use (choose
+    another with use_model first) and for a model that is downloading (cancel_download first)."""
     return _api("DELETE", f"/api/models/{urllib.parse.quote(model_id, safe='')}")
 
 

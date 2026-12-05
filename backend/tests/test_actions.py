@@ -92,7 +92,7 @@ def test_transcribe_edit_export(api, two_stream_file, tmp_path):
         actions.edit_lines(job["job_id"], rename_from="Nobody", rename_to="X")
     with pytest.raises(actions.ActionError, match="say what to change"):
         actions.edit_lines(job["job_id"], line=0)
-    assert {m["id"].split(":")[0] for m in actions.list_models()["models"]} == {"whisper"}
+    assert {m["id"].split(":")[0] for m in actions.list_models()["models"]} == {"whisper", "speech"}
 
 
 def test_export_min_duration_and_edited_timing(api, tmp_path):
