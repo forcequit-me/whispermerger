@@ -3664,6 +3664,7 @@ function renderModels(data) {
   w.innerHTML = a.innerHTML = "";
   let group = null;
   for (const m of data.models) {
+    if (m.kind === "speech") continue;   // speech models beside Whisper: not listed on this page yet
     if (m.kind === "whisper") {
       if (speechGroup(m) !== group) {
         group = speechGroup(m);

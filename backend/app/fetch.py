@@ -5,24 +5,40 @@ thread left blocked on a socket. Both kinds resume: Hugging Face keeps `.incompl
 cache, and URL downloads keep a `.part` file and continue with an HTTP Range request.
 
 Usage: python -m app.fetch '<json spec>'
-  {"kind": "hf", "repo": "...", "files": ["config.json", ...]}
+  {"kind": "hf", "repo": "...", "files": ["config.json", ...], "revision": "<commit>"}   (revision optional)
   {"kind": "url", "url": "...", "dest": "C:/.../file.pt", "size": 377664473}   (size optional)
+  {"kind": "phonon", "cache": "C:/.../fermion", "profile": "five-value-25"}
 """
 
 from __future__ import annotations
 
 import json
 import os
+import shutil
 import sys
 import threading
 import urllib.request
 from pathlib import Path
 
 
-def fetch_hf(repo: str, files: list[str]) -> None:
+def fetch_hf(repo: str, files: list[str], revision: str | None = None) -> None:
     from huggingface_hub import hf_hub_download
     for name in files:
-        hf_hub_download(repo, name)
+        hf_hub_download(repo, name, revision=revision)
+
+
+def fetch_phonon(cache: str, profile: str) -> None:
+    """Phonon through its own package (fermion-research): download, check against the package's
+    pinned SHA-256, unpack into `cache`/speech. Then the download itself goes: the unpacked folder
+    is what loads. A stopped download stays in `cache` and the next one resumes it."""
+    os.environ["FERMION_CACHE_DIR"] = cache
+    # The package first checks that this machine can read and play audio; a download plays nothing.
+    os.environ["FERMION_SPEECH_FETCH_ANYWAY"] = "1"
+    from fermion._catalog import SPEECH_PROFILES
+    from fermion._speech import fetch
+    pin = SPEECH_PROFILES[profile]
+    fetch.ensure(pin["repo"], profile, pin, quiet=True)
+    shutil.rmtree(Path(cache) / f"models--{pin['repo'].replace('/', '--')}", ignore_errors=True)
 
 
 def fetch_url(url: str, dest: str, size: int = 0) -> None:
@@ -58,6 +74,8 @@ if __name__ == "__main__":
     threading.Thread(target=_exit_with_parent, daemon=True).start()
     spec = json.loads(sys.argv[1])
     if spec["kind"] == "hf":
-        fetch_hf(spec["repo"], spec["files"])
+        fetch_hf(spec["repo"], spec["files"], spec.get("revision"))
+    elif spec["kind"] == "phonon":
+        fetch_phonon(spec["cache"], spec["profile"])
     else:
         fetch_url(spec["url"], spec["dest"], spec.get("size", 0))
