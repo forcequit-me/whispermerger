@@ -338,7 +338,9 @@ A reload opens the tab you were on (only the tab: recordings, transcripts and ru
   when its window is next focused.
 - **Models** — every speech and word-timing model, whether it's on disk, its size, Download /
   Remove, on tabs of their own: **Speech models** (one line each, grouped Multilingual / English only /
-  One language) and **Word-timing models** (a compact grid by language, with its code). A third tab,
+  One language, then the models run by other engines: Other engines · several languages / Other engines ·
+  English only, each with how many languages it covers, their names on hover, and its maker, licence
+  and changes on a second line) and **Word-timing models** (a compact grid by language, with its code). A third tab,
   **Benchmark**, is described below. Downloads show progress, can be canceled, and resume where they stopped (also after a
   dropped connection). Each of the two tabs says how many of its models are downloaded ("7 of 40
   downloaded"), on the line of its Download all. **Download all** per section (with total size and free disk space first) and
