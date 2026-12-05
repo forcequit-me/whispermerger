@@ -5787,6 +5787,41 @@ models counted as downloaded; the model list answered in 0.01 s (the first call 
 9 to 31 s to load WhisperX, with or without a network); a download failed after 2.0 s with "couldn't
 reach the download server: …" and nothing written.
 
+## The Models page lists the speech models beside Whisper (2026-12-05)
+
+The Speech models tab now shows the 12 models run by other engines, in two groups below the Whisper
+groups: "Other engines · several languages" and "Other engines · English only". Each row works like
+a Whisper row: the name is green once downloaded, then the size and Download, Cancel, Resume, Remove
+and Use. The line beside the name reads accuracy · speed · N languages (the languages' names on
+hover; none for the English-only group), and Phonon-2.5's adds "runs on the processor". A second,
+smaller line gives the credit ("NVIDIA · CC BY 4.0 · 8-bit conversion by handy-computer"), with the
+licence's name a link to the licence. Use on these rows gets the server's answer for now ("… can't be
+put in use yet …"), shown in red under the row like any other refused button.
+
+The tab's count and Download all cover all 29 speech models ("N of 29 downloaded"); the confirm box
+gives the total size and the free space, as before.
+
+Two language notes appear once a model beside Whisper is in use (not possible until runs can use
+them): in the language dropdowns, a language it doesn't cover shows in the warning colour with "· uses
+Whisper large-v3" after its name (and large-v3's size, if it isn't downloaded); under **Languages I
+use**, such a language's button shows in the warning colour, with a line under the list: "Cohere
+Transcribe doesn't cover Swedish; Swedish recordings use Whisper large-v3." European Portuguese never
+gets the note (it always runs on CAMÕES), and neither does Portuguese in Languages I use when
+Auto-detect treats Portuguese as Portugal's. Page tags `app.js?v=102`, `styles.css?v=55`.
+
+**Checked.** New `test_models_engine_rows.py` (8 tests, in Node): the two groups and their order,
+which languages four models don't cover (pt-PT and Auto-detect never), nothing with a Whisper model in
+use, and the line's wording for one, two and three languages. Headless, muted Opera at 1280, 760 and
+700 px on this worktree's own server, the model list given stand-in downloads (no real download ran):
+a download running in a Whisper group and in each new group (one queued), a part-downloaded row with
+Resume, downloaded rows with Use; no page wider than the window, the credit link to the licence, the
+language names on hover. Use on Canary 180M Flash showed the server's refusal under its row. Download
+all read "Download all (7 models · 18.8 GB)" and its confirm box "Download 7 models, 18.8 GB in
+total? 56.2 GB free on disk …" (canceled). With Cohere Transcribe given as the model in use and
+English, Swedish, Finnish and Portuguese as the languages used: Swedish and Finnish in the warning
+colour with the line under them; Norwegian, Swedish and Danish marked in the dropdowns. The fresh
+server's first model list answered without an error.
+
 ## 2026-12-05: Benchmark GPU memory reads the server process's own counter
 
 **What changed.** The Benchmark's **GPU memory** figure (`gpu_mb`) no longer reads the whole card's used
