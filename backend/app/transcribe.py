@@ -202,8 +202,13 @@ def _build_model(model_name: str, compute_type: str, device: str):
             kept.model.load_model()
         except Exception:              # its files are no longer where it read them (the model was
             kept = None                # removed and downloaded again at a newer revision): a new object
+    # A downloaded model is read from its files alone. Otherwise faster-whisper first asks Hugging
+    # Face which revision is current (0.15 to 0.95 s online, per model, 2026-12-05) and would fetch a
+    # newer one by itself. A model not downloaded yet downloads as before.
+    local = modelstore.is_installed(modelstore.whisper_entry(model_name))
     try:
-        pipe = whisperx.load_model(key[0], device, compute_type=compute_type, model=kept)
+        pipe = whisperx.load_model(key[0], device, compute_type=compute_type, model=kept,
+                                   local_files_only=local)
     except Exception:                  # the rest of the pipeline failed (no memory for the VAD model):
         if kept is not None:           # the weights read back above are in no list that unloads them
             kept.model.unload_model()
@@ -236,9 +241,12 @@ def _load_align(language: str, device: str):
     with MODEL_LOAD_LOCK:
         _drop_align()                      # drop the previous language's model before loading this one
         _allow_full_torch_load()
+        # A downloaded Hugging Face model loads from its folder, with no request to Hugging Face (see
+        # modelstore.local_dir); torchaudio's (English and four more) are a local file already.
+        entry = modelstore.align_entry(language)
+        model_name = (modelstore.local_dir(entry) if entry else None) or EXTRA_ALIGN_MODELS.get(language)
         try:
-            return whisperx.load_align_model(language_code=language, device=device,
-                                             model_name=EXTRA_ALIGN_MODELS.get(language))
+            return whisperx.load_align_model(language_code=language, device=device, model_name=model_name)
         except (RuntimeError, NotImplementedError) as exc:
             if "meta tensor" not in str(exc):
                 raise
@@ -248,8 +256,7 @@ def _load_align(language: str, device: str):
             print(f"[models] loading the {language} word-timing model left empty (meta) weights; "
                   "loading it again", flush=True)
             traceback.print_exc()
-            return whisperx.load_align_model(language_code=language, device=device,
-                                             model_name=EXTRA_ALIGN_MODELS.get(language))
+            return whisperx.load_align_model(language_code=language, device=device, model_name=model_name)
 
 
 def _drop_align() -> None:
