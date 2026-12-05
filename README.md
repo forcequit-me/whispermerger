@@ -359,11 +359,14 @@ A reload opens the tab you were on (only the tab: recordings, transcripts and ru
   untimed, so the first Benchmark after a start takes longer in all, but its Load figures compare
   with every later run. Runs in the History from before 2026-12-03 may show longer Load figures,
   because those included the set-up. **GPU memory** is the graphics memory the model used: the
-  most the server's graphics memory rose above its level just before the model loaded, while the
-  model loaded and ran all its tests (one figure per model, the same on each of its rows). It is read
-  50 times a second, and a rise shorter than 20 ms can be missed. Other programs' graphics memory
-  doesn't count while the card has room. Once the card is nearly full (about 9.7 of 12 GB in use in a
-  test) it does, and the figure reads too high. It covers the speech model and its
+  most the graphics memory of the server process, which runs the model, rose above its level just
+  before the model loaded, while the model loaded and ran all its tests (one figure per model, the
+  same on each of its rows). It comes from Windows' "GPU Process Memory" counter for that process, so
+  other programs' graphics memory never counts. It is read 50 times a second, and a rise shorter than
+  20 ms can be missed. Runs kept before this change on 2026-12-05 read the whole card's used memory
+  instead, which counted other programs once the card was nearly full (large-v3 read 9,388 MB
+  instead of about 4,500 with another program holding 4 GB), so their figures are not directly
+  comparable with later runs. It covers the speech model and its
   voice detection only (a full transcription also loads word timing and speaker models), and a model
   reads lower when the app lowers its batch size because graphics memory is short. Runs in the History
   from before 2026-12-05 show a dash there. `get-benchmark` gives it per test and model as `gpu_mb`,

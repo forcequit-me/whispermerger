@@ -1229,10 +1229,12 @@ def get_benchmark(job_id: str) -> dict:
     (seconds to read the model's weights onto the GPU and set up its voice detection; a model the server hasn't loaded since it
     started is first set up untimed, so runs in the history from before 2026-12-03 may show longer
     loads, which included that set-up), gpu_mb (graphics memory the model used, in MB of 1,000,000
-    bytes: the most the server's graphics memory rose above where it was just before the model loaded,
-    while it loaded and ran all its tests, so a model's rows share one figure; the server's own
-    memory: other programs' memory doesn't count unless the card is nearly full, and then the figure
-    reads too high; null for runs kept before 2026-12-05), transcribe_s, speed_x (times faster than real time), wer (word
+    bytes: how far the graphics memory of the server process, which runs the model, rose above its
+    level just before the model loaded, at its peak while it loaded and ran all its tests, so a
+    model's rows share one figure; read from Windows' "GPU Process Memory" counter, so other programs'
+    memory never counts; runs kept before this change, on 2026-12-05, read the whole card's used memory
+    instead, which counted other programs once the card was nearly full, so their figures are not
+    directly comparable; null for runs kept before 2026-12-05), transcribe_s, speed_x (times faster than real time), wer (word
     error rate: the words substituted, left out or added, divided by the words said; 0 is perfect,
     and it can go above 1) and heard (the text it wrote). Capitals and punctuation never count as
     errors; in English, numbers written as words or digits, contractions ("won't", "will not"),
