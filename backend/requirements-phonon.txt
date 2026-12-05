@@ -1,0 +1,8 @@
+# Phonon-2.5, the speech model that runs on the processor, comes through its own package.
+# Install WITHOUT its dependencies, after requirements.txt:
+#   pip install --no-deps -r backend/requirements-phonon.txt
+# The package asks for transformers>=5, which needs a newer torch than the app's 2.6; the app keeps
+# transformers 4.x (requirements.txt), and Phonon works with it. transformers must stay installed:
+# Phonon refuses to load without it.
+fermion-research==0.2.15
+zstandard                # unpacks Phonon's download
