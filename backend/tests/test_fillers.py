@@ -91,12 +91,27 @@ def test_a_line_loses_the_words_and_their_timings_and_starts_at_its_first_word()
     assert [w["word"] for w in out["words"]] == ["We", "went", "home."]
     assert (out["start"], out["end"]) == (1.5, 2.5)
     assert " ".join(w["word"] for w in out["words"]) == out["text"]        # SRT reads it as unedited
-    assert (out["safe_start"], out["safe_end"]) == (0.9, 3.1)
+    # the safe cut times leave the filler words out too: the middle of the gap to the removed word
+    assert (out["safe_start"], out["safe_end"]) == (1.45, 2.55)
     assert seg["text"] == "Um, we went home, uh." and len(seg["words"]) == 5   # the stored line is untouched
     retimed = {**seg, "start": 0.5}                                          # times changed by hand stay
     assert (fillers.clean_segment(retimed, EN)["start"], fillers.clean_segment(retimed, EN)["end"]) == (0.5, 3.0)
     plain = _seg("Ana", 0, 1, "We went", [_w("We", 0, 0.5), _w("went", 0.5, 1)])
     assert fillers.clean_segment(plain, EN) is plain
+
+
+def test_safe_cut_times_follow_a_moved_edge():
+    # a long pause after the filler: at most 0.2 s before the word (as the merge's safe cut reach)
+    seg = _seg("Ana", 0.0, 3.0, "Um, so", [_w("Um,", 0.0, 0.5), _w("so", 1.5, 3.0)],
+               safe_start=-0.1, safe_end=3.2, flags=["unsafe_cut_start", "unsafe_cut_end"])
+    out = fillers.clean_segment(seg, EN)
+    assert (out["start"], out["safe_start"]) == (1.5, 1.3)
+    assert out["safe_end"] == 3.2 and out["flags"] == ["unsafe_cut_end"]   # the end didn't move
+    # word timings that touch: the cut is the word's own start; no safe cut times: none are made up
+    touch = _seg("Ana", 0.0, 2.0, "Um so", [_w("Um", 0.0, 1.0), _w("so", 1.0, 2.0)])
+    out = fillers.clean_segment({**touch, "safe_start": 0.0, "safe_end": 2.0}, EN)
+    assert out["safe_start"] == 1.0
+    assert "safe_start" not in fillers.clean_segment(touch, EN)
 
 
 def test_which_list_a_line_uses():
@@ -117,6 +132,36 @@ def test_which_list_a_line_uses():
     assert "em" not in fillers.line_words({}, {"speaker": "X"}, lists, ["es", "pt"])
 
 
+def _joined(first="Speaker 1", second="Speaker 1"):
+    """Two files joined one after the other (10 s each), one track each, Auto-detect choosing English
+    for the first and German for the second."""
+    return {"sources": [{"filename": "a.wav", "duration": 10.0, "sequence": 0,
+                         "tracks": [{"track_index": 0, "speaker": first, "selected": True}]},
+                        {"filename": "b.wav", "duration": 10.0, "sequence": 1,
+                         "tracks": [{"track_index": 0, "speaker": second, "selected": True}]}],
+            "languages": [{"speaker": "Speaker 1", "language": "en"}, {"speaker": "Speaker 1", "language": "de"}]}
+
+
+def test_a_line_uses_its_own_tracks_list_when_two_tracks_share_a_name():
+    lists = fillers.lists(None)
+    de = set(fillers.DEFAULTS["de"])
+    m = _joined()
+    assert fillers.line_words(m, {"speaker": "Speaker 1", "start": 2.0}, lists, []) == EN
+    german = {"speaker": "Speaker 1", "start": 12.0, "text": "Er kommt, äh, morgen"}
+    assert fillers.line_words(m, german, lists, []) == de
+    assert fillers.clean_segment(german, fillers.line_words(m, german, lists, []))["text"] == "Er kommt morgen"
+    # renamed by edit-lines (the tracks' names follow, the recorded languages keep the old name)
+    renamed = _joined("Host", "Host")
+    assert fillers.line_words(renamed, {"speaker": "Host", "start": 12.0}, lists, []) == de
+    # one file, two tracks of one name in different languages: can't be told, the shared words only
+    one = {"sources": [{"filename": "a.mov", "duration": 10.0, "tracks": [
+               {"track_index": 0, "speaker": "Ana"}, {"track_index": 1, "speaker": "Ana"}]}],
+           "languages": [{"speaker": "Ana", "language": "en"}, {"speaker": "Ana", "language": "de"}]}
+    assert fillers.line_words(one, {"speaker": "Ana", "start": 1.0}, lists, []) == {"hmm"}
+    # no files recorded (an older transcript): one name, two languages, the same
+    assert fillers.line_words({"languages": m["languages"]}, {"speaker": "Speaker 1"}, lists, []) == {"hmm"}
+
+
 def test_off_changes_nothing_and_drop_empty_is_for_exports():
     merged = {"languages": [{"speaker": "Ana", "language": "en"}],
               "segments": [_seg("Ana", 0, 1, "Um."), _seg("Ana", 1, 2, "Um, yes"), _seg("Ana", 2, 3, "")]}
@@ -134,13 +179,14 @@ def test_the_page_gives_the_same_text():
     src = APP_JS.read_text("utf-8")
     code = src[src.index("// --- Filler words"):src.index("// --- end of filler words")]
     cases = {"clean": list(CLEAN), "restore": [list(k) for k in RESTORE], "words": sorted(EN),
-             "lists": fillers.lists(None)}
+             "lists": fillers.lists(None), "joined": _joined(), "renamed": _joined("Host", "Host")}
     script = (code + f"\nconst C = {json.dumps(cases)};\nconst W = new Set(C.words);\n"
               "const M = {languages: [{speaker: 'Ana', language: 'en'}, {speaker: 'Bo', language: 'de'}]};\n"
               "process.stdout.write(JSON.stringify({clean: C.clean.map((t) => cleanText(t, W)),"
               " restore: C.restore.map(([s, t]) => restoreText(s, t, W)),"
-              " lines: [[M, 'Ana', []], [M, 'Host', []], [{}, 'X', ['pt-PT']], [{}, 'X', []]]"
-              ".map(([m, s, mine]) => [...lineFillerWords(m, {speaker: s}, C.lists, mine)].sort())}));\n")
+              " lines: [[M, 'Ana', 0, []], [M, 'Host', 0, []], [{}, 'X', 0, ['pt-PT']], [{}, 'X', 0, []],"
+              " [C.joined, 'Speaker 1', 2, []], [C.joined, 'Speaker 1', 12, []], [C.renamed, 'Host', 12, []]]"
+              ".map(([m, s, t, mine]) => [...lineFillerWords(m, {speaker: s, start: t}, C.lists, mine)].sort())}));\n")
     out = json.loads(subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8",
                                     check=True).stdout)
     assert out["clean"] == [fillers.clean_text(t, EN) for t in CLEAN]
@@ -149,7 +195,8 @@ def test_the_page_gives_the_same_text():
     m = {"languages": [{"speaker": "Ana", "language": "en"}, {"speaker": "Bo", "language": "de"}]}
     assert out["lines"] == [sorted(fillers.line_words(m, {"speaker": "Ana"}, lists, [])),
                             sorted(fillers.line_words(m, {"speaker": "Host"}, lists, [])),
-                            sorted(fillers.line_words({}, {"speaker": "X"}, lists, ["pt-PT"])), []]
+                            sorted(fillers.line_words({}, {"speaker": "X"}, lists, ["pt-PT"])), [],
+                            sorted(EN), sorted(fillers.DEFAULTS["de"]), sorted(fillers.DEFAULTS["de"])]
 
 
 # --- through the CLI / MCP actions --------------------------------------------------------------
@@ -220,6 +267,33 @@ def test_on_edit_lines_keeps_the_hidden_words_or_stores_raw_text(tmp_path):
     assert json.loads(out.read_text("utf-8"))["segments"][0]["text"] == "Um, we left"
     actions.edit_lines(str(out), line=0, text="So we left", raw=True)
     assert json.loads(out.read_text("utf-8"))["segments"][0]["text"] == "So we left"
+
+
+def test_edit_lines_uses_the_list_shown_before_a_rename_in_the_same_call(tmp_path):
+    """A rename and a text edit in one call: the text was typed against the line's list before the
+    rename, so its hidden filler words stay (after the rename the line falls back to the words both
+    languages share)."""
+    merged = {"version": "1.0", "sources": [],
+              "languages": [{"speaker": "Ana", "language": "en"}, {"speaker": "Bo", "language": "de"}],
+              "segments": [_seg("Ana", 1.0, 2.0, "Um, we went"), _seg("Bo", 3.0, 4.0, "Ja, äh, gut")]}
+    f = tmp_path / "t.json"
+    f.write_text(json.dumps(merged), "utf-8")
+    modelstore.set_remove_fillers(True)
+    out = tmp_path / "e.json"
+    actions.edit_lines(str(f), rename_from="Ana", rename_to="Host", line=0, text="We left", out=str(out))
+    seg = json.loads(out.read_text("utf-8"))["segments"][0]
+    assert (seg["speaker"], seg["text"]) == ("Host", "Um, we left")
+
+
+def test_a_safe_cut_export_leaves_out_the_filler_words_time(api, tmp_path):
+    f = _transcript(tmp_path)
+    merged = json.loads(f.read_text("utf-8"))
+    merged["segments"][0].update(safe_start=0.9, safe_end=2.1)
+    f.write_text(json.dumps(merged), "utf-8")
+    modelstore.set_remove_fillers(True)
+    actions.export(str(f), out=str(tmp_path / "on"), formats=["txt"], safe_cut=True)
+    first = (tmp_path / "on" / "t.txt").read_text("utf-8").splitlines()[0]
+    assert first == "[00:00:01,350 --> 00:00:02,100] Ana: We went"         # not from 0.9, before "Um,"
 
 
 def test_export_follows_the_setting_and_raw_keeps_every_word(api, tmp_path):

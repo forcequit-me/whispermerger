@@ -310,21 +310,29 @@ A reload opens the tab you were on (only the tab: recordings, transcripts and ru
   timestamps loads as lines with no timing, which you can type back in. A DaVinci Resolve `.txt`
   transcript opens too, with a frame rate and a timeline start setting.
 - **Filler words** — **Remove filler words** (Models tab, under the speech models; off by default)
-  leaves sounds such as "um" and "uh" out of the editors and every export. Each language has its own
-  list, which you can change. The defaults hold only sounds that are never words: English um, umm,
+  leaves sounds such as "um" and "uh" out of the editors and every export, Batch files included.
+  Each language has its own list, which you can change. The defaults hold only sounds that are never words: English um, umm,
   uh, uhh, uhm, er, erm, hm, hmm; Spanish em, ehm; Portuguese ãh, ahn, hum; French euh, heu, euhm,
   hum; German äh, ähm, öh, öhm, hmm. A word on a list is removed wherever it appears as a whole
   word, in any case, even where it is real content; a word in capitals (ER) stays. The text around
   it is tidied: "Um, we went" becomes "We went", "we, uh, went" becomes "we went". In exports the
-  removed words leave the word timings too, a line that started or ended with one starts or ends at
-  its first or last remaining word, and a line that held only filler words is left out. The editor
-  shows such a line empty and keeps its Start and End as they are. The saved transcript keeps every
-  word: turning the setting off, or taking a word off its list, brings them back. A line edited with
-  the setting on keeps its hidden filler words where they were. Each line uses the list of the
-  language its track was transcribed in (Auto-detect's choice for that track). Where the transcript
-  doesn't say which language a line is in (a speaker renamed since, or a transcript file from
-  elsewhere), only words on the lists of all its languages are removed, or of all of **Languages I
-  use** when it records none; with neither, nothing is removed.
+  removed words leave the word timings too, and a line that started or ended with one starts or ends
+  at its first or last remaining word. With **Safe cut times**, that side's cut moves to the middle
+  of the gap between the remaining word and the removed one, at most 0.2 s from the word. Lines
+  without word timings (an SRT, TXT or CSV opened in Edit Transcript, or a run with word timing off)
+  and lines whose Start or End was changed by hand keep their times. A line that held only filler
+  words is left out. The editor shows such a line empty and keeps its Start and End as they are.
+  The saved transcript keeps every word: turning the setting off, or taking a word off its list,
+  brings them back. Files already exported or written by a batch, JSON included, don't contain the
+  removed words, so turning the setting off doesn't bring them back there. A line edited with the
+  setting on keeps its hidden filler words where they were. Each line uses the list of the language
+  its own track was transcribed in (Auto-detect's choice for that track; with files joined, its
+  speaker's track in the file the line falls in), so changing a line's speaker moves it to that
+  speaker's list. Where that can't be told (a speaker name no track has, two tracks with one name in
+  one file in different languages, or a transcript file from elsewhere), only words on the lists of
+  all its languages are removed, or of all of **Languages I use** when it records none; with
+  neither, nothing is removed. An open page picks up a change made from the command line or MCP
+  when its window is next focused.
 - **Models** — every speech and word-timing model, whether it's on disk, its size, Download /
   Remove, on tabs of their own: **Speech models** (one line each, grouped Multilingual / English only /
   One language) and **Word-timing models** (a compact grid by language, with its code). A third tab,
@@ -417,7 +425,7 @@ whispermerger set-auto-portuguese --variant pt-PT       :: what Auto-detect trea
 whispermerger set-pt-punctuation --on                   :: Portugal punctuation (also run large-v3); without --on it turns off
 whispermerger set-remove-fillers --on                   :: leave filler words out of what is shown and exported; without --on it turns off
 whispermerger get-filler-words                          :: the setting and every language's list
-whispermerger set-filler-words en --add erm --remove hmm   :: change one language's list; --reset puts back its default
+whispermerger set-filler-words en --add ah --remove hmm   :: change one language's list; --reset puts back its default
 whispermerger transcript <job id> --raw                 :: the stored text, filler words included; edit-lines and export take --raw too
 whispermerger status                                    :: is the server up, and is its GPU in use (never starts it)
 whispermerger release-gpu                               :: an idle server unloads its models for another program; they load again at the next run
@@ -568,9 +576,14 @@ use `pt`) and `defaults`. With the setting off, no command's answer changes. Wit
 with one has the `start` or `end` of its first or last remaining word. A line that held only filler
 words stays, with empty text, so line numbers still match `edit-lines`. `--full` leaves those words
 out of `words` too. `export` writes every format without them and leaves out the lines that held
-only filler words. `edit-lines --text` takes the line as `get-transcript` shows it and keeps the
-hidden filler words where they were. `--raw` on all three uses the stored text, filler words
-included. `list-models`, `status` and the other commands answer as before.
+only filler words; so do `transcribe --out` and `run-batch`, which have no `--raw` (export the job
+or batch result with `--raw` for every word). `edit-lines --text` takes the line as `get-transcript`
+shows it, matched against the line's list from before a rename in the same call, and keeps the
+hidden filler words where they were. `get-transcript` then shows the text tidied like any line: a
+filler word you type is hidden too, a comma typed just before a hidden filler word may be hidden
+with it, and a word after a hidden filler word that began a sentence gets its capital. `--raw` on
+`get-transcript`, `edit-lines` and `export` uses the stored text, filler words included.
+`list-models`, `status` and the other commands answer as before.
 
 **MCP server** (`backend/mcp_server.py`, stdio), for Claude Code, Claude Desktop or any MCP client.
 Tools: `add_files`, `transcribe`, `get_progress`, `answer`, `cancel`, `pause`, `resume`,

@@ -268,19 +268,54 @@ def _base(code) -> Optional[str]:
     return code.split("-")[0].lower() if isinstance(code, str) and code else None
 
 
+def _tracks(merged: dict) -> list[tuple]:
+    """The transcript's tracks in the order they were transcribed, as (speaker, the time its file
+    starts at in the transcript, language code): the files' selected tracks (`sources`, whose speaker
+    names follow a rename), each file starting where the one before it ends, paired in order with
+    `languages` (one per track). [] when the two don't pair up one to one."""
+    out, base = [], 0.0
+    for src in merged.get("sources") or []:
+        if not isinstance(src, dict):
+            return []
+        out += [(t.get("speaker"), base) for t in src.get("tracks") or []
+                if isinstance(t, dict) and t.get("selected") is not False]
+        base += src.get("duration") or 0.0
+    langs = merged.get("languages") or []
+    if not out or len(langs) != len(out):
+        return []
+    return [(spk, at, _base(x.get("language")) if isinstance(x, dict) else None)
+            for (spk, at), x in zip(out, langs)]
+
+
+def _own_language(merged: dict, seg: dict) -> Optional[str]:
+    """The language of the track a line comes from, or None when that can't be told. Its track is
+    the one of its speaker in the file its start falls in (files joined one after another: each has
+    its own tracks); without that, the speaker's recorded language, when it has only one."""
+    spk = seg.get("speaker")
+    mine = [(at, lang) for s, at, lang in _tracks(merged) if s == spk]
+    if mine:
+        t = seg.get("start") or 0.0
+        at = max((a for a, _ in mine if a <= t), default=min(a for a, _ in mine))
+        found = {lang for a, lang in mine if a == at}
+    else:
+        found = {_base(x.get("language")) for x in merged.get("languages") or []
+                 if isinstance(x, dict) and x.get("speaker") == spk}
+    return found.pop() if len(found) == 1 else None
+
+
 def line_words(merged: dict, seg: dict, all_lists: dict[str, list[str]], my_languages: list[str]) -> set[str]:
-    """The filler words for one line: the list of the language its speaker's track was transcribed in
-    (as the transcript records it; Auto-detect's choice for that track). Where the transcript doesn't
-    say (a speaker renamed since, or a transcript file from elsewhere), the candidates are the languages
+    """The filler words for one line: the list of the language its own track was transcribed in (as
+    the transcript records it; Auto-detect's choice for that track), see _own_language. Where that
+    can't be told (a speaker the transcript's tracks don't name, two tracks of one name in one file
+    with different languages, or a transcript file from elsewhere), the candidates are the languages
     the transcript records, or "Languages I use" when it records none, and only words on every
     candidate's list are removed. No candidates: nothing is removed."""
-    langs = [(x.get("speaker"), _base(x.get("language"))) for x in merged.get("languages") or []
-             if isinstance(x, dict) and _base(x.get("language"))]
-    own = [lang for spk, lang in langs if spk == seg.get("speaker")]
+    own = _own_language(merged, seg)
     if own:
-        cands = {own[0]}
+        cands = {own}
     else:
-        cands = {lang for _, lang in langs} or {c for c in map(_base, my_languages or []) if c}
+        cands = {c for c in (_base(x.get("language")) for x in merged.get("languages") or []
+                             if isinstance(x, dict)) if c} or {c for c in map(_base, my_languages or []) if c}
     if not cands:
         return set()
     sets = [set(all_lists.get(c, [])) for c in cands]
@@ -289,8 +324,9 @@ def line_words(merged: dict, seg: dict, all_lists: dict[str, list[str]], my_lang
 
 def clean_segment(seg: dict, words: set[str]) -> dict:
     """A line without its filler words: its text and its word timings. A line whose start and end
-    were its words' (not retimed by hand) starts and ends at its remaining words. Returns seg itself
-    when nothing changes."""
+    were its words' (not retimed by hand) starts and ends at its remaining words, and its safe cut
+    times follow (_safe_cuts). A line without word timings, or retimed by hand, keeps its times.
+    Returns seg itself when nothing changes."""
     text = seg.get("text") or ""
     new_text = clean_text(text, words)
     ws = seg.get("words") or []
@@ -306,7 +342,34 @@ def clean_segment(seg: dict, words: set[str]) -> dict:
         if tight and new_ws:
             out["start"] = min(w["start"] for w in new_ws)
             out["end"] = max(w["end"] for w in new_ws)
+            _safe_cuts(seg, out, ws[:kept[0][0]], ws[kept[-1][0] + 1:])
     return out
+
+
+SAFE_REACH = 0.2    # as silence.SAFE_REACH: the farthest a safe cut time lies from the line's own time
+
+
+def _safe_cuts(seg: dict, out: dict, gone_before: list[dict], gone_after: list[dict]) -> None:
+    """The safe cut times of a line whose start or end moved in to its first or last remaining word
+    (`out`, from `seg`; `gone_before` / `gone_after`: the filler words taken off that edge). The old
+    one lay before (after) the filler word, so a Safe cut export would still include it. It moves to
+    the middle of the gap between the filler word and the remaining word, at most SAFE_REACH from
+    that word: never into the filler word by the word timings, and inside the stretch the line
+    covered already, so no other speaker's sound is newly cut into. Its unsafe_cut flag, about the old
+    time, goes; a line without safe cut times gets none."""
+    flags = list(seg.get("flags") or [])
+    if gone_before and out["start"] != seg.get("start"):
+        if seg.get("safe_start") is not None:
+            gap = max(w["end"] for w in gone_before)
+            out["safe_start"] = round(min(out["start"], max((gap + out["start"]) / 2, out["start"] - SAFE_REACH)), 3)
+        flags = [f for f in flags if f != "unsafe_cut_start"]
+    if gone_after and out["end"] != seg.get("end"):
+        if seg.get("safe_end") is not None:
+            gap = min(w["start"] for w in gone_after)
+            out["safe_end"] = round(max(out["end"], min((out["end"] + gap) / 2, out["end"] + SAFE_REACH)), 3)
+        flags = [f for f in flags if f != "unsafe_cut_end"]
+    if flags != list(seg.get("flags") or []):
+        out["flags"] = flags
 
 
 def apply(merged: dict, on: bool, all_lists: dict[str, list[str]], my_languages: list[str],
