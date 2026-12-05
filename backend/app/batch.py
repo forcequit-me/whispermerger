@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from . import modelstore
-from .export import ExportOptions, export_all, export_times
+from .export import ExportOptions, export_all, export_times, without_fillers
 from .merge import MergeOptions
 from .models import MergedOutput
 from .pipeline import WAITING, WORD_TIMING, PreparedSource, run_merge_pipeline, run_per_file_pipeline
@@ -350,7 +350,7 @@ def _process_project(
 
     def write(merged, dest, name) -> None:
         # Same as the editor's Export: padding applies to every format's timecodes.
-        export_all(export_times(merged, ex), dest, name, ex, formats=project.formats)
+        export_all(export_times(without_fillers(merged), ex), dest, name, ex, formats=project.formats)
 
     try:
         parent = _project_output_parent(project, output_mode, output_folder)

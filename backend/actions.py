@@ -27,6 +27,9 @@ from pathlib import Path
 from typing import Callable, Optional
 
 BACKEND = Path(__file__).resolve().parent
+sys.path.insert(0, str(BACKEND))
+from app import fillers, modelstore  # noqa: E402  (settings and the filler word rules; stdlib only)
+
 PORT = int(os.environ.get("WHISPERMERGER_PORT", "8756"))
 BASE = f"http://127.0.0.1:{PORT}"
 FORMATS = ("srt", "txt", "csv", "json")
@@ -458,7 +461,7 @@ def _merged(source: str, project: Optional[int] = None, file: Optional[int] = No
     return merged, f"{name} Transcript"
 
 
-def _write(merged: dict, out: str, filename: str, formats: list[str], options: dict) -> list[str]:
+def _write(merged: dict, out: str, filename: str, formats: list[str], options: dict, raw: bool = False) -> list[str]:
     bad = [f for f in formats if f not in FORMATS]
     if bad:
         raise ActionError(f"unknown format {', '.join(bad)} (use {', '.join(FORMATS)})")
@@ -467,7 +470,8 @@ def _write(merged: dict, out: str, filename: str, formats: list[str], options: d
     # The server writes them, as it does for the editor's Export into a folder; files of the same
     # name are written over here, as export always has.
     return _api("POST", "/api/export-to-folder", {"merged": merged, "options": options, "filename": filename,
-                                                  "folder": str(folder), "formats": formats, "replace": True})["files"]
+                                                  "folder": str(folder), "formats": formats, "replace": True,
+                                                  **({"raw": True} if raw else {})})["files"]
 
 
 def _export_options(max_chars: int, max_lines: int, pad: float, subtitle_limits: bool,
@@ -492,6 +496,14 @@ def _merge_options(values: dict) -> dict:
     if values["backchannel_render"] not in BACKCHANNEL_RENDER:
         raise ActionError(f"backchannel_render is one of {', '.join(BACKCHANNEL_RENDER)}")
     return {k: values[k] for k in _MERGE_KEYS}
+
+
+def _shown(merged: dict, drop_empty: bool = False) -> dict:
+    """merged as get_transcript shows it: without filler words when "Remove filler words" is on (read
+    from the settings file the server keeps, so a transcript file needs no server). drop_empty: as
+    export writes it, without the lines that held only filler words."""
+    return fillers.apply(merged, modelstore.remove_fillers(), fillers.lists(modelstore.filler_words()),
+                         modelstore.my_languages(), drop_empty)
 
 
 def _fmt_time(s: float) -> str:
@@ -527,7 +539,7 @@ def transcribe(paths: list[str], names: Optional[list[str]] = None, tracks: Opti
     tracks: which tracks to use, numbered from 1 (default: all).
     bleed_from: which track's microphone also picks up another track's voice (bleed), each as TRACK:SOURCE with tracks numbered as in tracks, e.g. 2:1 when track 2 also hears track 1 (a person near that mic, or speakers playing that track's audio); several for several sources (3:1,3:2). Where the two give the same words at about the same time, the source track's line is then marked preferred whatever the loudness (bleed_prefer_ratio isn't used for that pair); both lines stay in the transcript, flagged as bleed. Two tracks that name each other, or none named (the default), are left to the loudness rule.
     language: language code such as "en", "pt-PT" or "pt-BR" (default: detect it).
-    out: folder to write the transcript files to; implies waiting for the result.
+    out: folder to write the transcript files to; implies waiting for the result. With "Remove filler words" on, the files leave out the filler words, as export does; export the job with raw for every word.
     formats: what to write to `out`: srt, txt, csv, json.
     wait: wait until it's done (long files take minutes) and return {job_id, status, elapsed}.
     detect_conflicts: flag backchannels, overlaps and microphone bleed between speakers; off only orders the lines by time.
@@ -656,7 +668,7 @@ def retry_batch(batch_id: str, projects: Optional[list[int]] = None, file: Optio
 
 def get_transcript(source: str, full: bool = False, project: Optional[int] = None,
                    file: Optional[int] = None, frame_rate: float = FRAME_RATE,
-                   timeline_start: Optional[str] = None) -> dict:
+                   timeline_start: Optional[str] = None, raw: bool = False) -> dict:
     """A finished transcript, from a job id, a batch id (with project or file) or a transcript file
     (a WhisperMerger .json, or an .srt, .txt or .csv; a .txt may also be a DaVinci Resolve
     transcript): lines numbered from 0 (the numbers edit_lines takes), with start and
@@ -678,8 +690,19 @@ def get_transcript(source: str, full: bool = False, project: Optional[int] = Non
     file: with a batch id: the file's number in get_batch, when the project wrote one transcript per file (project defaults to 1).
     frame_rate: frames per second of a DaVinci Resolve transcript's times (HH:MM:SS:FF), e.g. 23.976, 24, 25, 29.97, 30; other files ignore it.
     timeline_start: the timecode a DaVinci Resolve transcript's times count from, e.g. 01:00:00:00 (default: the start of the hour its first line is in); not later than the first line; other files ignore it. The result's timeline_start says which start was used.
-    A Resolve entry without a speaker (a sound label such as "(Phone Ringing)") has the speaker CC."""
+    A Resolve entry without a speaker (a sound label such as "(Phone Ringing)") has the speaker CC.
+    With "Remove filler words" on (set_remove_fillers), the lines come without the filler words of
+    their language (see get_filler_words), the text tidied around them ("Um, we went" reads "We
+    went"), and with full also without those words' timings; a line that started or ended with one
+    starts or ends at its first or last remaining word, and its safe cut time on that side moves to
+    the middle of the gap between that word and the removed one (at most 0.2 s from the word).
+    Lines without word timings, and lines whose times were changed by hand, keep their times. A
+    line that held only filler words stays, with empty text, so line numbers don't change. The
+    stored transcript keeps every word.
+    raw: the stored text, filler words included, whatever the setting."""
     merged, _ = _merged(source, project, file, frame_rate, timeline_start)
+    if not raw:
+        merged = _shown(merged)
     if full:
         return merged
     return {"speakers": sorted({s["speaker"] for s in merged["segments"]}),
@@ -776,7 +799,7 @@ def edit_lines(source: str, rename_from: Optional[str] = None, rename_to: Option
                start: Optional[float] = None, end: Optional[float] = None,
                delete: bool = False, add_after: Optional[int] = None, no_room: str = "refuse",
                out: Optional[str] = None, project: Optional[int] = None, file: Optional[int] = None,
-               frame_rate: float = FRAME_RATE, timeline_start: Optional[str] = None) -> dict:
+               frame_rate: float = FRAME_RATE, timeline_start: Optional[str] = None, raw: bool = False) -> dict:
     """Edit a finished transcript of a job, of a batch (with project or file), or a transcript file
     (a WhisperMerger .json, or an .srt, .txt or .csv; a .txt may also be a DaVinci Resolve
     transcript). A job's or batch's transcript is edited in
@@ -790,7 +813,8 @@ def edit_lines(source: str, rename_from: Optional[str] = None, rename_to: Option
     out: with a transcript file: the .json file to write the edited copy to (an existing file there is overwritten, as export does).
     project: with a batch id: the project's number in get_batch.
     file: with a batch id: the file's number in get_batch (project defaults to 1).
-    rename_from: a speaker name to rename on every line, to rename_to.
+    rename_from: a speaker name to rename on every line, to rename_to (also in the transcript's tracks
+    and recorded languages, so the speaker keeps its filler word list).
     rename_to: the new name for rename_from.
     line: line number from get_transcript (counted from 0) to change with text / speaker / start / end, or delete.
     add_after: line number to add a new line after (-1: before the first line); the lines after it move down one.
@@ -802,6 +826,13 @@ def edit_lines(source: str, rename_from: Optional[str] = None, rename_to: Option
     frame_rate: frames per second of a DaVinci Resolve transcript's times (as get_transcript).
     timeline_start: the timecode a DaVinci Resolve transcript's times count from (as get_transcript).
     A changed text is marked edited, so subtitle timing treats it like an edit made in the app.
+    With "Remove filler words" on, text is the line as get_transcript shows it, without its filler
+    words. The hidden ones stay stored where they were, next to the words you kept, so turning the
+    setting off brings them back. get_transcript then shows your text tidied as every line is: a
+    filler word you type is stored but hidden, a comma you type just before a hidden filler word may
+    be hidden with it, and a word after a hidden filler word that began a sentence gets its capital.
+    The text is matched against the list the line used before a rename in the same call.
+    raw: text is the stored text, filler words included, saved exactly as given.
     A line whose speaker, start or end changes loses its safe_start and safe_end and its flags
     unsafe_cut_start and unsafe_cut_end, and an added line has none: export with safe_cut then
     writes that line at its own times. A line that make-room moves is treated the same way."""
@@ -828,6 +859,12 @@ def edit_lines(source: str, rename_from: Optional[str] = None, rename_to: Option
     segs = merged["segments"]
     changed = 0
     moved = []
+    # The filler words hidden in the text the caller edited: the line's list as get_transcript showed
+    # it, so before a rename in the same call moves the line to another speaker's list.
+    shown_words = None
+    if text is not None and not raw and line is not None and 0 <= line < len(segs) and modelstore.remove_fillers():
+        shown_words = fillers.line_words(merged, segs[line], fillers.lists(modelstore.filler_words()),
+                                         modelstore.my_languages())
     if rename_from is not None or rename_to is not None:
         if not (rename_from and rename_to):
             raise ActionError("a rename needs both rename_from and rename_to")
@@ -842,6 +879,9 @@ def edit_lines(source: str, rename_from: Optional[str] = None, rename_to: Option
             for t in src.get("tracks", []):
                 if t["speaker"] == rename_from:
                     t["speaker"] = rename_to
+        for x in merged.get("languages") or []:            # so the line keeps its filler word list
+            if isinstance(x, dict) and x.get("speaker") == rename_from:
+                x["speaker"] = rename_to
     if add_after is not None:
         if line is not None or delete:
             raise ActionError("give line (to change or delete a line) or add_after (to add one), not both")
@@ -894,6 +934,8 @@ def edit_lines(source: str, rename_from: Optional[str] = None, rename_to: Option
             segs.pop(line)
         else:
             s = segs[line]
+            if shown_words is not None:
+                text = fillers.restore(s["text"], text, shown_words)
             if text is not None and text != s["text"]:
                 s["text"] = text
                 if "edited" not in s.setdefault("flags", []):
@@ -933,7 +975,7 @@ def export(source: str, out: Optional[str] = None, formats: list[str] = ["srt"],
            show_speakers: bool = True, name_on_change: bool = False, txt_timestamps: bool = True,
            min_duration: float = 1.0, edited_timing: str = "align", safe_cut: bool = False,
            project: Optional[int] = None, file: Optional[int] = None, frame_rate: float = FRAME_RATE,
-           timeline_start: Optional[str] = None) -> dict:
+           timeline_start: Optional[str] = None, raw: bool = False) -> dict:
     """Write a transcript (a job id, a batch id with project or file, or a transcript file: a
     WhisperMerger .json, or an .srt, .txt or .csv; a .txt may also be a DaVinci Resolve
     transcript) to files in WhisperMerger's formats. It never writes over the file it is reading.
@@ -951,7 +993,10 @@ def export(source: str, out: Optional[str] = None, formats: list[str] = ["srt"],
     A TXT without timestamps opens in Edit Transcript as lines with no timing; keep a JSON to edit later.
     min_duration: shortest time an SRT subtitle stays on screen, in seconds (part of the subtitle limits).
     edited_timing: SRT timing for a line whose text was edited: "align" (keep word timing for unchanged words), "even" (spread the text evenly over the line) or "whole" (one subtitle per line).
-    safe_cut: write each line's safe cut times (safe_start and safe_end, see get_transcript) in place of its start and end, in every format, for cutting video; off (the default) writes the tight times, for subtitles. pad is added on top, and the SRT min_duration still applies. Lines without safe cut times keep their own; the result's "note" then says how many."""
+    safe_cut: write each line's safe cut times (safe_start and safe_end, see get_transcript) in place of its start and end, in every format, for cutting video; off (the default) writes the tight times, for subtitles. pad is added on top, and the SRT min_duration still applies. Lines without safe cut times keep their own; the result's "note" then says how many.
+    With "Remove filler words" on, every format is written without the filler words (as get_transcript
+    shows the lines), JSON's word timings included, and a line that held only filler words is left out.
+    raw: write the stored text, filler words included, whatever the setting."""
     merged, name = _merged(source, project, file, frame_rate, timeline_start)
     opts = _export_options(max_chars, max_lines, pad, subtitle_limits, show_speakers, name_on_change,
                            txt_timestamps, min_duration, edited_timing, safe_cut)
@@ -962,10 +1007,11 @@ def export(source: str, out: Optional[str] = None, formats: list[str] = ["srt"],
         if src.is_file() and dest.exists() and dest.samefile(src):
             raise ActionError(f"that would write over {src.name}, the transcript being read; "
                               "give another out folder or filename")
-    result = {"files": _write(merged, out, name, formats, opts)}
-    without = sum(1 for s in merged["segments"] if any(s.get(k) is None for k in _SAFE_CUT))
+    result = {"files": _write(merged, out, name, formats, opts, raw)}
+    written = merged["segments"] if raw else _shown(merged, drop_empty=True)["segments"]
+    without = sum(1 for s in written if any(s.get(k) is None for k in _SAFE_CUT))
     if safe_cut and without:
-        result["note"] = (f"{without} of {len(merged['segments'])} lines have no safe cut times (changed by "
+        result["note"] = (f"{without} of {len(written)} lines have no safe cut times (changed by "
                           "hand, added, or from a transcript made without them) and are written at their own times")
     return result
 
@@ -985,7 +1031,7 @@ def run_batch(paths: list[str], out: Optional[str] = None, per_file: bool = True
     """Transcribe many files (or whole folders) in the background, writing transcripts as each finishes.
 
     paths: files or folders, which make one project called `name`; none when `projects` lists everything.
-    out: folder for the transcripts (default: next to each source file).
+    out: folder for the transcripts (default: next to each source file). With "Remove filler words" on, they leave out the filler words, as export does; export a result with raw for every word.
     per_file: one transcript per file; off joins everything into one transcript.
     names: speaker name for each audio track, in track order, used for every file.
     tracks: which tracks to use, numbered from 1 (default: all).
@@ -1272,6 +1318,51 @@ def set_pt_punctuation(on: bool = False) -> dict:
     return _api("POST", "/api/settings/pt-punctuation", {"value": on})
 
 
+def get_filler_words() -> dict:
+    """"Remove filler words": whether it is on ("remove_fillers") and each language's list ("words",
+    by language code such as en; pt-PT and pt-BR use pt). Lists the user changed differ from
+    "defaults". With it on, get_transcript and export leave these words out (raw keeps them), and so
+    do the files transcribe and run_batch write; the stored transcripts keep every word. A line uses
+    the list of the language its own track was transcribed in (Auto-detect's choice for that track;
+    with files joined, its speaker's track in the file its start falls in), so a line given another
+    speaker uses that speaker's list. A rename (edit_lines rename_from / rename_to) keeps the
+    speaker's list. Where that can't be told (a speaker no track has, including a name a track had
+    before a rename; two tracks of one name in one file in different languages; or a transcript file
+    from elsewhere), only words on
+    the list of every language it records, or of every language in "Languages I use" when it records
+    none, and none when neither is known."""
+    d = _api("GET", "/api/settings/fillers")
+    return {"remove_fillers": d["on"], "words": d["words"], "defaults": d["defaults"]}
+
+
+def set_remove_fillers(on: bool = False) -> dict:
+    """Turn "Remove filler words" on or off (get_filler_words shows it and the lists). On, the filler
+    words of each line's language are left out of what the app shows and exports, and of what
+    get_transcript and export give; the stored transcripts keep them, so turning it off brings them back.
+
+    on: turn it on; leaving it out turns it off."""
+    return _api("POST", "/api/settings/remove-fillers", {"value": on})
+
+
+def set_filler_words(language: str, add: Optional[list[str]] = None, remove: Optional[list[str]] = None,
+                     reset: bool = False) -> dict:
+    """Change one language's filler word list (get_filler_words shows them). A word on it is removed
+    everywhere it appears as a whole word, ignoring case, even where it is real content; a word in
+    capitals ("ER") stays. Returns the language's list.
+
+    language: the language code, such as en, es, pt, fr or de.
+    add: words to add, one word each.
+    remove: words to take off.
+    reset: put back the language's default list first (none for a language without one)."""
+    if reset and not add and not remove:
+        return _api("POST", "/api/settings/filler-words", {"language": language, "words": None})
+    d = _api("GET", "/api/settings/fillers")
+    lang = modelstore.LANGUAGE_VARIANTS.get(language, language)
+    gone = {fillers.normalize(w) for w in remove or []}
+    words = [w for w in (d["defaults"] if reset else d["words"]).get(lang, []) if w not in gone]
+    return _api("POST", "/api/settings/filler-words", {"language": language, "words": words + list(add or [])})
+
+
 def cache_stats() -> dict:
     """How many transcriptions are cached (re-running a cached file is instant) and their size."""
     return _api("GET", "/api/cache/stats")
@@ -1335,5 +1426,6 @@ ACTIONS = [add_files, transcribe, get_progress, answer, cancel, pause, resume, g
            export, run_batch, get_batch, retry_batch, list_models, download_model, cancel_download,
            remove_model, use_model, run_benchmark, get_benchmark, list_benchmarks, remove_benchmark,
            set_benchmark_recording, get_benchmark_recording, clear_benchmark_recording, set_my_languages,
-           set_auto_portuguese, set_pt_punctuation, cache_stats, clear_cache, status, release_gpu, shutdown]
+           set_auto_portuguese, set_pt_punctuation, get_filler_words, set_remove_fillers, set_filler_words,
+           cache_stats, clear_cache, status, release_gpu, shutdown]
 DESTRUCTIVE = {remove_model, remove_benchmark, clear_cache, shutdown}
