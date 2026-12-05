@@ -5855,6 +5855,103 @@ loading the processor. Whole suite: 747 pass, exit code 0.
 page or the server's `run_benchmark`, which use the same `benchmark.run`; LM Studio itself as the
 other program (the stand-in was a PyTorch process).
 
+## Engine worker for the speech models beside Whisper (2026-12-05)
+
+The 12 speech models beside Whisper can now run, in a worker process of their own. Nothing in a
+transcription uses them yet: the pipeline, Use and Benchmark are later pieces, and Use on a
+`speech:` model is still refused.
+
+**The worker.** `backend/app/engine_worker.py` runs one model: a GGUF file through `transcribe-cpp`
+on the graphics card (Vulkan), or Phonon-2.5 through its package on the processor. It takes one JSON
+line per command on stdin and answers with one JSON line on stdout: `load`, `run` (the pieces'
+16 kHz float32 samples follow the command, raw), `memory` and `close`. It reports its own process id
+and graphics memory, because on Windows the id `Popen` gives belongs to the venv's launcher. It
+exits as soon as stdin closes, even mid-run, so it never outlives the server. Stdin is read through a
+private copy, because importing numpy hung while another thread waited on the real stdin pipe.
+
+**`backend/app/engines.py`.** `EngineModel(key)` starts the worker, loads the model from the app's
+download (the GGUF at its pinned revision, or Phonon's unpacked folder), and
+`transcribe(pieces, language, batch)` returns WhisperX's shape: `{"segments": [{"text", "start",
+"end"}], "language"}`. When the engine stops a piece short (a repetition or length stop), the piece
+keeps the text written so far, and the result lists it under `engine_errors`. English-only models and
+Phonon get no language. One worker runs one model: `engines.load_model` ends the worker before
+starting one for another model, and `engines.unload` ends it. The engine's own `close()` kept about
+2 GB on the card after a model change in the spike, while ending the process frees it all.
+`cancel()` ends the worker at once from any thread, and the run in progress stops as canceled. A
+worker that dies mid-run gives "the speech engine stopped unexpectedly (exit code N)" with its last
+error line.
+
+**Graphics memory.** The catalogue now holds each model's measured peak at batch 1, 4 and 8
+(`gpu_peak_mib`, from the spike's S4 table). Before the worker starts, the largest batch (8, 4 or
+1) is picked whose need fits the whole card's free memory (`transcribe._card_free_gb`, from
+nvidia-smi). The need at a batch size is the highest peak at that size or smaller, plus 0.6 GB, plus
+1.3 GB kept for word timing. When even batch 1 doesn't fit, nothing starts and the error is "<model>
+needs about X GB free on the graphics card, Y GB is free; close other programs using it". Running out
+of memory gives no error on this engine, only a much slower run. So while the worker lives, a watch
+reads its "shared" graphics memory every 0.25 s, and past 500 MiB it ends the worker and stops the
+run with the same message. Phonon runs on the processor and needs neither.
+
+**Packages.** `requirements.txt` gains `transcribe-cpp==0.5.2` and `transcribe-cpp-native==0.5.2`
+(about 54 MB of DLLs); `Docs/SETUP.md` says so.
+
+**Checked.** New `test_engines.py` (25 tests, with a stand-in engine and no card): the protocol,
+the WhisperX shape, language rules, partial text, cancel (worker gone within a second), a worker
+dying mid-run, a load failure, exit when stdin closes mid-run, a model change ending the worker
+before, the spill watch ending a run (and leaving 110 MiB alone), Phonon without fitting or watch,
+and batch fitting with its message.
+
+On the card (RTX 3080 Ti, about 1.5 GB held by desktop programs, LM Studio closed), each model loaded
+from the try-out's files, 2 public pieces per listed language (VoxPopuli for en, es, fr and de;
+parliament speech for pt), compared with the language round's text:
+
+| Model | Languages | Same text | Load (s) | After load (MiB) | Peak (MiB) | Shared peak (MiB) |
+|---|---|---|---:|---:|---:|---:|
+| Parakeet Ultra | en, es, fr, de, pt | 9 of 10 | 0.8 | 715 | 885 | 22 |
+| Canary-Qwen 2.5B | en | 2 of 2 | 2.7 | 3,280 | 3,773 | 37 |
+| Cohere Transcribe | en, es, fr, de, pt | 10 of 10 | 2.1 | 2,309 | 2,628 | 44 |
+| Voxtral Realtime 4B | en, es, fr, de, pt | 10 of 10 | 4.4 | 4,723 | 5,539 | 66 |
+| Canary 1B v2 | en, es, fr, de, pt | 10 of 10 | 1.1 | 1,100 | 1,517 | 36 |
+| Parakeet Unified English 0.6B | en | 2 of 2 | 0.9 | 707 | 707 | 17 |
+| Voxtral Mini 3B | en, es, fr, de, pt | 8 of 10 | 4.6 | 5,302 | 5,981 | 75 |
+| Qwen3-ASR 1.7B | en, es, fr, de, pt | 9 of 10 | 2.1 | 2,312 | 4,328 | 44 |
+| Qwen3-ASR 0.6B | en, es, fr, de, pt | 10 of 10 | 1.0 | 1,039 | 1,655 | 35 |
+| Granite Speech 4.1 2B | en, es, fr, de | 6 of 8 | 2.4 | 2,448 | 3,327 | 62 |
+| Canary 180M Flash | en, es, fr, de | 8 of 8 | 0.4 | 218 | 591 | 23 |
+| Phonon-2.5 (processor) | en, es, fr, de, pt | 10 of 10 | 4.1 | 0 | 0 | 0 |
+
+- 94 of 100 pieces are word for word the same. The 6 others are each set's first piece, which ran
+  in a batch of 2 here and of 8 in the language round. Five differ only in punctuation or a word or
+  two (Parakeet Ultra "y" for "hoy"; Qwen3-ASR 1.7B "ese" for "este", twice). Granite's French piece ends differently ("en mettant en péril
+  l'union européenne" against "à savoir en les introduisant dans le cadre de la libre circulation
+  des personnes"). No piece was cut short.
+- Memory: the worker reads 0 MiB until a model loads (the spike's 220 MiB was measured in a process
+  that also ran CUDA). After each worker ended, its counter read 0 and the card was back to
+  1,480 to 1,519 MiB.
+- Qwen3-ASR 1.7B peaked at 4,328 MiB at batch 2, a size the spike didn't measure: 392 MiB above its
+  highest measured peak, and 11 MiB above its need before the word-timing room with the margin
+  then at 0.4 GB. The margin is now 0.6 GB, because a track's last group can be any size from 1 to 7.
+  The figures below were measured with 0.4 GB; with 0.6 GB, Parakeet Ultra's message says 2.8 GB.
+- Two models in a row (`engines.load_model`, 8 English pieces each): Parakeet Ultra took 715 MiB
+  after load and peaked at 1,318 MiB; Voxtral Mini 3B 5,302 and 6,867; Parakeet Ultra again 715 and
+  1,318, the same as the first time. (In one process, the spike saw Parakeet Ultra peak at 3,655 MiB
+  after Voxtral.) The card read 1,480 MiB before and 1,476 MiB after the unload.
+- Spill watch, with a PyTorch process filling the card: with 0.6 GB free, Parakeet Ultra was refused
+  before starting ("needs about 2.6 GB free on the graphics card, 0.6 GB is free"). With fitting
+  skipped (batch 8), the worker's shared memory reached 813 MiB, and the run stopped after 3.0 s
+  with "Parakeet Ultra needs about 2.6 GB free on the graphics card, 0.8 GB is free; close other
+  programs using it". In an earlier run, the watch ended the worker while the model was still
+  loading (525 MiB shared). With 1.1 GB free, the shared memory reached only 309 MiB and the run
+  finished. The card went back to its starting level each time (1,049 MiB at the end, against
+  1,130 before). The first card runs found one bug: the run's message could be built before the
+  watch had read the free memory, and said "an unknown amount is free". The run now waits for the
+  watch, and the test checks it.
+
+Whole suite after merging main: 797 pass, exit code 0.
+
+**Not checked:** a true cold start (empty file and shader caches); batch fitting with LM Studio
+itself holding memory (a PyTorch process stood in); group sizes 2, 3, 5, 6 and 7 for the models
+not run here (a track's last group can be any of them).
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.
