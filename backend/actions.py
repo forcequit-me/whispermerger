@@ -585,6 +585,8 @@ def get_progress(job_id: str) -> dict:
     When the result has "question", the job has stopped to ask (its message says "waiting for your
     answer") and stays put until you call answer. Once done, "language" is what Auto-detect chose
     and how sure it was, e.g. "English 97%", with "(no word timing)" when the run went without it.
+    With a model beside Whisper in use, a track's stage names the model writing it, or the model
+    used in its place, e.g. "Cohere Transcribe doesn't cover Swedish: using Whisper large-v3".
     A canceled job that had finished some of its tracks says how many, e.g. "canceled · 1 of 2
     tracks transcribed, kept for a retry": nothing is written, but running it again reuses them."""
     p = _api("GET", f"/api/progress/{job_id}")
@@ -680,7 +682,10 @@ def get_transcript(source: str, full: bool = False, project: Optional[int] = Non
     speaker's own track (by at most 0.2 s, never past the middle of the gap to the same speaker's
     next or previous line, never into another speaker's line), for cutting video without chopping a
     sound; equal to start and end where there's no such silence. start and end stay the tight word
-    timing, for subtitles. Where a safe cut time still sits inside sound (no silence within reach,
+    timing, for subtitles. A job, a batch result or a .json made by this version also has tracks:
+    each track's speaker, language and model (the speech model that wrote its text, e.g.
+    "speech:parakeet-ultra", or "whisper:large-v3" for a language the model in use doesn't cover).
+    Where a safe cut time still sits inside sound (no silence within reach,
     or a neighbouring line in the way), the line has the flag unsafe_cut_start or unsafe_cut_end:
     a cut at that end chops a sound. Lines edited by hand, added lines and older or imported
     transcripts have neither safe cut times nor these flags.
@@ -710,7 +715,17 @@ def get_transcript(source: str, full: bool = False, project: Optional[int] = Non
                        **{k: round(s[k], 2) for k in _SAFE_CUT if s.get(k) is not None},
                        "speaker": s["speaker"], "text": s["text"], "flags": s.get("flags", [])}
                       for i, s in enumerate(merged["segments"])],
+            **({"tracks": tracks} if (tracks := _tracks(merged)) else {}),
             **({"timeline_start": merged["timeline_start"]} if "timeline_start" in merged else {})}
+
+
+def _tracks(merged: dict) -> list[dict]:
+    """Each track's speaker, language and the model that wrote its text, for get_transcript; [] for a
+    transcript that records no model (older, or imported)."""
+    langs = [x for x in merged.get("languages") or [] if isinstance(x, dict)]
+    if not any(x.get("model") for x in langs):
+        return []
+    return [{"speaker": x.get("speaker"), "language": x.get("language"), "model": x.get("model")} for x in langs]
 
 
 # A line's safe cut times (#40). A line whose start, end or speaker is changed by hand loses them and its
@@ -1128,7 +1143,7 @@ def list_models(kind: str = "speech", installed_only: bool = False) -> dict:
     ("faster-whisper", "transcribe.cpp" or "phonon"), "languages" (the language codes it is offered
     for; null for a Whisper model: every language Whisper knows, or English only), "english_only",
     "needs_language" (it must be told the language) and "credit" (maker, licence and changes; null
-    for Whisper). A model beside Whisper can be downloaded and removed, but not put in use yet.
+    for Whisper). Any downloaded speech model can be put in use with use_model.
 
     kind: "speech" (speech-to-text, default), "word-timing" (one per language, for word-level
     timing; about 40, mostly not downloaded) or "all".
@@ -1169,8 +1184,12 @@ def download_model(model_id: str) -> dict:
 
 
 def use_model(model_id: str) -> dict:
-    """Make a downloaded speech model (e.g. "whisper:large-v3") the one every run uses. A model
-    beside Whisper (e.g. "speech:parakeet-ultra") is refused for now: running one is not available yet."""
+    """Make a downloaded speech model the one every run uses: a Whisper model (e.g. "whisper:large-v3")
+    or a model beside Whisper (e.g. "speech:parakeet-ultra"). With a model beside Whisper in use,
+    Auto-detect checks the language with Whisper small (downloaded on first need), and a track in a
+    language that model doesn't cover is written by Whisper large-v3; European Portuguese (pt-PT)
+    always uses CAMÕES. get_progress names the model writing each track, and get_transcript lists
+    each track's model."""
     return _api("POST", f"/api/models/{urllib.parse.quote(model_id, safe='')}/use")
 
 
@@ -1406,8 +1425,9 @@ def status() -> dict:
     transcription, Label Track run, batch or Benchmark is running, queued, pausing, paused or
     waiting for an answer, and busy_with lists them (kind, id, state; kind is "transcription",
     "label_track", "batch" or "benchmark"); models_on_gpu says whether the speech and word-timing
-    models are loaded; gpu_memory_mb is the GPU memory the server process holds (its models, working
-    memory and CUDA context, not the whole card), or null when it can't be read. A server that
+    models are loaded (speech is also true while a model beside Whisper is loaded in its worker
+    process); gpu_memory_mb is the GPU memory the server holds (its models, working memory and CUDA
+    context, plus that worker's while it runs; not the whole card), or null when it can't be read. A server that
     doesn't answer that within 2 seconds gives running and url alone."""
     out = {"running": _up(), "url": BASE}
     if out["running"]:
@@ -1420,7 +1440,7 @@ def status() -> dict:
 
 def release_gpu() -> dict:
     """Unload the speech and word-timing models from the GPU and hand their memory back, for
-    another program that wants the GPU. The server stays up, and the models load again by
+    another program that wants the GPU (a model beside Whisper: its worker process is ended). The server stays up, and the models load again by
     themselves at the next run, which then takes a few seconds longer to start. Refused while a
     transcription, Label Track run, batch or Benchmark is running, queued, pausing, paused or
     waiting for an answer; a model download uses no GPU, so it doesn't stand in the way and carries
