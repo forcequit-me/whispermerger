@@ -505,7 +505,7 @@ def test_model_downloads_are_cancelled_and_models_removed(api, monkeypatch, tmp_
 def test_benchmark_runs_and_reports(api, monkeypatch, capsys):
     from app import modelstore
     row = {"test": "English", "model": "small", "load_s": 1.2, "transcribe_s": 0.5, "audio_s": 11.0,
-           "speed_x": 22.0, "wer": 0.0, "heard": "Let's move the quarterly review"}
+           "speed_x": 22.0, "gpu_mb": 1062, "wer": 0.0, "heard": "Let's move the quarterly review"}
     english = {"test": "English", "source": "voice", "said": routes.api.benchmark.SENTENCE, "language": "en"}
 
     def run(progress, results, recording=None, info=None):          # no GPU, no voice
@@ -528,7 +528,7 @@ def test_benchmark_runs_and_reports(api, monkeypatch, capsys):
     with pytest.raises(actions.ActionError, match="404: unknown job"):
         actions.get_benchmark("nope")
     assert cli.main(["--json", "run-benchmark", "--wait"]) == 0
-    assert json.loads(capsys.readouterr().out)["results"][0]["speed_x"] == 22.0
+    assert json.loads(capsys.readouterr().out)["results"][0]["gpu_mb"] == 1062
 
 
 def test_get_benchmark_lists_fewest_word_errors_first_then_fastest(api, monkeypatch, capsys):

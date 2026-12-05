@@ -462,6 +462,8 @@ table.models .dl:not(.dl-live) > .meta:not(.st) { white-space: normal; text-alig
 /* Benchmark results: the column headings sort each test's rows. */
 #bench-results button.sort { white-space: nowrap; background: none; border: none; padding: 0; color: inherit; font: inherit; cursor: pointer; }
 #bench-results button.sort:hover, #bench-results button.sort.on { color: var(--text); }
+/* On a narrow window the headings wrap ("GPU memory" over two lines), so the table keeps to the window. */
+@media (max-width: 800px) { #bench-results button.sort { white-space: normal; } }
 /* A long recording's text and what a model heard of it scroll inside their cell. */
 #bench-results .bench-heard, #bench-results .bench-said { max-height: 6.5em; overflow-y: auto; overflow-wrap: anywhere; }
 #bench-results details summary { cursor: pointer; }

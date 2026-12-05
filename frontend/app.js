@@ -3799,8 +3799,13 @@ async function followBench(job_id) {
 const benchName = (x) => modelNames[x.model] || `Whisper ${x.model}`;
 const pctWer = (wer) => `${(wer * 100).toFixed(1)}%`;
 const WER_HELP = "Word error rate: the words a model got wrong, left out or added, as a share of the words said. Lower is better.";
+const GPU_HELP = "Graphics memory the model used: the most the card's used memory rose while the model loaded and ran its tests. "
+  + "It is measured for the whole card, so other programs can raise or lower it.";
+// Runs kept before 2026-12-05 have no figure (null): a dash, sorted as the largest.
+const fmtGpu = (mb) => (mb == null ? "–" : fmtSize(mb));
 const BENCH_COLS = [   // heading, sort value, first click's direction (1: lowest first)
-  ["Model", (x) => benchName(x).toLowerCase(), 1], ["Load", (x) => x.load_s, 1], ["Transcribe", (x) => x.transcribe_s, 1],
+  ["Model", (x) => benchName(x).toLowerCase(), 1], ["Load", (x) => x.load_s, 1],
+  ["GPU memory", (x) => x.gpu_mb ?? Infinity, 1], ["Transcribe", (x) => x.transcribe_s, 1],
   ["Speed", (x) => x.speed_x, -1], ["Word errors", (x) => x.wer, 1]];
 const BENCH_SORT = { col: "Word errors", dir: 1 };
 let benchSort = BENCH_COLS.some(([h]) => h === SAVED.benchSort?.col) && [1, -1].includes(SAVED.benchSort?.dir)
@@ -3830,7 +3835,7 @@ function renderBench(data) {
   const heading = ([h, , first]) => {
     const on = benchSort.col === h;
     const b = el("button", { className: "sort" + (on ? " on" : ""), textContent: h + (on ? (benchSort.dir < 0 ? " ↓" : " ↑") : ""),
-      title: (h === "Word errors" ? WER_HELP + " " : "") + `Click to sort by ${h.toLowerCase()}` + (on ? ", again to reverse." : ".") });
+      title: (h === "Word errors" ? WER_HELP + " " : h === "GPU memory" ? GPU_HELP + " " : "") + `Click to sort by ${h === "GPU memory" ? h : h.toLowerCase()}` + (on ? ", again to reverse." : ".") });
     b.onclick = () => {
       const i = [...t.querySelectorAll("button.sort")].indexOf(b);
       benchSort = on ? { col: h, dir: -benchSort.dir } : { col: h, dir: first };
@@ -3852,7 +3857,7 @@ function renderBench(data) {
     const said = own ? el("details", { className: "meta" }, el("summary", { textContent: "What is said" }),
       el("div", { className: "bench-said", textContent: about.said }))
       : el("div", { className: "meta", textContent: `Said: "${about.said}"` });
-    t.append(el("tr", {}, el("td", { colSpan: 6 }, el("strong", { textContent: about.test, title: about.path || "" }),
+    t.append(el("tr", {}, el("td", { colSpan: 7 }, el("strong", { textContent: about.test, title: about.path || "" }),
       ...(own ? [el("div", { className: "meta", textContent: `Your recording${about.track > 1 ? ` · track ${about.track}` : ""} · ${lang}`
         + (left ? ` · ${left} model${left === 1 ? "" : "s"} left out (not for this language)` : "") })] : []), said)));
     t.append(el("tr", {}, ...BENCH_COLS.map(heading), el("td", { className: "meta", textContent: "What it heard" })));
@@ -3860,6 +3865,7 @@ function renderBench(data) {
       t.append(el("tr", {},
         el("td", { className: "bench-model", textContent: benchName(x) }),
         el("td", { className: "size", textContent: `${x.load_s}s` }),
+        el("td", { className: "size", textContent: fmtGpu(x.gpu_mb), title: x.gpu_mb == null ? "Not measured for this run." : GPU_HELP }),
         el("td", { className: "size", textContent: `${x.transcribe_s}s` }),
         el("td", { className: "size", textContent: `${x.speed_x}× realtime`, title: `${x.audio_s}s of audio` }),
         el("td", { className: "size", textContent: pctWer(x.wer), title: WER_HELP }),
