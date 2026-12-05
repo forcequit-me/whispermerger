@@ -14,6 +14,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import fillers, modelstore
 from .models import MergedOutput, Segment, Word
 
 
@@ -39,6 +40,16 @@ class ExportOptions:
     # own times, in every format. A line without them (edited times, added, an older transcript) keeps
     # its own. Padding is added on top; the SRT minimum duration still applies.
     safe_cut: bool = False
+
+
+def without_fillers(merged: MergedOutput, raw: bool = False) -> MergedOutput:
+    """What exports write: with "Remove filler words" on (and not `raw`), the transcript without them,
+    and without the lines that held nothing else (app.fillers). Off, merged itself."""
+    if raw or not modelstore.remove_fillers():
+        return merged
+    d = merged.model_dump(mode="json")
+    out = fillers.apply(d, True, fillers.lists(modelstore.filler_words()), modelstore.my_languages(), drop_empty=True)
+    return merged if out is d else MergedOutput.model_validate(out)
 
 
 def safe_cut_times(merged: MergedOutput) -> MergedOutput:

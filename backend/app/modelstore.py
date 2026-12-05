@@ -149,6 +149,32 @@ def set_pt_punctuation(on: bool) -> None:
     SETTINGS_FILE.write_text(json.dumps({**_settings(), "pt_punctuation": bool(on)}, indent=2), "utf-8")
 
 
+def remove_fillers() -> bool:
+    """Leave filler words ("um", "uh") out of what is shown and exported (app.fillers). Off by default;
+    the stored transcripts keep every word either way."""
+    return bool(_settings().get("remove_fillers", False))
+
+
+def set_remove_fillers(on: bool) -> None:
+    SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    SETTINGS_FILE.write_text(json.dumps({**_settings(), "remove_fillers": bool(on)}, indent=2), "utf-8")
+
+
+def filler_words() -> dict:
+    """The filler word lists the user changed, by language code; the others are app.fillers.DEFAULTS."""
+    v = _settings().get("filler_words")
+    return v if isinstance(v, dict) else {}
+
+
+def set_filler_words(language: str, words: Optional[list[str]]) -> None:
+    """Replace one language's filler word list; None puts back its default list."""
+    stored = {k: v for k, v in filler_words().items() if k != language}
+    if words is not None:
+        stored[language] = sorted(set(words))
+    SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    SETTINGS_FILE.write_text(json.dumps({**_settings(), "filler_words": stored}, indent=2, ensure_ascii=False), "utf-8")
+
+
 def bench_recording() -> Optional[dict]:
     """The recording of their own a person benchmarks every model on, beside the built-in test:
     {"path", "track" (0-based among its audio tracks), "language" (None: detect it), "text" (what is

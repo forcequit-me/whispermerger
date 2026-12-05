@@ -5433,6 +5433,192 @@ it without one); a run with another program loading a model mid-run (the figure 
 At 700 px and narrower the table was already wider than the window before this change (695 px);
 with the column it is 716 px.
 
+## Remove filler words, optional, with a list per language (2026-12-05)
+
+**What was built:** a **Remove filler words** setting (Models tab, under the speech models, off by
+default) that leaves filler words out of the three editors and every export (the page's Export,
+Export into a folder, Batch files, and the CLI / MCP `export`), for every speech model. It is
+non-destructive: the stored transcript (text and word timings) keeps every word, so turning the
+setting off, or taking a word off its list, brings them back. Each language has an editable list
+(buttons to take a word off, a box to add one, **Back to the default list**); an amber line under
+the box, shown while a word is typed, says it will be removed everywhere it appears, even where it
+is real content. The rules are in `backend/app/fillers.py`, with a copy in `frontend/app.js` that
+the tests run in Node on the same cases. CLI / MCP: `get-filler-words`, `set-remove-fillers`,
+`set-filler-words`, and `--raw` on `get-transcript`, `edit-lines` and `export`.
+
+**Default lists, and why:** only hesitation sounds that are never a word, matched as whole words
+in any case.
+- English: um, umm, uh, uhh, uhm, er, erm, hm, hmm (the five asked for, plus the spellings Whisper
+  and verbatim models also write). "ah" is left out (a reaction: "Ah, I see"), as are "eh"
+  (Canadian "eh?"), "oh", "mm" and "mm-hmm" (agreement).
+- Spanish: em, ehm. "eh" is left out (a tag question, "¿vale, eh?"), and so are "este", "pues", "o sea".
+- Portuguese (pt-PT and pt-BR share it): ãh, ahn, hum. "hã" is left out (it means "what?"), and so
+  are "tipo" and "né".
+- French: euh, heu, euhm, hum. "ben", "bah" and "bon" are left out (words, or attitude).
+- German: äh, ähm, öh, öhm, hmm. "hm" is left out (also "hm?" for "what?"), and so are "also" and "na".
+- "hum" (Portuguese, French) and "hmm" (English, German) are the thinking sound; they are the
+  closest to carrying meaning and are on the lists because "hmm" was asked for in English.
+- A word written in capitals stays: "er" would otherwise remove "ER" (emergency room). This is
+  the one exception to "case-insensitive".
+
+**How the text is tidied:** "Um, we went" becomes "We went" (a capitalized filler at the start of a
+sentence hands its capital on); "we, uh, went" becomes "we went" (commas on both sides go with it);
+"We went home, um." becomes "We went home." (a filler ending a sentence hands its full stop to the
+word before); "We went home, uh" becomes "We went home"; an opening quote before a filler moves to
+the next word. Spacing is kept, with no double spaces where a word went; a line break is kept.
+Words inside other words ("uh-huh", "umbrella") are never touched. Known limit: the comma rule
+can't tell a list from a pause, so "apples, um, oranges" becomes "apples oranges".
+
+**Choices:**
+- *Editing with the setting on (page and `edit_lines`):* the text box shows the line without its
+  filler words, and what you type is stored with the hidden words kept where they were, next to the
+  words you kept ("We went home" edited to "We went home early" stores "Um, we went home early").
+  So an edit never loses a hidden word, and never brings one back into view. A word you change or
+  delete takes its neighbouring hidden filler words to just before what replaced it; those of a line
+  that held nothing else go first. A filler word you type is stored, and shows only with the
+  setting off. One edge: a comma you type right before a hidden filler is hidden with it by the
+  comma rule (it stays stored). `edit_lines --raw` stores the text exactly as given.
+- *A line that held only filler words:* left out of exports (an empty subtitle or "Name: " line is
+  noise). In the editor and in `get_transcript` it stays, with empty text, so line numbers still
+  match `edit_lines`. A line that was empty already (one added with "+") is exported as before.
+- *Line times:* in exports and `get_transcript`, a line that started or ended with a filler starts
+  or ends at its first or last remaining word, so the word timings stay consistent (a line whose
+  times were changed by hand keeps them). The editor's Start and End boxes keep showing the stored
+  times, so they can differ from the export by the length of that word.
+- *Which list a line uses:* the language its own track was transcribed in, as the transcript
+  records it (with Auto-detect, the language it chose for that track; pt-PT and pt-BR use the
+  Portuguese list). With files joined, that is its speaker's track in the file its start falls in
+  (see "Changed after review"). A track that mixes languages uses its one recorded language's list.
+  Where that can't be told (a speaker name no track has, or an SRT / TXT / CSV from elsewhere), only
+  words on the lists of all the transcript's languages are used, or of all of "Languages I use" when it
+  records none; with neither, nothing is removed. Never a union of lists: Spanish "em" is the
+  Portuguese word "in", and English "er" is the German "he".
+- *CLI / MCP shapes:* nothing new is added to `list_models`, `status` or any other answer. With the
+  setting off nothing changes at all (the existing tests pass; the one test file changed,
+  `test_models_poll.py`, only gets a stand-in for `fillersFromModels`, which the Models refresh now
+  calls). With it on, a caller of
+  `get-transcript` sees the same keys, each line's `text` without the filler words, `start` / `end`
+  moved to the first / last remaining word where a filler began or ended the line, and an empty
+  `text` for a line that held only filler words; `--raw` gives the stored text.
+
+**What was checked:** `backend/tests/test_fillers.py` (14 tests): the tidy rules on 20 lines; the
+edit round trip on 11 cases (what is stored, and that it shows as typed); a line's words, times and
+safe cut times; which list a line uses (own language, variant, renamed speaker, mixed languages,
+"Languages I use", nothing known, Spanish "em" kept from Portuguese); the page's copy in Node giving
+the same text, stored text and lists; `get_transcript`, `edit_lines` and `export` off (as before)
+and on, and with `--raw`; the page's export route; a Batch run writing its files without them; the
+new commands through the CLI with `--json`; `list_models` keeping its keys. Full suite without the
+GPU, after merging main: 728 passed. In the browser (Opera, own server on port 8786, a test transcript in Edit
+Transcript): turning it on hid "Um," and "uh," in the text boxes and left the "Uh."-only line empty;
+typing on the end of a line stored the hidden "Um," with the edit; the export through the server
+left out the filler-only line and started the first line at its first remaining word; adding "so"
+showed the amber line and the reset button; "you know" was refused in red beside the list; at 760 px
+the controls wrap cleanly; turning it off showed every word again, the edit included.
+
+**Changed after review:**
+- *Which list a line uses (fixed):* two tracks with one speaker name used the first track's list for
+  every line, so with files joined and Auto-detect choosing English and then German, German lines
+  lost "er" ("he"). A line now finds its own track from the transcript's files (`sources`: each file
+  starts where the one before ends, its selected tracks paired in order with `languages`) by its
+  speaker and its start time. Renames by `edit-lines` already updated the tracks' names, and the
+  page's **Rename globally** now does too, so a renamed speaker keeps its list (in a transcript with
+  no files recorded, see the second review below). Changing one line's
+  speaker moves it to that speaker's list. The fallback rule is now used only where the track can't
+  be told: a speaker name no track has, two tracks of one name in one file in different languages,
+  or no files recorded.
+- *Safe cut times (fixed):* where a filler word started or ended a line, `start` / `end` moved but
+  `safe_start` / `safe_end` didn't, so a Safe cut export still began before the "um". That side's
+  safe cut time now moves to the middle of the gap between the removed word and the remaining word,
+  at most 0.2 s from the word (the merge's own safe cut reach). By the word timings that is never
+  inside the filler word, and it lies inside the stretch the line already covered, so it cuts into
+  no other speaker's line that the old time didn't. Its `unsafe_cut_start` / `unsafe_cut_end` flag,
+  which was about the old time, goes. A line without safe cut times gets none. Lines without word
+  timings (SRT / TXT / CSV imports, word timing off) and lines retimed by hand keep all their times.
+  A line widened to cover a number is not an exception: the number's word moves with the edge, so
+  only a filler word at the other edge moves that edge.
+- *`edit-lines` with a rename and a text edit in one call (fixed):* the rename came first, so the
+  text was matched against the renamed line's list (none, in a transcript of two languages) and
+  replaced the stored text, losing the hidden filler words. The list is now taken before the rename:
+  the one `get-transcript` showed. The page has no such order problem: a text box keeps the list it
+  was drawn with until the table is drawn again or the line's speaker changes (second review below).
+- *Wording:* `edit-lines` help says what get_transcript shows after an edit (a typed filler word is
+  hidden, a comma just before a hidden filler word may be hidden, a capital comes back) instead of
+  "saved as you wrote it". `transcribe --out` and `run-batch` help and the README say their files
+  leave out filler words too and that they have no `--raw` (export the result with `--raw`): adding
+  `--raw` to `run-batch` would mean carrying it through the batch's stored run settings. The Models
+  tab's note no longer says the commas around a filler word always go ("a, um b" shows "a, b"). The
+  Show control says what is shown doesn't change what Export writes, instead of "Export writes every
+  line". The Export summary's **Lines** counts only the lines written, and a new **Filler words** row
+  says "kept", "left out", or how many filler-only lines are left out. The README example adds
+  "ah" (not on the default list) instead of "erm".
+- *Also in the README and on the Models tab:* exported and Batch files, JSON included, don't contain
+  the removed words, so turning the setting off can't bring them back there. An open page now
+  picks up a change to the setting or the lists made from the CLI or MCP when its window is next
+  focused (one small request on each focus).
+- *Checked:* 4 new tests and 2 changed ones in `test_fillers.py`, all failing on the code before
+  the fix: a German line of a joined transcript keeps "Er" (also renamed, and the fallback cases);
+  the page's copy gives the same lists in Node; the safe cut times of a moved edge (gap, 0.2 s
+  reach, touching words, none made up); a Safe cut TXT export starting at 1.35 s rather than 0.9 s;
+  rename plus text in one `edit-lines` call keeping "Um,". In the browser (Opera, own server on
+  port 8788, a joined English and German transcript in Edit Transcript): "Er kommt, äh, morgen"
+  shows "Er kommt morgen", also after Rename globally; "a, um b" shows "a, b"; the Export summary
+  says Lines 3 (not 4) and "left out, with 1 line that held nothing else"; the Show control's new
+  text; the server's Safe cut TXT starts the first line at 1.35 s; turning the setting off from
+  outside and focusing the window showed every word again. Full suite without the GPU, after
+  merging main: 737 passed.
+
+**Changed after the second review:**
+- *A name no track has (fixed):* a line looked its speaker up in the recorded languages
+  (`languages`) when no track had that name. A rename doesn't change those in older files, so after
+  renaming Alice to Carol, a line given the name "Alice" again still got Alice's list. Now the
+  recorded languages are used only when the transcript records no files (a Label Track result, an
+  older transcript). Otherwise a name no track has gets the fallback rule, as the README and
+  `get_filler_words` say.
+- *Renaming in a transcript with no files (fixed):* a Label Track result records no files, so a
+  rename had no track to change and the renamed speaker fell back to the words every language
+  shares. **Rename globally**, a track's name changed on Transcribe & Merge, and `edit-lines` with a
+  rename now rename the speaker's recorded language too, so the speaker keeps its list. The page's
+  two renames share one function (`renameSpeaker`).
+- *Text boxes after turning the setting on or off (fixed):* the switch is on the Models tab, so the
+  editors were drawn again while hidden, and a long line's box stayed one line tall when you went
+  back. A box drawn while hidden is now sized when its tab is shown.
+- *A window focus (fixed):* each focus drew the list's word buttons and language dropdown again,
+  even with nothing changed, which could swallow a first click on a word's × button. They are now
+  drawn again only when the setting or a list changed. A refused save of the switch still puts it
+  back to the setting in force.
+- *Safe cut note (fixed):* `export --safe-cut` said "N of M lines have no safe cut times" counting
+  lines that held only filler words, which are not written. It now counts only the lines written.
+  The page's Export summary already did.
+- *Changing one line's speaker (fixed):* its text box kept the old speaker's list until the table
+  was drawn again, while Export used the new one. The box now shows the line with the new
+  speaker's list as soon as the speaker changes.
+- *CLI / MCP:* `edit-lines` with a rename also renames the speaker in the transcript's `languages`,
+  and the `export --safe-cut` note can give a smaller count (or none) with the setting on. No keys
+  were added or removed. Nothing Ingest calls changed.
+- *Checked:* 6 new tests in `test_fillers.py`, all failing on the code before the fix: a name a
+  track had before a rename gets the fallback (in Python and in the page's copy in Node); a rename
+  in a transcript with no files keeps the list (`edit-lines`, and the page's `renameSpeaker` in
+  Node); the safe cut note with the setting off, on and `--raw`; a window focus with the same answer
+  draws nothing. In the browser (Opera, headless and muted, own server on port 8788, a transcript
+  with no files and English and German speakers in Edit Transcript), each run first on the code
+  before the fix, then after:
+  - The switch turned on and off from the Models tab: a long line's box was 34 px tall with 71 px
+    of text before the fix, and 71 px after, both ways.
+  - A window focus with nothing changed: the word buttons and dropdown options were new elements
+    before the fix, and the same elements after.
+  - The German line "Er kommt, äh, morgen" given the speaker "Ana" (English): the box still showed
+    "Er kommt morgen" before the fix, and "Kommt, äh, morgen" (the English list) after. Back to "Bo",
+    "Er kommt morgen". **Rename globally** Bo to Host kept "Er kommt morgen" (run after the fix only).
+    No page errors.
+  Full suite without the GPU: 743 passed. Page tag `app.js?v=98`.
+
+**Not checked / seen:** no real transcription was run (the rules work on text and word lists, which
+the tests cover). On a just-started server, the long browser script three times got a 500 from the
+Models list's first request: the speech library's import of `Wav2Vec2ForCTC` failed, and the next
+request worked. It didn't happen with the same requests sent from the command line, nor in three
+shorter browser runs (two on `main`, one on this branch), and the code it fails in isn't touched
+here, so the cause is unknown. The Models tab's next refresh loaded the list.
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.
