@@ -309,6 +309,22 @@ A reload opens the tab you were on (only the tab: recordings, transcripts and ru
   `.txt` / `.csv`, or paste it) to tweak and re-export (e.g. a batch result). A TXT without
   timestamps loads as lines with no timing, which you can type back in. A DaVinci Resolve `.txt`
   transcript opens too, with a frame rate and a timeline start setting.
+- **Filler words** — **Remove filler words** (Models tab, under the speech models; off by default)
+  leaves sounds such as "um" and "uh" out of the editors and every export. Each language has its own
+  list, which you can change. The defaults hold only sounds that are never words: English um, umm,
+  uh, uhh, uhm, er, erm, hm, hmm; Spanish em, ehm; Portuguese ãh, ahn, hum; French euh, heu, euhm,
+  hum; German äh, ähm, öh, öhm, hmm. A word on a list is removed wherever it appears as a whole
+  word, in any case, even where it is real content; a word in capitals (ER) stays. The text around
+  it is tidied: "Um, we went" becomes "We went", "we, uh, went" becomes "we went". In exports the
+  removed words leave the word timings too, a line that started or ended with one starts or ends at
+  its first or last remaining word, and a line that held only filler words is left out. The editor
+  shows such a line empty and keeps its Start and End as they are. The saved transcript keeps every
+  word: turning the setting off, or taking a word off its list, brings them back. A line edited with
+  the setting on keeps its hidden filler words where they were. Each line uses the list of the
+  language its track was transcribed in (Auto-detect's choice for that track). Where the transcript
+  doesn't say which language a line is in (a speaker renamed since, or a transcript file from
+  elsewhere), only words on the lists of all its languages are removed, or of all of **Languages I
+  use** when it records none; with neither, nothing is removed.
 - **Models** — every speech and word-timing model, whether it's on disk, its size, Download /
   Remove, on tabs of their own: **Speech models** (one line each, grouped Multilingual / English only /
   One language) and **Word-timing models** (a compact grid by language, with its code). A third tab,
@@ -391,6 +407,10 @@ whispermerger list-benchmarks                           :: the Benchmark history
 whispermerger set-my-languages --languages en,pt        :: "Languages I use" (models shows it); no --languages empties it
 whispermerger set-auto-portuguese --variant pt-PT       :: what Auto-detect treats Portuguese as: pt-PT | pt-BR; no --variant = neither
 whispermerger set-pt-punctuation --on                   :: Portugal punctuation (also run large-v3); without --on it turns off
+whispermerger set-remove-fillers --on                   :: leave filler words out of what is shown and exported; without --on it turns off
+whispermerger get-filler-words                          :: the setting and every language's list
+whispermerger set-filler-words en --add erm --remove hmm   :: change one language's list; --reset puts back its default
+whispermerger transcript <job id> --raw                 :: the stored text, filler words included; edit-lines and export take --raw too
 whispermerger status                                    :: is the server up, and is its GPU in use (never starts it)
 whispermerger release-gpu                               :: an idle server unloads its models for another program; they load again at the next run
 whispermerger --help                                    :: every command; --json (before or after it) for machine-readable output
@@ -533,12 +553,23 @@ a fresh server as usual. The process itself exits about 0.3 s later, and its GPU
 A model download in progress stops with it; what it fetched stays on disk, `list_models` shows the
 model as partial, and downloading it again carries on from there.
 
+**Remove filler words** from the command line and MCP: `get-filler-words` gives `remove_fillers`
+(on or off), `words` (each language's list, by code: `en`, `es`, `pt`, `fr`, `de`; pt-PT and pt-BR
+use `pt`) and `defaults`. With the setting off, no command's answer changes. With it on,
+`get-transcript` gives each line's `text` without its filler words. A line that started or ended
+with one has the `start` or `end` of its first or last remaining word. A line that held only filler
+words stays, with empty text, so line numbers still match `edit-lines`. `--full` leaves those words
+out of `words` too. `export` writes every format without them and leaves out the lines that held
+only filler words. `edit-lines --text` takes the line as `get-transcript` shows it and keeps the
+hidden filler words where they were. `--raw` on all three uses the stored text, filler words
+included. `list-models`, `status` and the other commands answer as before.
+
 **MCP server** (`backend/mcp_server.py`, stdio), for Claude Code, Claude Desktop or any MCP client.
 Tools: `add_files`, `transcribe`, `get_progress`, `answer`, `cancel`, `pause`, `resume`,
 `get_transcript`, `edit_lines`, `export`, `run_batch`, `get_batch`, `retry_batch`, `list_models`, `download_model`, `cancel_download`, `use_model`,
 `run_benchmark`, `get_benchmark`, `list_benchmarks`, `set_benchmark_recording`, `get_benchmark_recording`,
 `clear_benchmark_recording`, `set_my_languages`, `set_auto_portuguese`, `set_pt_punctuation`,
-`cache_stats`, `status`, `release_gpu`, and `remove_model`, `remove_benchmark`, `clear_cache` and
+`get_filler_words`, `set_remove_fillers`, `set_filler_words`, `cache_stats`, `status`, `release_gpu`, and `remove_model`, `remove_benchmark`, `clear_cache` and
 `shutdown` (all four marked destructive).
 
 - Claude Code:

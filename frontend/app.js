@@ -980,6 +980,163 @@ function recordingEnd(container, merged) {
   return srcs.length && srcs.every((x) => x.duration > 0) ? srcs.reduce((n, x) => n + x.duration, 0) : null;
 }
 
+// --- Filler words ("Remove filler words", Models tab): left out of the editor's text, and of exports
+// (the server's). Non-destructive: a line's stored text keeps them. The same rules as
+// backend/app/fillers.py (split, is_filler, tokens, clean_text, restore, line_words), run against the
+// same cases in tests/test_fillers.py.
+const FILLER_OPENERS = "\"“‘'([«¿¡", FILLER_CLOSERS = "\"”’')]»";
+let FILLERS = { on: false, words: {}, mine: [] };   // the setting, every language's list, "Languages I use"
+const fillerWordy = (ch) => /[\p{L}\p{N}\p{M}]/u.test(ch);
+const fillerStripClosers = (s) => s.replace(/["”’')\]»]+$/u, "");
+function fillerSplit(tok) {
+  const c = Array.from(tok);
+  let a = 0, b = c.length;
+  while (a < b && !fillerWordy(c[a])) a++;
+  while (b > a && !fillerWordy(c[b - 1])) b--;
+  return [c.slice(0, a).join(""), c.slice(a, b).join(""), c.slice(b).join("")];
+}
+// A word in capitals ("ER") is an abbreviation, not a sound, and stays.
+const isFiller = (core, words) => !!core && words.has(core.toLowerCase()) &&
+  !(Array.from(core).length > 1 && core === core.toUpperCase() && core !== core.toLowerCase());
+const fillerLetter = (s) => Array.from(s).findIndex((ch) => /\p{L}/u.test(ch));
+function fillerCapital(s) {
+  const ch = Array.from(s)[fillerLetter(s)];
+  return !!ch && ch !== ch.toLowerCase() && ch === ch.toUpperCase();
+}
+function fillerCapitalize(s) {
+  const c = Array.from(s), k = fillerLetter(s);
+  if (k < 0 || c[k] !== c[k].toLowerCase() || c[k] === c[k].toUpperCase()) return s;
+  c[k] = c[k].toUpperCase();
+  return c.join("");
+}
+const fillerEndsSentence = (s) => /[.?!…]$/u.test(fillerStripClosers(s));
+function fillerMark(trail) {
+  const t = fillerStripClosers(trail).replaceAll(",", "");
+  if (t === "..." || t === "…" || !/[.?!]/.test(t)) return "";
+  return Array.from(t).filter((c) => ".?!".includes(c)).join("");
+}
+// The tokens of a line that stay, as [index, surface], tidied where a filler next to them went.
+function fillerTokens(surfaces, words) {
+  const out = [];
+  let cap = false, carry = "", removedLast = false;
+  surfaces.forEach((tok, i) => {
+    const [lead, core, trail] = fillerSplit(tok);
+    if (isFiller(core, words)) {
+      const prev = out[out.length - 1], mark = fillerMark(trail);
+      if (mark) {
+        if (prev && !fillerEndsSentence(prev[1])) prev[1] = prev[1].replace(/[,;:\-–—]+$/u, "") + mark;
+      } else {
+        if ((!prev || fillerEndsSentence(prev[1])) && fillerCapital(core)) cap = true;
+        if (prev && trail && prev[1].endsWith(",")) prev[1] = prev[1].slice(0, -1);
+      }
+      const opens = Array.from(lead).filter((c) => FILLER_OPENERS.includes(c)).join("");
+      if (opens && !Array.from(trail).some((c) => FILLER_CLOSERS.includes(c))) carry += opens;
+      removedLast = true;
+      return;
+    }
+    let s = carry + tok;
+    carry = "";
+    if (cap) { s = fillerCapitalize(s); cap = false; }
+    out.push([i, s]);
+    removedLast = false;
+  });
+  const last = out[out.length - 1];
+  if (removedLast && last && last[1].endsWith(",")) last[1] = last[1].slice(0, -1);
+  return out;
+}
+// text as [leading space, its tokens, the space before each token after the first, trailing space].
+function fillerSpaced(text) {
+  const lead = text.match(/^\s*/)[0], rest = text.slice(lead.length);
+  if (!rest) return [lead, [], [], ""];
+  const parts = rest.split(/(\s+)/), toks = [], seps = [];
+  for (let k = 0; k < parts.length; k += 2) {
+    if (parts[k]) toks.push(parts[k]);
+    if (k + 1 < parts.length) seps.push(parts[k + 1]);
+  }
+  const tail = seps.length === toks.length ? seps.pop() : "";
+  return [lead, toks, seps, tail];
+}
+const fillerHas = (toks, words) => toks.some((t) => isFiller(fillerSplit(t)[1], words));
+function cleanText(text, words) {
+  const [lead, toks, seps, tail] = fillerSpaced(text);
+  if (!words.size || !fillerHas(toks, words)) return text;
+  const kept = fillerTokens(toks, words);
+  if (!kept.length) return "";
+  let out = lead + kept[0][1];
+  for (let k = 1; k < kept.length; k++) {
+    const between = seps.slice(kept[k - 1][0], kept[k][0]);
+    out += (between.find((x) => x.includes("\n")) ?? between[0]) + kept[k][1];
+  }
+  return out + tail;
+}
+function lcsSteps(a, b) {
+  const n = a.length, m = b.length;
+  const dp = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0));
+  for (let i = n - 1; i >= 0; i--)
+    for (let j = m - 1; j >= 0; j--)
+      dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+  const steps = [];
+  let i = 0, j = 0;
+  while (i < n || j < m) {
+    if (i < n && j < m && a[i] === b[j]) { steps.push(["=", i, j]); i++; j++; }
+    else if (j >= m || (i < n && dp[i + 1][j] >= dp[i][j + 1])) { steps.push(["-", i, j]); i++; }
+    else { steps.push(["+", i, j]); j++; }
+  }
+  return steps;
+}
+// The text to store when a line shown without its filler words is edited to `shown`: what was typed,
+// the line's filler words kept where they were.
+function restoreText(stored, shown, words) {
+  const stoks = fillerSpaced(stored)[1];
+  if (!words.size || !fillerHas(stoks, words)) return shown;
+  if (shown === cleanText(stored, words)) return stored;
+  const kept = fillerTokens(stoks, words), before = [];
+  let at = 0;
+  for (const [idx] of kept) { before.push(stoks.slice(at, idx)); at = idx + 1; }
+  const after = stoks.slice(at);
+  const [lead, ntoks, nseps, tail] = fillerSpaced(shown);
+  const sep = (j) => (j === 0 ? lead : nseps[j - 1]);
+  const out = [];
+  let runFill = [], runNew = [];
+  const emit = (fill, j, token) => {
+    const first = j !== null ? sep(j) : " ";
+    fill.forEach((f, k) => out.push([k === 0 ? first : " ", f]));
+    if (token !== null) out.push([fill.length ? " " : sep(j), token]);
+  };
+  const flush = () => {
+    if (runNew.length) {
+      emit(runFill, runNew[0], ntoks[runNew[0]]);
+      for (const j of runNew.slice(1)) out.push([sep(j), ntoks[j]]);
+    } else emit(runFill, null, null);
+    runFill = []; runNew = [];
+  };
+  if (!kept.length) runFill.push(...after);
+  for (const [op, i, j] of lcsSteps(kept.map(([, s]) => s), ntoks)) {
+    if (op === "=") { flush(); emit(before[i], j, stoks[kept[i][0]]); }
+    else if (op === "-") runFill.push(...before[i]);
+    else runNew.push(j);
+  }
+  flush();
+  if (kept.length && after.length) emit(after, null, null);
+  if (!out.length) return shown;
+  out[0][0] = lead;
+  return out.map(([s, t]) => s + t).join("") + tail;
+}
+// The filler words of one line: its speaker's track language's list; where the transcript doesn't
+// say, only words on the list of every language it records (or of "Languages I use" when it records none).
+const fillerBase = (c) => (typeof c === "string" && c ? c.split("-")[0].toLowerCase() : null);
+function lineFillerWords(merged, seg, lists, mine) {
+  const langs = (merged.languages || []).filter((x) => x && fillerBase(x.language))
+    .map((x) => [x.speaker, fillerBase(x.language)]);
+  const own = langs.filter(([s]) => s === seg.speaker).map(([, l]) => l);
+  let cands = own.length ? [own[0]] : [...new Set(langs.map(([, l]) => l))];
+  if (!cands.length) cands = [...new Set((mine || []).map(fillerBase).filter(Boolean))];
+  if (!cands.length) return new Set();
+  const sets = cands.map((c) => new Set(lists[c] || []));
+  return new Set([...sets[0]].filter((w) => sets.every((s) => s.has(w))));
+}
+// --- end of filler words
+
 // Lines changed by hand on this page, for Export's summary: text typed, a Start or End typed, a line
 // added, or one "Make room" moved. Kept in the page only, so nothing is added to what Export writes;
 // the "edited" mark (changed text of a transcribed line) is the one that a saved file carries.
@@ -1135,9 +1292,13 @@ function buildRow(container, merged, seg, i, preview) {
     container._drawEdges?.();
   });
 
-  const txt = el("textarea", { value: seg.text, rows: 1 });
+  // With "Remove filler words" on, the box shows the line without them, and what is typed is stored
+  // with them kept where they were (restoreText), so turning it off brings them back.
+  const fillers = FILLERS.on ? lineFillerWords(merged, seg, FILLERS.words, FILLERS.mine) : null;
+  const stored = seg.text;
+  const txt = el("textarea", { value: fillers ? cleanText(seg.text, fillers) : seg.text, rows: 1 });
   txt.oninput = () => {
-    seg.text = txt.value;
+    seg.text = fillers ? restoreText(stored, txt.value, fillers) : txt.value;
     changedByHand.add(seg);               // a line without words gets no "edited" mark, but counts too
     autoGrow(txt);                        // height tracks wrapped/multi-line content
     if (seg.words && seg.words.length && !seg.flags.includes("edited")) {
@@ -3295,6 +3456,11 @@ async function refreshModels(idle) {
   renderGroup("align", data.models, data.disk_free);
   annotateLanguages(data.models, data.variants);
   renderMyLanguages(data);
+  const names = Object.fromEntries(data.models.filter((m) => m.kind === "align")
+    .map((m) => [m.info.language, m.name.replace(/ word timing$/, "")]));
+  if (JSON.stringify(names) !== JSON.stringify(fillerLangNames)) { fillerLangNames = names; renderFillers(); }
+  // a line of unknown language uses the lists of "Languages I use"
+  if (JSON.stringify(data.my_languages || []) !== JSON.stringify(FILLERS.mine || [])) refreshFillers();
   $("#auto-portuguese").value = data.auto_portuguese || "";
   $("#pt-punctuation").checked = !!data.pt_punctuation;
   pollModels(data.models.some(isDownloading));
@@ -3552,6 +3718,75 @@ async function saveSetting(url, value, err) {
     if (!r.ok) err.textContent = failText("save this setting", await errorText(r));
   } catch { err.textContent = failText("save this setting", "the server didn't answer"); }
 }
+
+// "Remove filler words": the switch, and one language's list at a time (a button per word, click to
+// take it off; a box to add one). The editors are drawn again when the setting or a list changes.
+let fillerLangNames = {};   // language code -> name, from the word-timing models (as "Languages I use")
+async function refreshFillers() {
+  try {
+    const r = await fetch("/api/settings/fillers");
+    if (!r.ok) return;
+    const d = await r.json();
+    const was = JSON.stringify(FILLERS);
+    FILLERS = { on: d.on, words: d.words, mine: d.my_languages, defaults: d.defaults };
+    renderFillers();
+    if (JSON.stringify(FILLERS) !== was) redrawEditors();
+  } catch { /* the server isn't up yet: the Models tab's own refresh says so */ }
+}
+// Every editor that shows a transcript, drawn again (its Include and Show choices stay).
+function redrawEditors() {
+  for (const id of ["#editor-transcribe", "#editor-label", "#editor-edit"]) {
+    const box = $(id);
+    if (box?._merged && box.querySelector("table.editor")) renderEditor(box, box._merged);
+  }
+}
+function renderFillers() {
+  $("#remove-fillers").checked = !!FILLERS.on;
+  const sel = $("#fillers-lang"), box = $("#fillers-words");
+  const lang = sel.value || fillerBase((FILLERS.mine || [])[0]) || "en";
+  const names = { ...Object.fromEntries(Object.keys(FILLERS.words).map((c) => [c, c])), ...fillerLangNames };
+  sel.replaceChildren(...Object.entries(names).sort((a, b) => a[1].localeCompare(b[1]))
+    .map(([c, n]) => el("option", { value: c, textContent: n })));
+  sel.value = names[lang] ? lang : "en";
+  const words = FILLERS.words[sel.value] || [];
+  box.replaceChildren(...words.map((w) => Object.assign(
+    el("button", { className: "ghost", textContent: `${w} ×`, title: "take off the list" }),
+    { onclick: () => saveFillerWords(sel.value, words.filter((x) => x !== w)) })));
+  if (!words.length) box.append(el("span", { className: "muted", textContent: "none: nothing is removed in this language" }));
+  const def = (FILLERS.defaults || {})[sel.value] || [];
+  $("#fillers-reset").style.display = JSON.stringify(def) === JSON.stringify(words) ? "none" : "";
+}
+// words null puts back the language's default list.
+async function saveFillerWords(language, words) {
+  const err = $("#fillers-err");
+  err.textContent = "";
+  try {
+    const r = await fetch("/api/settings/filler-words", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ language, words }) });
+    if (!r.ok) err.textContent = failText("save this list", await errorText(r));
+  } catch { err.textContent = failText("save this list", "the server didn't answer"); }
+  await refreshFillers();
+}
+function fillerWarn() {
+  const w = $("#fillers-add").value.trim();
+  $("#fillers-warn").textContent = w ? `"${w}" will be removed everywhere it appears, even where it is real content.` : "";
+}
+async function addFiller() {
+  const input = $("#fillers-add"), w = input.value.trim(), lang = $("#fillers-lang").value;
+  if (!w) return;
+  await saveFillerWords(lang, [...(FILLERS.words[lang] || []), w]);
+  if (!$("#fillers-err").textContent) { input.value = ""; fillerWarn(); }
+}
+$("#fillers-add").oninput = fillerWarn;
+$("#fillers-add").onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); addFiller(); } };
+$("#fillers-add-btn").onclick = addFiller;
+$("#fillers-reset").onclick = () => saveFillerWords($("#fillers-lang").value, null);
+$("#fillers-lang").onchange = () => { $("#fillers-err").textContent = ""; renderFillers(); };
+$("#remove-fillers").onchange = async (e) => {
+  await saveSetting("/api/settings/remove-fillers", e.target.checked, $("#fillers-on-err"));
+  await refreshFillers();
+};
+refreshFillers();
 
 $("#auto-portuguese").onchange = async (e) => {
   await saveSetting("/api/settings/auto-portuguese", e.target.value || null, $("#pt-settings-err"));

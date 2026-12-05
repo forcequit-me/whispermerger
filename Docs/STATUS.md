@@ -5269,6 +5269,92 @@ of the file, under 1 ms): three of the five complete files (English, French, Spa
 and are zip files, German and Italian were not on hand. It isn't built because it ties "downloaded"
 to the file format and the download tests' fake model files would need to become zip files.
 
+## Remove filler words, optional, with a list per language (2026-12-05)
+
+**What was built:** a **Remove filler words** setting (Models tab, under the speech models, off by
+default) that leaves filler words out of the three editors and every export (the page's Export,
+Export into a folder, Batch files, and the CLI / MCP `export`), for every speech model. It is
+non-destructive: the stored transcript (text and word timings) keeps every word, so turning the
+setting off, or taking a word off its list, brings them back. Each language has an editable list
+(buttons to take a word off, a box to add one, **Back to the default list**); an amber line under
+the box, shown while a word is typed, says it will be removed everywhere it appears, even where it
+is real content. The rules are in `backend/app/fillers.py`, with a copy in `frontend/app.js` that
+the tests run in Node on the same cases. CLI / MCP: `get-filler-words`, `set-remove-fillers`,
+`set-filler-words`, and `--raw` on `get-transcript`, `edit-lines` and `export`.
+
+**Default lists, and why:** only hesitation sounds that are never a word, matched as whole words
+in any case.
+- English: um, umm, uh, uhh, uhm, er, erm, hm, hmm (the five asked for, plus the spellings Whisper
+  and verbatim models also write). "ah" is left out (a reaction: "Ah, I see"), as are "eh"
+  (Canadian "eh?"), "oh", "mm" and "mm-hmm" (agreement).
+- Spanish: em, ehm. "eh" is left out (a tag question, "¿vale, eh?"), and so are "este", "pues", "o sea".
+- Portuguese (pt-PT and pt-BR share it): ãh, ahn, hum. "hã" is left out (it means "what?"), and so
+  are "tipo" and "né".
+- French: euh, heu, euhm, hum. "ben", "bah" and "bon" are left out (words, or attitude).
+- German: äh, ähm, öh, öhm, hmm. "hm" is left out (also "hm?" for "what?"), and so are "also" and "na".
+- "hum" (Portuguese, French) and "hmm" (English, German) are the thinking sound; they are the
+  closest to carrying meaning and are on the lists because "hmm" was asked for in English.
+- A word written in capitals stays: "er" would otherwise remove "ER" (emergency room). This is
+  the one exception to "case-insensitive".
+
+**How the text is tidied:** "Um, we went" becomes "We went" (a capitalized filler at the start of a
+sentence hands its capital on); "we, uh, went" becomes "we went" (commas on both sides go with it);
+"We went home, um." becomes "We went home." (a filler ending a sentence hands its full stop to the
+word before); "We went home, uh" becomes "We went home"; an opening quote before a filler moves to
+the next word. Spacing is kept, with no double spaces where a word went; a line break is kept.
+Words inside other words ("uh-huh", "umbrella") are never touched. Known limit: the comma rule
+can't tell a list from a pause, so "apples, um, oranges" becomes "apples oranges".
+
+**Choices:**
+- *Editing with the setting on (page and `edit_lines`):* the text box shows the line without its
+  filler words, and what you type is stored with the hidden words kept where they were, next to the
+  words you kept ("We went home" edited to "We went home early" stores "Um, we went home early").
+  So an edit never loses a hidden word, and never brings one back into view. A word you change or
+  delete takes its neighbouring hidden filler words to just before what replaced it; those of a line
+  that held nothing else go first. A filler word you type is stored, and shows only with the
+  setting off. One edge: a comma you type right before a hidden filler is hidden with it by the
+  comma rule (it stays stored). `edit_lines --raw` stores the text exactly as given.
+- *A line that held only filler words:* left out of exports (an empty subtitle or "Name: " line is
+  noise). In the editor and in `get_transcript` it stays, with empty text, so line numbers still
+  match `edit_lines`. A line that was empty already (one added with "+") is exported as before.
+- *Line times:* in exports and `get_transcript`, a line that started or ended with a filler starts
+  or ends at its first or last remaining word, so the word timings stay consistent (a line whose
+  times were changed by hand keeps them). The editor's Start and End boxes keep showing the stored
+  times, so they can differ from the export by the length of that word.
+- *Which list a line uses:* the language its speaker's track was transcribed in, as the transcript
+  records it (with Auto-detect, the language it chose for that track; pt-PT and pt-BR use the
+  Portuguese list). A track that mixes languages uses its one recorded language's list. Where the
+  transcript doesn't say (a speaker renamed since, or an SRT / TXT / CSV from elsewhere), only words
+  on the lists of all the transcript's languages are used, or of all of "Languages I use" when it
+  records none; with neither, nothing is removed. Never a union of lists: Spanish "em" is the
+  Portuguese word "in", and English "er" is the German "he".
+- *CLI / MCP shapes:* nothing new is added to `list_models`, `status` or any other answer. With the
+  setting off nothing changes at all (the existing tests pass unchanged). With it on, a caller of
+  `get-transcript` sees the same keys, each line's `text` without the filler words, `start` / `end`
+  moved to the first / last remaining word where a filler began or ended the line, and an empty
+  `text` for a line that held only filler words; `--raw` gives the stored text.
+
+**What was checked:** `backend/tests/test_fillers.py` (14 tests): the tidy rules on 20 lines; the
+edit round trip on 11 cases (what is stored, and that it shows as typed); a line's words, times and
+safe cut times; which list a line uses (own language, variant, renamed speaker, mixed languages,
+"Languages I use", nothing known, Spanish "em" kept from Portuguese); the page's copy in Node giving
+the same text, stored text and lists; `get_transcript`, `edit_lines` and `export` off (as before)
+and on, and with `--raw`; the page's export route; a Batch run writing its files without them; the
+new commands through the CLI with `--json`; `list_models` keeping its keys. Full suite without the
+GPU: TESTCOUNT passed. In the browser (Opera, own server on port 8786, a test transcript in Edit
+Transcript): turning it on hid "Um," and "uh," in the text boxes and left the "Uh."-only line empty;
+typing on the end of a line stored the hidden "Um," with the edit; the export through the server
+left out the filler-only line and started the first line at its first remaining word; adding "so"
+showed the amber line and the reset button; "you know" was refused in red beside the list; at 760 px
+the controls wrap cleanly; turning it off showed every word again, the edit included.
+
+**Not checked / seen:** no real transcription was run (the rules work on text and word lists, which
+the tests cover). On a just-started server, the long browser script three times got a 500 from the
+Models list's first request: the speech library's import of `Wav2Vec2ForCTC` failed, and the next
+request worked. It didn't happen with the same requests sent from the command line, nor in three
+shorter browser runs (two on `main`, one on this branch), and the code it fails in isn't touched
+here, so the cause is unknown. The Models tab's next refresh loaded the list.
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.

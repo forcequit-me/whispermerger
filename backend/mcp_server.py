@@ -20,7 +20,7 @@ from mcp.types import ToolAnnotations  # noqa: E402
 
 READ_ONLY = {actions.add_files, actions.get_progress, actions.get_transcript, actions.get_batch,
              actions.list_models, actions.get_benchmark, actions.list_benchmarks, actions.get_benchmark_recording,
-             actions.cache_stats, actions.status}
+             actions.cache_stats, actions.status, actions.get_filler_words}
 
 server = MCPServer(
     "whispermerger",

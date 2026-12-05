@@ -442,6 +442,23 @@
           <span id="my-languages-err" class="err"></span>
         </div>
         <div class="muted" style="margin-top:6px">Auto-detect listens to speech from across the file. With languages chosen here, a guess outside them has to be a confident one, or the closest of yours is used. For a language outside them, a run asks before a word-timing download over 1.5 GB (most are about 1.3 GB and download without asking).</div>
+        <div class="row" style="margin-top:16px">
+          <label class="opt" title="Leaves the filler words below out of the editors and every export. The saved transcript keeps them.">
+            <input type="checkbox" id="remove-fillers"> Remove filler words</label>
+          <span id="fillers-on-err" class="err"></span>
+        </div>
+        <div class="row" style="margin-top:8px">
+          <label class="field"><span>Filler words in</span>
+            <select id="fillers-lang" style="min-width:170px"></select></label>
+          <div id="fillers-words" class="my-langs"></div>
+          <label class="field"><span>Add a word</span>
+            <input id="fillers-add" maxlength="40" spellcheck="false"></label>
+          <button id="fillers-add-btn" class="ghost">Add</button>
+          <button id="fillers-reset" class="ghost" style="display:none">Back to the default list</button>
+          <span id="fillers-err" class="err"></span>
+        </div>
+        <div id="fillers-warn" class="warn" style="margin-top:6px"></div>
+        <div class="muted" style="margin-top:6px">With this on, the words on a line's list are left out of the editors and of every export, along with the commas around them. A line that held only filler words is left out of exports. The saved transcript keeps every word: turn this off, or take a word off its list, and the words come back. Editing a line keeps its hidden filler words where they were. Each line uses the list for the language its track was transcribed in.</div>
       </div>
       <div id="models-alignp" style="display:none">
         <div class="muted" style="margin-bottom:10px">One per language. Pins every word to its exact time for subtitles and per-line playback. A language without one still transcribes, with line timings only.</div>
@@ -498,7 +515,7 @@
     </section>
   </main>
 
-  <script src="app.js?v=95"></script>
+  <script src="app.js?v=96"></script>
   <script type="module" src="labeltrack.js?v=29"></script>
 </body>
 </html>
