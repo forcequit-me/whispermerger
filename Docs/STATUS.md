@@ -5344,18 +5344,27 @@ Face unreachable but not set to offline.
 **What it shows.** The Benchmark table (and a past run opened from its History) has a **GPU memory**
 column next to Load, in MB or GB like the Models page's sizes. Its heading sorts like the others,
 and its tooltip says how it is measured. Runs kept before this change have no figure and show a
-dash (they sort as the largest). On a window narrower than 800 px the column headings wrap onto
+dash (they sort as the largest). On a window 800 px wide or narrower the column headings wrap onto
 two lines, so the extra column doesn't make the page wider than the window at 760 px.
 
 **How it measures.** For each model, just before its timed load (after the previous model was
 unloaded), `benchmark._PeakMemory` reads the card's used memory with `torch.cuda.mem_get_info()`
 and starts a small thread that reads it again every 20 ms (50 times a second). The figure is the
-highest reading above that first one, while the model loads and transcribes a test, in MiB (as
-nvidia-smi counts them), rounded to whole MB. For a model that runs two tests, each test's figure
-starts from the load's own rise, so the Portuguese figure doesn't carry over the English one.
-Limits: it is a whole-card figure (Windows with this driver gives no per-program figure), so
-another program taking or freeing graphics memory during a model's turn changes it; a rise shorter
-than 20 ms can be missed; with no CUDA card it is null.
+highest reading above that first one while the model loads and runs all its tests, in whole MB of
+1,000,000 bytes, like the Models page's sizes. A model that runs two tests gets one figure, the same
+on each of its rows. Limits: the reading covers the whole card (Windows has a per-program counter,
+`\GPU Process Memory(*)\Dedicated Usage`, which this doesn't use), so another program taking or
+freeing graphics memory during a model's turn changes it; a rise shorter than 20 ms can be missed.
+It covers the speech model and its voice detection only: the Benchmark loads no word-timing or
+speaker model, so a full transcription can need more. When free graphics memory is short the app
+lowers the batch size (16 by default), and the same model then reads lower.
+
+**Changed in review, after the numbers below were taken.** (1) The worker's version gave each test
+its own figure, starting again from the load's rise; but memory the speech engine keeps after the
+English test stays in use, so it counted in the Portuguese figure (150 to 280 MB higher, below).
+Now one figure per model, the most across its load and all its tests. (2) The figures were in MiB
+while the page shows them like the Models page's decimal sizes ("4.4 GB" for 4,352 MiB); now MB of
+1,000,000 bytes, so the same use reads about 5% higher than the MiB figures below.
 
 **CLI and MCP.** `get_benchmark` (and `run_benchmark` with wait) gives `gpu_mb` in each result,
 between `speed_x` and `wer` in the stored row; it is null for runs kept before this change (filled
@@ -5389,7 +5398,7 @@ distil-small.en, medium, large-v3). Not explained: the reference figure's baseli
 the speech library keeps some freed memory in its own cache between models. The Portuguese test's
 figures are 150 to 280 MB above the same model's English ones.
 
-**Sampling doesn't slow the timing.** Two runs of all 17 models with sampling on and two with the
+**Sampling: no difference beyond the run-to-run spread.** Two runs of all 17 models with sampling on and two with the
 thread made to read only at the start, after the load and after each test (the interval set to an
 hour for the check, then put back). English test, summed over the 17 models:
 
@@ -5399,8 +5408,8 @@ hour for the check, then put back). English test, summed over the 17 models:
 | Sampling off, run 1 / run 2 | 17.15 / 15.92 | 4.66 / 5.01 |
 
 Per small model the two settings agree within the run-to-run spread (tiny 0.12 to 0.13 s load and
-0.12 to 0.16 s transcription either way; small 0.50 to 0.55 s and 0.31 to 0.39 s). The lower load
-total in the last run came mostly from large-v3 (2.80 s against 3.13 to 3.22 s), while another
+0.12 to 0.16 s transcription either way; small 0.50 to 0.55 s and 0.31 to 0.39 s). Large-v3 loaded
+in 2.80 s in the last run against 3.13 to 3.22 s, part of its lower total, while another
 program freed about 1.9 GB of graphics memory during the sampling-off runs. With sampling off the
 figures read up to 240 MB lower (medium 110 to 150 MB, large-v3 210 to 240 MB, tiny the same):
 the rise the thread catches between the start and end readings.
@@ -5415,8 +5424,12 @@ with null in every row. In headless, muted Opera: the column with "322 MB", "1.4
 the new run and a dash for the old one, the sort by it, its tooltip, and the page width at 1280,
 760 and 700 px.
 
-**Not checked:** a recording of the person's own in the Benchmark (the figure is taken the same
-way, per test); a run with another program loading a model mid-run (the figure would include it).
+After the review changes: new test `test_a_model_with_two_tests_has_one_figure_the_most_it_used` (fails on the
+per-test version, passes now); 716 tests pass. The page and the figures in MB were not run again on
+the card after the change.
+
+**Not checked:** a recording of the person's own in the Benchmark on the card (the test above covers
+it without one); a run with another program loading a model mid-run (the figure would include it).
 At 700 px and narrower the table was already wider than the window before this change (695 px);
 with the column it is 716 px.
 

@@ -200,6 +200,31 @@ def test_each_row_says_how_much_graphics_memory_the_model_took(fake, monkeypatch
     assert all(isinstance(r["gpu_mb"], int) for r in out)
 
 
+def test_a_model_with_two_tests_has_one_figure_the_most_it_used(fake, monkeypatch, two_stream_file):
+    """Memory the engine keeps after the first test stays in use for the second, so a model's rows
+    share one figure: the most the card rose across its load and all its tests."""
+    fake.heard.update({"small": "we sold 25 tickets"})
+    class Holding(_Model):
+        calls = 0                                           # per loaded model (the warm-up has its own)
+        def transcribe(self, audio, batch_size, language):
+            self.calls += 1
+            if self.calls == 1:                             # the first test peaks, then keeps 300
+                fake.card[0] = 3400.0 + 700
+                time.sleep(0.15)
+            fake.card[0] = 3400.0 + 300
+            return super().transcribe(audio, batch_size, language)
+
+    def load(name, *a):
+        fake.built.add(name)
+        fake.card[0] = 3400.0
+        return Holding(name, fake.heard)
+    monkeypatch.setattr(benchmark, "_load_model", load)
+    monkeypatch.setattr(benchmark, "unload_models", lambda: fake.card.__setitem__(0, 3000.0))
+    rec = {"path": str(two_stream_file), "track": 1, "language": "en", "text": "We sold twenty-five tickets."}
+    out = benchmark.run(lambda f, m: None, names=["small"], recording=rec)
+    assert len(out) == 2 and [r["gpu_mb"] for r in out] == [1100, 1100]
+
+
 def test_without_a_graphics_card_reading_gpu_mb_is_null(fake, monkeypatch):
     monkeypatch.setattr(benchmark, "_card_used_mb", lambda: None)
     out = benchmark.run(lambda f, m: None, names=["small"])
