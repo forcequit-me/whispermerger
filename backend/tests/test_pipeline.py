@@ -225,7 +225,7 @@ def test_a_model_loaded_again_reuses_its_object(monkeypatch):
             self.name, self.model, self.feat_kwargs = name, CT2(), {"feature_size": 80}
             built.append(self)
 
-    def fake_load(name, device, compute_type=None, model=None):
+    def fake_load(name, device, compute_type=None, model=None, local_files_only=False):
         return type("Pipe", (), {"model": model or FW(name)})()
 
     monkeypatch.setattr(whisperx, "load_model", fake_load)

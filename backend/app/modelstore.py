@@ -309,6 +309,16 @@ def is_installed(e: ModelEntry) -> bool:
             and (_cached(e.repo, "model.safetensors") or _cached(e.repo, "pytorch_model.bin")))
 
 
+def local_dir(e: ModelEntry) -> Optional[str]:
+    """The folder holding a downloaded Hugging Face model's files, or None if it isn't downloaded.
+    Loading from it reads only local files: by its repo name, the libraries first ask Hugging Face
+    online which revision is current (one request per load, 0.15 to 0.95 s, 2026-12-05)."""
+    if e.url or not is_installed(e):
+        return None
+    from huggingface_hub import try_to_load_from_cache
+    return str(Path(try_to_load_from_cache(e.repo, "config.json")).parent)
+
+
 def _repo_dir(repo: str) -> Path:
     from huggingface_hub.constants import HF_HUB_CACHE
     return Path(HF_HUB_CACHE) / f"models--{repo.replace('/', '--')}"
