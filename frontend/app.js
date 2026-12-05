@@ -3456,11 +3456,7 @@ async function refreshModels(idle) {
   renderGroup("align", data.models, data.disk_free);
   annotateLanguages(data.models, data.variants);
   renderMyLanguages(data);
-  const names = Object.fromEntries(data.models.filter((m) => m.kind === "align")
-    .map((m) => [m.info.language, m.name.replace(/ word timing$/, "")]));
-  if (JSON.stringify(names) !== JSON.stringify(fillerLangNames)) { fillerLangNames = names; renderFillers(); }
-  // a line of unknown language uses the lists of "Languages I use"
-  if (JSON.stringify(data.my_languages || []) !== JSON.stringify(FILLERS.mine || [])) refreshFillers();
+  fillersFromModels(data);
   $("#auto-portuguese").value = data.auto_portuguese || "";
   $("#pt-punctuation").checked = !!data.pt_punctuation;
   pollModels(data.models.some(isDownloading));
@@ -3732,6 +3728,14 @@ async function refreshFillers() {
     renderFillers();
     if (JSON.stringify(FILLERS) !== was) redrawEditors();
   } catch { /* the server isn't up yet: the Models tab's own refresh says so */ }
+}
+// From the model list: the languages' names for the list's dropdown, and "Languages I use" (a line
+// of unknown language uses their lists).
+function fillersFromModels(data) {
+  const names = Object.fromEntries(data.models.filter((m) => m.kind === "align")
+    .map((m) => [m.info.language, m.name.replace(/ word timing$/, "")]));
+  if (JSON.stringify(names) !== JSON.stringify(fillerLangNames)) { fillerLangNames = names; renderFillers(); }
+  if (JSON.stringify(data.my_languages || []) !== JSON.stringify(FILLERS.mine || [])) refreshFillers();
 }
 // Every editor that shows a transcript, drawn again (its Include and Show choices stay).
 function redrawEditors() {
