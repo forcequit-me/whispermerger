@@ -1182,7 +1182,8 @@ def run_benchmark(wait: bool = False, recording: Optional[str] = None, text: Opt
     installed) and, when there is one, a recording of your own. It uses the GPU, so it waits for a
     running transcription first. Every run that timed a model is kept in the history (list_benchmarks).
 
-    wait: wait until it's done and return the results. A run that is canceled or fails meanwhile
+    wait: wait until it's done and return the results (get_benchmark's answer: per test and model,
+    load_s, gpu_mb, transcribe_s, speed_x, wer and heard). A run that is canceled or fails meanwhile
     is an error (exit code 1 on the command line) that gives its job id: get_benchmark then has
     the models timed before it stopped.
     recording: the path of a recording of your own to test as well, this run only (set_benchmark_recording remembers one for every run). Without it, the remembered one is tested, if any; one that is no longer there is left out and the results' notes say so.
@@ -1212,7 +1213,11 @@ def get_benchmark(job_id: str) -> dict:
     or "error" (failed), the models timed before the run stopped. For each test and model: load_s
     (seconds to read the model's weights onto the GPU and set up its voice detection; a model the server hasn't loaded since it
     started is first set up untimed, so runs in the history from before 2026-12-03 may show longer
-    loads, which included that set-up), transcribe_s, speed_x (times faster than real time), wer (word
+    loads, which included that set-up), gpu_mb (graphics memory the model used, in MB of 1,000,000
+    bytes: the most the card's used memory rose above where it was just before the model loaded,
+    while it loaded and ran all its tests, so a model's rows share one figure; a whole-card figure,
+    so other programs taking or freeing memory meanwhile count too; null for runs kept before
+    2026-12-05), transcribe_s, speed_x (times faster than real time), wer (word
     error rate: the words substituted, left out or added, divided by the words said; 0 is perfect,
     and it can go above 1) and heard (the text it wrote). Capitals and punctuation never count as
     errors; in English, numbers written as words or digits, contractions ("won't", "will not"),
