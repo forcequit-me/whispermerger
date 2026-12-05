@@ -4094,8 +4094,8 @@ async function followBench(job_id) {
 const benchName = (x) => modelNames[x.model] || `Whisper ${x.model}`;
 const pctWer = (wer) => `${(wer * 100).toFixed(1)}%`;
 const WER_HELP = "Word error rate: the words a model got wrong, left out or added, as a share of the words said. Lower is better.";
-const GPU_HELP = "Graphics memory the model used: the most the card's used memory rose while the model loaded and ran its tests. "
-  + "It is measured for the whole card, so other programs can raise or lower it.";
+const GPU_HELP = "Graphics memory the model used: the most the app's graphics memory rose while the model loaded and ran its tests. "
+  + "Other programs don't count, unless the card is nearly full; then it reads too high.";
 // Runs kept before 2026-12-05 have no figure (null): a dash, sorted as the largest.
 const fmtGpu = (mb) => (mb == null ? "–" : fmtSize(mb));
 const BENCH_COLS = [   // heading, sort value, first click's direction (1: lowest first)
