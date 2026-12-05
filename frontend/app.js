@@ -2113,17 +2113,17 @@ function labelPercents(msg) {
   const parts = msg.split(" · ");
   // A finished Batch row: "done in 8s", then what was detected.
   if (/^(done in |reused saved result$)/i.test(parts[0])) return [parts[0], ...parts.slice(1).map(sayCertainty)].join(" · ");
-  // "Transcribing track 1/2", the speaker, [what was detected], the share done.
+  // "Transcribing track 1/2", the speaker, [what was detected], [the model writing the text], the share done.
   if (/^Transcribing track \d+\/\d+$/.test(parts[0])) {
-    if (parts.length > 3) parts[parts.length - 2] = sayCertainty(parts.at(-2));
+    for (let k = 2; k < parts.length - 1; k++) parts[k] = sayCertainty(parts[k]);
     if (parts.length > 2) parts[parts.length - 1] = parts.at(-1).replace(/^\d+%$/, "$& transcribed");
     return parts.join(" · ");
   }
   // A Batch file, [its name], "track 1/2", the speaker, [what was detected], […]
   const at = parts.findIndex((p) => /^track \d+\/\d+$/.test(p)) + 2;
   if (at > 1 && at < parts.length) parts[at] = sayCertainty(parts[at]);
-  // Label Track: "Transcribing Speaker 1 (1/2)", [what was detected].
-  return parts.join(" · ").replace(/^(Transcribing .*\(\d+\/\d+\) · [^·]+ \d+%)$/, "$1 sure");
+  // Label Track: "Transcribing Speaker 1 (1/2)", [what was detected], [the model writing the text].
+  return parts.join(" · ").replace(/^(Transcribing .*\(\d+\/\d+\) · [^·]+ \d+%)( · |$)/, "$1 sure$2");
 }
 window.labelPercents = labelPercents;
 // A running Batch row's line says what is happening now; the row's own percentage is in its heading.

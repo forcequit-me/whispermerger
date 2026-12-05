@@ -84,6 +84,17 @@ class TrackLanguage(BaseModel):
     language: str
     confidence: Optional[float] = None  # how sure Auto-detect was (0-1); None when the language was chosen
     word_timing: bool = True            # False: this track ran without word timing (line timings only)
+    # The speech model that wrote this track's text ("whisper:large-v3", "speech:parakeet-ultra"): the
+    # model in use, or the one used in its place (CAMÕES for European Portuguese, Whisper large-v3 for
+    # a language the model in use doesn't cover). None, and left out of the JSON, for older transcripts.
+    model: Optional[str] = None
+
+    @model_serializer(mode="wrap")
+    def _leave_out_unknown_model(self, handler):
+        data = handler(self)
+        if data.get("model", "") is None:
+            del data["model"]
+        return data
 
 
 class MergedOutput(BaseModel):

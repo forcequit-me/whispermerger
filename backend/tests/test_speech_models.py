@@ -230,14 +230,21 @@ def client(monkeypatch):
     return TestClient(create_app())
 
 
-def test_use_is_refused_for_now(client, monkeypatch):
-    monkeypatch.setattr(ms, "is_installed", lambda e: True)
+def test_use_accepts_a_downloaded_model_beside_whisper(monkeypatch):
+    unloaded = []
+    monkeypatch.setattr(routes.api, "unload_models", lambda: unloaded.append(1))
+    client = TestClient(create_app())
+    installed = {"speech:canary-180m-flash"}
+    monkeypatch.setattr(ms, "is_installed", lambda e: e.id in installed or e.id == "whisper:large-v3")
     r = client.post("/api/models/speech:canary-180m-flash/use")
-    assert r.status_code == 400 and "not available yet" in r.json()["detail"]
-    assert "Canary 180M Flash" in r.json()["detail"]
-    assert client.get("/api/models").json()["active"] == "whisper:large-v3"
-    assert ms._settings().get("speech_model") is None
+    assert r.status_code == 200 and r.json() == {"active": "speech:canary-180m-flash"}
+    assert unloaded == [1]                                          # the old model's memory freed
+    assert client.get("/api/models").json()["active"] == "speech:canary-180m-flash"
+    assert ms.active_speech() == "speech:canary-180m-flash" and ms.active_whisper() == "large-v3"
+    assert client.post("/api/models/speech:parakeet-ultra/use").status_code == 409   # not downloaded
     assert client.post("/api/models/speech:nope/use").status_code == 404
+    assert client.post("/api/models/whisper:large-v3/use").json() == {"active": "whisper:large-v3"}
+    assert ms.active_speech() == "whisper:large-v3"                 # choosing Whisper again clears it
 
 
 def test_remove_guards_the_speech_model_in_use(client, monkeypatch):
@@ -298,7 +305,7 @@ def test_actions_take_speech_ids(api, monkeypatch):
     assert started == ["speech:canary-180m-flash"]
     assert actions.cancel_download("speech:canary-180m-flash") == {"canceling": False}   # none running
     monkeypatch.setattr(ms, "is_installed", lambda e: True)
-    with pytest.raises(actions.ActionError, match="not available yet"):
-        actions.use_model("speech:phonon-2.5")
+    assert actions.use_model("speech:phonon-2.5") == {"active": "speech:phonon-2.5"}
+    assert actions.list_models()["active"] == "speech:phonon-2.5"
     with pytest.raises(actions.ActionError, match="404"):
         actions.download_model("speech:nope")

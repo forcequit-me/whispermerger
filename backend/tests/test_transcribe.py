@@ -35,10 +35,11 @@ def test_language_without_align_model_keeps_line_timings(monkeypatch, tmp_path):
     monkeypatch.setattr(transcribe, "language_probs", lambda pipe, audio: {"is": 0.9, "en": 0.1})
     monkeypatch.setattr(transcribe.modelstore, "SETTINGS_FILE", tmp_path / "settings.json")
     segments = [{"start": 0.5, "end": 2.0, "text": " halló heimur", "words": []}]
-    assert transcribe.transcribe_track(tmp_path / "x.wav", language="is") == {"language": "is", "segments": segments}
+    assert transcribe.transcribe_track(tmp_path / "x.wav", language="is") == {
+        "language": "is", "segments": segments, "model": "whisper:large-v3"}
     # auto-detected as Icelandic: the same, plus how sure the guess was
     assert transcribe.transcribe_track(tmp_path / "x.wav") == {
-        "language": "is", "segments": segments, "language_probability": 0.9}
+        "language": "is", "segments": segments, "language_probability": 0.9, "model": "whisper:large-v3"}
 
 
 def test_swedish_loads_the_extra_align_model(monkeypatch):

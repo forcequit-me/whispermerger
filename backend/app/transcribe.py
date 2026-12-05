@@ -196,10 +196,16 @@ MODEL_LOAD_LOCK = threading.RLock()
 GPU_TURN = threading.Lock()
 
 
+_whisper_name: Optional[str] = None   # the Whisper model _load_model holds now, if any
+
+
 @lru_cache(maxsize=1)
 def _load_model(model_name: str, compute_type: str, device: str):
+    global _whisper_name
     with MODEL_LOAD_LOCK:
-        return _build_model(model_name, compute_type, device)
+        pipe = _build_model(model_name, compute_type, device)
+        _whisper_name = model_name
+        return pipe
 
 
 def _kept_key(model_name: str, compute_type: str, device: str) -> tuple:
@@ -281,6 +287,33 @@ def _load_align(language: str, device: str):
                   "loading it again", flush=True)
             traceback.print_exc()
             return whisperx.load_align_model(language_code=language, device=device, model_name=model_name)
+
+
+# Voice detection for a model beside Whisper: the same object and options WhisperX builds for its
+# own pipeline (whisperx.load_model), so the pieces sent to the engine are the ones Whisper gets.
+VAD_OPTIONS = {"chunk_size": 30, "vad_onset": 0.500, "vad_offset": 0.363}
+
+
+@lru_cache(maxsize=1)
+def _load_vad(device: str):
+    import torch
+    from whisperx.vads import Pyannote
+    with MODEL_LOAD_LOCK:
+        _allow_full_torch_load()
+        return Pyannote(torch.device(device), use_auth_token=None, **VAD_OPTIONS)
+
+
+def _cut_pieces(audio, device: str) -> list[dict]:
+    """The track's speech in pieces of 30 s or less, as WhisperX cuts it for Whisper:
+    [{"start", "end", "audio"}] (seconds in the track, and the piece's samples)."""
+    from whisperx.audio import SAMPLE_RATE
+    from whisperx.vads import Pyannote
+    vad = _load_vad(device)
+    spans = vad({"waveform": Pyannote.preprocess_audio(audio), "sample_rate": SAMPLE_RATE})
+    spans = Pyannote.merge_chunks(spans, VAD_OPTIONS["chunk_size"], onset=VAD_OPTIONS["vad_onset"],
+                                  offset=VAD_OPTIONS["vad_offset"])
+    return [{"start": s["start"], "end": s["end"],
+             "audio": audio[int(s["start"] * SAMPLE_RATE):int(s["end"] * SAMPLE_RATE)]} for s in spans]
 
 
 def _drop_align() -> None:
@@ -510,6 +543,87 @@ def _note_detected(language: str, confidence: float) -> None:
         modelstore.report(f"detected {text}")
 
 
+def _note(text: str) -> None:
+    """Add `text` to the track's progress line (as _note_detected does), e.g. the model writing it."""
+    print(f"[speech] {text}", flush=True)
+    fn = getattr(_chunk, "fn", None)
+    if fn:
+        fn(0.0, detected=text)
+    else:
+        modelstore.report(text)
+
+
+# With a model beside Whisper in use, Whisper small checks the language (Auto-detect): the engines
+# give a language without probabilities, and three can't detect at all. It downloads on first need
+# and stays loaded during the run, beside the engine worker. A track in a language the model in use
+# doesn't cover is written by Whisper large-v3 (owner's decisions 1 and 2, 2026-12-05).
+DETECT_MODEL = "small"
+FALLBACK_MODEL = "large-v3"
+
+
+def speech_plan(in_use: str, language: Optional[str], portugal: str = "camoes") -> dict:
+    """The language rules for one track, as a pure function. `in_use` is the model in use
+    ("whisper:<name>" or "speech:<key>"); `language` the track's language, or None before Auto-detect;
+    `portugal` the CAMOES model on disk (modelstore.portugal_model).
+
+    language None: {"language": "en"} when the model in use is English only (Auto-detect assumes
+    English and checks nothing), else {"detect": <the Whisper model that checks the language>}: the
+    model in use itself for Whisper, Whisper small for a model beside Whisper.
+
+    A language: {"model": <id of the model that writes the text>, "note": <what the track's progress
+    line adds, or None>}. European Portuguese ("pt-PT") always goes to CAMOES. A Whisper model in use
+    writes every other language (an English-only one refuses another language later, as before). A
+    model beside Whisper writes the languages it lists ("pt" and "pt-BR" count as "pt"); any other
+    goes to Whisper large-v3, and the note says so."""
+    kind, _, name = in_use.partition(":")
+    engine = modelstore.ENGINE_MODELS.get(name) if kind == "speech" else None
+    if language is None:
+        if engine["english_only"] if engine else modelstore.english_only(name):
+            return {"language": "en"}
+        return {"detect": DETECT_MODEL if engine else name}
+    if language == "pt-PT":
+        label = modelstore.WHISPER_MODELS.get(portugal, {}).get("label", portugal).split(" (")[0]
+        return {"model": f"whisper:{portugal}",
+                "note": f"using {label} for European Portuguese" if engine else None}
+    if engine is None:
+        return {"model": in_use, "note": None}
+    base = modelstore.LANGUAGE_VARIANTS.get(language, language)
+    if base in engine["languages"]:
+        return {"model": in_use, "note": engine["label"]}
+    return {"model": f"whisper:{FALLBACK_MODEL}",
+            "note": f"{engine['label']} doesn't cover {modelstore.LANG_NAMES.get(base, base)}: "
+                    f"using Whisper {FALLBACK_MODEL}"}
+
+
+def _align_reserve_gb() -> float:
+    """Room to keep for one word-timing model, less one already on the card (as _fit_batch)."""
+    try:
+        import torch
+        return max(0.0, ALIGN_MODEL_GB - torch.cuda.memory_allocated() / 1e9)
+    except Exception:
+        return ALIGN_MODEL_GB
+
+
+def _engine_text(key: str, audio, language: str, device: str) -> dict:
+    """The track's text from model `key` beside Whisper, in WhisperX's shape. Any Whisper model but
+    the language checker is unloaded before the worker starts, so the two never share the card. A
+    run that stops part-way (a cancel, an error) ends the worker, which frees all of its memory."""
+    from . import engines
+    _drop_whisper_except(DETECT_MODEL)
+    modelstore.ensure(modelstore.speech_entry(key))   # downloads visibly if missing
+    try:
+        model = engines.load_model(key, reserve_gb=_align_reserve_gb())
+        pieces = _cut_pieces(audio, device)
+        result = model.transcribe(pieces, language, progress=getattr(_chunk, "fn", None))
+    except BaseException:
+        engines.unload()
+        raise
+    if result.get("engine_errors"):
+        print(f"[engine] {key}: {len(result['engine_errors'])} piece(s) cut short, their text kept as far "
+              "as it got", flush=True)
+    return result
+
+
 # A run parks for a pause outside its GPU turn, so the run that was waiting may already have the
 # turn and be transcribing on the cached models. Unloading then left them working but forgotten:
 # their VRAM was never freed and the next load made a second copy (~4 GB more on a 12 GB card,
@@ -542,9 +656,32 @@ def unload_models() -> None:
 
 
 def _free_models() -> None:
+    global _whisper_name
+    from . import engines
+    engines.unload()                   # a model beside Whisper: its worker ends, all its memory freed
     _release_loaded()
     _load_model.cache_clear()
+    _whisper_name = None
     _load_align.cache_clear()
+    _load_vad.cache_clear()
+    import gc
+    gc.collect()
+    try:
+        import torch
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    except Exception:
+        pass
+
+
+def _drop_whisper_except(keep: str) -> None:
+    """Unload the Whisper model loaded now unless it is `keep`; the word-timing model stays."""
+    global _whisper_name
+    if _whisper_name is None or _whisper_name == keep:
+        return
+    _release_loaded()
+    _load_model.cache_clear()
+    _whisper_name = None
     import gc
     gc.collect()
     try:
@@ -556,8 +693,10 @@ def _free_models() -> None:
 
 
 def models_on_gpu() -> dict:
-    """Whether a speech model and a word-timing model are loaded (on the GPU) right now."""
-    return {"speech": _load_model.cache_info().currsize > 0,
+    """Whether a speech model (a Whisper model, or a model beside Whisper in its worker) and a
+    word-timing model are loaded right now."""
+    from . import engines
+    return {"speech": _load_model.cache_info().currsize > 0 or engines.loaded() is not None,
             "word_timing": _load_align.cache_info().currsize > 0}
 
 
@@ -594,11 +733,23 @@ class _PdhItem(ctypes.Structure):
 
 
 def gpu_memory_mb() -> Optional[int]:
-    """GPU memory this process holds, in MB: everything it has in the card's own memory (models,
-    PyTorch's working memory, the CUDA context), as Task Manager shows it. Read from Windows' "GPU
-    Process Memory" counter, since nvidia-smi can't tell per process on a Windows display card
-    (WDDM) and PyTorch doesn't see the speech model's memory (CTranslate2). None where it can't be
-    read. About 0.3 s the first time (Windows loads its counters), about 1 ms after."""
+    """GPU memory this server holds, in MB: everything this process has in the card's own memory
+    (models, PyTorch's working memory, the CUDA context), as Task Manager shows it, plus the engine
+    worker's while a model beside Whisper is loaded (app.engines). Read from Windows' "GPU Process
+    Memory" counter, since nvidia-smi can't tell per process on a Windows display card (WDDM) and
+    PyTorch doesn't see the speech model's memory (CTranslate2). None where it can't be read. About
+    0.3 s the first time (Windows loads its counters), about 1 ms after."""
+    own = _own_gpu_mb()
+    from . import engines
+    worker = engines.loaded()
+    if own is None or worker is None or not worker.pid:
+        return own
+    from .engine_worker import process_gpu_mib
+    return own + (process_gpu_mib(worker.pid).get("dedicated_mib") or 0)
+
+
+def _own_gpu_mb() -> Optional[int]:
+    """This process's own part of gpu_memory_mb."""
     if os.name != "nt":
         return None
     try:
@@ -648,10 +799,15 @@ def transcribe_track(
     `word_timing` False skips alignment: no word-timing model is loaded, downloaded or asked
     about, lines keep Whisper's own timings without words (one line per stretch of speech, up to
     30 s, not per sentence), and the output has "word_timing": False (#39; alignment takes about
-    as long as the transcription itself, or longer)."""
+    as long as the transcription itself, or longer).
+    With a model beside Whisper in use, speech_plan decides which model writes the text (and which
+    checks the language); the output's "model" is the id of the model that wrote it."""
     import whisperx
 
-    model_name = model_name or modelstore.active_whisper()
+    in_use = f"whisper:{model_name}" if model_name else modelstore.active_speech()
+    kind, _, model_name = in_use.partition(":")
+    if kind == "speech":                         # a re-pinned file never reuses an old result
+        model_name = f"{in_use}@{modelstore.ENGINE_MODELS[model_name]['revision']}"
     auto = language is None
     # Auto-detect: what steers the guess is part of the key, since it decides the language and model.
     pt_default = modelstore.pt_default() if auto else None
@@ -684,12 +840,13 @@ def transcribe_track(
     try:
         audio = whisperx.load_audio(str(audio_path))
         confidence = None
-        if auto and modelstore.english_only(model_name):
-            language = "en"
+        check = speech_plan(in_use, None) if auto else {}
+        if "language" in check:                  # an English-only model
+            language = check["language"]
         elif auto:
             with _gpu_turn():
-                modelstore.ensure(modelstore.whisper_entry(model_name))
-                probs = language_probs(_load_model(model_name, compute_type, device), audio)
+                modelstore.ensure(modelstore.whisper_entry(check["detect"]))
+                probs = language_probs(_load_model(check["detect"], compute_type, device), audio)
             used = set(mine) | ({"pt"} if pt_default else set())      # a Portuguese default counts as using it
             language = choose_language(probs, sorted(used) if mine else [])
             confidence = probs[language]
@@ -708,18 +865,27 @@ def transcribe_track(
 
         # One run at a time on the shared models; while another run has the GPU, say so.
         with _gpu_turn():
-            if language == "pt-PT":
-                model_name = modelstore.portugal_model()
+            plan = speech_plan(in_use, language,
+                               modelstore.portugal_model() if language == "pt-PT" else "camoes")
+            text_model = plan["model"]
+            if plan["note"]:
+                _note(plan["note"])
             whisper_lang = modelstore.LANGUAGE_VARIANTS.get(language, language)
-            if whisper_lang != "en" and modelstore.english_only(model_name):
-                raise ValueError(f"Whisper {model_name} only transcribes English. Choose another speech model "
-                                 f"in the Models tab, or set Language to English or Auto-detect.")
-
-            modelstore.ensure(modelstore.whisper_entry(model_name))   # downloads visibly if missing
-            model = _load_model(model_name, compute_type, device)
-            two_pass = punct and language == "pt-PT"
-            result = _transcribe_counted(model, audio, 0.0, 0.5 if two_pass else 1.0,
-                                         batch_size=batch_size, language=whisper_lang)  # VAD on by default
+            two_pass = False
+            if text_model.startswith("speech:"):
+                result = _engine_text(text_model.partition(":")[2], audio, whisper_lang, device)
+            else:
+                model_name = text_model.partition(":")[2]
+                if whisper_lang != "en" and modelstore.english_only(model_name):
+                    raise ValueError(f"Whisper {model_name} only transcribes English. Choose another speech model "
+                                     f"in the Models tab, or set Language to English or Auto-detect.")
+                from . import engines
+                engines.unload()                         # the worker never shares the card with this model
+                modelstore.ensure(modelstore.whisper_entry(model_name))   # downloads visibly if missing
+                model = _load_model(model_name, compute_type, device)
+                two_pass = punct and language == "pt-PT"
+                result = _transcribe_counted(model, audio, 0.0, 0.5 if two_pass else 1.0,
+                                             batch_size=batch_size, language=whisper_lang)  # VAD on by default
             if two_pass:                                 # #23: large-v3's capitals and punctuation on CAMOES's words
                 model = None
                 unload_models()                          # one model in VRAM at a time (12 GB cards)
@@ -764,7 +930,7 @@ def transcribe_track(
 
             # Label results with the variant ("pt-PT" / "pt-BR") when one was chosen or defaulted to.
             output = {"language": language if language in modelstore.LANGUAGE_VARIANTS else detected,
-                      "segments": segments}
+                      "segments": segments, "model": text_model}
             if confidence is not None:                   # Auto-detect chose it: how sure it was
                 output["language_probability"] = round(confidence, 3)
             if not word_timing:                          # skipped by choice: the option, or the "skip" answer

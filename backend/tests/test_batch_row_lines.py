@@ -35,6 +35,12 @@ CASES = [
      "Track 1 of 2 · Speaker 1 · word timing · English 100% sure"),
     ("Transcribing track 2/2 · Speaker 2 · English 100% · waiting for another run to finish", [],
      "Track 2 of 2 · Speaker 2 · English 100% sure · waiting for another run to finish"),
+    # the model writing the text, with a model beside Whisper in use, after what was detected
+    ("Transcribing track 1/2 · Speaker 1 · English 97% · Parakeet Ultra · 45%", [],
+     "Track 1 of 2 · Speaker 1 · 45% transcribed · English 97% sure · Parakeet Ultra"),
+    ("ep04 · track 1/2 · Speaker 1 · Portuguese 95% · Granite Speech 4.1 2B doesn't cover Portuguese: "
+     "using Whisper large-v3", ["ep04"], "ep04 · Track 1 of 2 · Speaker 1 · Portuguese 95% sure · "
+     "Granite Speech 4.1 2B doesn't cover Portuguese: using Whisper large-v3"),
 ]
 
 # The same messages where the page shows them with labelPercents: a Batch row being canceled
@@ -47,6 +53,14 @@ PLAIN = [
     ("Transcribing track 1/2 · Speaker 1 · word timing", "Transcribing track 1/2 · Speaker 1 · word timing"),
     ("Transcribing track 1/2 · Speaker 1 · English 100% · 45%",
      "Transcribing track 1/2 · Speaker 1 · English 100% sure · 45% transcribed"),
+    ("Transcribing track 1/2 · Speaker 1 · English 97% · Parakeet Ultra · 45%",
+     "Transcribing track 1/2 · Speaker 1 · English 97% sure · Parakeet Ultra · 45% transcribed"),
+    ("Transcribing track 1/2 · Speaker 1 · Parakeet Ultra · 45%",
+     "Transcribing track 1/2 · Speaker 1 · Parakeet Ultra · 45% transcribed"),
+    # Label Track (the page capitalizes the server's line first): what was detected, then the model
+    ("Transcribing Speaker 1 (1/2) · English 97%", "Transcribing Speaker 1 (1/2) · English 97% sure"),
+    ("Transcribing Speaker 1 (1/2) · English 97% · Parakeet Ultra",
+     "Transcribing Speaker 1 (1/2) · English 97% sure · Parakeet Ultra"),
 ]
 
 
