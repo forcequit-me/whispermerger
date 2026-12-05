@@ -3799,8 +3799,8 @@ async function followBench(job_id) {
 const benchName = (x) => modelNames[x.model] || `Whisper ${x.model}`;
 const pctWer = (wer) => `${(wer * 100).toFixed(1)}%`;
 const WER_HELP = "Word error rate: the words a model got wrong, left out or added, as a share of the words said. Lower is better.";
-const GPU_HELP = "Graphics memory the model used: the most the card's used memory rose while the model loaded and transcribed. "
-  + "It is measured for the whole card, so other programs can raise or lower it. A very short transcription may read low.";
+const GPU_HELP = "Graphics memory the model used: the most the card's used memory rose while the model loaded and ran its tests. "
+  + "It is measured for the whole card, so other programs can raise or lower it.";
 // Runs kept before 2026-12-05 have no figure (null): a dash, sorted as the largest.
 const fmtGpu = (mb) => (mb == null ? "–" : fmtSize(mb));
 const BENCH_COLS = [   // heading, sort value, first click's direction (1: lowest first)
@@ -3865,7 +3865,7 @@ function renderBench(data) {
       t.append(el("tr", {},
         el("td", { className: "bench-model", textContent: benchName(x) }),
         el("td", { className: "size", textContent: `${x.load_s}s` }),
-        el("td", { className: "size", textContent: fmtGpu(x.gpu_mb), title: x.gpu_mb == null ? "Not measured: this run is from before graphics memory was recorded." : GPU_HELP }),
+        el("td", { className: "size", textContent: fmtGpu(x.gpu_mb), title: x.gpu_mb == null ? "Not measured for this run." : GPU_HELP }),
         el("td", { className: "size", textContent: `${x.transcribe_s}s` }),
         el("td", { className: "size", textContent: `${x.speed_x}× realtime`, title: `${x.audio_s}s of audio` }),
         el("td", { className: "size", textContent: pctWer(x.wer), title: WER_HELP }),

@@ -245,15 +245,15 @@ SAMPLE_S = 0.02     # 50 reads a second: a rise that lasts 0.1 s is read about f
 
 
 def _card_used_mb() -> Optional[float]:
-    """The graphics card's used memory in MB (MiB, as nvidia-smi counts them), for the whole card:
-    other programs' memory too, since Windows doesn't give one program's own figure. None without a
-    CUDA card."""
+    """The graphics card's used memory in MB (1,000,000 bytes, like the Models page's sizes; nvidia-smi
+    and Task Manager count MiB, about 5% less), for the whole card: this reading covers other
+    programs' memory too. None without a CUDA card."""
     try:
         import torch
         if not torch.cuda.is_available():
             return None
         free, total = torch.cuda.mem_get_info()
-        return (total - free) / 2 ** 20
+        return (total - free) / 1e6
     except Exception:
         return None
 
@@ -291,12 +291,6 @@ class _PeakMemory:
         self._read()
         with self._lock:
             return max(round(self.peak - self.base), 0)
-
-    def restart_from(self, rise: Optional[int]) -> None:
-        """Forget readings above `rise` (a model's load, before its next test is transcribed)."""
-        if self.base is not None and rise is not None:
-            with self._lock:
-                self.peak = self.base + rise
 
     def stop(self) -> None:
         self._stop.set()
@@ -373,12 +367,13 @@ def run(progress: Callable[[float, str], None], names: Optional[list[str]] = Non
                     report(0.0)                   # a checkpoint: a Cancel lands before the timed load
                 unload_models()
                 # Its graphics memory: the most the card's use rises above this point while it loads
-                # and transcribes (each test on its own, from the load's own rise).
+                # and runs all its tests, one figure per model on each of its rows. Memory the speech
+                # engine keeps after one test stays in use for the next, so a per-test figure would
+                # not be that test's own.
                 memory = _PeakMemory()
                 t0 = time.perf_counter()
                 model = _load_model(name, COMPUTE_TYPE, DEVICE)
                 load_s = time.perf_counter() - t0
-                loaded = memory.rise()
                 if name == detector:
                     progress(i / len(names), f"Detecting the language of {own['about']['test']}")
                     probs = language_probs(model, own["audio"])
@@ -388,19 +383,23 @@ def run(progress: Callable[[float, str], None], names: Optional[list[str]] = Non
                         code = modelstore.pt_default()
                     _set_language(own, code, _models_for(code, names), names, detected=sure)
                 mine = [t for t in tests if name in t["models"]]
+                rows = []
                 for k, t in enumerate(mine):
-                    memory.restart_from(loaded)
                     t1 = time.perf_counter()
                     out = _transcribe_counted(model, t["audio"], k / len(mine), (k + 1) / len(mine),
                                               batch_size=BATCH_SIZE, language=t["lang"])
                     t2 = time.perf_counter()
                     heard = " ".join(s["text"].strip() for s in out["segments"])
                     audio_s = len(t["audio"]) / 16000
-                    results.append({"test": t["about"]["test"], "model": name, "load_s": round(load_s, 2),
+                    rows.append({"test": t["about"]["test"], "model": name, "load_s": round(load_s, 2),
                                     "transcribe_s": round(t2 - t1, 2), "audio_s": round(audio_s, 1),
                                     "speed_x": round(audio_s / max(t2 - t1, 1e-6), 1), "gpu_mb": memory.rise(),
                                     "wer": round(_edits(t["ref"], tidy(heard, t["lang"])) / max(len(t["ref"]), 1), 4),
                                     "heard": heard})
+                    results.append(rows[-1])
+                peak = memory.rise()
+                for r in rows:                    # the model's figure so far on each row as it is added
+                    r["gpu_mb"] = peak
             finally:
                 if memory:
                     memory.stop()
