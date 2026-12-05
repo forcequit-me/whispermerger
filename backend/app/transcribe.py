@@ -13,6 +13,7 @@ from __future__ import annotations
 import ctypes
 import importlib.util
 import os
+import subprocess
 import threading
 from contextlib import contextmanager
 from functools import lru_cache
@@ -20,7 +21,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from .cache import Cache, cache_key
-from . import modelstore
+from . import NO_WINDOW, modelstore
 from .modelstore import EXTRA_ALIGN_MODELS   # extra word-timing models (e.g. Swedish)
 from .punctmerge import merge_punctuation
 
@@ -57,15 +58,36 @@ BATCH_SIZE = int(os.environ.get("WHISPERMERGER_BATCH_SIZE", "16"))
 # system memory and runs 4x+ slower, while a smaller one costs far less (8: +22%, 4: +77%). On a free
 # 12 GB card this picks 14; with another app holding VRAM it shrinks instead of spilling.
 GB_PER_BATCH_ITEM = 0.37          # measured 0.36 at 16 (less per item at smaller batches)
-# Left for the desktop and other apps' small changes (0.3 GB), plus ~0.6 GB the speech model takes
-# on its first run, after free VRAM was read. At 0.3 a free 12 GB card picked 16, and with the
-# word-timing model in, batch 16 spilled 0.4-0.7 GB and ran ~2x slower (CAMOES and large-v3 alike;
-# 14 didn't), 2026-11-09.
-VRAM_MARGIN_GB = 0.9
+# Left for ~0.6 GB the speech model takes on its first run, after free VRAM was read. The free VRAM
+# is the whole card's (see _card_free_gb), so the desktop and other apps are already out of it. On a
+# free 12 GB card this picks 14, the size that ran without spilling (16 spilled 0.4-0.7 GB once the
+# word-timing model was in and ran ~2x slower, CAMOES and large-v3 alike, 2026-11-09).
+VRAM_MARGIN_GB = 0.6
+# Without nvidia-smi, PyTorch's free VRAM less this: on a free card it read 0.3 GB more than
+# nvidia-smi (7.6 against 7.3 GB with large-v3 loaded, 2026-12-05), so the batch comes out the same.
+TORCH_READING_EXTRA_GB = 0.3
 # The word-timing model loads after the speech model and stays on the GPU (one at a time, see
 # _load_align): leave room for it, or a batch sized before it loaded spills once it's there.
 # Measured on a free 3080 Ti: speech model + batch 16 + one word-timing model leaves ~0.5 GB.
 ALIGN_MODEL_GB = 1.3
+
+
+def _card_free_gb() -> Optional[float]:
+    """Free memory on the whole graphics card in GB, other programs' memory included, from one
+    nvidia-smi call (about 45 ms); None where it can't be read. PyTorch's own reading
+    (torch.cuda.mem_get_info) doesn't do: on a Windows display card it counts only this process until
+    the card is nearly full. With another program holding 3 GB it still read 7.6 GB free, the batch
+    stayed at 14 and spilled 0.9 GB into system memory, and runs took 2 to 3 times longer (2026-12-05)."""
+    try:
+        import torch
+        uuid = torch.cuda.get_device_properties(torch.cuda.current_device()).uuid
+        out = subprocess.run(["nvidia-smi", f"--id=GPU-{uuid}", "--query-gpu=memory.used,memory.total",
+                              "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=10,
+                             creationflags=NO_WINDOW, check=True).stdout
+        used, total = (float(v) for v in out.split(","))   # MiB
+    except Exception:
+        return None
+    return (total - used) * 2**20 / 1e9
 
 
 def _fit_batch(cap: int) -> int:
@@ -73,7 +95,9 @@ def _fit_batch(cap: int) -> int:
     keeping room for one word-timing model."""
     try:
         import torch
-        free_gb = torch.cuda.mem_get_info()[0] / 1e9
+        free_gb = _card_free_gb()
+        if free_gb is None:
+            free_gb = torch.cuda.mem_get_info()[0] / 1e9 - TORCH_READING_EXTRA_GB
         # a word-timing model already loaded is torch memory, already out of free_gb
         reserve = max(0.0, ALIGN_MODEL_GB - torch.cuda.memory_allocated() / 1e9)
     except Exception:                  # no CUDA: nothing to fit
