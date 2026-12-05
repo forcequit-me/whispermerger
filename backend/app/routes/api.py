@@ -24,10 +24,10 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
-from .. import NO_WINDOW, benchmark, modelstore
+from .. import NO_WINDOW, benchmark, fillers, modelstore
 from ..batch import STOPPING, ProjectInput, Status, _RunSpec, canceling, run_batch, source_counts, stopping
 from ..diarize import detect_speech, transcribe_regions
-from ..export import ExportOptions, export_times, to_csv, to_json, to_srt, to_txt
+from ..export import ExportOptions, export_times, to_csv, to_json, to_srt, to_txt, without_fillers
 from ..extract import (compute_peaks, concat_wavs, extract_clip, extract_sample, extract_track,
                        fine_peaks, peaks_window, stop_all as stop_extractions)
 from ..jobs import WAITING_ANSWER, JobCancelled, JobStatus, canceled_message
@@ -235,6 +235,7 @@ class ExportRequest(BaseModel):
     merged: MergedOutput
     options: ExportOptionsIn = ExportOptionsIn()
     filename: str = "transcript"
+    raw: bool = False        # the stored text, filler words kept whatever "Remove filler words" says
 
 
 class ExportToFolderRequest(ExportRequest):
@@ -899,14 +900,14 @@ def export_job(request: Request, job_id: str, format: str = "srt",
     job = request.app.state.jobs.get(job_id)
     if job is None or job.result is None:
         raise HTTPException(404, "no result for job")
-    return _export(job.result, format, filename, (options or ExportOptionsIn()).to_options())
+    return _export(without_fillers(job.result), format, filename, (options or ExportOptionsIn()).to_options())
 
 
 @router.post("/export")
 def export_inline(body: ExportRequest, format: str = "srt") -> Response:
     """Export a transcript posted from the editor (Transcribe & Merge or Edit Transcript).
     `format` may list several, comma-separated, for one zip."""
-    return _export(body.merged, format, body.filename, body.options.to_options())
+    return _export(without_fillers(body.merged, body.raw), format, body.filename, body.options.to_options())
 
 
 _BAD_NAME = re.compile(r'[<>:"/\\|?*\x00-\x1f]')   # what Windows refuses in a file name
@@ -934,7 +935,8 @@ def export_to_folder(request: Request, body: ExportToFolderRequest) -> dict:
     fmts = list(dict.fromkeys(body.formats))
     if not fmts:
         raise HTTPException(400, "choose at least one format")
-    files = [_render(body.merged, f, body.options.to_options()) for f in fmts]
+    merged = without_fillers(body.merged, body.raw)
+    files = [_render(merged, f, body.options.to_options()) for f in fmts]
     # Can it take a new file? Tried once (tempfile retries a refusal on Windows, endlessly).
     probe = folder / f".whispermerger-{uuid.uuid4().hex}"
     try:
@@ -1283,6 +1285,50 @@ def set_pt_punctuation(body: PtPunctuationIn) -> dict:
     """Portugal runs: also run large-v3 for capitalization and punctuation (saved across restarts)."""
     modelstore.set_pt_punctuation(body.value)
     return {"pt_punctuation": body.value}
+
+
+@router.get("/settings/fillers")
+def get_fillers() -> dict:
+    """"Remove filler words": whether it is on, every language's list (the defaults where the user
+    changed nothing), the defaults, and "Languages I use" (the lists a line of unknown language uses)."""
+    return {"on": modelstore.remove_fillers(), "words": fillers.lists(modelstore.filler_words()),
+            "defaults": fillers.DEFAULTS, "my_languages": modelstore.my_languages()}
+
+
+class RemoveFillersIn(BaseModel):
+    value: bool
+
+
+@router.post("/settings/remove-fillers")
+def set_remove_fillers(body: RemoveFillersIn) -> dict:
+    """Leave filler words out of what is shown and exported (saved across restarts)."""
+    modelstore.set_remove_fillers(body.value)
+    return {"remove_fillers": body.value}
+
+
+class FillerWordsIn(BaseModel):
+    language: str
+    words: list[str] | None = None     # None: back to the default list
+
+
+@router.post("/settings/filler-words")
+def set_filler_words(body: FillerWordsIn) -> dict:
+    """Replace one language's filler word list (saved across restarts); words null puts back its default."""
+    lang = modelstore.LANGUAGE_VARIANTS.get(body.language, body.language)
+    if not _known_language(lang):
+        raise HTTPException(400, f"unknown language code {body.language!r} (e.g. en, pt, de)")
+    words = None
+    if body.words is not None:
+        words = []
+        for w in body.words:
+            if len(w.split()) > 1:
+                raise HTTPException(400, f'"{w.strip()}" is more than one word: add one word at a time')
+            n = fillers.normalize(w)
+            if not n:
+                raise HTTPException(400, f'"{w.strip()}" has no letters or digits in it')
+            words.append(n)
+    modelstore.set_filler_words(lang, words)
+    return {"language": lang, "words": fillers.lists(modelstore.filler_words()).get(lang, [])}
 
 
 @router.post("/models/{model_id}/download")
