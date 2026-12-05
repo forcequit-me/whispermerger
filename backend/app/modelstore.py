@@ -373,7 +373,7 @@ def _plan(e: ModelEntry) -> tuple[dict, Callable[[], int], int]:
         part = e.dest.with_name(e.dest.name + ".part")
         measure = lambda: (e.dest.stat().st_size if e.dest.exists()
                            else part.stat().st_size if part.exists() else 0)
-        return {"kind": "url", "url": e.url, "dest": str(e.dest)}, measure, total
+        return {"kind": "url", "url": e.url, "dest": str(e.dest), "size": total}, measure, total
 
     import fnmatch
     from huggingface_hub import HfApi
