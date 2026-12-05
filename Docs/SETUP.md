@@ -53,6 +53,9 @@ Stop it with `Shutdown.bat` or the **Shutdown** button in the page's header.
 - **v2** adds `silero-vad` (the labeling VAD; its model is bundled in the wheel, no download)
   and **WaveSurfer.js** for the waveform, vendored under `frontend/vendor/` — both offline,
   no extra install step beyond `requirements.txt`.
+- `transcribe-cpp` 0.5.2 (with `transcribe-cpp-native`, about 54 MB of DLLs) runs the speech models
+  beside Whisper on the graphics card through Vulkan, which comes with the graphics driver. It is in
+  `requirements.txt` and needs no other install step.
 
 ## First-run model downloads (into `~/.cache`)
 

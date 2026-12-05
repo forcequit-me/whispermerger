@@ -170,7 +170,8 @@ class EngineModel:
                 raise EngineError(f"the speech engine didn't start: {ready.get('error')}")
             self.pid, self.start_mib = ready["pid"], ready.get("dedicated_mib")
             if self.on_gpu:
-                threading.Thread(target=self._watch, daemon=True).start()
+                self._watcher = threading.Thread(target=self._watch, daemon=True)
+                self._watcher.start()
             cache = str(modelstore.fermion_dir()) if self.engine == "phonon" else None
             ans = self._ask({"cmd": "load", "file": file, "cache": cache})
             if not ans.get("ok"):
@@ -216,6 +217,7 @@ class EngineModel:
         if self._timed_out:
             raise EngineError(f"the speech engine didn't start within {START_TIMEOUT_S} s")
         if self._spill is not None:
+            self._watcher.join(timeout=SETTLE_S + 15)   # it reads the free memory once the card freed ours
             raise EngineMemoryError(memory_message(self.key, self._free_after_spill, self._reserve_gb))
         if self._canceled:
             raise EngineCanceled("canceled")

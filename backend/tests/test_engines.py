@@ -231,6 +231,7 @@ def test_spill_watch_ends_the_run_with_the_memory_message(model_file, monkeypatc
 
     monkeypatch.setattr(engines, "process_gpu_mib", counter)
     monkeypatch.setattr(engines, "WATCH_EVERY_S", 0.05)
+    monkeypatch.setattr(engines, "SETTLE_S", 0.3)       # the run's message waits for the reading after it
     frees = iter([12.0, 0.8])                            # at load, then after the worker ended
     monkeypatch.setattr(engines, "_card_free_gb", lambda: next(frees))
     m = _open(file=model_file)
