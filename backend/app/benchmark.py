@@ -271,9 +271,9 @@ def _has_cuda() -> bool:
 
 class _PeakMemory:
     """How far the server's own graphics memory (see _process_used_mb) rises above where it is when
-    this starts: a small thread reads it every SAMPLE_S (one counter read of about 1 ms, so the
-    timings it runs beside stay as they were). Other programs' memory doesn't count, and a rise shorter
-    than SAMPLE_S can be missed."""
+    this starts: a small thread reads it every SAMPLE_S (one counter read takes about 0.07 ms with a
+    model loaded, under 0.2 ms at most (2026-12-05), so the timings it runs beside stay as they were).
+    Other programs' memory doesn't count, and a rise shorter than SAMPLE_S can be missed."""
 
     def __init__(self):
         self.base = _process_used_mb()
