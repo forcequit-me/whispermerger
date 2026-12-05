@@ -498,11 +498,12 @@ def _merge_options(values: dict) -> dict:
     return {k: values[k] for k in _MERGE_KEYS}
 
 
-def _shown(merged: dict) -> dict:
+def _shown(merged: dict, drop_empty: bool = False) -> dict:
     """merged as get_transcript shows it: without filler words when "Remove filler words" is on (read
-    from the settings file the server keeps, so a transcript file needs no server)."""
+    from the settings file the server keeps, so a transcript file needs no server). drop_empty: as
+    export writes it, without the lines that held only filler words."""
     return fillers.apply(merged, modelstore.remove_fillers(), fillers.lists(modelstore.filler_words()),
-                         modelstore.my_languages())
+                         modelstore.my_languages(), drop_empty)
 
 
 def _fmt_time(s: float) -> str:
@@ -812,7 +813,8 @@ def edit_lines(source: str, rename_from: Optional[str] = None, rename_to: Option
     out: with a transcript file: the .json file to write the edited copy to (an existing file there is overwritten, as export does).
     project: with a batch id: the project's number in get_batch.
     file: with a batch id: the file's number in get_batch (project defaults to 1).
-    rename_from: a speaker name to rename on every line, to rename_to.
+    rename_from: a speaker name to rename on every line, to rename_to (also in the transcript's tracks
+    and recorded languages, so the speaker keeps its filler word list).
     rename_to: the new name for rename_from.
     line: line number from get_transcript (counted from 0) to change with text / speaker / start / end, or delete.
     add_after: line number to add a new line after (-1: before the first line); the lines after it move down one.
@@ -877,6 +879,9 @@ def edit_lines(source: str, rename_from: Optional[str] = None, rename_to: Option
             for t in src.get("tracks", []):
                 if t["speaker"] == rename_from:
                     t["speaker"] = rename_to
+        for x in merged.get("languages") or []:            # so the line keeps its filler word list
+            if isinstance(x, dict) and x.get("speaker") == rename_from:
+                x["speaker"] = rename_to
     if add_after is not None:
         if line is not None or delete:
             raise ActionError("give line (to change or delete a line) or add_after (to add one), not both")
@@ -1003,9 +1008,10 @@ def export(source: str, out: Optional[str] = None, formats: list[str] = ["srt"],
             raise ActionError(f"that would write over {src.name}, the transcript being read; "
                               "give another out folder or filename")
     result = {"files": _write(merged, out, name, formats, opts, raw)}
-    without = sum(1 for s in merged["segments"] if any(s.get(k) is None for k in _SAFE_CUT))
+    written = merged["segments"] if raw else _shown(merged, drop_empty=True)["segments"]
+    without = sum(1 for s in written if any(s.get(k) is None for k in _SAFE_CUT))
     if safe_cut and without:
-        result["note"] = (f"{without} of {len(merged['segments'])} lines have no safe cut times (changed by "
+        result["note"] = (f"{without} of {len(written)} lines have no safe cut times (changed by "
                           "hand, added, or from a transcript made without them) and are written at their own times")
     return result
 
@@ -1319,8 +1325,10 @@ def get_filler_words() -> dict:
     do the files transcribe and run_batch write; the stored transcripts keep every word. A line uses
     the list of the language its own track was transcribed in (Auto-detect's choice for that track;
     with files joined, its speaker's track in the file its start falls in), so a line given another
-    speaker uses that speaker's list. Where that can't be told (a speaker no track has, two tracks of
-    one name in one file in different languages, or a transcript file from elsewhere), only words on
+    speaker uses that speaker's list. A rename (edit_lines rename_from / rename_to) keeps the
+    speaker's list. Where that can't be told (a speaker no track has, including a name a track had
+    before a rename; two tracks of one name in one file in different languages; or a transcript file
+    from elsewhere), only words on
     the list of every language it records, or of every language in "Languages I use" when it records
     none, and none when neither is known."""
     d = _api("GET", "/api/settings/fillers")

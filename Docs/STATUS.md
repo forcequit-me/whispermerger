@@ -5521,7 +5521,8 @@ the controls wrap cleanly; turning it off showed every word again, the edit incl
   lost "er" ("he"). A line now finds its own track from the transcript's files (`sources`: each file
   starts where the one before ends, its selected tracks paired in order with `languages`) by its
   speaker and its start time. Renames by `edit-lines` already updated the tracks' names, and the
-  page's **Rename globally** now does too, so a renamed speaker keeps its list. Changing one line's
+  page's **Rename globally** now does too, so a renamed speaker keeps its list (in a transcript with
+  no files recorded, see the second review below). Changing one line's
   speaker moves it to that speaker's list. The fallback rule is now used only where the track can't
   be told: a speaker name no track has, two tracks of one name in one file in different languages,
   or no files recorded.
@@ -5538,8 +5539,8 @@ the controls wrap cleanly; turning it off showed every word again, the edit incl
 - *`edit-lines` with a rename and a text edit in one call (fixed):* the rename came first, so the
   text was matched against the renamed line's list (none, in a transcript of two languages) and
   replaced the stored text, losing the hidden filler words. The list is now taken before the rename:
-  the one `get-transcript` showed. The page has no such order problem: each text box keeps the list
-  it was drawn with until the table is drawn again.
+  the one `get-transcript` showed. The page has no such order problem: a text box keeps the list it
+  was drawn with until the table is drawn again or the line's speaker changes (second review below).
 - *Wording:* `edit-lines` help says what get_transcript shows after an edit (a typed filler word is
   hidden, a comma just before a hidden filler word may be hidden, a capital comes back) instead of
   "saved as you wrote it". `transcribe --out` and `run-batch` help and the README say their files
@@ -5565,6 +5566,51 @@ the controls wrap cleanly; turning it off showed every word again, the edit incl
   text; the server's Safe cut TXT starts the first line at 1.35 s; turning the setting off from
   outside and focusing the window showed every word again. Full suite without the GPU, after
   merging main: 737 passed.
+
+**Changed after the second review:**
+- *A name no track has (fixed):* a line looked its speaker up in the recorded languages
+  (`languages`) when no track had that name. A rename doesn't change those in older files, so after
+  renaming Alice to Carol, a line given the name "Alice" again still got Alice's list. Now the
+  recorded languages are used only when the transcript records no files (a Label Track result, an
+  older transcript). Otherwise a name no track has gets the fallback rule, as the README and
+  `get_filler_words` say.
+- *Renaming in a transcript with no files (fixed):* a Label Track result records no files, so a
+  rename had no track to change and the renamed speaker fell back to the words every language
+  shares. **Rename globally**, a track's name changed on Transcribe & Merge, and `edit-lines` with a
+  rename now rename the speaker's recorded language too, so the speaker keeps its list. The page's
+  two renames share one function (`renameSpeaker`).
+- *Text boxes after turning the setting on or off (fixed):* the switch is on the Models tab, so the
+  editors were drawn again while hidden, and a long line's box stayed one line tall when you went
+  back. A box drawn while hidden is now sized when its tab is shown.
+- *A window focus (fixed):* each focus drew the list's word buttons and language dropdown again,
+  even with nothing changed, which could swallow a first click on a word's × button. They are now
+  drawn again only when the setting or a list changed. A refused save of the switch still puts it
+  back to the setting in force.
+- *Safe cut note (fixed):* `export --safe-cut` said "N of M lines have no safe cut times" counting
+  lines that held only filler words, which are not written. It now counts only the lines written.
+  The page's Export summary already did.
+- *Changing one line's speaker (fixed):* its text box kept the old speaker's list until the table
+  was drawn again, while Export used the new one. The box now shows the line with the new
+  speaker's list as soon as the speaker changes.
+- *CLI / MCP:* `edit-lines` with a rename also renames the speaker in the transcript's `languages`,
+  and the `export --safe-cut` note can give a smaller count (or none) with the setting on. No keys
+  were added or removed. Nothing Ingest calls changed.
+- *Checked:* 6 new tests in `test_fillers.py`, all failing on the code before the fix: a name a
+  track had before a rename gets the fallback (in Python and in the page's copy in Node); a rename
+  in a transcript with no files keeps the list (`edit-lines`, and the page's `renameSpeaker` in
+  Node); the safe cut note with the setting off, on and `--raw`; a window focus with the same answer
+  draws nothing. In the browser (Opera, headless and muted, own server on port 8788, a transcript
+  with no files and English and German speakers in Edit Transcript), each run first on the code
+  before the fix, then after:
+  - The switch turned on and off from the Models tab: a long line's box was 34 px tall with 71 px
+    of text before the fix, and 71 px after, both ways.
+  - A window focus with nothing changed: the word buttons and dropdown options were new elements
+    before the fix, and the same elements after.
+  - The German line "Er kommt, äh, morgen" given the speaker "Ana" (English): the box still showed
+    "Er kommt morgen" before the fix, and "Kommt, äh, morgen" (the English list) after. Back to "Bo",
+    "Er kommt morgen". **Rename globally** Bo to Host kept "Er kommt morgen" (run after the fix only).
+    No page errors.
+  Full suite without the GPU: 743 passed. Page tag `app.js?v=98`.
 
 **Not checked / seen:** no real transcription was run (the rules work on text and word lists, which
 the tests cover). On a just-started server, the long browser script three times got a 500 from the

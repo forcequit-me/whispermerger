@@ -397,6 +397,7 @@ document.querySelectorAll(".tab-btn").forEach((b) => b.addEventListener("click",
 function showTab(name) {
   document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
   document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t.id === `tab-${name}`));
+  document.querySelectorAll(`#tab-${name} textarea[data-grow]`).forEach((ta) => autoGrow(ta));
 }
 document.querySelectorAll(".tab-btn").forEach((btn) => {
   btn.onclick = () => {
@@ -835,11 +836,7 @@ function buildToolbar(container, merged) {
   const renameBtn = el("button", { className: "ghost", textContent: "Rename globally" });
   renameBtn.onclick = () => {
     if (!to.value.trim()) return;
-    merged.segments.forEach((s) => { if (s.speaker === from.value) s.speaker = to.value.trim(); });
-    // The tracks too (as edit-lines' rename), so each line still finds its track's filler word list.
-    (merged.sources || []).forEach((src) => (src.tracks || []).forEach((t) => {
-      if (t.speaker === from.value) t.speaker = to.value.trim();
-    }));
+    renameSpeaker(merged, from.value, to.value.trim());
     to.value = "";
     renderEditor(container, merged);
   };
@@ -1144,9 +1141,10 @@ function fillerTracks(merged) {
   return out.map(([s, at], k) => [s, at, langs[k] && typeof langs[k] === "object" ? fillerBase(langs[k].language) : null]);
 }
 function fillerOwnLanguage(merged, seg) {
-  const mine = fillerTracks(merged).filter(([s]) => s === seg.speaker);
+  const tracks = fillerTracks(merged), mine = tracks.filter(([s]) => s === seg.speaker);
   let found;
-  if (mine.length) {
+  if (tracks.length) {
+    if (!mine.length) return null;
     const t = seg.start || 0, starts = mine.map(([, a]) => a), before = starts.filter((a) => a <= t);
     const at = before.length ? Math.max(...before) : Math.min(...starts);
     found = new Set(mine.filter(([, a]) => a === at).map(([, , l]) => l));
@@ -1285,7 +1283,7 @@ function buildRow(container, merged, seg, i, preview) {
   const snapshot = JSON.stringify(seg), wasChanged = changedByHand.has(seg);   // what Escape goes back to
 
   const spk = el("input", { value: seg.speaker, title: seg.speaker });
-  spk.oninput = () => { seg.speaker = spk.title = spk.value; handEdited(); container._drawEdges?.(); };
+  spk.oninput = () => { seg.speaker = spk.title = spk.value; handEdited(); container._drawEdges?.(); refill(); };
 
   const start = el("input", { value: fmtTimeShort(seg.start), title: safeCutTitle(seg, "start") });
   const end = el("input", { value: fmtTimeShort(seg.end), title: safeCutTitle(seg, "end") });
@@ -1324,9 +1322,17 @@ function buildRow(container, merged, seg, i, preview) {
 
   // With "Remove filler words" on, the box shows the line without them, and what is typed is stored
   // with them kept where they were (restoreText), so turning it off brings them back.
-  const fillers = FILLERS.on ? lineFillerWords(merged, seg, FILLERS.words, FILLERS.mine) : null;
-  const stored = seg.text;
+  // A new speaker can mean another list (refill): the box shows the line with that one, as Export does.
+  const wordsNow = () => (FILLERS.on ? lineFillerWords(merged, seg, FILLERS.words, FILLERS.mine) : null);
+  let fillers = wordsNow(), stored = seg.text;
   const txt = el("textarea", { value: fillers ? cleanText(seg.text, fillers) : seg.text, rows: 1 });
+  const refill = () => {
+    const now = wordsNow();
+    if (JSON.stringify(now && [...now].sort()) === JSON.stringify(fillers && [...fillers].sort())) return;
+    fillers = now; stored = seg.text;
+    txt.value = fillers ? cleanText(seg.text, fillers) : seg.text;
+    autoGrow(txt);
+  };
   txt.oninput = () => {
     seg.text = fillers ? restoreText(stored, txt.value, fillers) : txt.value;
     changedByHand.add(seg);               // a line without words gets no "edited" mark, but counts too
@@ -1430,7 +1436,9 @@ function focusSibling(tr, dir) {
 
 // Grow a text cell's textarea to fit its content (top stays put, bottom extends).
 function autoGrow(ta) {
-  if (!ta.scrollHeight) return;   // not laid out (e.g. hidden tab) — keep CSS min-height
+  // Not laid out (a hidden tab): keep the CSS min-height, and size it when its tab is shown (showTab).
+  if (!ta.scrollHeight) { ta.dataset.grow = "1"; return; }
+  delete ta.dataset.grow;
   ta.style.height = "auto";
   ta.style.height = ta.scrollHeight + "px";
 }
@@ -1874,18 +1882,25 @@ document.addEventListener("keydown", (e) => {
 const refreshBleedNames = (box) => box.addEventListener("input",
   () => box.querySelectorAll("details.bleed-from").forEach((d) => d.refresh()));
 
+// A speaker renamed on every line, and in the tracks and recorded languages too (as edit-lines' rename),
+// so each line keeps its filler word list. Whether any line had that name.
+function renameSpeaker(merged, oldName, newName) {
+  let hit = false;
+  merged.segments.forEach((s) => { if (s.speaker === oldName) { s.speaker = newName; hit = true; } });
+  (merged.sources || []).forEach((src) => (src.tracks || []).forEach((t) => {
+    if (t.speaker === oldName) t.speaker = newName;
+  }));
+  (merged.languages || []).forEach((x) => { if (x && x.speaker === oldName) x.speaker = newName; });
+  return hit;
+}
+
 // Rename a speaker in the finished Transcribe & Merge result: every line, the Include toggles and
 // the speaker dropdown (via re-render), merged.sources (exports), and the speaker -> track map that
 // per-line playback stamps new lines from. Lines already stamped keep their track (segTrack).
 function renameSpeakerInResult(oldName, newName) {
   const box = $("#editor-transcribe"), merged = box._merged;
   if (!merged || !newName || oldName === newName) return;
-  let hit = false;
-  merged.segments.forEach((s) => { if (s.speaker === oldName) { s.speaker = newName; hit = true; } });
-  if (!hit) return;
-  (merged.sources || []).forEach((src) => (src.tracks || []).forEach((t) => {
-    if (t.speaker === oldName) t.speaker = newName;
-  }));
+  if (!renameSpeaker(merged, oldName, newName)) return;
   if (box._disabled.delete(oldName)) box._disabled.add(newName);
   const trackOf = box._preview && box._preview.trackOf;
   if (trackOf && oldName in trackOf) { trackOf[newName] = trackOf[oldName]; delete trackOf[oldName]; }
@@ -3763,8 +3778,8 @@ async function refreshFillers() {
     const d = await r.json();
     const was = JSON.stringify(FILLERS);
     FILLERS = { on: d.on, words: d.words, mine: d.my_languages, defaults: d.defaults };
-    renderFillers();
-    if (JSON.stringify(FILLERS) !== was) redrawEditors();
+    // Only when something changed: a rebuilt word button can lose the click it was getting.
+    if (JSON.stringify(FILLERS) !== was) { renderFillers(); redrawEditors(); }
   } catch { /* the server isn't up yet: the Models tab's own refresh says so */ }
 }
 // From the model list: the languages' names for the list's dropdown, and "Languages I use" (a line
@@ -3829,6 +3844,7 @@ window.addEventListener("focus", refreshFillers);
 $("#remove-fillers").onchange = async (e) => {
   await saveSetting("/api/settings/remove-fillers", e.target.checked, $("#fillers-on-err"));
   await refreshFillers();
+  e.target.checked = !!FILLERS.on;   // a refused save: the switch shows the setting in force
 };
 refreshFillers();
 
