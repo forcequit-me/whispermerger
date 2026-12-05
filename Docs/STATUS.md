@@ -5102,6 +5102,59 @@ were seen in Chrome); Opera and other browsers; the Benchmark's set-up time with
 online (set-up A was offline); a word-timing download over 1.5 GB answered with "download" (not
 allowed in this run).
 
+## An open Models page shows a download a run starts; "Starting…" on the Benchmark (2026-12-05)
+
+Two of the points under "Seen, not changed" above.
+
+**The Models page keeps checking while it is shown.** Before, the list was asked again on its own
+only while it already knew of a download, so a download that a transcription, a batch or a Benchmark
+started stayed unseen until a click on a main tab. Now (`pollModels` in `app.js`):
+- While the Models page is the one shown (any of its three sub-tabs), the list is asked every 3 s.
+  While something downloads it is asked every 1 s, on any page, as before. On another page with
+  nothing downloading, these checks stop.
+- A 3 s check redraws the lists only when something other than the free disk space changed, so it
+  doesn't take a click, a tooltip or an open dropdown with it. The keyboard focus rule for model
+  buttons is unchanged (never onto Remove from another button).
+- A check that gets no answer shows the "Couldn't load the model list" line and the page keeps
+  checking, so the line goes away by itself once the server answers. A retry that fails the same way
+  leaves the "Try again" button, and the focus on it, in place.
+- A 3 s check whose answer arrives after the list was asked again (after a button click, say) is
+  dropped, so an older answer doesn't undo what the click showed.
+
+**"Starting…" on the Benchmark.** From the click on "Benchmark downloaded models" until the run's
+first progress, or the sentence saying why it didn't start, the status line reads "Starting…" in the
+usual grey. Before, it kept its idle sentence through the wait of the first Benchmark after a server
+start. A Benchmark already running when the page loads is picked up as before.
+
+**CLI and MCP.** No change: `run_benchmark` waits for the same answer. Nothing Ingest calls changed.
+
+**Seen, not changed:**
+- With the keyboard focus on a model's Download button, a run that starts downloading that model
+  moves the focus to Cancel (the button now in its place), so Enter would cancel the run's download.
+  This already happened while another download was keeping the list refreshed; now it can happen
+  with no other download.
+- The open Models page now adds one request line to `backend/tmp/server.log` every 3 s.
+
+**Checked.** `node --check` on `app.js`; 705 tests pass (new `test_models_poll.py` runs the checking
+rules in Node; `test_bench_run_button.py` now also reads the status line). Page tag `app.js?v=95`.
+Headless, muted Chrome 158 against an own server on port 8782 (own upload, model, temp and settings
+folders; only `tiny.en` downloaded; RTX 3080 Ti idle before the run):
+- Models page open, then a transcription started through the API: the download showed on the page
+  2.8 s after the server started it, with no click, and its progress moved to the end. The focus
+  stayed on another model's Download button.
+- Idle: 4 list requests in 10 s with the list not redrawn, none in 10 s on the Batch page, 3 in
+  10 s back on Models. `GET /api/models` took 0.016 to 0.063 s.
+- Server restarted, then Benchmark: "Starting…" at the click, the button off, for 5.2 s (the page
+  was loading its model list at the same time), then "Preparing the tests", "Warming up the GPU",
+  "Benchmarking Whisper tiny.en (1/1)" and "Done in 9s". A run started through the API and picked up
+  by a page load showed its progress to "Done".
+- Server stopped with the Models page open: the error line, the focus still on "Try again" 10 s
+  later, and the line gone 8.8 s after the server was started again. No page errors.
+
+**Not checked:** a download started by a batch or a Benchmark, and a word-timing download (the page
+draws all of them from the same list; only the transcription's speech model download was run);
+Opera and other browsers.
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.
