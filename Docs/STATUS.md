@@ -5715,6 +5715,39 @@ another card, driver or Linux, where PyTorch's reading may already see the whole
 the whole card either way); a machine with two NVIDIA cards (the UUID picks the one the app uses, not
 tried); how much a desktop that grows by more than the margin mid-run costs.
 
+## 2026-12-05: Benchmark GPU memory reads the server process's own counter
+
+**What changed.** The Benchmark's **GPU memory** figure (`gpu_mb`) no longer reads the whole card's used
+memory with `torch.cuda.mem_get_info()`. That reading counted only the server until the card was nearly
+full, then counted other programs too (large-v3: 4,547 MB normally, 9,388 MB with another program
+holding 4 GB). It now reads Windows' "GPU Process Memory" counter for the server process, which runs
+the model (`transcribe.gpu_memory_mb()`, in MiB, converted to MB of 1,000,000 bytes). One definition
+for every row: how far that process's memory rises above its level just before the model loads, at
+its peak during load and transcription. `benchmark._card_used_mb` became `_process_used_mb`; the
+sampling thread (`_PeakMemory`, 50 reads a second) stays. Without CUDA the figure is still null.
+
+**Older runs.** Runs kept before this change keep their numbers, but they used the whole-card reading
+and are not directly comparable. The `get_benchmark` description in `actions.py` (also the MCP tool
+and `get-benchmark --help`), the README's GPU memory paragraph and the column's tooltip (`GPU_HELP`,
+page tag `app.js?v=100`) say so.
+
+**CLI and MCP.** `gpu_mb` keeps its name and shape; only its description changed.
+
+**Checked.** One counter read costs about 0.06 to 0.07 ms (median of 200, 0.18 ms at most) in a
+process holding about 4.5 GB on the card, against a 20 ms sampling interval; the first read takes
+about 0.6 s and happens before the timed load starts. New tests in `test_benchmark.py`: the
+reading is the process counter converted to MB and never asks `mem_get_info`; null without CUDA.
+On the card (RTX 3080 Ti, Whisper large-v3 only, built-in English test, run in its own process
+through `benchmark.run`, so nothing went into the History): 4,547 MB on a quiet card (1.6 GB held by
+desktop programs), and 4,547 MB again while a separate PyTorch process held 4 GB (5.4 GB in use
+before the model loaded). The old reading gave 9,388 MB in that second case. Timings were about the
+same (load 3.4 s and 3.3 s, transcribe 0.77 s and 0.76 s) but are rough: other test runs were
+loading the processor. Whole suite: 747 pass, exit code 0.
+
+**Not checked:** engine models (a separate worker process, piece B of the plan); a run through the
+page or the server's `run_benchmark`, which use the same `benchmark.run`; LM Studio itself as the
+other program (the stand-in was a PyTorch process).
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.
