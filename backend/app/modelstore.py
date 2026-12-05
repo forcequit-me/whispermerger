@@ -1,7 +1,9 @@
 """Model catalog + downloads (Models tab, FR model management).
 
-Two kinds of model:
+Three kinds of model:
   whisper:<name>  the speech-to-text model (faster-whisper, from Hugging Face)
+  speech:<key>    a speech-to-text model beside Whisper, run by another engine (transcribe.cpp, or
+                  the fermion-research package for Phonon); ENGINE_MODELS
   align:<lang>    the per-language word-timing model (wav2vec2, from Hugging Face or, for five
                   languages, torchaudio's server)
 
@@ -74,6 +76,85 @@ WHISPER_MODELS = {
                               repo="marquesafonso/camoes-faster-whisper-asr-int8"),
 }
 DEFAULT_WHISPER = "large-v3"
+
+# Speech models beside Whisper, run by another engine. Each is one pinned file: a GGUF file is tied
+# to the engine version, so the revision is the commit the try-out and the spike tested
+# (wm-tryout/models/<model>/verified.json). Phonon-2.5 comes through its own package, which checks
+# the download against its own pinned SHA-256; its revision is the one the try-out tested.
+# Sizes are the file's size on Hugging Face (bytes / 1e6). `languages` is the engine's own list cut
+# to the codes the app knows; Granite leaves out Portuguese (94% word errors on the try-out's
+# Portuguese interviews) and Canary 180M Flash lists only English, German, Spanish and French.
+# `needs_language`: the model must be told the language, or it writes another one.
+_CC_BY = ("CC BY 4.0", "https://creativecommons.org/licenses/by/4.0/")
+_APACHE = ("Apache 2.0", "https://www.apache.org/licenses/LICENSE-2.0")
+_NVIDIA_OML = ("NVIDIA Open Model License",
+               "https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/")
+_EU25 = ["bg", "cs", "da", "de", "el", "en", "es", "et", "fi", "fr", "hr", "hu", "it", "lt", "lv", "mt",
+         "nl", "pl", "pt", "ro", "ru", "sk", "sl", "sv", "uk"]
+_QWEN3 = ["ar", "cs", "da", "de", "el", "en", "es", "fa", "fi", "fr", "hi", "hu", "id", "it", "ja", "ko",
+          "mk", "ms", "nl", "pl", "pt", "ro", "ru", "sv", "th", "tr", "vi", "yue", "zh"]   # less "fil" (not a Whisper code)
+
+
+def _gguf(label, repo, file, revision, size_mb, languages, needs_language, accuracy, speed, maker, licence):
+    return dict(label=label, engine="transcribe.cpp", repo=f"handy-computer/{repo}", file=file,
+                revision=revision, size_mb=size_mb, languages=languages, needs_language=needs_language,
+                accuracy=accuracy, speed=speed, maker=maker, licence=licence[0], licence_url=licence[1],
+                credit=f"{maker} · {licence[0]} · 8-bit conversion by handy-computer")
+
+
+ENGINE_MODELS = {
+    # several languages
+    "parakeet-ultra": _gguf("Parakeet Ultra", "parakeet-ultra-gguf", "parakeet-ultra-Q8_0.gguf",
+                            "a1539be1b849ea7463b88343e5277b373d0c4ea9", 740, _EU25, False,
+                            "very good", "very fast", "Moondream, from NVIDIA Parakeet", _CC_BY),
+    "cohere-transcribe": _gguf("Cohere Transcribe", "cohere-transcribe-03-2026-gguf",
+                               "cohere-transcribe-03-2026-Q8_0.gguf", "7353b6040bdc1be9e5a3823d99d5fe12afe88264",
+                               2411, ["ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt",
+                                      "vi", "zh"], True, "best", "fast", "Cohere Labs", _APACHE),
+    "canary-1b-v2": _gguf("Canary 1B v2", "canary-1b-v2-gguf", "canary-1b-v2-Q8_0.gguf",
+                          "692af661b140183b60e44f55ad03c59e1e77d078", 1144, _EU25, True,
+                          "very good", "very fast", "NVIDIA", _CC_BY),
+    "canary-180m-flash": _gguf("Canary 180M Flash", "canary-180m-flash-gguf", "canary-180m-flash-Q8_0.gguf",
+                               "8b01fc77ac169a0a05c5c0332bbfe54acf65c26f", 218, ["de", "en", "es", "fr"], True,
+                               "good, but can drop stretches of busy, overlapping meeting speech", "fastest",
+                               "NVIDIA", _CC_BY),
+    "voxtral-mini-3b": _gguf("Voxtral Mini 3B", "Voxtral-Mini-3B-2507-gguf", "Voxtral-Mini-3B-2507-Q8_0.gguf",
+                             "3d4e8e74a2ada47b400b2957575b2a9c058efe80", 5000,
+                             ["de", "en", "es", "fr", "hi", "it", "nl", "pt"], False, "good", "medium",
+                             "Mistral AI", _APACHE),
+    "voxtral-realtime-4b": _gguf("Voxtral Realtime 4B", "Voxtral-Mini-4B-Realtime-2602-gguf",
+                                 "Voxtral-Mini-4B-Realtime-2602-Q8_0.gguf", "7fd3d424fc558edca2c53808578b0541ef52a81a",
+                                 4732, ["ar", "de", "en", "es", "fr", "hi", "it", "ja", "ko", "nl", "pt", "ru",
+                                        "zh"], False, "good", "slow", "Mistral AI", _APACHE),
+    "qwen3-asr-1.7b": _gguf("Qwen3-ASR 1.7B", "Qwen3-ASR-1.7B-gguf", "Qwen3-ASR-1.7B-Q8_0.gguf",
+                            "0e0a596e3959c3f3f2ab7d443a5b6f0f4a4bba6f", 2185, _QWEN3, False,
+                            "very good", "very fast", "Qwen", _APACHE),
+    "qwen3-asr-0.6b": _gguf("Qwen3-ASR 0.6B", "Qwen3-ASR-0.6B-gguf", "Qwen3-ASR-0.6B-Q8_0.gguf",
+                            "7e7c69a577fa2725dfedbe34b5e999336e30a19b", 850, _QWEN3, False,
+                            "good", "very fast", "Qwen", _APACHE),
+    "granite-4.1-2b": _gguf("Granite Speech 4.1 2B", "granite-speech-4.1-2b-gguf",
+                            "granite-speech-4.1-2b-Q8_0.gguf", "6c6a92dfc36d2b9eda767ef2fb2320237672c4b6", 2560,
+                            ["de", "en", "es", "fr", "ja"], False, "very good", "fast", "IBM", _APACHE),
+    "phonon-2.5": dict(label="Phonon-2.5", engine="phonon", repo="FermionResearch/Phonon-2.5",
+                       file="phonon-2.5.fsq", revision="2af4bb8ccceb66a8ce06c4081bb968f1802c1e58", size_mb=156,
+                       languages=_EU25, needs_language=False, accuracy="very good", speed="medium",
+                       maker="Fermion Research, from NVIDIA Parakeet", licence=_CC_BY[0], licence_url=_CC_BY[1],
+                       credit=f"Fermion Research, from NVIDIA Parakeet · {_CC_BY[0]} · compressed by Fermion Research",
+                       device="processor",
+                       # the package's own names for it: profile key, and the folder it unpacks to
+                       profile="five-value-25", unpack_dir="model_phonon25_f25x1_48k_int6"),
+    # English only
+    "canary-qwen-2.5b": _gguf("Canary-Qwen 2.5B", "canary-qwen-2.5b-gguf", "canary-qwen-2.5b-Q8_0.gguf",
+                              "a4480da236b7d99d7a12186868de021ef4ff5ced", 2798, ["en"], False,
+                              "very good", "fast", "NVIDIA", _CC_BY),
+    "parakeet-unified-en-0.6b": _gguf("Parakeet Unified English 0.6B", "parakeet-unified-en-0.6b-gguf",
+                                      "parakeet-unified-en-0.6b-Q8_0.gguf", "843b1b175ace04f5a89d379c79e2518c0d065b25",
+                                      731, ["en"], False, "very good", "fastest", "NVIDIA", _NVIDIA_OML),
+}
+for _m in ENGINE_MODELS.values():
+    _m["english_only"] = _m["languages"] == ["en"]
+    _m.setdefault("device", "gpu")
+
 # App-wide settings that survive restarts (tmp/uploads is wiped at startup; this file isn't).
 SETTINGS_FILE = BACKEND_DIR / "tmp" / "settings.json"
 
@@ -92,10 +173,30 @@ def active_whisper() -> str:
 
 
 def set_active_whisper(name: str) -> None:
+    """Choose a Whisper model; this also clears a chosen model beside Whisper (speech_model)."""
     if name not in WHISPER_MODELS or "for_language" in WHISPER_MODELS[name]:
         raise ValueError(f"{name} can't be the app-wide speech model")
     SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
-    SETTINGS_FILE.write_text(json.dumps({**_settings(), "whisper_model": name}, indent=2), "utf-8")
+    SETTINGS_FILE.write_text(json.dumps({**_settings(), "whisper_model": name, "speech_model": None}, indent=2),
+                             "utf-8")
+
+
+def active_speech() -> str:
+    """The id of the speech model every run uses: "speech:<key>" when a model beside Whisper is
+    chosen (setting speech_model), else "whisper:<name>" (setting whisper_model)."""
+    model_id = _settings().get("speech_model")
+    if isinstance(model_id, str) and model_id.startswith("speech:") and model_id[7:] in ENGINE_MODELS:
+        return model_id
+    return f"whisper:{active_whisper()}"
+
+
+def set_active_speech(model_id: str) -> None:
+    """Choose a model beside Whisper ("speech:<key>"); whisper_model stays as it was."""
+    kind, _, key = model_id.partition(":")
+    if kind != "speech" or key not in ENGINE_MODELS:
+        raise ValueError(f"{model_id} isn't a speech model beside Whisper")
+    SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    SETTINGS_FILE.write_text(json.dumps({**_settings(), "speech_model": model_id}, indent=2), "utf-8")
 
 
 # Dropdown language codes that Whisper itself doesn't have: variant -> Whisper's code. Results are
@@ -233,13 +334,15 @@ LANG_NAMES = {
 
 @dataclass
 class ModelEntry:
-    id: str                      # "whisper:large-v3" / "align:nl"
-    kind: str                    # "whisper" | "align"
+    id: str                      # "whisper:large-v3" / "speech:parakeet-ultra" / "align:nl"
+    kind: str                    # "whisper" | "speech" | "align"
     name: str                    # shown in the UI
     size_mb: int
     repo: str = ""               # Hugging Face repo, or "" for a URL download
     url: str = ""
     info: dict = field(default_factory=dict)   # accuracy / speed / languages for the UI
+    file: str = ""               # speech: the one file to download
+    revision: str = ""           # speech: the pinned commit (empty: the repo's current one)
 
     @property
     def dest(self) -> Path:      # URL downloads: where torchaudio looks for the checkpoint
@@ -277,17 +380,27 @@ def align_entry(lang: str) -> Optional[ModelEntry]:
                       info={"language": lang})
 
 
+def speech_entry(key: str) -> ModelEntry:
+    """A speech model beside Whisper (ENGINE_MODELS), id "speech:<key>"."""
+    meta = ENGINE_MODELS[key]
+    return ModelEntry(f"speech:{key}", "speech", meta["label"], meta["size_mb"], repo=meta["repo"],
+                      info=meta, file=meta["file"], revision=meta["revision"])
+
+
 def entries() -> list[ModelEntry]:
     from whisperx.alignment import DEFAULT_ALIGN_MODELS_HF
     langs = sorted(set(_TORCHAUDIO_FILES) | set(DEFAULT_ALIGN_MODELS_HF) | set(EXTRA_ALIGN_MODELS),
                    key=lambda c: LANG_NAMES.get(c, c))
-    return [whisper_entry(n) for n in WHISPER_MODELS] + [align_entry(c) for c in langs]
+    return ([whisper_entry(n) for n in WHISPER_MODELS] + [speech_entry(k) for k in ENGINE_MODELS]
+            + [align_entry(c) for c in langs])
 
 
 def get(model_id: str) -> Optional[ModelEntry]:
     kind, _, key = model_id.partition(":")
     if kind == "whisper":       # only the catalog: an id names files to download or delete
         return whisper_entry(key) if key in WHISPER_MODELS else None
+    if kind == "speech":
+        return speech_entry(key) if key in ENGINE_MODELS else None
     if kind == "align":
         return align_entry(key)
     return None
@@ -295,14 +408,38 @@ def get(model_id: str) -> Optional[ModelEntry]:
 
 # --- on disk ---------------------------------------------------------------------------
 
-def _cached(repo: str, filename: str) -> bool:
+def _cached(repo: str, filename: str, revision: Optional[str] = None) -> bool:
     from huggingface_hub import try_to_load_from_cache
-    return isinstance(try_to_load_from_cache(repo, filename), str)
+    return isinstance(try_to_load_from_cache(repo, filename, revision=revision or None), str)
+
+
+def fermion_dir() -> Path:
+    """Where Phonon downloads and unpacks (the package's FERMION_CACHE_DIR): a "fermion" folder
+    beside the Hugging Face cache, so on the drive disk_free measures."""
+    from huggingface_hub.constants import HF_HUB_CACHE
+    return Path(HF_HUB_CACHE).parent / "fermion"
+
+
+def _phonon_dir(e: ModelEntry) -> Path:
+    """The unpacked model folder, as the package names it (fermion._speech.fetch.profile_dir)."""
+    return fermion_dir() / "speech" / e.repo.replace("/", "__") / e.info["unpack_dir"]
+
+
+def _download_dir(e: ModelEntry) -> Path:
+    """The Hugging Face style folder a model's download lands in (blobs, snapshots)."""
+    if e.info.get("engine") == "phonon":
+        return fermion_dir() / f"models--{e.repo.replace('/', '--')}"
+    return _repo_dir(e.repo)
 
 
 def is_installed(e: ModelEntry) -> bool:
     if e.url:
         return e.dest.exists()
+    if e.kind == "speech":
+        if e.info["engine"] == "phonon":     # the package's own test: both files of a complete unpack
+            d = _phonon_dir(e)
+            return (d / "config.json").is_file() and (d / "packed_manifest.json").is_file()
+        return _cached(e.repo, e.file, e.revision)
     if e.kind == "whisper":
         return _cached(e.repo, "config.json") and _cached(e.repo, "model.bin")
     return (_cached(e.repo, "config.json") and _cached(e.repo, "vocab.json")
@@ -329,7 +466,7 @@ def has_partial(e: ModelEntry) -> bool:
     Only meaningful for a model that isn't installed."""
     if e.url:
         return e.dest.with_name(e.dest.name + ".part").exists()
-    blobs = _repo_dir(e.repo) / "blobs"
+    blobs = _download_dir(e) / "blobs"
     return blobs.is_dir() and any(blobs.iterdir())
 
 
@@ -338,8 +475,10 @@ def remove(e: ModelEntry) -> None:
     if e.url:
         for p in (e.dest, e.dest.with_name(e.dest.name + ".part")):
             p.unlink(missing_ok=True)
-    else:
-        shutil.rmtree(_repo_dir(e.repo), ignore_errors=True)
+        return
+    shutil.rmtree(_download_dir(e), ignore_errors=True)
+    if e.info.get("engine") == "phonon":     # and the unpacked model, with the package's lock file
+        shutil.rmtree(_phonon_dir(e).parent, ignore_errors=True)
 
 
 # --- downloads -------------------------------------------------------------------------
@@ -391,7 +530,7 @@ def _free_bytes(path: Path) -> int:
 
 
 def _target_dir(e: ModelEntry) -> Path:
-    return e.dest.parent if e.url else _repo_dir(e.repo)
+    return e.dest.parent if e.url else _download_dir(e)
 
 
 def disk_free() -> int:
@@ -413,15 +552,29 @@ def _plan(e: ModelEntry) -> tuple[dict, Callable[[], int], int]:
 
     import fnmatch
     from huggingface_hub import HfApi
-    sib = HfApi().model_info(e.repo, files_metadata=True).siblings
+    sib = HfApi().model_info(e.repo, revision=e.revision or None, files_metadata=True).siblings
     names = {s.rfilename for s in sib}
-    if e.kind == "whisper":
+    if e.kind == "speech":
+        want = {e.file}
+    elif e.kind == "whisper":
         want = {n for n in names if any(fnmatch.fnmatch(n, p) for p in _WHISPER_FILES)}
     else:
         want = {n for n in names if n in _ALIGN_FILES}
         want.add("model.safetensors" if "model.safetensors" in names else "pytorch_model.bin")
     files = [s for s in sib if s.rfilename in want]
-    blobs = _repo_dir(e.repo) / "blobs"
+    blobs = _download_dir(e) / "blobs"
+    if e.info.get("engine") == "phonon":
+        # The package fetches a few small files and the model file (or, where its .fsq decoder
+        # doesn't load, a slightly larger archive) into its own cache: count every blob there.
+        total = sum(s.size or 0 for s in files)
+
+        def measure_phonon() -> int:
+            if not blobs.is_dir():
+                return 0
+            return min(total, sum(p.stat().st_size for p in blobs.iterdir() if p.is_file()))
+
+        return ({"kind": "phonon", "cache": str(fermion_dir()), "profile": e.info["profile"]},
+                measure_phonon, total)
 
     def blob_name(s) -> str:
         lfs = s.lfs
@@ -439,8 +592,10 @@ def _plan(e: ModelEntry) -> tuple[dict, Callable[[], int], int]:
                     break
         return got
 
-    return ({"kind": "hf", "repo": e.repo, "files": sorted(want)}, measure,
-            sum(size for _, size in sized))
+    spec = {"kind": "hf", "repo": e.repo, "files": sorted(want)}
+    if e.revision:
+        spec["revision"] = e.revision
+    return spec, measure, sum(size for _, size in sized)
 
 
 class DownloadManager:

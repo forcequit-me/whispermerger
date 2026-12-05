@@ -1239,7 +1239,7 @@ def list_models() -> dict:
                     "installed": installed,
                     "partial": not installed and modelstore.has_partial(e),   # Resume / Remove
                     "download": d.to_dict() if d else None})
-    return {"active": f"whisper:{modelstore.active_whisper()}", "models": out,
+    return {"active": modelstore.active_speech(), "models": out,
             "auto_portuguese": modelstore.pt_default(),
             "my_languages": modelstore.my_languages(),
             "pt_punctuation": modelstore.pt_punctuation(),
@@ -1346,7 +1346,7 @@ def cancel_model_download(model_id: str) -> dict:
 @router.delete("/models/{model_id}")
 def remove_model(model_id: str) -> dict:
     e = _model_or_404(model_id)
-    if model_id == f"whisper:{modelstore.active_whisper()}":
+    if model_id in (modelstore.active_speech(), f"whisper:{modelstore.active_whisper()}"):
         raise HTTPException(409, "that's the speech model in use; choose another one first")
     d = modelstore.downloads.downloads.get(model_id)
     if d and d.active:
@@ -1360,6 +1360,9 @@ def remove_model(model_id: str) -> dict:
 def use_model(model_id: str) -> dict:
     """Make a downloaded speech model the one every run uses (saved across restarts)."""
     e = _model_or_404(model_id)
+    if e.kind == "speech":                   # until runs can use them: no run may fail on one
+        raise HTTPException(400, f"{e.name} can't be put in use yet: running speech models beside Whisper "
+                                 "is not available yet. Downloading and removing it works.")
     if e.kind != "whisper":
         raise HTTPException(400, "only speech models can be chosen")
     if not modelstore.is_installed(e):

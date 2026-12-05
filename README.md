@@ -423,6 +423,7 @@ whispermerger transcript <batch id> --file 3            :: a batch result; edit-
 whispermerger answer <job or batch id> skip             :: when a run stops to ask: download | skip | language --language en
 whispermerger models                                    :: with free disk space and the settings; also download-model, use-model
 whispermerger cancel-download align:nl                  :: stop a download (it resumes later); remove-model align:nl deletes it from disk
+whispermerger download-model speech:canary-1b-v2        :: a speech model beside Whisper; models lists all 12, use-model refuses them for now
 whispermerger run-benchmark --wait                      :: time every downloaded speech model; without --wait: get-progress, get-benchmark
 whispermerger run-benchmark --recording talk.wav --text-file talk.txt --wait   :: also on a recording of yours, this run only
 whispermerger set-benchmark-recording talk.wav --text-file talk.txt --language en   :: remember it for every run; get-/clear-benchmark-recording

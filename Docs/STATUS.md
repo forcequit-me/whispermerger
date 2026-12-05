@@ -5715,6 +5715,78 @@ another card, driver or Linux, where PyTorch's reading may already see the whole
 the whole card either way); a machine with two NVIDIA cards (the UUID picks the one the app uses, not
 tried); how much a desktop that grows by more than the margin mid-run costs.
 
+## Speech models beside Whisper: catalogue and downloads (2026-12-05)
+
+This is the first piece of the build that adds 12 speech models run by other engines. Each can now be
+listed, downloaded (with Cancel and resume), and removed from the CLI and the MCP server. None can be
+put in use yet, and the Models page doesn't show them yet: running them and their page rows are later
+pieces.
+
+**The catalogue.** `modelstore.ENGINE_MODELS` holds the 12 models under ids `speech:<key>` (kind
+`speech`): Parakeet Ultra, Cohere Transcribe, Canary 1B v2, Canary 180M Flash, Voxtral Mini 3B,
+Voxtral Realtime 4B, Qwen3-ASR 1.7B and 0.6B, Granite Speech 4.1 2B and Phonon-2.5 (several
+languages), and Canary-Qwen 2.5B and Parakeet Unified English 0.6B (English only). Each entry has its
+label, engine (`transcribe.cpp`, or `phonon` for Phonon-2.5), Hugging Face repo, file, pinned revision,
+size, language codes, whether it must be told the language, accuracy and speed words, maker, licence,
+licence link and a credit line. The revisions are the commits the try-out tested. The language lists
+are the engine's own lists cut to the codes the app knows (Qwen3's Filipino is not one). Granite's
+list leaves out Portuguese, and Canary 180M Flash lists only English, German, Spanish and French. Its
+accuracy text says it can drop stretches of busy, overlapping meeting speech. The accuracy and speed
+words are rough tiers from the try-out's language round, like Whisper's.
+
+**Downloads.** The 11 GGUF models use the existing machinery with one change: the download asks for
+the pinned revision (`revision` in the download spec), and a model counts as downloaded only when
+the file is in the Hugging Face cache at that revision. Phonon-2.5 downloads through its own package
+(`fermion-research`), run inside the same download process as a new kind of download, so Cancel, the
+progress line, stall restarts and resuming work as for the others. The package checks the file
+against its own pinned SHA-256 and unpacks it. It downloads into a `fermion` folder beside the Hugging
+Face cache, on the same drive as the free space the page shows. The downloaded archive is deleted
+once unpacked: the unpacked folder (178 MB) is what loads. Remove deletes both folders. The package
+checks the sound devices before a download; the app skips that check for the download only.
+
+**Setting and Use.** Settings gain `speech_model` beside `whisper_model`: the chosen model's id when
+it isn't Whisper, cleared when a Whisper model is chosen. Nothing can set it yet: Use on a `speech:`
+model is refused with "… can't be put in use yet: running speech models beside Whisper is not
+available yet", so no transcription, Ingest's included, can use one by mistake. The model in use
+can't be removed, as before.
+
+**Packages.** New `backend/requirements-phonon.txt`: `fermion-research==0.2.15` and `zstandard`,
+installed with `pip install --no-deps -r backend/requirements-phonon.txt`. The package asks for
+transformers 5, but the app keeps transformers 4.57.6, which Phonon works with. transformers must stay
+installed, since Phonon refuses to load without it. A test imports both.
+
+**CLI and MCP.** `list-models` / `list_models` lists the 12 with the Whisper models (`speech`, the
+default kind), and its count ("N of M downloaded") includes them. Each speech model gains `engine`,
+`languages`, `english_only`, `needs_language` and `credit` (for a Whisper model: `faster-whisper`,
+null, its English-only flag, false and null). The top-level fields, Ingest's `my_languages` and
+`auto_portuguese` among them, are unchanged; word-timing models are unchanged. `download-model`,
+`cancel-download`, `remove-model` and `use-model` take `speech:<key>` ids; their descriptions give an
+example. The page leaves the new entries out of its lists (`app.js?v=101`; piece A, merged the same day, took `v=100`).
+
+**Checked.** New `test_speech_models.py` (17 tests): ids and catalogue, the pinned revisions and sizes
+against the try-out's records, Phonon's names against its package, the install check (another
+revision doesn't count; Phonon needs a complete unpack), the download plan (one file, the pinned
+revision; Phonon in the `fermion` folder), the download process passing the revision and running the
+package, Remove, the setting, the Use refusal, the remove guard, and the list's shape.
+
+Real downloads through `DownloadManager`, into a test cache of their own (`HF_HUB_CACHE` pointed into
+the worktree, deleted afterwards):
+
+| Model | Canceled at | Kept after Cancel | Resume started from | Result |
+|---|---|---|---|---|
+| Canary 180M Flash (218.4 MB) | 57% | 125.8 MB | 125.8 MB | done, counts as downloaded at its pinned revision |
+| Phonon-2.5 (156.2 MB) | 26% | 42.0 MB | 42.0 MB | done; unpacked (170 MiB), download folder deleted |
+
+An earlier attempt at Canary was stopped mid-download (its process ended); the next run picked up its
+115.3 MB. Remove then deleted both models, and neither counted as downloaded or partial afterwards.
+Hugging Face answered at 0.09 to 10 MB/s during the runs, so the times say nothing about the app.
+
+**Hugging Face unreachable, the app not in offline mode** (a proxy that refuses every connection,
+for the test process only): the install check answered in at most 0.35 s, with both downloaded
+models counted as downloaded; the model list answered in 0.01 s (the first call in a process takes
+9 to 31 s to load WhisperX, with or without a network); a download failed after 2.0 s with "couldn't
+reach the download server: …" and nothing written.
+
 ## 2026-12-05: Benchmark GPU memory reads the server process's own counter
 
 **What changed.** The Benchmark's **GPU memory** figure (`gpu_mb`) no longer reads the whole card's used
