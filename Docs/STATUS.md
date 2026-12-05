@@ -5161,6 +5161,76 @@ folders; only `tiny.en` downloaded; RTX 3080 Ti idle before the run):
 draws all of them from the same list; only the transcription's speech model download was run);
 Opera and other browsers.
 
+## The Edge-only checks of 3 December, repeated in Opera (2026-12-05)
+
+Three checks from the section "The new features of 2 and 3 December in a real run on the GPU"
+that had only been seen in Edge, run again in Opera 141.0.6089.33 (Chromium 158), headless and
+muted, through Playwright. No app code changed. Same machine and card (RTX 3080 Ti, idle before each
+run apart from 1.6 to 2.2 GB held by other programs). An own server on its own port, with its own
+upload, temp, settings, cache, history and output folders, in the two set-ups of 3 December: (A) the
+downloaded speech models read where they are, Hugging Face offline, and every download, cancel or
+remove request blocked in the browser (none was sent); (B) its own empty model folder, online. Test
+audio: two English texts written to files by a Windows voice, and from them with ffmpeg a 52 s
+two-track file (two speakers taking turns). Nothing was played aloud.
+
+**1. Pause and Cancel during a model's set-up, first Benchmark after a server start (set-up A): works,
+as in Edge.**
+- "Starting…" showed from the click for 8.9 s, the button off, then "Warming up the GPU".
+- Pause clicked the moment the line read "Benchmarking Whisper large-v3 (1/17)": the button read
+  "Pausing…" and was off at once, the line "Pausing… (finishing the current model)", and "Paused · GPU
+  released" with Resume 7.8 s after the click (Edge: 7.8 s). The server log has two batch-size lines
+  for large-v3: its untimed set-up and its timed load, then the test.
+- Resume, then Cancel clicked the moment the line read "Benchmarking Whisper large-v2 (2/17)":
+  "Canceled · the models timed before that:" 2.8 s later (Edge: 2.8 s). One batch-size line for
+  large-v2 (the set-up only); the results list only large-v3 (English and European Portuguese).
+
+**2. Download, Cancel part-way, Resume, on the Speech list, keys only (set-up B): works.** Whisper
+tiny, worked with Tab and Enter only (12 Tabs from the top of the page to its Download).
+- Enter on Download: the focus moved to Cancel. Enter on Cancel at 26%: the row read "canceled"
+  beside the name with Resume and Remove, and the focus was on Resume. Enter on Resume: the focus on
+  Cancel, and the download went on from 26%. Enter on Cancel at 53%, the focus on Resume again;
+  Enter on Resume: on from 53% to the end. When it ended the focus went from Cancel to Use, never to
+  Remove. The count went from "0 of 17 downloaded" to "1 of 17 downloaded".
+
+**3. A batch that downloads the rest of the English word-timing model in the middle of the run
+(set-up B): works.** One step was not done the usual way, see below.
+- Whisper tiny in use, Batch with Auto-detect and word timing on, the English word-timing model
+  canceled on the Models page beforehand. After track 1 the row read "Downloading English word
+  timing · queued", then "0% of 378 MB · connecting…", then from 84% up to 99% (the part on disk was
+  kept), then "Downloaded English word timing · loading it", then "Track 2 of 2 · Speaker 2 · word
+  timing · English 100% sure", then "Done in 41s · English 100% sure". All 10 lines of the transcript
+  have word times.
+- The Models page, open on Word-timing models in another tab with no click, showed the download
+  0.5 s after the batch row did ("84% of 378 MB · connecting…", then the same percentages as the
+  row) and "English (downloaded)" with Remove when it ended.
+- Not the usual way: the downloads ran at about 0.4 MB/s on this day, so after a real Remove,
+  Download and Cancel on the page (Cancel at 2 MB), the partial file was made 85% long from the first
+  bytes of an intact copy of the same file, so that the batch only had to fetch the last 15%. The
+  app sees the same thing it would after a cancel at 85%.
+
+**Seen, not changed:**
+- **A download that the server cuts short counts as downloaded.** The first English word-timing
+  download (online, nothing canceled) stopped at 229,269,755 of 377,664,473 bytes after about
+  14 minutes. The page went from "60% of 378 MB" to "English (downloaded)" with Remove and "1 of 40
+  downloaded"; the server log has no error. The file isn't readable (Python's zip reader: "File is
+  not a zip file"), so a run would fail when it loads the word-timing model. The cause: a URL download
+  (`fetch_url` in `backend/app/fetch.py`, used for the five torchaudio word-timing models) reads until
+  the connection ends and then renames the `.part` file, and Python's `urllib` doesn't raise an error
+  when a response ends before its stated length. Hugging Face downloads check their own sizes. A
+  possible fix: compare the bytes received with the size the server stated (the `HEAD` request in
+  `_plan` already asks for it) and treat a shorter file as a dropped connection, which is resumed.
+- While Whisper tiny downloaded, the percentage moved in steps of 13% (about 10 MB) every 25 s or so,
+  and the second after each step said "10 MB/s", while the average was about 0.4 MB/s.
+- After a Resume, the row read "0% of 78 MB · connecting…" for about a second before it showed the
+  kept part (26%, 53%); the batch row and the Models page did the same for the word-timing model
+  (0%, then 84%). Seen in Edge too.
+- The count read "1 of 17 downloaded" 4 s before the Whisper tiny row stopped showing its download
+  (at 96%); the word-timing row showed "English (downloaded)" beside its Cancel for one refresh.
+
+**Not checked:** Firefox and other browsers. The proof took about 22 minutes instead of 15: the slow
+downloads and a first try of check 3 whose script read the word-timing row wrongly (it waited while
+the download above ran to its cut-short end). GPU time was about 1.5 minutes.
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.
