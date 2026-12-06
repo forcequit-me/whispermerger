@@ -72,6 +72,10 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   `..\.venv\Scripts\python.exe compare_pt.py recording.wav [reference.txt]` prints CAMÕES alone,
   large-v3 alone and the merge, with punctuation counts and word errors counting and ignoring
   accents.
+- **12 more speech models** — Parakeet, Canary, Cohere Transcribe, Voxtral, Qwen3-ASR, Granite
+  Speech and Phonon-2.5 (which runs on the processor) beside Whisper, downloaded and put in use from
+  the Models page. WhisperX's voice detection and word timing stay. See
+  [Speech models beside Whisper](#speech-models-beside-whisper).
 - **Cancel & restart, per item** — cancel the **whole batch**, a **single project** (the queue
   continues to the next), or a **single file** inside a one-transcript-per-file project (the other
   files keep going). A file's audio extraction stops at once, also one running ahead of time
@@ -355,28 +359,8 @@ A reload opens the tab you were on (only the tab: recordings, transcripts and ru
   distil-medium.en / small.en / distil-small.en / base.en / tiny.en, or one of the models run by
   other engines), saved across restarts.
   CAMÕES (full or compressed) isn't chosen app-wide — it's used automatically for Portuguese
-  (Portugal), whatever model is in use. With a model run by another engine in use, WhisperX's voice
-  detection still cuts the track into pieces and wav2vec2 still times the words; only the text comes
-  from that model. Auto-detect then checks the language with Whisper large-v3, and an English-only
-  model assumes English. If large-v3 isn't on disk, the first Auto-detect downloads it (about 3 GB),
-  so that run waits for it, with the download on its progress line. Each Auto-detect track loads
-  large-v3 for the check (about 14 s) and unloads it before that model starts: large-v3 holds about
-  3.9 GB, too much to keep beside that model on the card. A track with a language set skips the
-  check. A track in a language that model doesn't cover is written by Whisper large-v3, and the track's
-  progress line says so ("Cohere Transcribe doesn't cover Swedish: using Whisper large-v3");
-  otherwise the line names the model writing it. With an English-only model, that is every track
-  set to another language. If large-v3 isn't on disk, the first such track downloads it first (about
-  3 GB); when Auto-detect picked that language, the large-v3 already loaded for the check writes the
-  text without loading again. Granite Speech's list leaves out Portuguese. That model's worker
-  process never shares the graphics card with any Whisper model (CAMÕES, or large-v3 for the check
-  or the text): the worker is ended before one loads, and the Whisper model is unloaded before the
-  worker starts again. After a run, the worker stays loaded, as a Whisper model in use does
-  (`status` shows `speech` true while idle), until Pause, **Use** on another model, releasing the
-  GPU, the server stopping, a track written by CAMÕES or large-v3, or an Auto-detect track's
-  check. Cancel ends the worker
-  only when the track being canceled was using it; a run canceled while it waits for its turn or
-  between tracks leaves it loaded. A European Portuguese track is cached under CAMÕES, not the
-  model in use. **Benchmark**, on its own tab, times each downloaded model on this machine, Whisper
+  (Portugal), whatever model is in use. A model run by another engine changes how a run works: see
+  [Speech models beside Whisper](#speech-models-beside-whisper) below. **Benchmark**, on its own tab, times each downloaded model on this machine, Whisper
   models and the models beside Whisper (load and
   transcription speed) and scores its **Word errors**: the words it got wrong, left out or added, as
   a share of the words said (word error rate; lower is better). Whisper models run first, then the
@@ -433,6 +417,147 @@ A reload opens the tab you were on (only the tab: recordings, transcripts and ru
   already running when the page opens. The column the table is sorted by is remembered.
   While a Benchmark runs, its tab shows the percentage done, so it can be followed from the other
   tabs. Switching tabs doesn't stop a Benchmark or a download. The Models page reopens on the tab that was open.
+
+## Speech models beside Whisper
+
+Besides the Whisper models, the Models page offers 12 speech models from other makers, run by other
+engines. Each can be downloaded, removed and put in use like a Whisper model: on the page (**Models**,
+**Speech models** tab, the groups "Other engines · several languages" and "Other engines · English
+only"), from the CLI (`download-model speech:<key>`, `use-model speech:<key>`, `remove-model
+speech:<key>`; `use-model whisper:large-v3` goes back) or through MCP (`download_model`, `use_model`,
+`remove_model`). `list-models` (MCP `list_models`) gives each one's `engine`, `languages`,
+`english_only`, `needs_language` and `credit`. The model in use is saved across restarts. All 12
+together take about 23.5 GB; **Download all** on the Speech models tab covers them with the Whisper
+models ("N of 29 downloaded") and gives the total size and the free disk space first. Each download
+is one file at a pinned revision, the one the app was tested with. Phonon-2.5 comes through its own
+package, which checks the file against its own pinned checksum and unpacks it; it needs the install
+step in [`Docs/SETUP.md`](Docs/SETUP.md).
+
+On the page, each row shows accuracy · speed and, outside the English-only group, how many languages
+(their names on hover), and a second, smaller line with the credit (maker · licence · change; the licence links to its text, see
+[Model credits](#model-credits)). Phonon-2.5's row adds "runs on the processor".
+
+| Model | Key | Download | Accuracy · speed | Languages |
+|---|---|---:|---|---|
+| Parakeet Ultra | `parakeet-ultra` | 740 MB | very good · very fast | 25 European |
+| Cohere Transcribe | `cohere-transcribe` | 2,411 MB | best · fast | 14: Arabic, Chinese, Dutch, English, French, German, Greek, Italian, Japanese, Korean, Polish, Portuguese, Spanish, Vietnamese |
+| Canary 1B v2 | `canary-1b-v2` | 1,144 MB | very good · very fast | 25 European |
+| Canary 180M Flash | `canary-180m-flash` | 218 MB | good (see below) · fastest | 4: English, French, German, Spanish |
+| Voxtral Mini 3B | `voxtral-mini-3b` | 5,000 MB | good · medium | 8: Dutch, English, French, German, Hindi, Italian, Portuguese, Spanish |
+| Voxtral Realtime 4B | `voxtral-realtime-4b` | 4,732 MB | good · slow | 13: Arabic, Chinese, Dutch, English, French, German, Hindi, Italian, Japanese, Korean, Portuguese, Russian, Spanish |
+| Qwen3-ASR 1.7B | `qwen3-asr-1.7b` | 2,185 MB | very good · very fast | 29 (Qwen3 list) |
+| Qwen3-ASR 0.6B | `qwen3-asr-0.6b` | 850 MB | good · very fast | 29 (Qwen3 list) |
+| Granite Speech 4.1 2B | `granite-4.1-2b` | 2,560 MB | very good · fast | 5: English, French, German, Japanese, Spanish (not Portuguese) |
+| Phonon-2.5 | `phonon-2.5` | 156 MB | very good · medium, on the processor | 25 European |
+| Canary-Qwen 2.5B | `canary-qwen-2.5b` | 2,798 MB | very good · fast | English only |
+| Parakeet Unified English 0.6B | `parakeet-unified-en-0.6b` | 731 MB | very good · fastest | English only |
+
+- **25 European:** Bulgarian, Croatian, Czech, Danish, Dutch, English, Estonian, Finnish, French,
+  German, Greek, Hungarian, Italian, Latvian, Lithuanian, Maltese, Polish, Portuguese, Romanian,
+  Russian, Slovak, Slovenian, Spanish, Swedish, Ukrainian.
+- **Qwen3 list:** Arabic, Cantonese, Chinese, Czech, Danish, Dutch, English, Finnish, French, German,
+  Greek, Hindi, Hungarian, Indonesian, Italian, Japanese, Korean, Macedonian, Malay, Persian, Polish,
+  Portuguese, Romanian, Russian, Spanish, Swedish, Thai, Turkish, Vietnamese.
+- Granite Speech's list leaves out Portuguese: it made too many errors on Portuguese in testing.
+- Canary 180M Flash is offered for English, German, Spanish and French only. Its row notes that it
+  can drop stretches of busy, overlapping meeting speech: on one public meeting recording it returned
+  16 pieces empty and lost 176 words; on another meeting it lost none.
+
+### How a run uses them
+
+Transcribe & Merge, Batch, Label Track and the CLI and MCP all use the model in use. WhisperX's voice
+detection still cuts each track into pieces of 30 s or less, and wav2vec2 still times the words;
+only the text comes from that model. Each track's progress line names the model writing it ("Transcribing
+track 1/2 · A · French 98% · Cohere Transcribe"), and each track's result records it as `model`
+(see `get-transcript` below). Language rules:
+
+- **Auto-detect** checks the language with Whisper large-v3, whatever model is in use. If large-v3
+  isn't on disk, the first Auto-detect downloads it (about 3 GB), so that run waits for it, with the
+  download on its progress line. Each Auto-detect track loads large-v3 for the check (about 14 s) and
+  unloads it before that model starts: large-v3 holds about 3.9 GB, too much to keep beside that
+  model on the graphics card. A track with a language set skips the check. An English-only model
+  assumes English and checks nothing, as English-only Whisper models do.
+- **Languages I use** works as with Whisper (see Language under Features): a guess among them is
+  accepted, and a guess outside them has to be at least 60% sure, otherwise the closest of yours is
+  used.
+- **A language the model in use doesn't cover** is written by Whisper large-v3, and the track's
+  progress line says so ("Cohere Transcribe doesn't cover Swedish: using Whisper large-v3"). With an
+  English-only model, that is every track set to another language. If large-v3 isn't on disk, the
+  first such track downloads it first (about 3 GB); when Auto-detect picked that language, the
+  large-v3 already loaded for the check writes the text without loading again. With Granite Speech
+  in use, Portuguese tracks are written by large-v3.
+- **European Portuguese** (`pt-PT`) always uses CAMÕES, whatever model is in use ("using CAMÕES for
+  European Portuguese"). Plain Portuguese and Brazilian Portuguese (`pt-BR`) go to the model in use
+  when it lists Portuguese.
+- **The language is passed on:** the app gives the run's language, set or detected, to every model
+  that takes one. Cohere Transcribe, Canary 1B v2 and Canary 180M Flash must be told it, or they
+  write another language. In testing it helped Voxtral Mini 3B and both Qwen3-ASR models, and changed
+  nothing for Parakeet Ultra, Voxtral Realtime 4B and Granite Speech. English-only models and
+  Phonon-2.5 take none.
+- **Notes where you choose languages:** with such a model in use, a language it doesn't cover shows in
+  the warning colour in the language dropdowns, with "· uses Whisper large-v3" after its name; when large-v3 or that
+  language's word-timing model isn't downloaded, "· X download" follows with their size together. Under **Languages I use**, such a language's button shows
+  in the warning colour, with a line under the list: "Cohere Transcribe doesn't cover Swedish;
+  Swedish recordings use Whisper large-v3." European Portuguese never gets the note, and neither does
+  Portuguese in Languages I use when Auto-detect treats Portuguese as Portugal's.
+
+### Graphics memory
+
+Eleven of the models run on the graphics card through `transcribe-cpp` (Vulkan), in a worker process
+of their own; Phonon-2.5 runs in the same kind of worker on the processor and needs none of what
+follows.
+
+- **Batch size:** before the worker starts, the app picks the largest batch (8, 4 or 1 pieces at a
+  time) whose need fits the card's free memory, keeping room for word timing; when the free memory
+  can't be read, it uses 8. When even one piece at
+  a time doesn't fit, nothing starts and the run stops with "<model> needs about X GB free on the
+  graphics card, Y GB is free; close other programs using it". The engine gives no error when it runs
+  out of graphics memory, only a much slower run, so while the worker runs, the app watches its
+  "shared" memory; past 500 MiB it ends the worker and stops the run with the same message.
+- **Never beside a Whisper model:** the worker never shares the card with any Whisper model (CAMÕES,
+  or large-v3 for the check or the text). The worker is ended before one loads, and the Whisper model
+  is unloaded before the worker starts again.
+- **After a run** the worker stays loaded, as a Whisper model in use does (`status` shows
+  `models_on_gpu.speech` true while idle, and `gpu_memory_mb` includes the worker), until Pause, **Use** on another model,
+  releasing the GPU, the server stopping, a track written by CAMÕES or large-v3, or an Auto-detect
+  track's check. Cancel ends the worker only when the track being canceled was using it; a run
+  canceled while it waits for its turn or between tracks leaves it loaded.
+- **Cache:** a result is cached under the model in use and its pinned revision. A track set to
+  European Portuguese is cached under CAMÕES, not the model in use. A reused result still records the
+  model that wrote its text, so a track written by large-v3 still says so.
+
+### Benchmark
+
+The Benchmark times these models too, after the Whisper models, in the Models page's order (see
+**Benchmark** under Using it). Each runs in its own worker, whose start and first, untimed warm-up
+call are left out of its figures. A model runs only on tests in languages it lists: Granite Speech
+never on Portuguese, Canary 180M Flash only on English, German, Spanish and French. Phonon-2.5's
+GPU memory cell says "processor". A model the card has no room for is noted above the table and
+skipped, and the run goes on.
+
+### Model credits
+
+The app doesn't include any of these models: each is downloaded from Hugging Face when you choose it,
+and its own licence applies to the downloaded files. The 11 GGUF files are 8-bit (Q8_0) conversions
+for `transcribe-cpp` published by handy-computer; each of those repositories keeps the original's
+licence and a `NOTICE` file that records how the files were made.
+
+| Model | Made by | Licence | Original | What the app downloads (change) |
+|---|---|---|---|---|
+| Parakeet Ultra | Moondream, from NVIDIA Parakeet (parakeet-tdt-0.6b-v3) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | [moondream/parakeet-ultra](https://huggingface.co/moondream/parakeet-ultra) | [handy-computer/parakeet-ultra-gguf](https://huggingface.co/handy-computer/parakeet-ultra-gguf): 8-bit conversion by handy-computer |
+| Cohere Transcribe | Cohere Labs | [Apache 2.0](https://www.apache.org/licenses/LICENSE-2.0) | [CohereLabs/cohere-transcribe-03-2026](https://huggingface.co/CohereLabs/cohere-transcribe-03-2026) | [handy-computer/cohere-transcribe-03-2026-gguf](https://huggingface.co/handy-computer/cohere-transcribe-03-2026-gguf): 8-bit conversion by handy-computer |
+| Canary 1B v2 | NVIDIA | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | [nvidia/canary-1b-v2](https://huggingface.co/nvidia/canary-1b-v2) | [handy-computer/canary-1b-v2-gguf](https://huggingface.co/handy-computer/canary-1b-v2-gguf): 8-bit conversion by handy-computer |
+| Canary 180M Flash | NVIDIA | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | [nvidia/canary-180m-flash](https://huggingface.co/nvidia/canary-180m-flash) | [handy-computer/canary-180m-flash-gguf](https://huggingface.co/handy-computer/canary-180m-flash-gguf): 8-bit conversion by handy-computer |
+| Voxtral Mini 3B | Mistral AI | [Apache 2.0](https://www.apache.org/licenses/LICENSE-2.0) | [mistralai/Voxtral-Mini-3B-2507](https://huggingface.co/mistralai/Voxtral-Mini-3B-2507) | [handy-computer/Voxtral-Mini-3B-2507-gguf](https://huggingface.co/handy-computer/Voxtral-Mini-3B-2507-gguf): 8-bit conversion by handy-computer |
+| Voxtral Realtime 4B | Mistral AI | [Apache 2.0](https://www.apache.org/licenses/LICENSE-2.0) | [mistralai/Voxtral-Mini-4B-Realtime-2602](https://huggingface.co/mistralai/Voxtral-Mini-4B-Realtime-2602) | [handy-computer/Voxtral-Mini-4B-Realtime-2602-gguf](https://huggingface.co/handy-computer/Voxtral-Mini-4B-Realtime-2602-gguf): 8-bit conversion by handy-computer |
+| Qwen3-ASR 1.7B | Qwen | [Apache 2.0](https://www.apache.org/licenses/LICENSE-2.0) | [Qwen/Qwen3-ASR-1.7B](https://huggingface.co/Qwen/Qwen3-ASR-1.7B) | [handy-computer/Qwen3-ASR-1.7B-gguf](https://huggingface.co/handy-computer/Qwen3-ASR-1.7B-gguf): 8-bit conversion by handy-computer |
+| Qwen3-ASR 0.6B | Qwen | [Apache 2.0](https://www.apache.org/licenses/LICENSE-2.0) | [Qwen/Qwen3-ASR-0.6B](https://huggingface.co/Qwen/Qwen3-ASR-0.6B) | [handy-computer/Qwen3-ASR-0.6B-gguf](https://huggingface.co/handy-computer/Qwen3-ASR-0.6B-gguf): 8-bit conversion by handy-computer |
+| Granite Speech 4.1 2B | IBM | [Apache 2.0](https://www.apache.org/licenses/LICENSE-2.0) | [ibm-granite/granite-speech-4.1-2b](https://huggingface.co/ibm-granite/granite-speech-4.1-2b) | [handy-computer/granite-speech-4.1-2b-gguf](https://huggingface.co/handy-computer/granite-speech-4.1-2b-gguf): 8-bit conversion by handy-computer |
+| Phonon-2.5 | Fermion Research, from NVIDIA Parakeet (parakeet-tdt-0.6b-v3) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | [nvidia/parakeet-tdt-0.6b-v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) | [FermionResearch/Phonon-2.5](https://huggingface.co/FermionResearch/Phonon-2.5): re-trained for 25 languages and compressed by Fermion Research |
+| Canary-Qwen 2.5B | NVIDIA | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | [nvidia/canary-qwen-2.5b](https://huggingface.co/nvidia/canary-qwen-2.5b) | [handy-computer/canary-qwen-2.5b-gguf](https://huggingface.co/handy-computer/canary-qwen-2.5b-gguf): 8-bit conversion by handy-computer |
+| Parakeet Unified English 0.6B | NVIDIA | [NVIDIA Open Model License](https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/) | [nvidia/parakeet-unified-en-0.6b](https://huggingface.co/nvidia/parakeet-unified-en-0.6b) | [handy-computer/parakeet-unified-en-0.6b-gguf](https://huggingface.co/handy-computer/parakeet-unified-en-0.6b-gguf): 8-bit conversion by handy-computer |
+
+Parakeet Unified English 0.6B: Licensed by NVIDIA Corporation under the NVIDIA Open Model License.
 
 ## From a terminal or an AI (CLI + MCP)
 

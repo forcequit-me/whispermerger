@@ -24,7 +24,7 @@ fallback only (bottom of this doc).
 ## Install
 
 ```powershell
-cd C:\Users\plagi\Desktop\whispermerger
+cd path\to\whispermerger
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -U pip
@@ -32,9 +32,19 @@ python -m pip install -U pip
 # 1. torch + torchaudio matched to CUDA 12.4
 pip install torch==2.6.0 torchaudio==2.6.0 --index-url https://download.pytorch.org/whl/cu124
 
-# 2. app deps; -c keeps torch pinned
+# 2. app deps; -c keeps torch pinned (includes transcribe-cpp and transcribe-cpp-native)
 pip install -r backend/requirements.txt -c backend/constraints.txt
+
+# 3. Phonon-2.5 (the speech model that runs on the processor), without its dependencies
+pip install --no-deps -r backend/requirements-phonon.txt
 ```
+
+Step 3 installs `fermion-research` 0.2.15 and `zstandard` (which unpacks Phonon's download). Without
+`--no-deps`, pip follows the package's request for transformers 5 or later, which needs a
+newer torch than 2.6. The app keeps transformers 4.x (from `requirements.txt`), and Phonon works with
+it. Keep transformers installed: Phonon refuses to load without it. Without step 3, every other model
+works, and Phonon-2.5 can't be downloaded or used. `test_speech_models.py` checks that Phonon's package and
+transformers both import and that transformers is still 4.x.
 
 ## Start and stop
 
@@ -53,9 +63,11 @@ Stop it with `Shutdown.bat` or the **Shutdown** button in the page's header.
 - **v2** adds `silero-vad` (the labeling VAD; its model is bundled in the wheel, no download)
   and **WaveSurfer.js** for the waveform, vendored under `frontend/vendor/` — both offline,
   no extra install step beyond `requirements.txt`.
-- `transcribe-cpp` 0.5.2 (with `transcribe-cpp-native`, about 54 MB of DLLs) runs the speech models
-  beside Whisper on the graphics card through Vulkan, which comes with the graphics driver. It is in
-  `requirements.txt` and needs no other install step.
+- `transcribe-cpp` 0.5.2 (with `transcribe-cpp-native` 0.5.2, about 54 MB of DLLs) runs 11 of the
+  12 speech models beside Whisper on the graphics card through Vulkan, which comes with the graphics
+  driver. Both are in `requirements.txt` and need no other install step.
+- `fermion-research` 0.2.15 runs Phonon-2.5 on the processor. It is in `requirements-phonon.txt`,
+  installed with `--no-deps` (step 3 above).
 
 ## First-run model downloads (into `~/.cache`)
 
