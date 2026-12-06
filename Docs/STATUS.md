@@ -6066,6 +6066,56 @@ Whole suite after merging main: 843 pass, exit code 0.
 Spanish file Galician); batch fitting with LM Studio holding memory (it was closed); Phonon-2.5,
 Canary-Qwen and the other models not named above inside a full transcription.
 
+## Auto-detect checks the language with Whisper large-v3 beside a speech model (2026-12-06)
+
+With a model beside Whisper in use, Auto-detect now checks each track's language with Whisper
+large-v3 instead of Whisper small (owner's decision, 2026-12-06). A tryout on public audio (163
+pieces; `wm-tryout/results-detect/RESULTS.md`) found Whisper small called 17 of 43 Spanish
+VoxPopuli pieces Galician and 1 Catalan, and 11 of 40 four-piece Spanish tracks Galician, including
+pieces 000 to 003, very likely the track behind the Galician result in the section above. large-v3
+got every Spanish, French, German and Portuguese piece right.
+
+**What changed.** `transcribe.DETECT_MODEL` is now `FALLBACK_MODEL` (`large-v3`). A missing large-v3
+downloads on first need with the usual progress line (about 3 GB), with no question first, as any
+missing Whisper model in use does. The 50% rule for a guess outside "Languages I use"
+(`OUTSIDE_LIST_MIN`) is unchanged.
+
+**Memory.** large-v3 holds about 3.9 GB, too much to keep beside the engine worker, so the two never
+share the card: the worker is ended before the checker loads, and `_engine_text` unloads every
+Whisper model, the checker included, before the worker starts (`_drop_whisper_except` became
+`_drop_whisper`). Each Auto-detect track with such a model in use therefore loads large-v3 for the
+check (about 14 s) and frees it before the model starts; the next Auto-detect track ends the worker
+and loads large-v3 again. A track with a language set skips the check and keeps the worker. When the
+check finds a language the model in use doesn't cover, large-v3 writes the text on the model already
+loaded for the check: `_load_model` gets the same arguments and returns its cached model. After a
+run, the worker stays loaded as before, unless the last track was written by a Whisper model.
+
+**Checked.** `test_engine_pipeline.py` (47 tests): the checker is large-v3, downloaded if missing and
+unloaded before the worker starts; a worker left by the previous track ends before the check; a
+track with a language set keeps the worker; a fallback track after Auto-detect loads large-v3 once.
+
+On the card (RTX 3080 Ti, desktop programs holding about 1.26 GB; LM Studio open with no model
+loaded, and its memory did not rise during the run), a test server with its own model cache, Parakeet
+Ultra in use, Auto-detect, no "Languages I use": a two-track file built from public es-voxpopuli
+pieces (track 1: pieces 000 to 003, the ones Whisper small called Galician; track 2: 004 to 007;
+each joined with 2 s of silence). Both tracks came out Spanish (55% and 93%) and were written by
+Parakeet Ultra, in 27 s. Memory read every 0.3 s (server's and worker's own counters, whole card
+from nvidia-smi):
+
+| Moment | Server | Worker | Card |
+|---|---:|---:|---:|
+| Before the run | 0 | 0 | 1,260 |
+| Track 1, large-v3 loaded for the check | 4,068 | 0 | 5,298 |
+| Track 1, large-v3 unloaded, before the worker starts | 312 | 0 | 1,511 |
+| Track 1, worker writing the text | 712 | 1,122 | 3,017 |
+| Track 2, worker ended before the check | 720 | 0 | 1,904 |
+| Track 2, large-v3 loaded for the check (word-timing model still loaded) | 4,522 | 0 | 5,712 |
+| Track 2, large-v3 unloaded, before the worker starts | 720 | 0 | 1,910 |
+| After the run (worker and word-timing model stay loaded) | 720 | 780 | 2,689 |
+
+large-v3 and the worker never held memory at the same time. Track 1 at 55% is less sure than
+large-v3's usual guesses; it is above the 50% rule for a guess outside "Languages I use".
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.
