@@ -6222,6 +6222,15 @@ Whole suite after merging main: 863 pass, exit code 0.
 Whisper (no CAMÕES in the test cache); the other nine models beside Whisper on the card; a model
 actually downloaded again at a newer revision (checked with a test only).
 
+## A guess outside "Languages I use" needs 60% (2026-12-06)
+
+`transcribe.OUTSIDE_LIST_MIN` is now 0.6 instead of 0.5 (owner's decision). With Whisper large-v3 on
+164 FLEURS items in languages outside the list (`wm-tryout/results-detect/RESULTS.md`, follow-up), 60%
+kept 162 in their own language, as 50% did, and fixed an English meeting line called Norwegian at
+52%; from 70% up, real Galician, Norwegian and Catalan speakers start being switched to a listed
+language. README and the `set_my_languages` description (CLI help, MCP) say 60%. Test: 0.59 is
+switched to the best listed language, 0.60 is kept.
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.
