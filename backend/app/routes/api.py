@@ -1457,7 +1457,7 @@ def start_benchmark(request: Request, body: BenchmarkIn | None = None) -> JobCre
     answer's notes say so. Job-based: poll /progress/{job_id}, then read /benchmark/{job_id}. A
     canceled or failed run keeps the models it timed before it stopped, and any run that timed one
     is kept in the history."""
-    if not any(modelstore.is_installed(modelstore.whisper_entry(n)) for n in modelstore.WHISPER_MODELS):
+    if not benchmark.downloaded():                # any speech model, Whisper or beside it
         raise HTTPException(409, "download a speech model first")
     rec = body.recording.model_dump() if body and body.recording else modelstore.bench_recording()
     if rec and (body and body.recording or Path(rec["path"]).is_file()):

@@ -170,6 +170,7 @@ _loaded: list = []                 # pipelines _load_model built and hasn't unlo
 # A pipeline dropped without an unload (another thread mid-transcription, which the GPU turn rules
 # out today) would now stay loaded in here until its model loads again.
 _kept: dict[tuple, object] = {}    # (model path, compute type, device) -> faster-whisper model
+_kept_from: dict[tuple, Optional[str]] = {}   # the same key -> the downloaded folder it was built from
 _gpu_users: dict[int, int] = {}    # thread id -> transcriptions it has in progress
 _gpu_users_lock = threading.Lock()
 
@@ -238,9 +239,16 @@ def _kept_key(model_name: str, compute_type: str, device: str) -> tuple:
     return modelstore.model_path(model_name), compute_type, device
 
 
+def _source_dir(model_name: str) -> Optional[str]:
+    return modelstore.local_dir(modelstore.whisper_entry(model_name))
+
+
 def model_built(model_name: str, compute_type: str, device: str) -> bool:
-    """Whether this server has built the model's object (kept in _kept, its weights loaded or not)."""
-    return _kept_key(model_name, compute_type, device) in _kept
+    """Whether this server has built the model's object (kept in _kept, its weights loaded or not)
+    from the files on disk now. A model removed and downloaded again at a newer revision is in a new
+    folder: its kept object can't read its weights back and is built again on its next load."""
+    key = _kept_key(model_name, compute_type, device)
+    return key in _kept and _kept_from.get(key) == _source_dir(model_name)
 
 
 def _build_model(model_name: str, compute_type: str, device: str):
@@ -267,6 +275,7 @@ def _build_model(model_name: str, compute_type: str, device: str):
             kept.model.unload_model()
         raise
     _kept[key] = pipe.model
+    _kept_from[key] = _source_dir(model_name)
     # A conversion without preprocessor_config.json gets faster-whisper's 80-band default; large-v3
     # derivatives (e.g. CAMOES int8) need 128. Take the band count from the model itself.
     wm = pipe.model
