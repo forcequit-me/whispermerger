@@ -5965,8 +5965,10 @@ the labels stay as they were. `transcribe.speech_plan(model in use, language)` h
 in one pure function:
 
 - Auto-detect with a model beside Whisper in use runs on Whisper small, downloaded on first need with
-  the usual progress line and kept loaded during the run. An English-only model assumes English, as
-  English-only Whisper models do.
+  the usual progress line. `_load_model` holds one Whisper model, so a CAMÕES or large-v3 track in the
+  run replaces it and the next Auto-detect track loads it again; after the run it stays loaded until
+  Pause, `use_model`, `release-gpu` or another Whisper model loads. An English-only model assumes
+  English, as English-only Whisper models do, and a track set to another language goes to large-v3.
 - A language the model in use doesn't list goes to Whisper large-v3, and the track's progress line
   says so: "Granite Speech 4.1 2B doesn't cover Portuguese: using Whisper large-v3". Otherwise the
   line names the model writing the text ("Transcribing track 1/2 · A · French 98% · Cohere Transcribe").
@@ -5976,21 +5978,26 @@ in one pure function:
 
 **Memory.** The worker is ended before CAMÕES or large-v3 loads in the same run, and any Whisper model
 other than the small language checker is unloaded before the worker starts. `_free_models` (Pause,
-`use_model`), `release_models` (`release-gpu`) and a track stopped part-way after using the worker (a
-cancel during the text or during the word timing after it, or an error) all end the worker. A run
-canceled while it waits for its turn leaves the worker of the run that has the turn alone.
+`use_model`), `release_models` (`release-gpu`), a track written by a Whisper model, and a track stopped
+part-way after using the worker (a cancel during the text or during the word timing after it, or an
+error) end the worker. Otherwise it stays loaded after a run, as a Whisper model does. A cancel that
+lands while the run waits for its turn or between tracks leaves it loaded.
 `models_on_gpu()["speech"]` is true while a worker is loaded, from the moment it starts, and
 `gpu_memory_mb()` adds the worker's own figure to the server's.
 
 **Cache.** The key stays the model in use (`speech:<key>@<pinned revision>` for a model beside
 Whisper), the given language or Auto-detect's steer, and the word-timing tag. The saved result records
-the model that wrote the text, so a reused result still says large-v3 wrote a fallback track.
+the model that wrote the text, so a reused result still says large-v3 wrote a fallback track. A
+European Portuguese track is keyed under CAMÕES, as before, whatever model is in use.
 
 **The `model` field.** Each track's result has `model`, the id of the model that wrote its text
-(`speech:parakeet-ultra`, `whisper:large-v3`, `whisper:camoes`). It rides through `merge.py` and Label
+(`speech:parakeet-ultra`, `whisper:large-v3`, or `whisper:camoes` / `whisper:camoes-int8`, whichever
+CAMÕES `portugal_model()` finds on disk). It rides through `merge.py` and Label
 Track (`diarize.py`) into the transcript's `languages` entries; older transcripts leave it out.
 `get_transcript` (CLI `get-transcript`) lists `tracks`: each track's `speaker`, `language` and `model`,
-when the transcript records them. Label Track's progress line now keeps both notes, the language and
+when the transcript records them: a track reused from a result cached before this version has `model`
+null, `tracks` is left out when no track has one, and a track whose result has no language is not
+listed. Label Track's progress line now keeps both notes, the language and
 the model, instead of the last one only. Page tag `app.js?v=103` (its line formatting reads the model
 note).
 

@@ -555,7 +555,12 @@ def transcribe(paths: list[str], names: Optional[list[str]] = None, tracks: Opti
     and language comes from the cache and is done immediately.
     With no language given, a run can stop to ask before a big word-timing download for a language
     it detected: waiting then ends early with the question (see answer), and nothing is written
-    to `out` yet (export it once the job is done)."""
+    to `out` yet (export it once the job is done).
+    With a model beside Whisper in use (use_model), the first Auto-detect downloads Whisper small
+    (486 MB), and a track in a language that model doesn't cover (with an English-only model, any
+    language but English) is written by Whisper large-v3, downloaded first if missing (about 3 GB):
+    the run waits for the download, shown in get_progress. A European Portuguese (pt-PT) track is
+    written by CAMÕES and cached under it, whatever model is in use."""
     options = _merge_options(locals())
     items = _with_audio(_register(paths))
     bleed = _bleed_pairs(bleed_from)
@@ -684,7 +689,9 @@ def get_transcript(source: str, full: bool = False, project: Optional[int] = Non
     sound; equal to start and end where there's no such silence. start and end stay the tight word
     timing, for subtitles. A job, a batch result or a .json made by this version also has tracks:
     each track's speaker, language and model (the speech model that wrote its text, e.g.
-    "speech:parakeet-ultra", or "whisper:large-v3" for a language the model in use doesn't cover).
+    "speech:parakeet-ultra", or "whisper:large-v3" for a language the model in use doesn't cover); a
+    track reused from a result cached before that version has model null, tracks is left out when no
+    track has a model, and a track whose result has no language is not listed.
     Where a safe cut time still sits inside sound (no silence within reach,
     or a neighbouring line in the way), the line has the flag unsafe_cut_start or unsafe_cut_end:
     a cut at that end chops a sound. Lines edited by hand, added lines and older or imported
@@ -1143,7 +1150,8 @@ def list_models(kind: str = "speech", installed_only: bool = False) -> dict:
     ("faster-whisper", "transcribe.cpp" or "phonon"), "languages" (the language codes it is offered
     for; null for a Whisper model: every language Whisper knows, or English only), "english_only",
     "needs_language" (it must be told the language) and "credit" (maker, licence and changes; null
-    for Whisper). Any downloaded speech model can be put in use with use_model.
+    for Whisper). Any downloaded speech model can be put in use with use_model, except the two CAMÕES
+    models, which are used automatically for European Portuguese (pt-PT).
 
     kind: "speech" (speech-to-text, default), "word-timing" (one per language, for word-level
     timing; about 40, mostly not downloaded) or "all".
@@ -1189,7 +1197,10 @@ def use_model(model_id: str) -> dict:
     Auto-detect checks the language with Whisper small (downloaded on first need), and a track in a
     language that model doesn't cover is written by Whisper large-v3; European Portuguese (pt-PT)
     always uses CAMÕES. get_progress names the model writing each track, and get_transcript lists
-    each track's model."""
+    each track's model. A model beside Whisper runs in a worker process that stays loaded after a
+    run, as a Whisper model does (status shows models_on_gpu.speech true while idle), until
+    release_gpu, pause, use_model or a track written by a Whisper model (CAMÕES, large-v3) ends it.
+    The two CAMÕES models can't be put in use: they are used automatically for pt-PT."""
     return _api("POST", f"/api/models/{urllib.parse.quote(model_id, safe='')}/use")
 
 
@@ -1426,9 +1437,10 @@ def status() -> dict:
     waiting for an answer, and busy_with lists them (kind, id, state; kind is "transcription",
     "label_track", "batch" or "benchmark"); models_on_gpu says whether the speech and word-timing
     models are loaded (speech is also true while a model beside Whisper is loaded in its worker
-    process); gpu_memory_mb is the GPU memory the server holds (its models, working memory and CUDA
-    context, plus that worker's while it runs; not the whole card), or null when it can't be read. A server that
-    doesn't answer that within 2 seconds gives running and url alone."""
+    process, which stays loaded while idle after a run, as a Whisper model does; see use_model);
+    gpu_memory_mb is the GPU memory the server holds (its models, working memory and CUDA context,
+    plus that worker's while it is loaded; not the whole card), or null when it can't be read. A
+    server that doesn't answer that within 2 seconds gives running and url alone."""
     out = {"running": _up(), "url": BASE}
     if out["running"]:
         try:
