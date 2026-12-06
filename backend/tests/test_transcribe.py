@@ -304,6 +304,13 @@ def test_choose_language_trusts_the_users_languages():
     assert transcribe.choose_language({"ja": 0.97, "en": 0.01}, ["en", "pt"]) == "ja"   # outside but sure
 
 
+def test_a_guess_outside_the_list_needs_60_percent():
+    assert transcribe.OUTSIDE_LIST_MIN == 0.6
+    assert transcribe.choose_language({"no": 0.59, "en": 0.40}, ["en", "pt"]) == "en"   # under: switched
+    assert transcribe.choose_language({"no": 0.60, "en": 0.39}, ["en", "pt"]) == "no"   # at the bar: kept
+    assert transcribe.choose_language({"no": 0.52, "en": 0.45}, ["en"]) == "en"         # the meeting line: now English
+
+
 def _auto_detect(monkeypatch, tmp_path, probs, installed=()):
     """transcribe_track with every model stubbed; returns what was downloaded, aligned, dropped."""
     ms = transcribe.modelstore

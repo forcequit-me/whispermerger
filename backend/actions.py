@@ -1245,20 +1245,24 @@ def _numbered(answer: dict) -> dict:
 
 def run_benchmark(wait: bool = False, recording: Optional[str] = None, text: Optional[str] = None,
                   text_file: Optional[str] = None, language: Optional[str] = None, track: int = 1) -> dict:
-    """Time every downloaded speech model on this machine: each loads onto the GPU from unloaded
-    and transcribes the built-in English test (the recording that ships with the app, or else a sentence spoken by a
+    """Time every downloaded speech model on this machine, Whisper models and the models beside
+    Whisper: each loads from unloaded and transcribes the built-in English test (the recording that ships with the app, or else a sentence spoken by a
     Windows voice; a European Portuguese sentence too, when a model and a voice for it are
     installed) and, when there is one, a recording of your own. It uses the GPU, so it waits for a
-    running transcription first. Every run that timed a model is kept in the history (list_benchmarks).
+    running transcription first. Whisper models run first, then the models beside Whisper in the
+    Models list's order; when the recording has no language, the Whisper model that detects it goes
+    first. A model the graphics card has no room for is not timed (get_benchmark's "skipped" and
+    "notes" say so) and the run goes on; any other error stops it. Every run that timed a model is
+    kept in the history (list_benchmarks).
 
     wait: wait until it's done and return the results (get_benchmark's answer: per test and model,
-    load_s, gpu_mb, transcribe_s, speed_x, wer and heard). A run that is canceled or fails meanwhile
+    device, load_s, gpu_mb, transcribe_s, speed_x, wer and heard). A run that is canceled or fails meanwhile
     is an error (exit code 1 on the command line) that gives its job id: get_benchmark then has
     the models timed before it stopped.
     recording: the path of a recording of your own to test as well, this run only (set_benchmark_recording remembers one for every run). Without it, the remembered one is tested, if any; one that is no longer there is left out and the results' notes say so.
     text: exactly what is said in the recording.
     text_file: a UTF-8 text file holding exactly what is said in it, instead of text.
-    language: the recording's language code, such as en or pt-PT (default: detect it, once per run). English-only models are left out for another language.
+    language: the recording's language code, such as en or pt-PT (default: detect it, once per run, with a Whisper model that is neither English-only nor made for one language, such as CAMÕES; without one, it counts as English). English-only models, and models beside Whisper that don't list the language, are left out for another language.
     track: which of the recording's audio tracks to use, numbered from 1.
     Returns {job_id} at once otherwise; follow it with get_progress, then read get_benchmark."""
     if recording is None and (text is not None or text_file is not None or language is not None or track != 1):
@@ -1279,16 +1283,24 @@ def run_benchmark(wait: bool = False, recording: Optional[str] = None, text: Opt
 def get_benchmark(job_id: str) -> dict:
     """Results of a Benchmark run: one started with run_benchmark, or one in the history by its id
     (list_benchmarks), also after a restart. Complete once "status" is done; when it is "canceled"
-    or "error" (failed), the models timed before the run stopped. For each test and model: load_s
-    (seconds to read the model's weights onto the GPU and set up its voice detection; a model the server hasn't loaded since it
+    or "error" (failed), the models timed before the run stopped. For each test and model: model
+    (a Whisper model's short name, such as large-v3, or a model beside Whisper as speech:<key>, such
+    as speech:parakeet-ultra), device ("gpu", or "processor" for a model that runs on the processor,
+    Phonon-2.5; rows kept before 2026-12-06 have none and ran on the GPU), load_s
+    (seconds to read the model's weights onto the GPU, or into the processor's memory for Phonon-2.5, and set up its voice detection; a model the server hasn't loaded since it
     started is first set up untimed, so runs in the history from before 2026-12-03 may show longer
-    loads, which included that set-up), gpu_mb (graphics memory the model used, in MB of 1,000,000
-    bytes: how far the graphics memory of the server process, which runs the model, rose above its
-    level just before the model loaded, at its peak while it loaded and ran all its tests, so a
+    loads, which included that set-up; a model beside Whisper runs in a worker process of its own,
+    whose start, about half a second, is left out: its load_s is the model loaded into the running
+    worker plus the voice detection set up, and it then gets an untimed warm-up on the first 30 s of
+    its first test, because the graphics engine it uses prepares its programs on a model's first
+    call; Phonon-2.5, on the processor, gets the same untimed call), gpu_mb (graphics memory the model used, in MB of 1,000,000
+    bytes: how far the graphics memory of the process that runs the model (the server for a Whisper
+    model, the worker process for a model beside Whisper) rose above its level just before the model loaded, at its peak while it loaded and ran all its tests, so a
     model's rows share one figure; read from Windows' "GPU Process Memory" counter, so other programs'
     memory never counts; runs kept before this change, on 2026-12-05, read the whole card's used memory
     instead, which counted other programs once the card was nearly full, so their figures are not
-    directly comparable; null for runs kept before 2026-12-05), transcribe_s, speed_x (times faster than real time), wer (word
+    directly comparable; null for runs kept before 2026-12-05, for a model on the processor, and when the memory can't be
+    read: no CUDA card for a Whisper model, or Windows' counter can't be read), transcribe_s (the voice detection included), speed_x (times faster than real time), wer (word
     error rate: the words substituted, left out or added, divided by the words said; 0 is perfect,
     and it can go above 1) and heard (the text it wrote). Capitals and punctuation never count as
     errors; in English, numbers written as words or digits, contractions ("won't", "will not"),
@@ -1296,7 +1308,10 @@ def get_benchmark(job_id: str) -> dict:
     and American spellings do. "tests" says what each test was (its text, language, and source:
     "recording" or "voice" for the built-in test, "own" for your recording, with its file, path and
     track, whether the language was detected and how sure, and the models left out). "expected" is
-    what was said in each, "notes" anything to know (a recording that was left out), "date" when the
+    what was said in each, "notes" anything to know (a recording that was left out, a model not timed), "skipped" the
+    models the graphics card had no room for, which the run went on without (each {model, error},
+    the error being the message, such as "needs about X GB free on the graphics card, Y GB is free";
+    runs kept before 2026-12-06 list none), "date" when the
     run started and "elapsed_s" how long it took. Within each test the fewest word errors come
     first, and among equal ones the fastest."""
     return _api("GET", f"/api/benchmark/{job_id}")
@@ -1350,7 +1365,7 @@ def clear_benchmark_recording() -> dict:
 
 def set_my_languages(languages: list[str] = []) -> dict:
     """Set "Languages I use": the languages your recordings are in (list_models shows the current
-    list). Auto-detect accepts a guess among them; a guess outside them must be at least 50% sure,
+    list). Auto-detect accepts a guess among them; a guess outside them must be at least 60% sure,
     and a word-timing download over 1.5 GB for a language outside them makes the run stop and ask.
 
     languages: language codes such as en,pt; this replaces the whole list, and leaving it out empties it (no restriction)."""

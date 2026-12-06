@@ -38,7 +38,7 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   and the JSON export keeps it per track (`languages`). A **Language** dropdown (in
   Batch, Transcribe & Merge and Label Track) can force a specific language, which skips detection.
   **Languages I use** (Models tab, empty by default) is the list of languages your recordings are
-  in: a guess among them is accepted, and a guess outside them has to be at least 50% sure,
+  in: a guess among them is accepted, and a guess outside them has to be at least 60% sure,
   otherwise the closest of yours is used. Auto-detect never starts a big download on its own: when
   it lands on a language outside that list whose word-timing model is over 1.5 GB and not on disk
   (most are about 1.3 GB and download without asking; the Norwegian ones are 3.9 GB),
@@ -376,15 +376,23 @@ A reload opens the tab you were on (only the tab: recordings, transcripts and ru
   check. Cancel ends the worker
   only when the track being canceled was using it; a run canceled while it waits for its turn or
   between tracks leaves it loaded. A European Portuguese track is cached under CAMÕES, not the
-  model in use. **Benchmark**, on its own tab, times each downloaded model on this machine (load and
+  model in use. **Benchmark**, on its own tab, times each downloaded model on this machine, Whisper
+  models and the models beside Whisper (load and
   transcription speed) and scores its **Word errors**: the words it got wrong, left out or added, as
-  a share of the words said (word error rate; lower is better). **Load** is the time to read the
-  model's weights onto the GPU and set up its voice detection. A model the server hasn't loaded since it started is first set up
+  a share of the words said (word error rate; lower is better). Whisper models run first, then the
+  models beside Whisper in the Models page's order; when your own recording has no language set, the
+  Whisper model that detects it goes first. **Load** is the time to read the model's weights onto
+  the GPU (into the processor's memory for Phonon-2.5) and set up its voice detection. A model the server hasn't loaded since it started is first set up
   untimed, so the first Benchmark after a start takes longer in all, but its Load figures compare
   with every later run. Runs in the History from before 2026-12-03 may show longer Load figures,
-  because those included the set-up. **GPU memory** is the graphics memory the model used: the
-  most the graphics memory of the server process, which runs the model, rose above its level just
-  before the model loaded, while the model loaded and ran all its tests (one figure per model, the
+  because those included the set-up. A model beside Whisper runs in a worker process of its own:
+  the worker's start (about half a second) is left out, so its Load is the model loaded into the
+  running worker plus its voice detection set up. Before it is timed, it transcribes the first 30 s
+  of its first test once, untimed, because the graphics engine those models use prepares its
+  programs on a model's first call; Phonon-2.5, on the processor, gets the same untimed call. Its **Transcribe** time includes the voice detection, as a
+  Whisper model's does. **GPU memory** is the graphics memory the model used: the
+  most the graphics memory of the process that runs the model (the server for a Whisper model, the
+  worker for a model beside Whisper) rose above its level just before the model loaded, while the model loaded and ran all its tests (one figure per model, the
   same on each of its rows). It comes from Windows' "GPU Process Memory" counter for that process, so
   other programs' graphics memory never counts. It is read 50 times a second, and a rise shorter than
   20 ms can be missed. Runs kept before this change on 2026-12-05 read the whole card's used memory
@@ -394,20 +402,31 @@ A reload opens the tab you were on (only the tab: recordings, transcripts and ru
   voice detection only (a full transcription also loads word timing and speaker models), and a model
   reads lower when the app lowers its batch size because graphics memory is short. Runs in the History
   from before 2026-12-05 show a dash there. `get-benchmark` gives it per test and model as `gpu_mb`,
-  in MB (1,000,000 bytes) beside `load_s`; it is null for those older runs. The built-in English test is the
+  in MB (1,000,000 bytes) beside `load_s`; it is null for those older runs, and when the memory
+  can't be read (no CUDA card for a Whisper model, or Windows' counter can't be read). Phonon-2.5 runs on the
+  processor: its GPU memory cell says "processor" (its tooltip: "This model runs on the processor
+  and uses no graphics memory."), and `get-benchmark` gives `device: "processor"`
+  and `gpu_mb` null (`device` is `"gpu"` for every other model). The built-in English test is the
   recording in `backend/app/benchmark_recording/` when one is there, else a sentence read by a
   Windows voice; European Portuguese runs too when CAMÕES is downloaded and a pt-PT voice is
   installed. **Also test on your own recording** adds a recording of yours and the exact text of
   what is said in it: every downloaded model that suits its language is timed and scored on it too, as a second group in
-  the table. English-only models are left out for a recording in another language, CAMÕES runs only for a European Portuguese one, and Auto-detect
-  listens once per run. The recording, its track, language and text are remembered across
+  the table. English-only models are left out for a recording in another language, a model beside
+  Whisper runs only on a test in a language it lists (Granite Speech never on Portuguese), CAMÕES
+  runs only for a European Portuguese one, and Auto-detect listens once per run, with a Whisper
+  model that is neither English-only nor made for one language (CAMÕES); without one, the
+  recording counts as English. The recording, its track, language and text are remembered across
   restarts until **Remove**. Capitals and punctuation never count as errors. In English, numbers
   as words or digits, short forms ("won't", "will not"), titles, accents, "um", "uh" and "hmm" and
   text in brackets don't count either, but British and American spellings do. Every run that timed
   a model goes in the **History** (`backend/tmp/benchmark_history/`, which Clear cache leaves
   alone), where it can be shown again or removed. Each run there names the model with the fewest
   word errors; when several have that rate, it says how many and names the fastest of them ("17
-  models at 0.0% · fastest: Whisper tiny.en"). A canceled (or failed) Benchmark still shows,
+  models at 0.0% · fastest: Whisper tiny.en"). A model the graphics card has no room for (a model
+  beside Whisper refused with "needs about X GB free on the graphics card", or a Whisper model out
+  of memory) isn't timed: the run says so in a note above the table, `get-benchmark` lists it under
+  `skipped` with the message, and the run goes on with the next model. Any other error stops the
+  run. A canceled (or failed) Benchmark still shows,
   and keeps, the models it timed before it stopped. **Pause**, beside Cancel, stops a Benchmark once the model being timed is done
   ("Pausing…" until then) and frees the GPU; **Resume** goes on with the next model. A pause or
   resume from the command line shows on the tab too, and the tab picks up a Benchmark that is

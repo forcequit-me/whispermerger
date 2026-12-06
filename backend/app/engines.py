@@ -152,8 +152,11 @@ class EngineModel:
 
     # --- start and load -------------------------------------------------------------------------
 
-    def load(self, reserve_gb: float = ALIGN_RESERVE_GB) -> "EngineModel":
+    def load(self, reserve_gb: float = ALIGN_RESERVE_GB,
+             started: Optional[Callable[["EngineModel"], None]] = None) -> "EngineModel":
         """Fit the batch to the card's free memory, then start the worker and load the model.
+        `started(self)` is called once the worker is up (its pid known), just before the model loads:
+        the Benchmark times the load and reads the worker's memory from there.
         Raises EngineMemoryError (nothing started) when even the smallest batch doesn't fit, and
         EngineError when the model isn't downloaded or doesn't load."""
         self._reserve_gb = reserve_gb
@@ -174,6 +177,8 @@ class EngineModel:
             if self.on_gpu:
                 self._watcher = threading.Thread(target=self._watch, daemon=True)
                 self._watcher.start()
+            if started:
+                started(self)
             cache = str(modelstore.fermion_dir()) if self.engine == "phonon" else None
             ans = self._ask({"cmd": "load", "file": file, "cache": cache})
             if not ans.get("ok"):
@@ -346,9 +351,11 @@ _current_lock = threading.Lock()
 
 
 def load_model(key: str, file: Optional[str] = None, engine: Optional[str] = None,
-               reserve_gb: float = ALIGN_RESERVE_GB) -> EngineModel:
+               reserve_gb: float = ALIGN_RESERVE_GB,
+               started: Optional[Callable[[EngineModel], None]] = None) -> EngineModel:
     """The loaded model `key`: the running one if it is that model and its worker lives, else a new
-    worker, after the one before (any other model) has ended."""
+    worker, after the one before (any other model) has ended. `started`: see EngineModel.load (not
+    called when the running one is returned)."""
     global _current
     with _current_lock:
         if _current is not None and _current.key == key and _current.alive:
@@ -359,7 +366,7 @@ def load_model(key: str, file: Optional[str] = None, engine: Optional[str] = Non
         # Known from the start, so status counts the worker's memory while the model loads (seconds)
         model = _current = EngineModel(key, file, engine)
         try:
-            return model.load(reserve_gb)
+            return model.load(reserve_gb, started)
         except BaseException:
             _current = None
             raise
