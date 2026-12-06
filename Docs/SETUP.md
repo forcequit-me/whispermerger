@@ -24,7 +24,7 @@ fallback only (bottom of this doc).
 ## Install
 
 ```powershell
-cd C:\Users\plagi\Desktop\whispermerger
+cd path\to\whispermerger
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -U pip
