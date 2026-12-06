@@ -1365,7 +1365,7 @@ def clear_benchmark_recording() -> dict:
 
 def set_my_languages(languages: list[str] = []) -> dict:
     """Set "Languages I use": the languages your recordings are in (list_models shows the current
-    list). Auto-detect accepts a guess among them; a guess outside them must be at least 50% sure,
+    list). Auto-detect accepts a guess among them; a guess outside them must be at least 60% sure,
     and a word-timing download over 1.5 GB for a language outside them makes the run stop and ask.
 
     languages: language codes such as en,pt; this replaces the whole list, and leaving it out empties it (no restriction)."""

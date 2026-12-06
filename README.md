@@ -38,7 +38,7 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   and the JSON export keeps it per track (`languages`). A **Language** dropdown (in
   Batch, Transcribe & Merge and Label Track) can force a specific language, which skips detection.
   **Languages I use** (Models tab, empty by default) is the list of languages your recordings are
-  in: a guess among them is accepted, and a guess outside them has to be at least 50% sure,
+  in: a guess among them is accepted, and a guess outside them has to be at least 60% sure,
   otherwise the closest of yours is used. Auto-detect never starts a big download on its own: when
   it lands on a language outside that list whose word-timing model is over 1.5 GB and not on disk
   (most are about 1.3 GB and download without asking; the Norwegian ones are 3.9 GB),

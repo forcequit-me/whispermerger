@@ -476,8 +476,11 @@ DETECT_PROBE_S = 45                # audio searched for speech at each spot: the
                                    # whatever the file's length (2 s in all for a 2-hour file, 3080 Ti PC)
 DETECT_MIN_SPEECH_S = 5            # a spot with less speech than this doesn't vote
 # A guess outside the languages the user says they use (Models tab) must be at least this sure;
-# under it, the best-scoring language of theirs is used instead.
-OUTSIDE_LIST_MIN = 0.5
+# under it, the best-scoring language of theirs is used instead. 0.6, not 0.5 (2026-12-06): with
+# large-v3 on 164 FLEURS items outside the list, 0.6 kept 162, as 0.5 did, and fixed an English
+# meeting line called Norwegian at 52%; from 0.7 up, real Galician, Norwegian and Catalan speakers
+# start being switched to a listed language.
+OUTSIDE_LIST_MIN = 0.6
 # Auto-detect never downloads a word-timing model bigger than this for a language outside that
 # list on its own: the run stops and asks (see asking()). The usual ones are about 1.26 GB and
 # download without asking (at 1 GB nearly every language asked on first use); the unusually big
