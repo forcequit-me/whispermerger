@@ -357,13 +357,23 @@ A reload opens the tab you were on (only the tab: recordings, transcripts and ru
   CAMÕES (full or compressed) isn't chosen app-wide — it's used automatically for Portuguese
   (Portugal), whatever model is in use. With a model run by another engine in use, WhisperX's voice
   detection still cuts the track into pieces and wav2vec2 still times the words; only the text comes
-  from that model. Auto-detect then checks the language with Whisper small (a 486 MB download on first
-  need, kept loaded during the run), and an English-only model assumes English. A track in a language
-  that model doesn't cover is written by Whisper large-v3, and the track's progress line says so
-  ("Cohere Transcribe doesn't cover Swedish: using Whisper large-v3"); otherwise the line names the
-  model writing it. Granite Speech's list leaves out Portuguese. That model's worker process never
-  shares the graphics card with CAMÕES or large-v3: it is ended before either loads, and they are
-  unloaded before it starts again. Pause, Cancel and releasing the GPU end it too. **Benchmark**, on its own tab, times each downloaded model on this machine (load and
+  from that model. Auto-detect then checks the language with Whisper small, and an English-only model
+  assumes English. Whisper small is a 486 MB download on the first Auto-detect, so that run waits for
+  it, with the download on its progress line. One Whisper model is loaded at a time: a CAMÕES or
+  large-v3 track in the run replaces Whisper small, and the next Auto-detect track loads it again.
+  A track in a language that model doesn't cover is written by Whisper large-v3, and the track's
+  progress line says so ("Cohere Transcribe doesn't cover Swedish: using Whisper large-v3");
+  otherwise the line names the model writing it. With an English-only model, that is every track
+  set to another language. If large-v3 isn't on disk, the first such track downloads it first (about
+  3 GB). Granite Speech's list leaves out Portuguese. That model's worker process never shares the
+  graphics card with CAMÕES or large-v3: it is ended before either loads, and they are unloaded
+  before it starts again. After a run, the worker and Whisper small stay loaded, as a Whisper model
+  in use does (`status` shows `speech` true while idle), until Pause, **Use** on another model,
+  releasing the GPU, or the server stopping; a track written by CAMÕES or large-v3 also ends the
+  worker and replaces Whisper small. Cancel ends the worker
+  only when the track being canceled was using it; a run canceled while it waits for its turn or
+  between tracks leaves it loaded. A European Portuguese track is cached under CAMÕES, not the
+  model in use. **Benchmark**, on its own tab, times each downloaded model on this machine (load and
   transcription speed) and scores its **Word errors**: the words it got wrong, left out or added, as
   a share of the words said (word error rate; lower is better). **Load** is the time to read the
   model's weights onto the GPU and set up its voice detection. A model the server hasn't loaded since it started is first set up
@@ -492,7 +502,9 @@ start of the hour the first line is in) for where its times count from. `get-tra
 the start it used in `timeline_start`. Other files ignore both. For a job, a batch result or a
 `.json` made since 2026-12-06, `get-transcript` also lists `tracks`: each track's `speaker`,
 `language` and `model`, the speech model that wrote its text (`speech:parakeet-ultra`, or
-`whisper:large-v3` for a language the model in use doesn't cover). `export` never writes over the file it is reading;
+`whisper:large-v3` for a language the model in use doesn't cover). A track reused from a result
+cached before that version has `model` null; when no track has one, `tracks` is left out. A track
+whose result has no language is not listed. `export` never writes over the file it is reading;
 give another `--out` folder or `--filename`. Its files are written by the server, as the page's
 Export into a folder is, so they are the same bytes; unlike the page, `export` makes a missing
 `--out` folder and writes over a file of the same name. With no `--out` it writes beside the
