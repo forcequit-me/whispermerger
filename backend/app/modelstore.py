@@ -139,7 +139,8 @@ ENGINE_MODELS = {
                        file="phonon-2.5.fsq", revision="2af4bb8ccceb66a8ce06c4081bb968f1802c1e58", size_mb=156,
                        languages=_EU25, needs_language=False, accuracy="very good", speed="medium",
                        maker="Fermion Research, from NVIDIA Parakeet", licence=_CC_BY[0], licence_url=_CC_BY[1],
-                       credit=f"Fermion Research, from NVIDIA Parakeet · {_CC_BY[0]} · compressed by Fermion Research",
+                       credit=(f"Fermion Research, from NVIDIA Parakeet · {_CC_BY[0]} · "
+                               "re-trained for 25 languages and compressed by Fermion Research"),
                        device="processor",
                        # the package's own names for it: profile key, and the folder it unpacks to
                        profile="five-value-25", unpack_dir="model_phonon25_f25x1_48k_int6"),

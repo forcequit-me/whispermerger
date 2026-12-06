@@ -6231,6 +6231,56 @@ kept 162 in their own language, as 50% did, and fixed an English meeting line ca
 language. README and the `set_my_languages` description (CLI help, MCP) say 60%. Test: 0.59 is
 switched to the best listed language, 0.60 is kept.
 
+## The 12 speech models beside Whisper: build closed (2026-12-06)
+
+The plan's pieces A to G are on main. What is in:
+
+- **Catalogue and downloads (A, B):** 12 models in `modelstore.ENGINE_MODELS`, each one file at a
+  pinned revision (11 GGUF files from handy-computer, Phonon-2.5 through `fermion-research`), about
+  23.5 GB together. Download, Cancel, Resume, Remove and Download all work as for Whisper, from the
+  page, the CLI and MCP.
+- **Engine worker (C):** one process per model, ended on every model change and unload; batch
+  fitting from measured peaks and the card's free memory, the memory refusal message, and the spill
+  watch.
+- **Runs (D):** Use on any of them; voice detection and word timing stay with WhisperX; Auto-detect
+  checks with Whisper large-v3; a language the model doesn't cover goes to large-v3; `pt-PT` always
+  to CAMÕES; Granite without Portuguese; Canary 180M Flash for en, de, es, fr only; each track's
+  `model` in its result and in `get_transcript`.
+- **Models page (E):** two "Other engines" groups with languages and credits, and the warning-colour
+  notes in the language dropdowns and under Languages I use.
+- **Benchmark (F):** every downloaded speech model timed, `device`, the worker's own `gpu_mb`, a model
+  the card has no room for noted and skipped.
+- **The 60% bar** for a guess outside Languages I use (separate change, above).
+- **Documents (G):** README section "Speech models beside Whisper" with the model table, the language
+  rules, graphics memory, Benchmark coverage and a "Model credits" table; the scattered paragraph
+  under Models in "Using it" moved into it. `Docs/SETUP.md` gains the install step
+  `pip install --no-deps -r backend/requirements-phonon.txt` and why transformers stays at 4.x.
+
+**Licences checked** against each model's own Hugging Face page (and the NVIDIA Open Model License
+text, version of 24 October 2025): all 12 match the catalogue's `licence` and `licence_url`. Phonon-2.5's
+own `NOTICE` says its weights were "re-trained for speech in 25 languages and compressed by Fermion
+Research", so its credit line now reads "re-trained for 25 languages and compressed by Fermion
+Research" (was "compressed by Fermion Research"); `test_speech_models.py` checks it. The app
+downloads the models and doesn't redistribute them, so the NVIDIA licence's notice duty (a copy of
+the agreement and "Licensed by NVIDIA Corporation under the NVIDIA Open Model License") applies to
+the publisher of the files; the README carries that line anyway.
+
+Whole suite after merging main: 864 pass, exit code 0.
+
+**Still not checked:**
+- A true cold start after a reboot (empty file and shader caches).
+- Batch fitting with LM Studio itself holding graphics memory (a PyTorch process stood in; LM Studio
+  was closed or had no model loaded in every run).
+- Batch sizes 2 to 7 for most models (a track's last group can be any of them; only Qwen3-ASR 1.7B
+  at 2 was seen).
+- The European Portuguese Benchmark test with models beside Whisper (no CAMÕES in the test cache).
+- Ingest's question and answer path (a run that stops to ask about a big word-timing download) with
+  a model beside Whisper in use.
+- The 60% bar and the large-v3 language check on long real recordings (checked on public test
+  pieces only).
+- On the card, eight of the 12 models inside a full transcription (all 12 ran in the worker on their
+  own, piece C) and nine in a Benchmark.
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.
