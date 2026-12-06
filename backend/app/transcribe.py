@@ -128,7 +128,30 @@ def _allow_full_torch_load() -> None:
         return _orig(*args, **kwargs)
 
     torch.load = _full_load
+    _guard_lazy_modules()
     _torch_load_patched = True
+
+
+def _guard_lazy_modules() -> None:
+    """Loading a checkpoint, Lightning calls inspect.stack(), and inspect reads __file__ on every
+    module the first time a frame's file is new to it. speechbrain (imported by pyannote) puts lazy
+    modules in sys.modules that import on that read, and one needs k2, which isn't installed: "Lazy
+    import of LazyModule(... speechbrain.integrations.k2_fsa ...) failed". speechbrain means them to
+    look absent to inspect, but its check expects "/inspect.py" and Windows paths use "\\". A second
+    voice-detection model (for a model beside Whisper, see _load_vad) made the first Whisper load
+    after it hit this on a 2026-12-06 card run. So a lazy module not imported yet has no __file__."""
+    try:
+        from speechbrain.utils.importutils import LazyModule
+    except Exception:                      # no speechbrain: nothing to guard
+        return
+    original = LazyModule.__getattr__
+
+    def getattr_(self, attr):
+        if attr == "__file__" and self.lazy_module is None:
+            raise AttributeError(attr)
+        return original(self, attr)
+
+    LazyModule.__getattr__ = getattr_
 
 
 # CTranslate2 keeps a model's VRAM after Python lets go of it, until unload_model() is called. So
@@ -606,18 +629,13 @@ def _align_reserve_gb() -> float:
 
 def _engine_text(key: str, audio, language: str, device: str) -> dict:
     """The track's text from model `key` beside Whisper, in WhisperX's shape. Any Whisper model but
-    the language checker is unloaded before the worker starts, so the two never share the card. A
-    run that stops part-way (a cancel, an error) ends the worker, which frees all of its memory."""
+    the language checker is unloaded before the worker starts, so the two never share the card."""
     from . import engines
     _drop_whisper_except(DETECT_MODEL)
     modelstore.ensure(modelstore.speech_entry(key))   # downloads visibly if missing
-    try:
-        model = engines.load_model(key, reserve_gb=_align_reserve_gb())
-        pieces = _cut_pieces(audio, device)
-        result = model.transcribe(pieces, language, progress=getattr(_chunk, "fn", None))
-    except BaseException:
-        engines.unload()
-        raise
+    model = engines.load_model(key, reserve_gb=_align_reserve_gb())
+    pieces = _cut_pieces(audio, device)
+    result = model.transcribe(pieces, language, progress=getattr(_chunk, "fn", None))
     if result.get("engine_errors"):
         print(f"[engine] {key}: {len(result['engine_errors'])} piece(s) cut short, their text kept as far "
               "as it got", flush=True)
@@ -837,6 +855,7 @@ def transcribe_track(
     _chunk.fresh = cache_tally()[1] + 1
 
     audio = model = align_model = metadata = None
+    ran_engine = False
     try:
         audio = whisperx.load_audio(str(audio_path))
         confidence = None
@@ -873,6 +892,7 @@ def transcribe_track(
             whisper_lang = modelstore.LANGUAGE_VARIANTS.get(language, language)
             two_pass = False
             if text_model.startswith("speech:"):
+                ran_engine = True
                 result = _engine_text(text_model.partition(":")[2], audio, whisper_lang, device)
             else:
                 model_name = text_model.partition(":")[2]
@@ -938,6 +958,14 @@ def transcribe_track(
             if cache:
                 cache.put(key, output)
             return output
+    except BaseException:
+        # A track that stops part-way after using the worker (Cancel, during the text or the word
+        # timing after it, or an error) ends it, which frees all of its memory. A run canceled while
+        # it waited for its turn never used it: the worker then belongs to the run that has the turn.
+        if ran_engine:
+            from . import engines
+            engines.unload()
+        raise
     finally:
         # This call's frame can outlive it: a library that failed an optional import keeps that
         # error, and with it the whole stack that first imported the library, which is whichever
