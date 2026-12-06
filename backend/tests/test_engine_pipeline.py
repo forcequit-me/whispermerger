@@ -30,9 +30,9 @@ REV = ms.ENGINE_MODELS["parakeet-ultra"]["revision"]
     ("whisper:large-v3", "pt-BR", {"model": "whisper:large-v3", "note": None}),
     ("whisper:large-v3", "pt-PT", {"model": "whisper:camoes", "note": None}),
     ("whisper:small.en", "de", {"model": "whisper:small.en", "note": None}),  # refused later, as before
-    # a model beside Whisper: Whisper small checks the language
-    ("speech:parakeet-ultra", None, {"detect": "small"}),
-    ("speech:phonon-2.5", None, {"detect": "small"}),
+    # a model beside Whisper: Whisper large-v3 checks the language
+    ("speech:parakeet-ultra", None, {"detect": "large-v3"}),
+    ("speech:phonon-2.5", None, {"detect": "large-v3"}),
     ("speech:canary-qwen-2.5b", None, {"language": "en"}),                    # English only: assumed
     ("speech:parakeet-unified-en-0.6b", None, {"language": "en"}),
     # a language it lists: it writes the text, and the line names it
@@ -84,9 +84,10 @@ class _Loader:
     """Stands in for transcribe._load_model: one Whisper model at a time, each load and drop logged."""
 
     def __init__(self, events):
-        self.events, self.size = events, 0
+        self.events, self.size, self.calls = events, 0, []
 
     def __call__(self, name, *a):
+        self.calls.append((name, *a))
         if transcribe._whisper_name != name:
             self.events.append(f"load {name}")
         transcribe._whisper_name, self.size = name, 1
@@ -151,7 +152,7 @@ def _track(tmp_path, notes=None, **kw):
         return transcribe.transcribe_track(tmp_path / "x.wav", **kw)
 
 
-def test_engine_model_writes_the_text_and_small_checks_the_language(rig, tmp_path):
+def test_engine_model_writes_the_text_and_large_v3_checks_the_language(rig, tmp_path):
     notes = []
     out = _track(tmp_path, notes)
     assert out["model"] == "speech:parakeet-ultra" and out["language"] == "en"
@@ -160,13 +161,18 @@ def test_engine_model_writes_the_text_and_small_checks_the_language(rig, tmp_pat
     assert [(s["start"], s["end"], s["text"]) for s in out["segments"]] == [
         (0.0, 1.0, "standin-a.gguf 16000 en"), (1.5, 2.0, "standin-a.gguf 8000 en")]
     assert notes == ["English 90%", "Parakeet Ultra"]
-    assert rig.events == ["ensure whisper:small", "load small", "ensure speech:parakeet-ultra",
-                          "start worker parakeet-ultra"]
+    # the checker is downloaded if missing, and off the card before the worker starts
+    assert rig.events == ["ensure whisper:large-v3", "load large-v3", "drop large-v3",
+                          "ensure speech:parakeet-ultra", "start worker parakeet-ultra"]
     assert transcribe.models_on_gpu()["speech"] and engines.loaded() is not None
 
-    rig.events.clear()                                     # the next track: both stay loaded
+    rig.events.clear()                                     # a language set: no check, the worker stays
     _track(tmp_path, language="es")
     assert rig.events == ["ensure speech:parakeet-ultra"]
+    rig.events.clear()                                     # Auto-detect again: the worker ends first
+    _track(tmp_path)
+    assert rig.events == ["end worker", "ensure whisper:large-v3", "load large-v3", "drop large-v3",
+                          "ensure speech:parakeet-ultra", "start worker parakeet-ultra"]
 
 
 def test_english_only_engine_model_assumes_english(rig, tmp_path):
@@ -202,11 +208,11 @@ def test_european_portuguese_uses_camoes_whatever_is_in_use(rig, tmp_path):
 
 def test_the_worker_and_other_whisper_models_never_share_the_card(rig, tmp_path):
     """English, then pt-PT, then a language the model doesn't cover, then English: the worker ends
-    before CAMÕES or large-v3 loads, and they are unloaded before the worker starts again. Only
-    Whisper small, the language checker, stays beside the worker."""
+    before CAMÕES or large-v3 loads, and they are unloaded before the worker starts again. The
+    language checker, large-v3, is no exception."""
     seen = lambda: [e for e in rig.events if not e.startswith("ensure")]
     _track(tmp_path)                                         # English, Auto-detect
-    assert seen() == ["load small", "start worker parakeet-ultra"]
+    assert seen() == ["load large-v3", "drop large-v3", "start worker parakeet-ultra"]
     rig.events.clear()
     _track(tmp_path, language="pt-PT")
     assert seen() == ["end worker", "load camoes"]
@@ -218,8 +224,22 @@ def test_the_worker_and_other_whisper_models_never_share_the_card(rig, tmp_path)
     assert seen() == ["drop large-v3", "start worker parakeet-ultra"]
     assert out["model"] == "speech:parakeet-ultra"
     rig.events.clear()
-    _track(tmp_path)                                         # Auto-detect: small loads beside the worker
-    assert seen() == ["load small"]
+    _track(tmp_path)                                         # Auto-detect: the checker never sits beside the worker
+    assert seen() == ["end worker", "load large-v3", "drop large-v3", "start worker parakeet-ultra"]
+
+
+def test_a_fallback_track_reuses_the_loaded_checker(rig, tmp_path):
+    """Auto-detect finds a language the model in use doesn't cover: large-v3, loaded for the check,
+    writes the text without loading again (the same _load_model arguments, so the same cached model)."""
+    ms.set_active_speech("speech:granite-4.1-2b")
+    rig.probs.clear()
+    rig.probs["pt"] = 0.97
+    notes = []
+    out = _track(tmp_path, notes)
+    assert out["model"] == "whisper:large-v3" and out["language"] == "pt"
+    assert notes == ["Portuguese 97%", "Granite Speech 4.1 2B doesn't cover Portuguese: using Whisper large-v3"]
+    assert [e for e in rig.events if not e.startswith("ensure")] == ["load large-v3"]
+    assert len(rig.loader.calls) == 2 and rig.loader.calls[0] == rig.loader.calls[1]
 
 
 def test_whisper_in_use_ends_a_worker_left_running(rig, tmp_path):

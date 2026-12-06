@@ -6066,6 +6066,34 @@ Whole suite after merging main: 843 pass, exit code 0.
 Spanish file Galician); batch fitting with LM Studio holding memory (it was closed); Phonon-2.5,
 Canary-Qwen and the other models not named above inside a full transcription.
 
+## Auto-detect checks the language with Whisper large-v3 beside a speech model (2026-12-06)
+
+With a model beside Whisper in use, Auto-detect now checks each track's language with Whisper
+large-v3 instead of Whisper small (owner's decision, 2026-12-06). A tryout on public audio (163
+pieces; `wm-tryout/results-detect/RESULTS.md`) found Whisper small called 17 of 43 Spanish
+VoxPopuli pieces Galician and 1 Catalan, and 11 of 40 four-piece Spanish tracks Galician, including
+pieces 000 to 003, very likely the track behind the Galician result in the section above. large-v3
+got every Spanish, French, German and Portuguese piece right.
+
+**What changed.** `transcribe.DETECT_MODEL` is now `FALLBACK_MODEL` (`large-v3`). A missing large-v3
+downloads on first need with the usual progress line (about 3 GB), with no question first, as any
+missing Whisper model in use does. The 50% rule for a guess outside "Languages I use"
+(`OUTSIDE_LIST_MIN`) is unchanged.
+
+**Memory.** large-v3 holds about 3.9 GB, too much to keep beside the engine worker, so the two never
+share the card: the worker is ended before the checker loads, and `_engine_text` unloads every
+Whisper model, the checker included, before the worker starts (`_drop_whisper_except` became
+`_drop_whisper`). Each Auto-detect track with such a model in use therefore loads large-v3 for the
+check (about 14 s) and frees it before the model starts; the next Auto-detect track ends the worker
+and loads large-v3 again. A track with a language set skips the check and keeps the worker. When the
+check finds a language the model in use doesn't cover, large-v3 writes the text on the model already
+loaded for the check: `_load_model` gets the same arguments and returns its cached model. After a
+run, the worker stays loaded as before, unless the last track was written by a Whisper model.
+
+**Checked.** `test_engine_pipeline.py` (47 tests): the checker is large-v3, downloaded if missing and
+unloaded before the worker starts; a worker left by the previous track ends before the check; a
+track with a language set keeps the worker; a fallback track after Auto-detect loads large-v3 once.
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.
