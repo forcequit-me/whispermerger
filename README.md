@@ -361,9 +361,9 @@ A reload opens the tab you were on (only the tab: recordings, transcripts and ru
   need, kept loaded during the run), and an English-only model assumes English. A track in a language
   that model doesn't cover is written by Whisper large-v3, and the track's progress line says so
   ("Cohere Transcribe doesn't cover Swedish: using Whisper large-v3"); otherwise the line names the
-  model writing it. Granite Speech's list leaves out Portuguese. The two never share the graphics
-  card: the other engine's worker process is ended before CAMÕES or large-v3 loads, and they are
-  unloaded before it starts again; Pause, Cancel and releasing the GPU end it too. **Benchmark**, on its own tab, times each downloaded model on this machine (load and
+  model writing it. Granite Speech's list leaves out Portuguese. That model's worker process never
+  shares the graphics card with CAMÕES or large-v3: it is ended before either loads, and they are
+  unloaded before it starts again. Pause, Cancel and releasing the GPU end it too. **Benchmark**, on its own tab, times each downloaded model on this machine (load and
   transcription speed) and scores its **Word errors**: the words it got wrong, left out or added, as
   a share of the words said (word error rate; lower is better). **Load** is the time to read the
   model's weights onto the GPU and set up its voice detection. A model the server hasn't loaded since it started is first set up
@@ -490,7 +490,7 @@ any number above 0, default 30) for the frames at the end of its times, and `--t
 (`timeline_start`: a timecode such as `01:00:00:00`, not later than the first line; default the
 start of the hour the first line is in) for where its times count from. `get-transcript` names
 the start it used in `timeline_start`. Other files ignore both. For a job, a batch result or a
-`.json` made since 2026-12-05, `get-transcript` also lists `tracks`: each track's `speaker`,
+`.json` made since 2026-12-06, `get-transcript` also lists `tracks`: each track's `speaker`,
 `language` and `model`, the speech model that wrote its text (`speech:parakeet-ultra`, or
 `whisper:large-v3` for a language the model in use doesn't cover). `export` never writes over the file it is reading;
 give another `--out` folder or `--filename`. Its files are written by the server, as the page's
@@ -580,7 +580,7 @@ another engine is loaded) and `gpu_memory_mb`, the GPU memory the server process
 (models, working memory and its CUDA context), plus what that engine's worker process holds while it
 runs (not the whole card; `null` when Windows can't tell). A server that doesn't answer that within 2 seconds gives
 `running` and `url` alone. `release-gpu` unloads the models of an idle server and hands their
-memory back (and ends another engine's worker process); the server stays up and the next run loads them again by itself, about 4 seconds
+memory back (and ends the worker process of a model run by another engine); the server stays up and the next run loads them again by itself, about 4 seconds
 more on a 12 GB card with large-v3 and English word timing. About 0.3 GB stays with the server
 until it stops (`shutdown` frees everything). It is refused while anything is in progress, with
 what is in the way (`a batch is paused; nothing was released: cancel it or let it finish first`),
