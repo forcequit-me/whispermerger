@@ -6094,6 +6094,28 @@ run, the worker stays loaded as before, unless the last track was written by a W
 unloaded before the worker starts; a worker left by the previous track ends before the check; a
 track with a language set keeps the worker; a fallback track after Auto-detect loads large-v3 once.
 
+On the card (RTX 3080 Ti, desktop programs holding about 1.26 GB; LM Studio open with no model
+loaded, and its memory did not rise during the run), a test server with its own model cache, Parakeet
+Ultra in use, Auto-detect, no "Languages I use": a two-track file built from public es-voxpopuli
+pieces (track 1: pieces 000 to 003, the ones Whisper small called Galician; track 2: 004 to 007;
+each joined with 2 s of silence). Both tracks came out Spanish (55% and 93%) and were written by
+Parakeet Ultra, in 27 s. Memory read every 0.3 s (server's and worker's own counters, whole card
+from nvidia-smi):
+
+| Moment | Server | Worker | Card |
+|---|---:|---:|---:|
+| Before the run | 0 | 0 | 1,260 |
+| Track 1, large-v3 loaded for the check | 4,068 | 0 | 5,298 |
+| Track 1, large-v3 unloaded, before the worker starts | 312 | 0 | 1,511 |
+| Track 1, worker writing the text | 712 | 1,122 | 3,017 |
+| Track 2, worker ended before the check | 720 | 0 | 1,904 |
+| Track 2, large-v3 loaded for the check (word-timing model still loaded) | 4,522 | 0 | 5,712 |
+| Track 2, large-v3 unloaded, before the worker starts | 720 | 0 | 1,910 |
+| After the run (worker and word-timing model stay loaded) | 720 | 780 | 2,689 |
+
+large-v3 and the worker never held memory at the same time. Track 1 at 55% is less sure than
+large-v3's usual guesses; it is above the 50% rule for a guess outside "Languages I use".
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.
