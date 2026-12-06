@@ -290,6 +290,7 @@ def test_list_models_shape_keeps_ingests_fields(api, monkeypatch):
     assert by_id["speech:granite-4.1-2b"]["languages"] == ["de", "en", "es", "fr", "ja"]
     assert by_id["speech:canary-qwen-2.5b"]["english_only"] and by_id["speech:cohere-transcribe"]["needs_language"]
     assert by_id["speech:parakeet-ultra"]["credit"].endswith("8-bit conversion by handy-computer")
+    assert by_id["speech:phonon-2.5"]["credit"].endswith("re-trained for 25 languages and compressed by Fermion Research")
     assert by_id["whisper:large-v3"]["engine"] == "faster-whisper" and by_id["whisper:large-v3"]["languages"] is None
     assert by_id["whisper:small.en"]["english_only"] and not by_id["whisper:small"]["english_only"]
     assert [x["id"] for x in actions.list_models(installed_only=True)["models"]] == ["whisper:large-v3",
