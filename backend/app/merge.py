@@ -378,6 +378,6 @@ def merge(
         segments=segments,
         languages=[TrackLanguage(speaker=label, language=o["language"],
                                  confidence=o.get("language_probability"),
-                                 word_timing=o.get("word_timing", True))
+                                 word_timing=o.get("word_timing", True), model=o.get("model"))
                    for o, label in zip(outputs, labels) if o.get("language")],
     )

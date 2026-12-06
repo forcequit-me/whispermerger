@@ -356,8 +356,13 @@ def load_model(key: str, file: Optional[str] = None, engine: Optional[str] = Non
         if _current is not None:
             _current.close()
             _current = None
-        _current = EngineModel(key, file, engine).load(reserve_gb)
-        return _current
+        # Known from the start, so status counts the worker's memory while the model loads (seconds)
+        model = _current = EngineModel(key, file, engine)
+        try:
+            return model.load(reserve_gb)
+        except BaseException:
+            _current = None
+            raise
 
 
 def loaded() -> Optional[EngineModel]:

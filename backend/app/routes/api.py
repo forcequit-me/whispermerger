@@ -1358,20 +1358,21 @@ def remove_model(model_id: str) -> dict:
 
 @router.post("/models/{model_id}/use")
 def use_model(model_id: str) -> dict:
-    """Make a downloaded speech model the one every run uses (saved across restarts)."""
+    """Make a downloaded speech model the one every run uses (saved across restarts): a Whisper
+    model ("whisper:large-v3") or a model beside Whisper ("speech:parakeet-ultra")."""
     e = _model_or_404(model_id)
-    if e.kind == "speech":                   # until runs can use them: no run may fail on one
-        raise HTTPException(400, f"{e.name} can't be put in use yet: running speech models beside Whisper "
-                                 "is not available yet. Downloading and removing it works.")
-    if e.kind != "whisper":
+    if e.kind not in ("whisper", "speech"):
         raise HTTPException(400, "only speech models can be chosen")
     if not modelstore.is_installed(e):
         raise HTTPException(409, "download it first")
     try:
-        modelstore.set_active_whisper(model_id.partition(":")[2])
+        if e.kind == "speech":
+            modelstore.set_active_speech(model_id)
+        else:
+            modelstore.set_active_whisper(model_id.partition(":")[2])
     except ValueError as exc:                # a one-language model (used automatically for it)
         raise HTTPException(400, str(exc))
-    unload_models()                          # free the old model's VRAM; the new one loads on next run
+    unload_models()                          # free the old model's memory (ends an engine worker); the new one loads on next run
     return {"active": model_id}
 
 

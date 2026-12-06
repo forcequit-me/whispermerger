@@ -201,8 +201,9 @@ def _remap_output(wx: dict, mapping: list[tuple[float, float, float]], bridged: 
             words = [w for w in run if w.get("start") is not None and w.get("end") is not None]
             out_segments.append({"start": min(x["start"] for x in words), "end": max(x["end"] for x in words),
                                  "text": text, "words": words})
-    # the language (and how sure Auto-detect was) rides along into the merged result
-    return {**{k: wx[k] for k in ("language", "language_probability") if k in wx},
+    # the language (and how sure Auto-detect was) and the model that wrote the text ride along into
+    # the merged result
+    return {**{k: wx[k] for k in ("language", "language_probability", "model") if k in wx},
             "segments": out_segments}
 
 
@@ -248,11 +249,13 @@ def transcribe_regions(
                 progress(done / total, line)
 
             # The wait for the GPU says so, and is a checkpoint (pause and cancel at once); Auto-detect's
-            # choice joins the line. The speaker's own chunks aren't reported: it runs to the end.
-            def on_chunk(f, waiting=False, detected=None, aligning=False, frac=done / total, line=line) -> None:
+            # choice and the model writing the text (a model beside Whisper, or the one used in its
+            # place) join the line and stay. The speaker's own chunks aren't reported: it runs to the end.
+            def on_chunk(f, waiting=False, detected=None, aligning=False, frac=done / total, line=[line]) -> None:
+                if detected:
+                    line[0] += f" · {detected}"
                 if progress and (waiting or detected or not f):
-                    progress(frac, f"{line} · {WAITING}" if waiting else
-                             f"{line} · {detected}" if detected else line)
+                    progress(frac, f"{line[0]} · {WAITING}" if waiting else line[0])
             done += secs[speaker]
             concat, mapping = _concat_regions(audio, regions, sr)
             if len(concat) == 0:

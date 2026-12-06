@@ -352,9 +352,28 @@ A reload opens the tab you were on (only the tab: recordings, transcripts and ru
   which ones may download a big word-timing model without asking first (see Language above).
   **Use** picks the speech model every run uses (large-v3 by default; also large-v2, turbo,
   medium, small, base, tiny, and English-only distil-large-v3.5 / distil-large-v3 / medium.en /
-  distil-medium.en / small.en / distil-small.en / base.en / tiny.en), saved across restarts.
+  distil-medium.en / small.en / distil-small.en / base.en / tiny.en, or one of the models run by
+  other engines), saved across restarts.
   CAMÕES (full or compressed) isn't chosen app-wide — it's used automatically for Portuguese
-  (Portugal). **Benchmark**, on its own tab, times each downloaded model on this machine (load and
+  (Portugal), whatever model is in use. With a model run by another engine in use, WhisperX's voice
+  detection still cuts the track into pieces and wav2vec2 still times the words; only the text comes
+  from that model. Auto-detect then checks the language with Whisper small, and an English-only model
+  assumes English. Whisper small is a 486 MB download on the first Auto-detect, so that run waits for
+  it, with the download on its progress line. One Whisper model is loaded at a time: a CAMÕES or
+  large-v3 track in the run replaces Whisper small, and the next Auto-detect track loads it again.
+  A track in a language that model doesn't cover is written by Whisper large-v3, and the track's
+  progress line says so ("Cohere Transcribe doesn't cover Swedish: using Whisper large-v3");
+  otherwise the line names the model writing it. With an English-only model, that is every track
+  set to another language. If large-v3 isn't on disk, the first such track downloads it first (about
+  3 GB). Granite Speech's list leaves out Portuguese. That model's worker process never shares the
+  graphics card with CAMÕES or large-v3: it is ended before either loads, and they are unloaded
+  before it starts again. After a run, the worker and Whisper small stay loaded, as a Whisper model
+  in use does (`status` shows `speech` true while idle), until Pause, **Use** on another model,
+  releasing the GPU, or the server stopping; a track written by CAMÕES or large-v3 also ends the
+  worker and replaces Whisper small. Cancel ends the worker
+  only when the track being canceled was using it; a run canceled while it waits for its turn or
+  between tracks leaves it loaded. A European Portuguese track is cached under CAMÕES, not the
+  model in use. **Benchmark**, on its own tab, times each downloaded model on this machine (load and
   transcription speed) and scores its **Word errors**: the words it got wrong, left out or added, as
   a share of the words said (word error rate; lower is better). **Load** is the time to read the
   model's weights onto the GPU and set up its voice detection. A model the server hasn't loaded since it started is first set up
@@ -425,7 +444,8 @@ whispermerger transcript <batch id> --file 3            :: a batch result; edit-
 whispermerger answer <job or batch id> skip             :: when a run stops to ask: download | skip | language --language en
 whispermerger models                                    :: with free disk space and the settings; also download-model, use-model
 whispermerger cancel-download align:nl                  :: stop a download (it resumes later); remove-model align:nl deletes it from disk
-whispermerger download-model speech:canary-1b-v2        :: a speech model beside Whisper; models lists all 12, use-model refuses them for now
+whispermerger download-model speech:canary-1b-v2        :: a speech model beside Whisper; models lists all 12
+whispermerger use-model speech:canary-1b-v2             :: every run then uses it (use-model whisper:large-v3 goes back)
 whispermerger run-benchmark --wait                      :: time every downloaded speech model; without --wait: get-progress, get-benchmark
 whispermerger run-benchmark --recording talk.wav --text-file talk.txt --wait   :: also on a recording of yours, this run only
 whispermerger set-benchmark-recording talk.wav --text-file talk.txt --language en   :: remember it for every run; get-/clear-benchmark-recording
@@ -479,7 +499,12 @@ transcript; `get-transcript`, `export` and `edit-lines` take `--frame-rate` (`fr
 any number above 0, default 30) for the frames at the end of its times, and `--timeline-start`
 (`timeline_start`: a timecode such as `01:00:00:00`, not later than the first line; default the
 start of the hour the first line is in) for where its times count from. `get-transcript` names
-the start it used in `timeline_start`. Other files ignore both. `export` never writes over the file it is reading;
+the start it used in `timeline_start`. Other files ignore both. For a job, a batch result or a
+`.json` made since 2026-12-06, `get-transcript` also lists `tracks`: each track's `speaker`,
+`language` and `model`, the speech model that wrote its text (`speech:parakeet-ultra`, or
+`whisper:large-v3` for a language the model in use doesn't cover). A track reused from a result
+cached before that version has `model` null; when no track has one, `tracks` is left out. A track
+whose result has no language is not listed. `export` never writes over the file it is reading;
 give another `--out` folder or `--filename`. Its files are written by the server, as the page's
 Export into a folder is, so they are the same bytes; unlike the page, `export` makes a missing
 `--out` folder and writes over a file of the same name. With no `--out` it writes beside the
@@ -562,11 +587,12 @@ progress that `shutdown` would cut off: a run, as in `gpu_busy`, or a model down
 any transcription, Label Track run, batch or Benchmark is running, queued, pausing, paused or
 waiting for an answer; `busy_with` lists each one's kind, id and state, the kind being
 `transcription`, `label_track`, `batch` or `benchmark`),
-`models_on_gpu` (`speech`, `word_timing`: loaded or not) and `gpu_memory_mb`, the GPU memory the
-server process itself holds (models, working memory and its CUDA context, not the whole card;
-`null` when Windows can't tell). A server that doesn't answer that within 2 seconds gives
+`models_on_gpu` (`speech`, `word_timing`: loaded or not; `speech` is also true while a model run by
+another engine is loaded) and `gpu_memory_mb`, the GPU memory the server process itself holds
+(models, working memory and its CUDA context), plus what that engine's worker process holds while it
+runs (not the whole card; `null` when Windows can't tell). A server that doesn't answer that within 2 seconds gives
 `running` and `url` alone. `release-gpu` unloads the models of an idle server and hands their
-memory back; the server stays up and the next run loads them again by itself, about 4 seconds
+memory back (and ends the worker process of a model run by another engine); the server stays up and the next run loads them again by itself, about 4 seconds
 more on a 12 GB card with large-v3 and English word timing. About 0.3 GB stays with the server
 until it stops (`shutdown` frees everything). It is refused while anything is in progress, with
 what is in the way (`a batch is paused; nothing was released: cancel it or let it finish first`),
