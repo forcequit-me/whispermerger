@@ -6125,9 +6125,11 @@ beside Whisper downloaded; it still refuses with "download a speech model first"
 **Which tests.** `benchmark._models_for` uses each model's `languages` from the catalogue: Granite
 Speech never runs the European Portuguese test or a Portuguese recording, and Canary 180M Flash runs
 only English, German, Spanish and French. Detecting the language of your own recording stays with a
-Whisper model that isn't English-only (`_can_detect` is false for the others); with none
-downloaded, the recording counts as English, as before. The tests themselves are unchanged (owner's
-decision 6).
+Whisper model that is neither English-only nor made for one language (CAMÕES); `_can_detect` is
+false for every other model. With none downloaded, the recording counts as English, as before. The
+tests themselves are unchanged (owner's decision 6). Whisper models run first, then the models
+beside Whisper in the catalogue's order (`benchmark.downloaded`); when your recording has no
+language set, the Whisper model that detects it goes first.
 
 **Timing.** A model beside Whisper runs in a new engine worker, after everything else is unloaded.
 The worker's start is left out, as a Whisper model's first build is: `engines.load_model` now takes
@@ -6135,7 +6137,7 @@ The worker's start is left out, as a Whisper model's first build is: `engines.lo
 the clock and the memory reading there. `load_s` is the model loaded into the running worker plus
 the voice detection set up (a Whisper model's load sets up its own). Then the model transcribes the
 first 30 s of its first test once, untimed, because Vulkan builds its programs on a model's first
-call. `transcribe_s`, `speed_x` and `wer` are as for Whisper, the voice detection included. With no
+call; Phonon-2.5, on the processor, gets the same untimed call. Its `load_s` reads the model into the processor's memory. `transcribe_s`, `speed_x` and `wer` are as for Whisper, the voice detection included. With no
 Whisper model in the run, the run's first warm-up runs the voice detection on the test instead of
 loading Whisper, so the server's CUDA start-up stays out of the first model's figures.
 
@@ -6144,8 +6146,18 @@ a model beside Whisper, `gpu_mb` is how far the worker's own memory rises above 
 the model loads (0 MiB, piece C), at its peak during the load, the warm-up and its tests: the same
 definition and unit (MB of 1,000,000 bytes) as Whisper rows, read from the same Windows counter for
 the worker's process 50 times a second (`benchmark._worker_used_mb`). Phonon's rows have `gpu_mb`
-null and the page shows "processor" in the GPU memory column (sorted as the lowest). Rows kept
-before this change have no `device`.
+null and the page shows "processor" in the GPU memory column (sorted as the lowest), with the
+tooltip "This model runs on the processor and uses no graphics memory." `gpu_mb` is also null when
+the memory can't be read: no CUDA card for a Whisper model, or Windows' counter can't be read. Rows
+kept before this change have no `device`.
+
+**A model the card has no room for.** It no longer stops the run. A model beside Whisper refused
+with `EngineMemoryError` ("<model> needs about X GB free on the graphics card, Y GB is free; close
+other programs using it"), or a Whisper model whose load or transcription raises a CUDA "out of
+memory" error, is not timed: the run adds a note ("Cohere Transcribe wasn't timed: …"), shown above
+the table, lists it in the answer's new `skipped` (`[{"model", "error"}]`, kept in the History;
+older runs read with it empty), and goes on with the next model. Before, a Whisper model that failed
+to load stopped the run (status "error", the models timed so far kept); any other error still does.
 
 **Page.** The Benchmark table names models beside Whisper by their catalogue label ("Parakeet
 Ultra"), from the Models list; before that list loads, the key stands in ("parakeet-ultra"), never
@@ -6165,13 +6177,15 @@ and counted it. `model_built` now also checks that the object was built from the
 untimed first. Models beside Whisper have no such object: each run starts a new worker, and their
 revisions are pinned.
 
-**Checked.** New `test_benchmark_engines.py` (13 tests): the model list per test and language, the
+**Checked.** New `test_benchmark_engines.py` (17 tests): the model list per test and language, the
 Portuguese test without Granite, detection only by Whisper, English taken with only models beside
 Whisper, worker start and warm-up untimed (warm-up on the first 30 s), the server's warm-up without
 Whisper, `device` on every row, one worker memory figure per model and none read for Phonon, the
 worker counter in MB, the real worker on the stand-in engine calling `started` before its model
 loads, the server running a Benchmark with only Parakeet Ultra downloaded, and the re-download
-check. New `test_bench_engine_names.py` (Node): names and the memory cell.
+check, a model refused for memory (an engine model, and Whisper out of memory) noted and skipped
+while the run goes on, any other error still stopping the run, and `skipped` in the server's answer
+and the History. New `test_bench_engine_names.py` (Node): names and the memory cell.
 
 On the card (RTX 3080 Ti, desktop programs holding 1,109 MiB, LM Studio open with no model loaded),
 a test server on port 8796 with a test cache of hard links (nothing downloaded, offline), one
@@ -6202,10 +6216,9 @@ written to a file, never played), done in 31 s:
   this). The History and a shown table are now drawn again once the names are known (`app.js?v=105`),
   and the line then read "fastest: Parakeet Ultra".
 
-Whole suite after merging main: 859 pass, exit code 0.
+Whole suite after merging main: 863 pass, exit code 0.
 
-**Not checked:** an engine model whose batch doesn't fit (the run then fails with the usual "needs
-about X GB free" message, as a Whisper model's would); the European Portuguese test with models beside
+**Not checked:** a model the card has no room for, on the card (skipped with a note; tests only); the European Portuguese test with models beside
 Whisper (no CAMÕES in the test cache); the other nine models beside Whisper on the card; a model
 actually downloaded again at a newer revision (checked with a test only).
 

@@ -163,12 +163,12 @@ def test_a_run_is_kept_however_it_ends_but_not_when_it_timed_nothing(api, monkey
 
     def failing(name, *a):
         if name == "small":                                          # medium goes first, then small fails
-            raise RuntimeError("out of memory")
+            raise RuntimeError("model.bin is damaged")             # out of memory would skip it instead
         return _Model(name, fake.heard)
     monkeypatch.setattr(benchmark, "_load_model", failing)
     monkeypatch.setattr(benchmark, "warm_up", lambda names, test: None)   # it would load small first
     out = _done(actions.run_benchmark()["job_id"])
-    assert out["status"] == "error" and out["error"] == "out of memory" and [r["model"] for r in out["results"]] == ["medium"]
+    assert out["status"] == "error" and out["error"] == "model.bin is damaged" and [r["model"] for r in out["results"]] == ["medium"]
     kept = actions.list_benchmarks()["runs"]
     assert [(r["id"], r["status"], r["models"]) for r in kept] == [(out["id"], "error", 1)]
 

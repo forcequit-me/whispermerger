@@ -26,7 +26,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Callable, Optional
 
-from . import NO_WINDOW, modelstore
+from . import NO_WINDOW, engines, modelstore
 from .leftovers import owned
 from .transcribe import (BATCH_SIZE, COMPUTE_TYPE, DEVICE, _cut_pieces, _gpu_turn, _load_model, _load_vad,
                          _transcribe_counted, choose_language, chunk_progress, gpu_memory_mb, language_probs,
@@ -427,6 +427,8 @@ def run(progress: Callable[[float, str], None], names: Optional[list[str]] = Non
                 try:
                     unload_models()               # every model starts unloaded, a worker left by a run too
                     _run_engine(name, tests, report, results)
+                except engines.EngineMemoryError as e:   # refused for memory: the next model still runs
+                    _not_timed(info, name, e)
                 finally:
                     unload_models()               # ends the worker: all its memory freed
                 continue
@@ -474,12 +476,23 @@ def run(progress: Callable[[float, str], None], names: Optional[list[str]] = Non
                 peak = memory.rise()
                 for r in rows:                    # the model's figure so far on each row as it is added
                     r["gpu_mb"] = peak
+            except RuntimeError as e:                 # CUDA out of memory: the next model still runs
+                if "out of memory" not in str(e).lower():
+                    raise
+                _not_timed(info, name, e)
             finally:
                 if memory:
                     memory.stop()
                 model = None
                 unload_models()                   # leave VRAM free; the chosen model loads on the next run
     return results
+
+
+def _not_timed(info: dict, name: str, error: Exception) -> None:
+    """A model the card had no room for: said in the notes and listed in "skipped" ({"model",
+    "error"}), and the run goes on with the next model. Any other error still stops the run."""
+    info.setdefault("notes", []).append(f"{label(name)} wasn't timed: {error}")
+    info.setdefault("skipped", []).append({"model": name, "error": str(error)})
 
 
 def _run_engine(name: str, tests: list[dict], report: Callable, results: list) -> None:
@@ -493,7 +506,6 @@ def _run_engine(name: str, tests: list[dict], report: Callable, results: list) -
     model loads (0 MiB on a 3080 Ti, 2026-12-05), at its peak while it loads and runs; one figure per
     model, like Whisper's. A model on the processor (Phonon) has none: its rows say device
     "processor" and gpu_mb null."""
-    from . import engines
     meta = _engine(name)
     on_gpu = meta["device"] == "gpu"
     mine = [t for t in tests if name in t["models"]]
@@ -576,6 +588,7 @@ def kept(run_id: str) -> Optional[dict]:
     if not _readable(run):
         raise ValueError(f"the history's file for {run_id} can't be read: it is damaged, or from a newer "
                          "version of the app")
+    run.setdefault("skipped", [])            # kept before 2026-12-06: none listed
     for row in run["results"]:               # kept before 2026-12-05: no graphics memory measured
         if isinstance(row, dict):
             row.setdefault("gpu_mb", None)
