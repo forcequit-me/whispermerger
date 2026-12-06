@@ -556,10 +556,11 @@ def transcribe(paths: list[str], names: Optional[list[str]] = None, tracks: Opti
     With no language given, a run can stop to ask before a big word-timing download for a language
     it detected: waiting then ends early with the question (see answer), and nothing is written
     to `out` yet (export it once the job is done).
-    With a model beside Whisper in use (use_model), the first Auto-detect downloads Whisper small
-    (486 MB), and a track in a language that model doesn't cover (with an English-only model, any
-    language but English) is written by Whisper large-v3, downloaded first if missing (about 3 GB):
-    the run waits for the download, shown in get_progress. A European Portuguese (pt-PT) track is
+    With a model beside Whisper in use (use_model), Auto-detect checks each track's language with
+    Whisper large-v3: it loads for the check (about 14 s) and is unloaded before that model starts;
+    a track with a language given skips the check. A track in a language that model doesn't cover
+    (with an English-only model, any language but English) is written by large-v3. A missing
+    large-v3 is downloaded first (about 3 GB): the run waits for the download, shown in get_progress. A European Portuguese (pt-PT) track is
     written by CAMÕES and cached under it, whatever model is in use."""
     options = _merge_options(locals())
     items = _with_audio(_register(paths))
@@ -1194,12 +1195,14 @@ def download_model(model_id: str) -> dict:
 def use_model(model_id: str) -> dict:
     """Make a downloaded speech model the one every run uses: a Whisper model (e.g. "whisper:large-v3")
     or a model beside Whisper (e.g. "speech:parakeet-ultra"). With a model beside Whisper in use,
-    Auto-detect checks the language with Whisper small (downloaded on first need), and a track in a
-    language that model doesn't cover is written by Whisper large-v3; European Portuguese (pt-PT)
-    always uses CAMÕES. get_progress names the model writing each track, and get_transcript lists
+    Auto-detect checks each track's language with Whisper large-v3 (downloaded on first need, about
+    3 GB): it loads for the check (about 14 s) and is unloaded before that model starts; a track
+    with a language given skips the check. A track in a language that model doesn't cover is
+    written by large-v3; European Portuguese (pt-PT) always uses CAMÕES. get_progress names the model writing each track, and get_transcript lists
     each track's model. A model beside Whisper runs in a worker process that stays loaded after a
     run, as a Whisper model does (status shows models_on_gpu.speech true while idle), until
-    release_gpu, pause, use_model or a track written by a Whisper model (CAMÕES, large-v3) ends it.
+    release_gpu, pause, use_model, a track written by a Whisper model (CAMÕES, large-v3) or an
+    Auto-detect track's check ends it.
     The two CAMÕES models can't be put in use: they are used automatically for pt-PT."""
     return _api("POST", f"/api/models/{urllib.parse.quote(model_id, safe='')}/use")
 

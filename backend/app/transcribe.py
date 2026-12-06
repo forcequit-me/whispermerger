@@ -576,12 +576,15 @@ def _note(text: str) -> None:
         modelstore.report(text)
 
 
-# With a model beside Whisper in use, Whisper small checks the language (Auto-detect): the engines
-# give a language without probabilities, and three can't detect at all. It downloads on first need
-# and stays loaded during the run, beside the engine worker. A track in a language the model in use
-# doesn't cover is written by Whisper large-v3 (owner's decisions 1 and 2, 2026-12-05).
-DETECT_MODEL = "small"
+# With a model beside Whisper in use, Whisper large-v3 checks the language (Auto-detect): the engines
+# give a language without probabilities, and three can't detect at all. Whisper small, the first
+# checker, called 17 of 43 Spanish VoxPopuli pieces Galician; large-v3 got every Spanish, French,
+# German and Portuguese piece right (owner's decision, 2026-12-06). It downloads on first need. At
+# about 3.9 GB it never shares the card with the engine worker: the worker ends before it loads, and
+# it is unloaded before the worker starts. A track in a language the model in use doesn't cover is
+# written by Whisper large-v3 too, on the checker already loaded (owner's decisions 1 and 2, 2026-12-05).
 FALLBACK_MODEL = "large-v3"
+DETECT_MODEL = FALLBACK_MODEL
 
 
 def speech_plan(in_use: str, language: Optional[str], portugal: str = "camoes") -> dict:
@@ -591,7 +594,7 @@ def speech_plan(in_use: str, language: Optional[str], portugal: str = "camoes") 
 
     language None: {"language": "en"} when the model in use is English only (Auto-detect assumes
     English and checks nothing), else {"detect": <the Whisper model that checks the language>}: the
-    model in use itself for Whisper, Whisper small for a model beside Whisper.
+    model in use itself for Whisper, Whisper large-v3 for a model beside Whisper.
 
     A language: {"model": <id of the model that writes the text>, "note": <what the track's progress
     line adds, or None>}. European Portuguese ("pt-PT") always goes to CAMOES. A Whisper model in use
@@ -628,10 +631,11 @@ def _align_reserve_gb() -> float:
 
 
 def _engine_text(key: str, audio, language: str, device: str) -> dict:
-    """The track's text from model `key` beside Whisper, in WhisperX's shape. Any Whisper model but
-    the language checker is unloaded before the worker starts, so the two never share the card."""
+    """The track's text from model `key` beside Whisper, in WhisperX's shape. Any Whisper model,
+    the language checker included, is unloaded before the worker starts, so the two never share
+    the card."""
     from . import engines
-    _drop_whisper_except(DETECT_MODEL)
+    _drop_whisper()
     modelstore.ensure(modelstore.speech_entry(key))   # downloads visibly if missing
     model = engines.load_model(key, reserve_gb=_align_reserve_gb())
     pieces = _cut_pieces(audio, device)
@@ -692,10 +696,10 @@ def _free_models() -> None:
         pass
 
 
-def _drop_whisper_except(keep: str) -> None:
-    """Unload the Whisper model loaded now unless it is `keep`; the word-timing model stays."""
+def _drop_whisper() -> None:
+    """Unload the Whisper model loaded now, if any; the word-timing model stays."""
     global _whisper_name
-    if _whisper_name is None or _whisper_name == keep:
+    if _whisper_name is None:
         return
     _release_loaded()
     _load_model.cache_clear()
@@ -864,7 +868,9 @@ def transcribe_track(
             language = check["language"]
         elif auto:
             with _gpu_turn():
-                modelstore.ensure(modelstore.whisper_entry(check["detect"]))
+                from . import engines
+                engines.unload()                 # the worker never shares the card with a Whisper model
+                modelstore.ensure(modelstore.whisper_entry(check["detect"]))   # downloads visibly if missing
                 probs = language_probs(_load_model(check["detect"], compute_type, device), audio)
             used = set(mine) | ({"pt"} if pt_default else set())      # a Portuguese default counts as using it
             language = choose_language(probs, sorted(used) if mine else [])

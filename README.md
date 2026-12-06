@@ -357,20 +357,23 @@ A reload opens the tab you were on (only the tab: recordings, transcripts and ru
   CAMÕES (full or compressed) isn't chosen app-wide — it's used automatically for Portuguese
   (Portugal), whatever model is in use. With a model run by another engine in use, WhisperX's voice
   detection still cuts the track into pieces and wav2vec2 still times the words; only the text comes
-  from that model. Auto-detect then checks the language with Whisper small, and an English-only model
-  assumes English. Whisper small is a 486 MB download on the first Auto-detect, so that run waits for
-  it, with the download on its progress line. One Whisper model is loaded at a time: a CAMÕES or
-  large-v3 track in the run replaces Whisper small, and the next Auto-detect track loads it again.
-  A track in a language that model doesn't cover is written by Whisper large-v3, and the track's
+  from that model. Auto-detect then checks the language with Whisper large-v3, and an English-only
+  model assumes English. If large-v3 isn't on disk, the first Auto-detect downloads it (about 3 GB),
+  so that run waits for it, with the download on its progress line. Each Auto-detect track loads
+  large-v3 for the check (about 14 s) and unloads it before that model starts: large-v3 holds about
+  3.9 GB, too much to keep beside that model on the card. A track with a language set skips the
+  check. A track in a language that model doesn't cover is written by Whisper large-v3, and the track's
   progress line says so ("Cohere Transcribe doesn't cover Swedish: using Whisper large-v3");
   otherwise the line names the model writing it. With an English-only model, that is every track
   set to another language. If large-v3 isn't on disk, the first such track downloads it first (about
-  3 GB). Granite Speech's list leaves out Portuguese. That model's worker process never shares the
-  graphics card with CAMÕES or large-v3: it is ended before either loads, and they are unloaded
-  before it starts again. After a run, the worker and Whisper small stay loaded, as a Whisper model
-  in use does (`status` shows `speech` true while idle), until Pause, **Use** on another model,
-  releasing the GPU, or the server stopping; a track written by CAMÕES or large-v3 also ends the
-  worker and replaces Whisper small. Cancel ends the worker
+  3 GB); when Auto-detect picked that language, the large-v3 already loaded for the check writes the
+  text without loading again. Granite Speech's list leaves out Portuguese. That model's worker
+  process never shares the graphics card with any Whisper model (CAMÕES, or large-v3 for the check
+  or the text): the worker is ended before one loads, and the Whisper model is unloaded before the
+  worker starts again. After a run, the worker stays loaded, as a Whisper model in use does
+  (`status` shows `speech` true while idle), until Pause, **Use** on another model, releasing the
+  GPU, the server stopping, a track written by CAMÕES or large-v3, or an Auto-detect track's
+  check. Cancel ends the worker
   only when the track being canceled was using it; a run canceled while it waits for its turn or
   between tracks leaves it loaded. A European Portuguese track is cached under CAMÕES, not the
   model in use. **Benchmark**, on its own tab, times each downloaded model on this machine (load and
