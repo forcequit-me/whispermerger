@@ -6202,7 +6202,7 @@ written to a file, never played), done in 31 s:
   this). The History and a shown table are now drawn again once the names are known (`app.js?v=105`),
   and the line then read "fastest: Parakeet Ultra".
 
-Whole suite: SUITE-PLACEHOLDER.
+Whole suite after merging main: 859 pass, exit code 0.
 
 **Not checked:** an engine model whose batch doesn't fit (the run then fails with the usual "needs
 about X GB free" message, as a Whisper model's would); the European Portuguese test with models beside
