@@ -6116,6 +6116,99 @@ from nvidia-smi):
 large-v3 and the worker never held memory at the same time. Track 1 at 55% is less sure than
 large-v3's usual guesses; it is above the 50% rule for a guess outside "Languages I use".
 
+## The Benchmark times the speech models beside Whisper (2026-12-06)
+
+The Benchmark now times every downloaded speech model: Whisper models and the models beside
+Whisper. `POST /api/benchmark` (and `run-benchmark`, `run_benchmark`) accepts a setup with only models
+beside Whisper downloaded; it still refuses with "download a speech model first" when none is.
+
+**Which tests.** `benchmark._models_for` uses each model's `languages` from the catalogue: Granite
+Speech never runs the European Portuguese test or a Portuguese recording, and Canary 180M Flash runs
+only English, German, Spanish and French. Detecting the language of your own recording stays with a
+Whisper model that isn't English-only (`_can_detect` is false for the others); with none
+downloaded, the recording counts as English, as before. The tests themselves are unchanged (owner's
+decision 6).
+
+**Timing.** A model beside Whisper runs in a new engine worker, after everything else is unloaded.
+The worker's start is left out, as a Whisper model's first build is: `engines.load_model` now takes
+`started`, called once the worker is up and just before the model loads, and the Benchmark starts
+the clock and the memory reading there. `load_s` is the model loaded into the running worker plus
+the voice detection set up (a Whisper model's load sets up its own). Then the model transcribes the
+first 30 s of its first test once, untimed, because Vulkan builds its programs on a model's first
+call. `transcribe_s`, `speed_x` and `wer` are as for Whisper, the voice detection included. With no
+Whisper model in the run, the run's first warm-up runs the voice detection on the test instead of
+loading Whisper, so the server's CUDA start-up stays out of the first model's figures.
+
+**`device` and `gpu_mb`.** Each row has `device`: `"gpu"`, or `"processor"` for Phonon-2.5. For
+a model beside Whisper, `gpu_mb` is how far the worker's own memory rises above its level just before
+the model loads (0 MiB, piece C), at its peak during the load, the warm-up and its tests: the same
+definition and unit (MB of 1,000,000 bytes) as Whisper rows, read from the same Windows counter for
+the worker's process 50 times a second (`benchmark._worker_used_mb`). Phonon's rows have `gpu_mb`
+null and the page shows "processor" in the GPU memory column (sorted as the lowest). Rows kept
+before this change have no `device`.
+
+**Page.** The Benchmark table names models beside Whisper by their catalogue label ("Parakeet
+Ultra"), from the Models list; before that list loads, the key stands in ("parakeet-ultra"), never
+"Whisper speech:…". The GPU memory tooltip now says "the app's process that runs the model". Page tag
+`app.js?v=105`.
+
+**CLI and MCP.** `get_benchmark` and `run_benchmark` (`actions.py`, so also `get-benchmark --help` and
+the MCP tools) describe the `model` names, `device`, the worker's untimed start and warm-up, and
+`gpu_mb` for both kinds.
+
+**A model downloaded again at a newer revision (open check).** Before this change, its build
+counted in its Load for one run. A Whisper model's built object stays in `transcribe._kept` after
+Remove, so `model_built` still said it was built and the Benchmark skipped the untimed set-up; the
+timed load then found the old revision's folder gone (`load_model()` failed), built a new object
+and counted it. `model_built` now also checks that the object was built from the folder on disk now
+(`transcribe._kept_from`, compared with `modelstore.local_dir`), so the new revision is built
+untimed first. Models beside Whisper have no such object: each run starts a new worker, and their
+revisions are pinned.
+
+**Checked.** New `test_benchmark_engines.py` (13 tests): the model list per test and language, the
+Portuguese test without Granite, detection only by Whisper, English taken with only models beside
+Whisper, worker start and warm-up untimed (warm-up on the first 30 s), the server's warm-up without
+Whisper, `device` on every row, one worker memory figure per model and none read for Phonon, the
+worker counter in MB, the real worker on the stand-in engine calling `started` before its model
+loads, the server running a Benchmark with only Parakeet Ultra downloaded, and the re-download
+check. New `test_bench_engine_names.py` (Node): names and the memory cell.
+
+On the card (RTX 3080 Ti, desktop programs holding 1,109 MiB, LM Studio open with no model loaded),
+a test server on port 8796 with a test cache of hard links (nothing downloaded, offline), one
+Benchmark through `run-benchmark --wait`: the built-in English test (the Windows voice's sentence,
+written to a file, never played), done in 31 s:
+
+| Model | Device | Load (s) | GPU memory (MB) | Transcribe (s) | Speed | Word errors |
+|---|---|---:|---:|---:|---:|---:|
+| Parakeet Ultra | gpu | 0.98 | 817 | 0.15 | 78.9x | 0.0% |
+| Cohere Transcribe | gpu | 2.55 | 2,659 | 0.23 | 51.0x | 0.0% |
+| Phonon-2.5 | processor | 4.78 | none | 0.26 | 44.8x | 0.0% |
+| Whisper small | gpu | 0.67 | 956 | 0.28 | 41.6x | 0.0% |
+| Whisper large-v3 | gpu | 3.03 | 4,563 | 0.91 | 13.0x | 0.0% |
+
+- The memory figures match piece C's: Parakeet Ultra 817 MB is 779 MiB (C: 715 after load, 885
+  at its peak with more audio); Cohere Transcribe 2,659 MB is 2,536 MiB (C: 2,309 and 2,628); large-v3
+  4,563 MB, as on 5 December (4,547).
+- Load figures match piece C's loads into a running worker (Parakeet Ultra 0.8 s, Cohere 2.1 s,
+  Phonon 4.1 s) plus the voice detection set-up.
+- Processor and card, read every 2 s during the run: the processor stayed at 14% to 37%, apart from
+  50% for one reading as the engine models started and 71% for one reading during Phonon (which runs
+  on the processor); the card went back to 1,105 MiB after the run. No outside program was seen to
+  load the card; another tool's tests may have loaded the processor, so the timings are rough.
+- The page, in headless muted Opera at 1280 px, showed "Parakeet Ultra", "Cohere Transcribe",
+  "Phonon-2.5" with "processor" in its GPU memory cell, and the Whisper rows as before. It found one
+  bug: the History line said "fastest: parakeet-ultra", because the History is drawn before the Models
+  list loads and was never drawn again (a Whisper model's stand-in name is its real name, which hid
+  this). The History and a shown table are now drawn again once the names are known (`app.js?v=105`),
+  and the line then read "fastest: Parakeet Ultra".
+
+Whole suite: SUITE-PLACEHOLDER.
+
+**Not checked:** an engine model whose batch doesn't fit (the run then fails with the usual "needs
+about X GB free" message, as a Whisper model's would); the European Portuguese test with models beside
+Whisper (no CAMÕES in the test cache); the other nine models beside Whisper on the card; a model
+actually downloaded again at a newer revision (checked with a test only).
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.

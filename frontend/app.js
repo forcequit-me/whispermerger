@@ -3624,6 +3624,7 @@ function renderGroup(kind, models, free) {
 }
 
 const modelNames = {};   // the Benchmark's model name ("large-v3", "speech:parakeet-ultra") -> display name
+let benchNamesKnown = false;   // modelNames filled from the Models list
 const downloadNames = {};   // model id ("align:de") -> display name, for the Shutdown box
 
 // Speech models grouped by what they cover; the catalog is already in this order.
@@ -3683,6 +3684,12 @@ window.focusAfter = focusAfter;
 
 function renderModels(data) {
   data.models.forEach((m) => { downloadNames[m.id] = m.name; if (m.kind === "whisper") modelNames[m.id.slice(8)] = m.name; if (m.kind === "speech") modelNames[m.id] = m.name; });
+  // The Benchmark's History and table may have been drawn before these names were known: draw them again, once.
+  if (!benchNamesKnown) {
+    benchNamesKnown = true;
+    refreshBenchHistory();
+    if (benchShown) renderBench(benchShown);
+  }
   data.models.forEach((m) => { if (m.kind === "align") langNames[m.info.language] = m.name.replace(/ word timing$/, ""); });
   const w = $("#models-whisper"), a = $("#models-align");
   // The lists are rebuilt on every refresh (each second during a download). A model button that has
