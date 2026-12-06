@@ -5952,6 +5952,120 @@ Whole suite after merging main: 797 pass, exit code 0.
 itself holding memory (a PyTorch process stood in); group sizes 2, 3, 5, 6 and 7 for the models
 not run here (a track's last group can be any of them).
 
+## Speech models beside Whisper in transcriptions (2026-12-06)
+
+Any downloaded speech model beside Whisper can now be put in use, from the page, the CLI
+(`use-model speech:<key>`) or the MCP server (`use_model`), and every run then uses it: Transcribe &
+Merge, Batch, Label Track and Ingest's CLI calls. Piece B's refusal is gone.
+
+**What a track does.** WhisperX's voice detection still cuts the track into pieces of 30 s or less
+(the same `Pyannote` object and options WhisperX builds, cached like the word-timing model), the
+engine worker writes the text of each piece, and wav2vec2 word timing, the cache, the GPU turn and
+the labels stay as they were. `transcribe.speech_plan(model in use, language)` holds the language rules
+in one pure function:
+
+- Auto-detect with a model beside Whisper in use runs on Whisper small, downloaded on first need with
+  the usual progress line. `_load_model` holds one Whisper model, so a CAMÕES or large-v3 track in the
+  run replaces it and the next Auto-detect track loads it again; after the run it stays loaded until
+  Pause, `use_model`, `release-gpu` or another Whisper model loads. An English-only model assumes
+  English, as English-only Whisper models do, and a track set to another language goes to large-v3.
+- A language the model in use doesn't list goes to Whisper large-v3, and the track's progress line
+  says so: "Granite Speech 4.1 2B doesn't cover Portuguese: using Whisper large-v3". Otherwise the
+  line names the model writing the text ("Transcribing track 1/2 · A · French 98% · Cohere Transcribe").
+- European Portuguese (`pt-PT`) uses CAMÕES whatever model is in use ("using CAMÕES for European
+  Portuguese"). Plain `pt` and `pt-BR` go to the model in use when it lists Portuguese; Granite doesn't.
+- A Whisper model in use behaves as before, its progress line included.
+
+**Memory.** The worker is ended before CAMÕES or large-v3 loads in the same run, and any Whisper model
+other than the small language checker is unloaded before the worker starts. `_free_models` (Pause,
+`use_model`), `release_models` (`release-gpu`), a track written by a Whisper model, and a track stopped
+part-way after using the worker (a cancel during the text or during the word timing after it, or an
+error) end the worker. Otherwise it stays loaded after a run, as a Whisper model does. A cancel that
+lands while the run waits for its turn or between tracks leaves it loaded.
+`models_on_gpu()["speech"]` is true while a worker is loaded, from the moment it starts, and
+`gpu_memory_mb()` adds the worker's own figure to the server's.
+
+**Cache.** The key stays the model in use (`speech:<key>@<pinned revision>` for a model beside
+Whisper), the given language or Auto-detect's steer, and the word-timing tag. The saved result records
+the model that wrote the text, so a reused result still says large-v3 wrote a fallback track. A
+European Portuguese track is keyed under CAMÕES, as before, whatever model is in use.
+
+**The `model` field.** Each track's result has `model`, the id of the model that wrote its text
+(`speech:parakeet-ultra`, `whisper:large-v3`, or `whisper:camoes` / `whisper:camoes-int8`, whichever
+CAMÕES `portugal_model()` finds on disk). It rides through `merge.py` and Label
+Track (`diarize.py`) into the transcript's `languages` entries; older transcripts leave it out.
+`get_transcript` (CLI `get-transcript`) lists `tracks`: each track's `speaker`, `language` and `model`,
+when the transcript records them: a track reused from a result cached before this version has `model`
+null, `tracks` is left out when no track has one, and a track whose result has no language is not
+listed. Label Track's progress line now keeps both notes, the language and
+the model, instead of the last one only. Page tag `app.js?v=103` (its line formatting reads the model
+note).
+
+**Three fixes after the first card runs.** (1) Lightning loads a checkpoint through `inspect.stack()`, which
+reads `__file__` on every module; speechbrain's lazy modules import on that read, and one needs `k2`,
+which isn't installed. speechbrain means them to look absent to `inspect`, but its check expects
+`/inspect.py` and Windows paths use `\`. The second voice-detection model changed the order in which
+files reach `inspect`, and the first Whisper small load after an engine run failed with "Lazy import
+of LazyModule(... speechbrain.integrations.k2_fsa ...) failed". A lazy module not imported yet now
+has no `__file__` (`transcribe._guard_lazy_modules`, applied before the first model load). (2) A
+cancel during word timing after the engine wrote the text left the worker running; it now ends. (3)
+`engines.load_model` recorded the worker only once its model had loaded, so `status` read
+`speech: false` and the server's memory alone for the seconds the load takes; it now records it as
+soon as the worker starts.
+
+**Checked.** New `test_engine_pipeline.py` (46 tests): every language rule, the engine branch with the
+real worker on the stand-in engine, fallback, CAMÕES, the order models leave and enter the card in a
+mixed run, cache keys and the cached `model`, cancel during the text, during word timing and while
+waiting for the turn, every unload path, `status` during a load, the `release-gpu` route, Pause and
+Resume through a job, `model` through merge, Label Track and `get_transcript`, and the lazy-module
+guard. `test_batch_row_lines.py` checks the page's lines with the model note.
+
+On the card (RTX 3080 Ti, desktop programs holding about 1.0 to 1.3 GB, LM Studio and DaVinci Resolve
+closed), public VoxPopuli, CAMÕES SI and parliament pieces, a test server with its own model cache:
+
+| Run | Model in use | Language | Model that wrote it | Words timed | Time |
+|---|---|---|---|---|---:|
+| Two tracks, Transcribe & Merge | Parakeet Ultra | es (given) | Parakeet Ultra | 241 of 241 | 17 s |
+| Two tracks | Cohere Transcribe | Auto-detect: French 98%, 99% | Cohere Transcribe | 277 of 277 | 24 s |
+| Two tracks | Phonon-2.5 | Auto-detect: German 100%, 100% | Phonon-2.5 | 100 of 100 | 9 s |
+| One track | Granite Speech 4.1 2B | pt (given) | Whisper large-v3 | 164 of 164 | 8 s |
+| One track | Parakeet Ultra | pt (given) | Parakeet Ultra | 196 of 196 | 6 s |
+
+- Word timing on engine text worked in all four languages checked (es, fr, de, pt): every word timed.
+- Mixed run, Granite in use, one track each, memory after each (server's and worker's own counters,
+  whole card from nvidia-smi): English (Granite) server 696 MiB, worker 3,305, card 5,260; European
+  Portuguese (CAMÕES) 5,448, 0, 6,745; Portuguese (large-v3) 5,496, 0, 6,763; English (Granite) 736,
+  2,785, 4,586. The worker and the other Whisper models never held memory at the same time.
+- Pause, Resume, Cancel and `release-gpu` mid-run (Cohere, two German tracks of 4 minutes, no word
+  timing): during track 1 the worker held 2,308 MiB and `release-gpu` was refused ("a transcription is
+  running"); paused, the worker was gone and the card was back at 1,617 MiB; after Resume a new worker
+  held 2,213 MiB on track 2; canceled ("1 of 2 tracks transcribed, kept for a retry"), the worker was
+  gone and the card read 2,008 MiB; `release-gpu` then took the server from 748 to 358 MiB and the card
+  to 1,418. `use-model` to another model ended the worker each time (card 2,521 to 1,375 MiB).
+- `status` polled during a run read `speech: true` and 2,308 to 4,856 MB (server plus worker) once the
+  worker started; before the fix above it read the server alone while the model loaded.
+- Whisper small, the language checker, was wrong once: the first Spanish track (VoxPopuli, track 1 of
+  the two-track file) came out Galician 66%, twice. Parakeet Ultra doesn't list Galician, so large-v3
+  wrote that track, in Galician. The second track came out Spanish 89%; French (98%, 99%) and German
+  (100%) were right.
+- The first Whisper small download took about 29 minutes (486 MB at about 0.3 MB/s) and the German
+  word-timing download (378 MB, download.pytorch.org) stalled at about 1 MB/s; it was finished with a
+  resumable download. Neither used the card.
+- Ingest's calls, with Cohere Transcribe in use: `status` (0.29 s), `list-models`,
+  `set-my-languages`, `set-auto-portuguese`, `add-files` (an unreadable file and a video without
+  sound: `tracks: []`, exit 0), `transcribe <file> --tracks 1 --no-word-timing --language es --wait`
+  and the same with Auto-detect, `get-progress`, `get-transcript`, `answer` (to a job not asking: exit
+  1, "that job isn't waiting for an answer", as before), `release-gpu` twice and `shutdown`: the same
+  fields and exit codes as before. `get-transcript` has `tracks` in addition, and `status`'s
+  `gpu_memory_mb` now includes the worker.
+- LM Studio was closed, so batch fitting beside it was not seen.
+
+Whole suite after merging main: 843 pass, exit code 0.
+
+**Not checked:** Whisper small's language check on more than the three files above (it called the first
+Spanish file Galician); batch fitting with LM Studio holding memory (it was closed); Phonon-2.5,
+Canary-Qwen and the other models not named above inside a full transcription.
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.
