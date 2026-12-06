@@ -459,8 +459,8 @@ def test_status_counts_the_worker_while_the_model_loads(rig, tmp_path, monkeypat
     seen = []
     real_load = engines.EngineModel.load
 
-    def load(self, reserve_gb=engines.ALIGN_RESERVE_GB):
-        out = real_load(self, reserve_gb)
+    def load(self, reserve_gb=engines.ALIGN_RESERVE_GB, started=None):
+        out = real_load(self, reserve_gb, started)
         seen.append((engines.loaded() is self, transcribe.models_on_gpu()["speech"]))
         return out
     monkeypatch.setattr(engines.EngineModel, "load", load)

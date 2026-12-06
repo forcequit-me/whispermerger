@@ -5,6 +5,10 @@ fixed sentence spoken by the Windows voice; a European Portuguese sentence is sp
 model and a voice for it are present. A person can add their own recording and the text of what is
 said in it. Each model is timed loading (reading the model into VRAM) and transcribing, scored
 by its word error rate against what was said, and its graphics memory is measured (see _PeakMemory). Every run that timed a model is kept in the history.
+
+Both kinds of speech model are timed: Whisper models (by their short name, "large-v3") in the server,
+and the models beside Whisper (modelstore.ENGINE_MODELS, named "speech:<key>") in the engine worker
+(app.engines).
 """
 
 from __future__ import annotations
@@ -24,9 +28,12 @@ from typing import Callable, Optional
 
 from . import NO_WINDOW, modelstore
 from .leftovers import owned
-from .transcribe import (BATCH_SIZE, COMPUTE_TYPE, DEVICE, _gpu_turn, _load_model, _transcribe_counted,
-                         choose_language, chunk_progress, gpu_memory_mb, language_probs, model_built,
-                         unload_models)
+from .transcribe import (BATCH_SIZE, COMPUTE_TYPE, DEVICE, _cut_pieces, _gpu_turn, _load_model, _load_vad,
+                         _transcribe_counted, choose_language, chunk_progress, gpu_memory_mb, language_probs,
+                         model_built, unload_models)
+
+SPEECH = "speech:"          # a model beside Whisper is named by its id, "speech:<key>"
+WARM_UP_S = 30              # an engine model's untimed first call: the test's first 30 s
 
 SENTENCE = ("Let's move the quarterly review to Thursday afternoon, and make sure the budget numbers "
             "are final before then. If anything changes, send me a message and I'll update the calendar.")
@@ -163,14 +170,40 @@ def language_name(code: Optional[str]) -> Optional[str]:
     return _VARIANT_NAMES.get(code) or modelstore.LANG_NAMES.get(code, code) if code else None
 
 
+def _engine(name: str) -> Optional[dict]:
+    """A model beside Whisper's catalogue entry; None for a Whisper model."""
+    return modelstore.ENGINE_MODELS.get(name[len(SPEECH):]) if name.startswith(SPEECH) else None
+
+
+def label(name: str) -> str:
+    """A model's name as the Models page shows it: "Whisper large-v3", "Parakeet Ultra"."""
+    e = _engine(name)
+    return e["label"] if e else modelstore.whisper_entry(name).name
+
+
+def downloaded() -> list[str]:
+    """Every downloaded speech model, Whisper's first, in the catalogue's order."""
+    return ([n for n in modelstore.WHISPER_MODELS if modelstore.is_installed(modelstore.whisper_entry(n))]
+            + [SPEECH + k for k in modelstore.ENGINE_MODELS if modelstore.is_installed(modelstore.speech_entry(k))])
+
+
 def _models_for(code: str, names: list[str]) -> list[str]:
-    """The models a test in language `code` runs on: for English, every one except those made for
-    one other language; for another language, those not English-only (a one-language model only
-    for its own language)."""
+    """The models a test in language `code` runs on. Whisper: for English, every one except those
+    made for one other language; for another language, those not English-only (a one-language model
+    only for its own language). A model beside Whisper: the languages its catalogue entry lists (so
+    Granite never runs the Portuguese test, and Canary 180M Flash only English, German, Spanish and
+    French)."""
     W = modelstore.WHISPER_MODELS
-    if code.split("-")[0] == "en":
-        return [n for n in names if "for_language" not in W.get(n, {})]
-    return [n for n in names if not modelstore.english_only(n) and W.get(n, {}).get("for_language") in (None, code)]
+    base = code.split("-")[0]
+
+    def fits(n: str) -> bool:
+        e = _engine(n)
+        if e:
+            return base in e["languages"]
+        if base == "en":
+            return "for_language" not in W.get(n, {})
+        return not modelstore.english_only(n) and W.get(n, {}).get("for_language") in (None, code)
+    return [n for n in names if fits(n)]
 
 
 def _test(label: str, source: str, said: str, audio, code: Optional[str], models: Optional[list[str]]) -> dict:
@@ -195,7 +228,7 @@ def _tests(tmp: Path, names: list[str]) -> list[dict]:
     voice exists."""
     import whisperx
     W = modelstore.WHISPER_MODELS
-    english = [n for n in names if "for_language" not in W.get(n, {})]
+    english = _models_for("en", names)
     builtin = builtin_recording()
     if builtin:
         tests = [_test("English", "recording", builtin[1], whisperx.load_audio(str(builtin[0])), "en", english)]
@@ -205,7 +238,7 @@ def _tests(tmp: Path, names: list[str]) -> list[dict]:
         wav = synthesize_onecore(tmp / "pt.wav", PT_SENTENCE, "pt-PT")
         if wav:
             tests.append(_test("European Portuguese", "voice", PT_SENTENCE, whisperx.load_audio(str(wav)), "pt-PT",
-                               [n for n in names if not modelstore.english_only(n)]))
+                               _models_for("pt-PT", names)))
     return tests
 
 
@@ -223,21 +256,29 @@ def _own_test(tmp: Path, rec: dict, names: list[str]) -> dict:
 
 
 def warm_up(names: list[str], test: dict) -> None:
-    """Load the smallest of `names` and transcribe `test` with it (its first 30 s), untimed. The first
-    model a server loads and runs pays the GPU's one-time start-up: on a 3080 Ti (2026-12-03),
-    large-v3 went first after a start and took 7.6 s to load, at 8x real time; on the next run
-    3.1 s, at 17x. The first model timed then compares with the rest."""
-    smallest = min(names, key=lambda n: modelstore.WHISPER_MODELS.get(n, {}).get("size_mb", 0))
+    """Load the smallest Whisper model of `names` and transcribe `test` with it (its first 30 s),
+    untimed. The first model a server loads and runs pays the GPU's one-time start-up: on a 3080 Ti
+    (2026-12-03), large-v3 went first after a start and took 7.6 s to load, at 8x real time; on the
+    next run 3.1 s, at 17x. The first model timed then compares with the rest. With no Whisper model
+    in `names`, the voice detection the models beside Whisper use runs on it instead, which pays that
+    start-up in the server (each of those models also gets its own warm-up, see run)."""
+    whisper = [n for n in names if not _engine(n)]
     try:
-        _transcribe_counted(_load_model(smallest, COMPUTE_TYPE, DEVICE), test["audio"][:16000 * 30],
-                            batch_size=BATCH_SIZE, language=test["lang"])
+        if whisper:
+            smallest = min(whisper, key=lambda n: modelstore.WHISPER_MODELS.get(n, {}).get("size_mb", 0))
+            _transcribe_counted(_load_model(smallest, COMPUTE_TYPE, DEVICE), test["audio"][:16000 * WARM_UP_S],
+                                batch_size=BATCH_SIZE, language=test["lang"])
+        else:
+            _cut_pieces(test["audio"][:16000 * WARM_UP_S], DEVICE)
     finally:
         unload_models()
 
 
 def _can_detect(name: str) -> bool:
-    """Whether a model can tell the language: not English-only, not made for one language."""
-    return not modelstore.english_only(name) and "for_language" not in modelstore.WHISPER_MODELS.get(name, {})
+    """Whether a model can tell the language: a Whisper model, not English-only, not made for one
+    language. Detection for the person's recording stays with Whisper, as in a transcription."""
+    return (not _engine(name) and not modelstore.english_only(name)
+            and "for_language" not in modelstore.WHISPER_MODELS.get(name, {}))
 
 
 # --- graphics memory ---------------------------------------------------------------------------
@@ -260,6 +301,19 @@ def _process_used_mb() -> Optional[float]:
     return None if mib is None else mib * 1.048576
 
 
+def _worker_used_mb(pid: int) -> Optional[float]:
+    """The graphics memory the engine worker `pid` holds on the card, in MB (1,000,000 bytes): the
+    same Windows counter as _process_used_mb, for that process. None where it can't be read."""
+    from .engine_worker import _pdh_sum
+    if os.name != "nt":
+        return None
+    try:
+        b = _pdh_sum(f"\\GPU Process Memory(pid_{pid}_*)\\Dedicated Usage")
+    except Exception:
+        return None
+    return None if b is None else b / 1e6
+
+
 @lru_cache(maxsize=1)
 def _has_cuda() -> bool:
     try:
@@ -270,13 +324,16 @@ def _has_cuda() -> bool:
 
 
 class _PeakMemory:
-    """How far the server's own graphics memory (see _process_used_mb) rises above where it is when
-    this starts: a small thread reads it every SAMPLE_S (one counter read takes about 0.07 ms with a
-    model loaded, under 0.2 ms at most (2026-12-05), so the timings it runs beside stay as they were).
-    Other programs' memory doesn't count, and a rise shorter than SAMPLE_S can be missed."""
+    """How far the graphics memory of the process that runs the model rises above where it is when
+    this starts: the server's (see _process_used_mb) for a Whisper model, or `read` (the engine
+    worker's, see _worker_used_mb). A small thread reads it every SAMPLE_S (one counter read takes
+    about 0.07 ms with a model loaded, under 0.2 ms at most (2026-12-05), so the timings it runs
+    beside stay as they were). Other programs' memory doesn't count, and a rise shorter than SAMPLE_S
+    can be missed."""
 
-    def __init__(self):
-        self.base = _process_used_mb()
+    def __init__(self, read: Optional[Callable[[], Optional[float]]] = None):
+        self._get = read or _process_used_mb
+        self.base = self._get()
         self.peak = self.base
         self._lock = threading.Lock()
         self._stop = threading.Event()
@@ -290,7 +347,7 @@ class _PeakMemory:
             self._read()
 
     def _read(self) -> None:
-        used = _process_used_mb()
+        used = self._get()
         if used is not None:
             with self._lock:
                 self.peak = max(self.peak, used)
@@ -320,8 +377,7 @@ def run(progress: Callable[[float, str], None], names: Optional[list[str]] = Non
     still has what it measured. `recording`: the person's own recording to test as well (see
     modelstore.bench_recording). `info`: a dict filled with "tests" (what each test is: its text,
     language, source) and "notes" (sentences for the person), kept like `results`."""
-    names = names or [n for n in modelstore.WHISPER_MODELS
-                      if modelstore.is_installed(modelstore.whisper_entry(n))]
+    names = names or downloaded()
     info = {} if info is None else info
     notes = info.setdefault("notes", [])
     own = None
@@ -357,7 +413,7 @@ def run(progress: Callable[[float, str], None], names: Optional[list[str]] = Non
             0.0, "Waiting for the current transcription to finish" if waiting else warming)), _gpu_turn():
         warm_up(names, tests[0])
     for i, name in enumerate(names):
-        step = f"Benchmarking {modelstore.whisper_entry(name).name} ({i + 1}/{len(names)})"
+        step = f"Benchmarking {label(name)} ({i + 1}/{len(names)})"
         progress(i / len(names), step)            # outside the GPU turn: a pause lands here, between models
         # One run at a time on the shared models (and fair timings), taken per model: a pause between
         # models then parks without the turn. While another run has it, say so; that report is a
@@ -367,6 +423,13 @@ def run(progress: Callable[[float, str], None], names: Optional[list[str]] = Non
             (i + f) / len(names), "Waiting for the current transcription to finish" if waiting else step))
         memory = None
         with chunk_progress(report), _gpu_turn():
+            if _engine(name):
+                try:
+                    unload_models()               # every model starts unloaded, a worker left by a run too
+                    _run_engine(name, tests, report, results)
+                finally:
+                    unload_models()               # ends the worker: all its memory freed
+                continue
             try:
                 # Every model starts unloaded, and its load time is its weights read onto the GPU
                 # (and the rest of the pipeline, its voice detection, built as on every load).
@@ -402,7 +465,7 @@ def run(progress: Callable[[float, str], None], names: Optional[list[str]] = Non
                     t2 = time.perf_counter()
                     heard = " ".join(s["text"].strip() for s in out["segments"])
                     audio_s = len(t["audio"]) / 16000
-                    rows.append({"test": t["about"]["test"], "model": name, "load_s": round(load_s, 2),
+                    rows.append({"test": t["about"]["test"], "model": name, "device": "gpu", "load_s": round(load_s, 2),
                                     "transcribe_s": round(t2 - t1, 2), "audio_s": round(audio_s, 1),
                                     "speed_x": round(audio_s / max(t2 - t1, 1e-6), 1), "gpu_mb": memory.rise(),
                                     "wer": round(_edits(t["ref"], tidy(heard, t["lang"])) / max(len(t["ref"]), 1), 4),
@@ -417,6 +480,61 @@ def run(progress: Callable[[float, str], None], names: Optional[list[str]] = Non
                 model = None
                 unload_models()                   # leave VRAM free; the chosen model loads on the next run
     return results
+
+
+def _run_engine(name: str, tests: list[dict], report: Callable, results: list) -> None:
+    """Time model `name` beside Whisper on its tests, in a new engine worker (nothing else is loaded).
+    The worker's start (Python, the engine, the graphics device; about 0.5 s) is left out, like a
+    Whisper model's untimed first build: load_s is the model loaded into the running worker, and the
+    voice detection set up, as a Whisper model's load sets up its own. Then an untimed warm-up on the
+    first 30 s of its first test, because Vulkan builds its programs on a model's first call. Each
+    test's transcribe_s covers the voice detection and the text, as a Whisper model's does.
+    gpu_mb: how far the worker's own graphics memory rises above its level once started, before the
+    model loads (0 MiB on a 3080 Ti, 2026-12-05), at its peak while it loads and runs; one figure per
+    model, like Whisper's. A model on the processor (Phonon) has none: its rows say device
+    "processor" and gpu_mb null."""
+    from . import engines
+    meta = _engine(name)
+    on_gpu = meta["device"] == "gpu"
+    mine = [t for t in tests if name in t["models"]]
+    box: dict = {}
+
+    def started(worker) -> None:                  # the worker is up; its model loads next
+        if on_gpu:
+            box["memory"] = _PeakMemory(lambda: _worker_used_mb(worker.pid))
+        box["t0"] = time.perf_counter()
+    try:
+        engines.load_model(name[len(SPEECH):], started=started)
+        _load_vad(DEVICE)
+        load_s = time.perf_counter() - box["t0"]
+        model = engines.loaded()
+        report(0.0)                               # a checkpoint: a Cancel lands before the warm-up
+        if mine:
+            t = mine[0]
+            model.transcribe(_cut_pieces(t["audio"][:16000 * WARM_UP_S], DEVICE), t["lang"])
+        rows = []
+        for k, t in enumerate(mine):
+            t1 = time.perf_counter()
+            out = model.transcribe(_cut_pieces(t["audio"], DEVICE), t["lang"],
+                                   progress=lambda f, k=k: report((k + f) / len(mine)))
+            t2 = time.perf_counter()
+            heard = " ".join(s["text"].strip() for s in out["segments"])
+            audio_s = len(t["audio"]) / 16000
+            memory = box.get("memory")
+            rows.append({"test": t["about"]["test"], "model": name, "device": meta["device"],
+                         "load_s": round(load_s, 2), "transcribe_s": round(t2 - t1, 2), "audio_s": round(audio_s, 1),
+                         "speed_x": round(audio_s / max(t2 - t1, 1e-6), 1),
+                         "gpu_mb": memory.rise() if memory else None,
+                         "wer": round(_edits(t["ref"], tidy(heard, t["lang"])) / max(len(t["ref"]), 1), 4),
+                         "heard": heard})
+            results.append(rows[-1])
+        if box.get("memory"):
+            peak = box["memory"].rise()
+            for r in rows:
+                r["gpu_mb"] = peak
+    finally:
+        if box.get("memory"):
+            box["memory"].stop()
 
 
 # --- the history: every run that timed a model, kept on disk -----------------------------------

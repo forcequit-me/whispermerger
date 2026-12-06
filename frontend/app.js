@@ -3623,7 +3623,7 @@ function renderGroup(kind, models, free) {
   box.style.display = "";
 }
 
-const modelNames = {};   // short name -> display name, for the benchmark table
+const modelNames = {};   // the Benchmark's model name ("large-v3", "speech:parakeet-ultra") -> display name
 const downloadNames = {};   // model id ("align:de") -> display name, for the Shutdown box
 
 // Speech models grouped by what they cover; the catalog is already in this order.
@@ -3682,7 +3682,7 @@ function focusAfter(texts, keep) {
 window.focusAfter = focusAfter;
 
 function renderModels(data) {
-  data.models.forEach((m) => { downloadNames[m.id] = m.name; if (m.kind === "whisper") modelNames[m.id.slice(8)] = m.name; });
+  data.models.forEach((m) => { downloadNames[m.id] = m.name; if (m.kind === "whisper") modelNames[m.id.slice(8)] = m.name; if (m.kind === "speech") modelNames[m.id] = m.name; });
   data.models.forEach((m) => { if (m.kind === "align") langNames[m.info.language] = m.name.replace(/ word timing$/, ""); });
   const w = $("#models-whisper"), a = $("#models-align");
   // The lists are rebuilt on every refresh (each second during a download). A model button that has
@@ -4147,16 +4147,22 @@ async function followBench(job_id) {
 // The results table, sorted by a heading: a click sorts each test's rows by that column, a second
 // click reverses it. By default the fewest word errors first and, among equal ones, the fastest.
 // The chosen sort is remembered with the page's settings, only when it isn't the default.
-const benchName = (x) => modelNames[x.model] || `Whisper ${x.model}`;
+// A model beside Whisper is "speech:<key>"; until the Models list has loaded, its key stands in for its name.
+const benchName = (x) => modelNames[x.model] || (x.model.startsWith("speech:") ? x.model.slice(7) : `Whisper ${x.model}`);
 const pctWer = (wer) => `${(wer * 100).toFixed(1)}%`;
 const WER_HELP = "Word error rate: the words a model got wrong, left out or added, as a share of the words said. Lower is better.";
-const GPU_HELP = "Graphics memory the model used: the most the app's own graphics memory rose while the model loaded and ran its tests. "
+const GPU_HELP = "Graphics memory the model used: the most the graphics memory of the app's process that runs the model rose while the model loaded and ran its tests. "
   + "Other programs never count. Runs kept before the 5 Dec 2026 update used a different measure that could read higher, so they don't compare directly.";
 // Runs kept before 2026-12-05 have no figure (null): a dash, sorted as the largest.
 const fmtGpu = (mb) => (mb == null ? "–" : fmtSize(mb));
+// A model on the processor (Phonon) uses no graphics memory: the cell says so, and sorts as the least.
+const onCpu = (x) => x.device === "processor";
+const CPU_HELP = "This model runs on the processor and uses no graphics memory.";
+const gpuCell = (x) => (onCpu(x) ? { textContent: "processor", title: CPU_HELP }
+  : { textContent: fmtGpu(x.gpu_mb), title: x.gpu_mb == null ? "Not measured for this run." : GPU_HELP });
 const BENCH_COLS = [   // heading, sort value, first click's direction (1: lowest first)
   ["Model", (x) => benchName(x).toLowerCase(), 1], ["Load", (x) => x.load_s, 1],
-  ["GPU memory", (x) => x.gpu_mb ?? Infinity, 1], ["Transcribe", (x) => x.transcribe_s, 1],
+  ["GPU memory", (x) => (onCpu(x) ? 0 : x.gpu_mb ?? Infinity), 1], ["Transcribe", (x) => x.transcribe_s, 1],
   ["Speed", (x) => x.speed_x, -1], ["Word errors", (x) => x.wer, 1]];
 const BENCH_SORT = { col: "Word errors", dir: 1 };
 let benchSort = BENCH_COLS.some(([h]) => h === SAVED.benchSort?.col) && [1, -1].includes(SAVED.benchSort?.dir)
@@ -4216,7 +4222,7 @@ function renderBench(data) {
       t.append(el("tr", {},
         el("td", { className: "bench-model", textContent: benchName(x) }),
         el("td", { className: "size", textContent: `${x.load_s}s` }),
-        el("td", { className: "size", textContent: fmtGpu(x.gpu_mb), title: x.gpu_mb == null ? "Not measured for this run." : GPU_HELP }),
+        el("td", { className: "size", ...gpuCell(x) }),
         el("td", { className: "size", textContent: `${x.transcribe_s}s` }),
         el("td", { className: "size", textContent: `${x.speed_x}× realtime`, title: `${x.audio_s}s of audio` }),
         el("td", { className: "size", textContent: pctWer(x.wer), title: WER_HELP }),
