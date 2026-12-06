@@ -6265,6 +6265,8 @@ downloads the models and doesn't redistribute them, so the NVIDIA licence's noti
 the agreement and "Licensed by NVIDIA Corporation under the NVIDIA Open Model License") applies to
 the publisher of the files; the README carries that line anyway.
 
+Whole suite after merging main: 864 pass, exit code 0.
+
 **Still not checked:**
 - A true cold start after a reboot (empty file and shader caches).
 - Batch fitting with LM Studio itself holding graphics memory (a PyTorch process stood in; LM Studio
