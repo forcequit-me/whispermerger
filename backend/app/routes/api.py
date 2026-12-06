@@ -1492,7 +1492,7 @@ def _bench_answer(job, run: dict, status, error, sort: bool = True) -> dict:
     return {"id": job.id, "status": getattr(status, "value", status), "date": benchmark.now_iso(job.started_at),
             "elapsed_s": round(job.elapsed, 1), "error": error, "tests": info.get("tests", []),
             "expected": {t["test"]: t["said"] for t in info.get("tests", [])},
-            "notes": info.get("notes", []),
+            "notes": info.get("notes", []), "skipped": info.get("skipped", []),
             "results": best_first(run["results"]) if sort else list(run["results"])}
 
 

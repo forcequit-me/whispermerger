@@ -252,3 +252,59 @@ def test_a_whisper_model_downloaded_again_at_a_newer_revision_counts_as_not_buil
     assert transcribe.model_built("small", "float16", "cuda")
     folder[0] = "snapshots/bbb"                                # removed, then downloaded at a newer revision
     assert not transcribe.model_built("small", "float16", "cuda")
+
+
+# --- a model the card has no room for ------------------------------------------------------------
+
+def test_a_model_refused_for_memory_is_said_and_the_run_goes_on(rig, monkeypatch):
+    real = engines.load_model
+
+    def load(key, *a, **k):
+        if key == "cohere-transcribe":
+            raise engines.EngineMemoryError(engines.memory_message(key, 1.0))
+        return real(key, *a, **k)
+    monkeypatch.setattr(engines, "load_model", load)
+    info = {}
+    out = benchmark.run(lambda f, m: None, names=["speech:cohere-transcribe", PARAKEET], info=info)
+    assert [r["model"] for r in out] == [PARAKEET]
+    msg = engines.memory_message("cohere-transcribe", 1.0)
+    assert info["notes"] == [f"Cohere Transcribe wasn't timed: {msg}"]
+    assert info["skipped"] == [{"model": "speech:cohere-transcribe", "error": msg}]
+    assert "needs about" in msg and "1.0 GB is free" in msg
+
+
+def test_a_whisper_model_out_of_memory_is_said_the_same_way(rig, monkeypatch, fake):  # noqa: F811
+    real = benchmark._load_model
+
+    def load(name, *a):
+        if name == "large-v3" and name in fake.built:          # the timed load, after the warm-up's build
+            raise RuntimeError("CUDA failed with error out of memory")
+        return real(name, *a)
+    monkeypatch.setattr(benchmark, "_load_model", load)
+    info = {}
+    out = benchmark.run(lambda f, m: None, names=["large-v3", PARAKEET], info=info)
+    assert [r["model"] for r in out] == [PARAKEET]
+    assert info["skipped"] == [{"model": "large-v3", "error": "CUDA failed with error out of memory"}]
+    assert info["notes"] == ["Whisper large-v3 wasn't timed: CUDA failed with error out of memory"]
+
+
+def test_any_other_failure_still_stops_the_run(rig, monkeypatch):
+    def load(key, *a, **k):
+        raise engines.EngineError("the speech engine stopped unexpectedly (exit code 3)")
+    monkeypatch.setattr(engines, "load_model", load)
+    with pytest.raises(engines.EngineError, match="exit code 3"):
+        benchmark.run(lambda f, m: None, names=[PARAKEET, "speech:cohere-transcribe"])
+
+
+def test_the_server_answer_lists_the_models_not_timed(api, rig, monkeypatch):  # noqa: F811
+    import actions
+    monkeypatch.setattr(modelstore, "is_installed", lambda e: e.id in (PARAKEET, "speech:cohere-transcribe"))
+    real = engines.load_model
+    monkeypatch.setattr(engines, "load_model", lambda key, *a, **k: (_ for _ in ()).throw(
+        engines.EngineMemoryError("Cohere Transcribe needs about 5.4 GB free")) if key == "cohere-transcribe"
+        else real(key, *a, **k))
+    done = actions.run_benchmark(wait=True)
+    assert done["status"] == "done" and [r["model"] for r in done["results"]] == [PARAKEET]
+    assert done["skipped"] == [{"model": "speech:cohere-transcribe", "error": "Cohere Transcribe needs about 5.4 GB free"}]
+    assert done["notes"] == ["Cohere Transcribe wasn't timed: Cohere Transcribe needs about 5.4 GB free"]
+    assert actions.get_benchmark(actions.list_benchmarks()["runs"][0]["id"])["skipped"] == done["skipped"]
