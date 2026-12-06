@@ -383,3 +383,73 @@ def test_get_transcript_lists_each_tracks_model(tmp_path):
     old = merge([{"language": "en", "segments": [{"start": 0, "end": 1, "text": "hi"}]}], ["Host"], [0])
     f.write_text(json.dumps(old.model_dump()), "utf-8")
     assert "tracks" not in actions.get_transcript(str(f))          # an older transcript: as before
+
+
+def test_a_lazy_module_that_cant_import_doesnt_break_a_model_load(monkeypatch):
+    """inspect reads __file__ on every module in sys.modules when Lightning loads a checkpoint; a
+    speechbrain lazy module whose package is missing (k2) failed that read on Windows."""
+    import inspect
+    import sys
+    from speechbrain.utils.importutils import LazyModule
+    monkeypatch.setattr(LazyModule, "__getattr__", LazyModule.__getattr__)        # restored afterwards
+    monkeypatch.setitem(sys.modules, "wm_test_lazy", LazyModule("wm_test_lazy", "wm_no_such_package", None))
+    transcribe._guard_lazy_modules()
+    assert not hasattr(sys.modules["wm_test_lazy"], "__file__")
+    assert inspect.getmodule(test_speech_plan) is sys.modules[__name__]    # the full scan runs through
+    with pytest.raises(ImportError):                                       # anything else still imports
+        sys.modules["wm_test_lazy"].something
+
+
+def test_a_cancel_during_word_timing_ends_the_worker(rig, tmp_path, monkeypatch):
+    """Cancel while the word-timing model downloads, after the engine wrote the text: the worker ends."""
+    class Stop(Exception):
+        pass
+
+    def ensure(e):
+        if e.kind == "align":
+            raise Stop()                                      # the download's checkpoint on Cancel
+    monkeypatch.setattr(ms, "ensure", ensure)
+    monkeypatch.setattr(transcribe, "has_align_model", lambda lang: True)
+    monkeypatch.setattr(ms, "align_entry", lambda lang: ms.ModelEntry(f"align:{lang}", "align", "x", 378))
+    with pytest.raises(Stop):
+        _track(tmp_path, language="de")
+    assert engines.loaded() is None and "end worker" in rig.events
+
+
+def test_a_cancel_while_waiting_for_the_turn_leaves_the_other_runs_worker(rig, tmp_path):
+    _track(tmp_path, language="en")                           # the worker another run is using
+    pid = engines.loaded().pid
+
+    class Stop(Exception):
+        pass
+
+    def fn(f, waiting=False, detected=None, aligning=False):
+        if waiting:
+            raise Stop()                                      # Cancel while waiting for the GPU
+    transcribe.GPU_TURN.acquire()
+    try:
+        with transcribe.chunk_progress(fn), pytest.raises(Stop):
+            transcribe.transcribe_track(tmp_path / "x.wav", language="en")
+    finally:
+        transcribe.GPU_TURN.release()
+    assert engines.loaded() is not None and engines.loaded().pid == pid
+
+
+def test_status_counts_the_worker_while_the_model_loads(rig, tmp_path, monkeypatch):
+    seen = []
+    real_load = engines.EngineModel.load
+
+    def load(self, reserve_gb=engines.ALIGN_RESERVE_GB):
+        out = real_load(self, reserve_gb)
+        seen.append((engines.loaded() is self, transcribe.models_on_gpu()["speech"]))
+        return out
+    monkeypatch.setattr(engines.EngineModel, "load", load)
+    _track(tmp_path, language="en")
+    assert seen == [(True, True)]                             # before load_model returned
+
+
+def test_a_worker_that_fails_to_load_is_not_kept(tmp_path, monkeypatch):
+    monkeypatch.setattr(engines, "_card_free_gb", lambda: 0.5)          # nothing fits
+    with pytest.raises(engines.EngineMemoryError):
+        engines.load_model("parakeet-ultra", str(tmp_path / "x.gguf"), engine=STANDIN)
+    assert engines._current is None and engines.loaded() is None
