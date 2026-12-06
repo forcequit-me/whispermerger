@@ -6053,7 +6053,7 @@ closed), public VoxPopuli, CAMÕES SI and parliament pieces, a test server with 
   `gpu_memory_mb` now includes the worker.
 - LM Studio was closed, so batch fitting beside it was not seen.
 
-Whole suite after merging main: SUITE_COUNT.
+Whole suite after merging main: 843 pass, exit code 0.
 
 **Not checked:** Whisper small's language check on more than the three files above (it called the first
 Spanish file Galician); batch fitting with LM Studio holding memory (it was closed); Phonon-2.5,
