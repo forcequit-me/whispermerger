@@ -566,7 +566,8 @@ def test_a_benchmark_canceled_or_failed_part_way_keeps_what_it_timed(api, monkey
     is an error that points at get_benchmark."""
     import numpy as np
     from app import benchmark, modelstore
-    monkeypatch.setattr(modelstore, "is_installed", lambda e: True)
+    # Whisper's models only: a speech model beside Whisper would start its real engine
+    monkeypatch.setattr(modelstore, "is_installed", lambda e: e.kind == "whisper")
     monkeypatch.setattr(benchmark, "_tests", lambda tmp, names: [
         benchmark._test("English", "voice", benchmark.SENTENCE, np.zeros(16000, dtype=np.float32), "en", names)])
     monkeypatch.setattr(benchmark, "unload_models", lambda: None)
@@ -582,7 +583,7 @@ def test_a_benchmark_canceled_or_failed_part_way_keeps_what_it_timed(api, monkey
 
         def transcribe(self, audio, batch_size, language):
             if self.name != first and fail:
-                raise RuntimeError("out of memory")
+                raise RuntimeError("model.bin is damaged")       # out of memory would skip it instead
             reached.set()
             go.wait(5)
             return {"segments": [{"text": " " + benchmark.SENTENCE}]}
