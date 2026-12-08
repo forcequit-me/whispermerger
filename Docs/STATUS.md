@@ -7011,8 +7011,8 @@ timing"), never on. The Benchmark never runs word timing and unloads every model
   track on that load picks one (`transcribe._load_whisper`).
 - Models beside Whisper: a worker started without the room is ended and a new one started, fitted
   with it (`engines.load_model`, `EngineModel.fits_with`), when the room would change its batch by the
-  free memory the worker was fitted to. When the room doesn't fit at all, the new start is refused
-  with the number for a run with word timing.
+  free memory the worker was fitted to. When the room doesn't fit at all, the new start reads the free
+  memory again and is refused, with the number for a run with word timing, if it still doesn't fit.
 - A model fitted with the room keeps it for a later track without word timing: the word-timing model
   is on the card by then, in the room kept for it.
 

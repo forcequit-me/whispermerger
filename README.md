@@ -290,10 +290,11 @@ keep 16 unless Task Manager shows 0 "Shared GPU memory" in use). It's a maximum:
 loads, WhisperMerger lowers it to what fits the free GPU memory, so another app holding VRAM (a
 local LLM, a game) costs some speed instead of a spill into system memory that runs several times
 slower. The server log says when it does. The fitting keeps room for the word-timing model (about
-1.3 GB) only when the run has word timing on. A Whisper model loaded for a run without word timing
-is loaded again, with that room, before a track with word timing on uses it, when the room would
-change its batch. Whisper models are never refused for lack of graphics memory: they drop to a
-smaller batch, down to 1. The models beside Whisper are refused instead, with "needs about X GB
+1.3 GB) only when the run has word timing on (the Benchmark always keeps it). A Whisper model loaded
+for a run without word timing is loaded again, with that room, before a track with word timing on
+uses it, when the room would change its batch. Whisper models are never refused for lack of graphics
+memory: they drop to a smaller batch, down to 1, and load even when that doesn't fit, so a card that
+is too full shows as a slow run or an out-of-memory error. The models beside Whisper are refused instead, with "needs about X GB
 free" (see **Graphics memory** under Speech models beside Whisper).
 
 **Where the time actually goes:** prefetch only hides extraction when reading the source is *faster*
@@ -574,12 +575,13 @@ follows.
 
 - **Batch size:** before the worker starts, the app picks the largest batch (8, 4 or 1 pieces at a
   time) whose need fits the card's free memory, keeping room for the word-timing model (about
-  1.3 GB) only when the run has word timing on; when the free memory
+  1.3 GB) only when the run has word timing on (the Benchmark always keeps it); when the free memory
   can't be read, it uses 8. When even one piece at
   a time doesn't fit, nothing starts and the run stops with "<model> needs about X GB free on the
   graphics card, Y GB is free; close other programs using it". X includes the word-timing room only
   for a run with word timing on. A worker started for a run without word timing starts again, with
-  that room, before a track with word timing on uses it, when the room would change its batch. The engine gives no error when it runs
+  that room, before a track with word timing on uses it, when the room would change its batch, or stops
+  the run with that message when the room doesn't fit. The engine gives no error when it runs
   out of graphics memory, only a much slower run, so while the worker runs, the app watches its
   "shared" memory; past 500 MiB it ends the worker and stops the run with the same message.
 - **Never beside a Whisper model:** the worker never shares the card with any Whisper model (CAMÕES,
