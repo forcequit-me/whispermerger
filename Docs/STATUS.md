@@ -6402,6 +6402,32 @@ such claim.
 
 **Portugal punctuation cost.** The box, its tooltip, the README and the `set-pt-punctuation` help now say "up to 2× slower" (less on long recordings) instead of "about 2×": the 55-minute video above took 40% longer.
 
+## Tests no longer write to the system temp folder (2026-12-08)
+
+Test runs had left about 230 MB in the system temp folder: a `wm_test_temp` folder that pytest's
+own temp folders filled and never emptied, a `pytest-of-<user>` folder from earlier runs, and a new
+`wm_test_uploads_*` folder from every run. A full temp folder slows Windows at startup.
+
+- All test scratch now goes in `.test-tmp` at the top of the checkout (ignored by git): pytest's
+  `tmp_path` folders (`--basetemp`), the app's upload folder, and `TEMP`/`TMP`/`TMPDIR` for the
+  tests and every program they start. Set in `backend/conftest.py`; works from the checkout's top
+  folder and from `backend/`.
+- The run deletes `.test-tmp` when it ends, passed or failed. Windows can hold a file for a moment,
+  so it retries for a few seconds; if something is still open, it ends the programs this run started
+  that still run and tries again. What is left after that is reported as a warning and never changes
+  the result. A run stopped hard leaves the folder; the next run deletes it when it starts.
+- `TMPDIR` is now set too: Python reads it before `TEMP`, and Git Bash sets it to the system temp
+  folder, so programs started by tests from Git Bash used to write there. The left-over-folders test
+  that starts its own server now sets it as well.
+- New test (`backend/tests/test_no_system_temp.py`): runs a small test session of its own with a
+  stand-in system temp folder and a left-over scratch folder, once passing and once failing, and
+  checks that the stand-in stays empty, the left-over is gone when the session starts, and the
+  scratch folder is gone at the end, also when a program the test started still holds a file in it.
+- Not changed: the app's own temp folders, and the dev scripts in `backend/`. Of those,
+  `smoke_test.py` leaves `whispermerger_smoke_tone.wav` in the system temp folder (replaced on each
+  run) and `bleed_sim.py` writes its recordings to `whispermerger_bleed_sim` there unless given
+  `--out`; `bleed_study.py` and `edge_clip_measure.py` delete their scratch folders.
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.
