@@ -24,7 +24,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
-from .. import NO_WINDOW, benchmark, fillers, modelstore
+from .. import NO_WINDOW, benchmark, fillers, leftovers, modelstore
 from ..batch import STOPPING, ProjectInput, Status, _RunSpec, canceling, run_batch, source_counts, stopping
 from ..diarize import detect_speech, transcribe_regions
 from ..export import ExportOptions, export_times, to_csv, to_json, to_srt, to_txt, without_fillers
@@ -1243,6 +1243,9 @@ def list_models() -> dict:
             "auto_portuguese": modelstore.pt_default(),
             "my_languages": modelstore.my_languages(),
             "pt_punctuation": modelstore.pt_punctuation(),
+            "working_folder": str(modelstore.working_folder()),
+            "working_folder_default": str(modelstore.default_working_folder()),
+            "working_folder_problem": leftovers.working_dir_in_use()[1],
             "disk_free": modelstore.disk_free(),     # bytes, for the Download all warning
             # what each dropdown variant needs on disk, so the dropdowns can show the download size
             "variants": {"pt-PT": ["align:pt", f"whisper:{modelstore.portugal_model()}"]
@@ -1285,6 +1288,35 @@ def set_pt_punctuation(body: PtPunctuationIn) -> dict:
     """Portugal runs: also run large-v3 for capitalization and punctuation (saved across restarts)."""
     modelstore.set_pt_punctuation(body.value)
     return {"pt_punctuation": body.value}
+
+
+class WorkingFolderIn(BaseModel):
+    value: str | None = None
+
+
+@router.post("/settings/working-folder")
+def set_working_folder(request: Request, body: WorkingFolderIn) -> dict:
+    """The folder the app keeps its working files in (saved across restarts); empty or None goes back
+    to the default. Refused while a run or a model download is in progress: their files are in the
+    folder in use. See app.leftovers."""
+    state = request.app.state
+    runs = _gpu_runs(state)
+    if runs or any(d.active for d in list(modelstore.downloads.downloads.values())):
+        what = "a model download" if not runs else "a Label Track run" if runs[0]["kind"] == "label_track" else f"a {runs[0]['kind']}"
+        raise HTTPException(409, f"{what} is in progress and keeps its files in the working folder: "
+                                 "change it once nothing is running")
+    if body.value and body.value.strip():
+        try:
+            path = leftovers.check_working_folder(body.value)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+    else:
+        path = None
+    modelstore.set_working_folder(path)
+    if not os.environ.get("WM_UPLOAD_DIR"):          # the page's own working files go there from now on
+        state.upload_dir = leftovers.working_dir() / leftovers.UPLOADS
+        state.upload_dir.mkdir(parents=True, exist_ok=True)
+    return {"working_folder": str(modelstore.working_folder())}
 
 
 @router.get("/settings/fillers")

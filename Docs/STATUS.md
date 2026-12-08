@@ -6425,6 +6425,47 @@ own temp folders filled and never emptied, a `pytest-of-<user>` folder from earl
   scratch folder is gone at the end, also when a program the test started still holds a file in it.
 - The dev scripts in `backend/` changed too: `smoke_test.py`, `bleed_sim.py`, `bleed_study.py` and `edge_clip_measure.py` keep their scratch in `.test-tmp` (`backend/dev_scratch.py`) and delete it, and `bleed_sim.py` now requires `--out` for the recordings it keeps. The app's own temp folders are unchanged.
 
+## The app's working files leave the system temp folder: Working folder setting (2026-12-08)
+
+The app no longer writes to the system temp folder. Its working files go in one folder, `.app-tmp`
+in the app's folder by default (ignored by git), which the new **Working folder** setting changes.
+
+- What goes there: each run's extracted audio (`wm_pipe_*`, `wm_perfile_*`), Label Track's speaker
+  clips (`wm_diar_*`), the Benchmark's tests (`wm_bench_*`), a model download's log (deleted when
+  closed), and the page's previews and joined files (`wm_uploads`, before this in `backend/tmp/uploads`,
+  which a starting app now deletes). Uploads moved too, so one setting moves every large file; its
+  name `wm_uploads` is the app's own, so emptying it at start never touches a user's folder of that
+  name. `extract.extracted_audio` (used only by a test) also uses the working folder.
+- The setting: Models tab, under the speech models (text box, **Save**, **Back to the default**);
+  `set-working-folder --path` (CLI) and `set_working_folder` (MCP); `list_models` / `models` shows
+  `working_folder`. It refuses a relative path, any folder named `.test-tmp` or inside one, a file, a
+  folder it can't make or write in, and any change while a run (Transcribe, Label Track, Batch,
+  Benchmark, queued or paused included) or a model download is in progress. A saved folder is used
+  at once for new runs and the page's new files.
+- Cleanup: run folders are still deleted when the run ends (cancel and error included). A starting
+  server applies the existing owner rules (owner gone, or no owner and unchanged for 72 h) in the
+  working folder, in the system temp folder (left-overs from earlier versions) and in working folders
+  used before a change, which the settings remember until nothing of the app's is left in them; those
+  old folders also lose their `wm_uploads`. A working folder that can't be made at start (a drive not
+  there) falls back to the default for the page's files, so the server still starts.
+- Tests: `WM_WORK_DIR` (set by `backend/conftest.py` to `.test-tmp/app-tmp`) replaces the working
+  folder whatever the setting says, and with it set a starting server leaves earlier working folders
+  alone. New `backend/tests/test_working_folder.py` (19 tests): default location, round trip through
+  actions, CLI and MCP, every refusal, pipeline / Label Track / Benchmark folders made there and
+  removed (also on a failure), and the start-up cleanup. `test_no_system_temp.py` also checks a run
+  folder lands in the test scratch folder.
+- After review: the CLI and MCP no longer turn a relative path into a full one; like the page, they
+  refuse it. A saved folder that can't be used at all (a drive not there) now gives way to the
+  default for everything (runs, Benchmark, download logs, the page's files), not only the page's
+  files; the setting is kept, the page shows why in red under the box, and `list_models` has
+  `working_folder_problem` (null when all is well). Whether the saved folder can be used is checked
+  at most every 30 s, so it is used again soon after the drive returns (the page's own files only
+  after a restart). While a saved folder is in use, a start also clears the default folder's
+  left-overs. README: extracted audio is one mono 16 kHz WAV per track, the cache and models don't
+  move, queued and paused runs block a change, what happens to the previous folder, the old
+  `backend/tmp/uploads` deletion, which items the app deletes, the 72-hour rule, and two copies
+  sharing a folder.
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.

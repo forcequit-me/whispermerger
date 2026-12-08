@@ -221,8 +221,10 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   length, each counted once (e.g. `2h 44m 10s / 7h 24m 05s of track audio · recordings 2h 28m 02s`),
   so the bar has a concrete denominator. Polling is hang-proofed: if the server goes briefly unresponsive (e.g.
   loading ~3 GB of models on the first run) the UI keeps waiting and recovers instead of freezing.
-- **Storage-clean** — extracted audio is deleted right after use, and the working dir is wiped on
-  startup; only the small transcription cache persists. Nothing piles up.
+- **Storage-clean** — extracted audio is deleted right after use, and the page's previews are
+  deleted when the app next starts; only the small transcription cache persists. The working files
+  go in one **Working folder** (see Using it), not the system temp folder; the transcription cache
+  stays in `backend/tmp/cache`, and model files stay where they download to. Nothing piles up.
 - **One-click start/stop** — `Startup.bat` starts the server in the background (no window stays
   open; its output goes to `backend\tmp\server.log`) and opens the UI once it answers; `Shutdown.bat`
   (or the **Shutdown** button at the top-right of the header) stops it.
@@ -340,6 +342,35 @@ A reload opens the tab you were on (only the tab: recordings, transcripts and ru
   all its languages are removed, or of all of **Languages I use** when it records none; with
   neither, nothing is removed. An open page picks up a change made from the command line or MCP
   when its window is next focused.
+- **Working folder** (Models tab, under the speech models) — where the app keeps its working files:
+  the audio it extracts for a run (one mono 16 kHz WAV per track, so a multi-track recording needs
+  about the sum of its tracks), Label Track's and the Benchmark's clips, a download's log, and the
+  page's previews and joined files (in `wm_uploads`). The default is `.app-tmp` in the app's folder
+  (ignored by git). To use another folder, for example on a drive with more space, type its full path
+  and click **Save** (or press Enter); **Back to the default**, or saving an empty box, returns to
+  `.app-tmp`. Use a folder of its own: a crash leaves large `wm_*` folders in it until the next start.
+  The app makes the folder if it isn't there and refuses a relative path, one it can't write in, and
+  any folder named `.test-tmp` or inside one, because every test run empties that folder. The folder
+  can't change while a run (Transcribe, Label Track, Batch, Benchmark, queued or paused included) or
+  a model download is in progress; the refusal names what is running. A new folder is used at once
+  for new runs and new previews. Nothing moves from the folder used before: the files already in it
+  stay until the next start, which deletes the app's left-over `wm_*` run folders and `wm_uploads` there and
+  leaves the folder itself and everything else in it alone. When the saved folder can't be used at
+  all (a drive that isn't there now), the app uses `.app-tmp` instead and keeps the setting; a line
+  in red under the box, and `working_folder_problem` in `models`, say so and why. The saved folder is
+  used again once it can be.
+
+  Cleanup: each run's folder is deleted when the run ends, also when it is canceled or fails, and
+  the previews are deleted when the app next starts. A starting app also deletes run folders left by
+  an app that stopped without cleaning up (a crash, or a closed window), in the working folder, in
+  working folders used before and in the system temp folder, where versions before this setting kept
+  them. A run folder whose app has ended is deleted at the next start, whatever its age; one from an
+  older version, which names no owner, only after nothing in it has changed for 72 hours. The first
+  start after updating also deletes the old `backend/tmp/uploads`. The app deletes only its own
+  items: folders whose names start with `wm_pipe_`, `wm_perfile_`, `wm_diar_` or `wm_bench_`, and
+  `wm_uploads`; nothing else in the folder is touched.
+  Two copies of the app pointed at the same working folder empty each other's `wm_uploads` when
+  either starts.
 - **Models** — every speech and word-timing model, whether it's on disk, its size, Download /
   Remove, on tabs of their own: **Speech models** (one line each, grouped Multilingual / English only /
   One language, then the models run by other engines: Other engines · several languages / Other engines ·
@@ -603,6 +634,7 @@ whispermerger set-pt-punctuation --on                   :: Portugal punctuation 
 whispermerger set-remove-fillers --on                   :: leave filler words out of what is shown and exported; without --on it turns off
 whispermerger get-filler-words                          :: the setting and every language's list
 whispermerger set-filler-words en --add ah --remove hmm   :: change one language's list; --reset puts back its default
+whispermerger set-working-folder --path D:\wm-work      :: where the app keeps its working files (a full path; models shows it); no --path = .app-tmp
 whispermerger transcript <job id> --raw                 :: the stored text, filler words included; edit-lines and export take --raw too
 whispermerger status                                    :: is the server up, and is its GPU in use (never starts it)
 whispermerger release-gpu                               :: an idle server unloads its models for another program; they load again at the next run
@@ -773,7 +805,7 @@ Tools: `add_files`, `transcribe`, `get_progress`, `answer`, `cancel`, `pause`, `
 `get_transcript`, `edit_lines`, `export`, `run_batch`, `get_batch`, `retry_batch`, `list_models`, `download_model`, `cancel_download`, `use_model`,
 `run_benchmark`, `get_benchmark`, `list_benchmarks`, `set_benchmark_recording`, `get_benchmark_recording`,
 `clear_benchmark_recording`, `set_my_languages`, `set_auto_portuguese`, `set_pt_punctuation`,
-`get_filler_words`, `set_remove_fillers`, `set_filler_words`, `cache_stats`, `status`, `release_gpu`, and `remove_model`, `remove_benchmark`, `clear_cache` and
+`set_working_folder`, `get_filler_words`, `set_remove_fillers`, `set_filler_words`, `cache_stats`, `status`, `release_gpu`, and `remove_model`, `remove_benchmark`, `clear_cache` and
 `shutdown` (all four marked destructive).
 
 - Claude Code:
@@ -807,6 +839,7 @@ backend/app/
   jobs.py       # single-run job registry + progress
   batch.py      # sequential queue over projects (the studio); per-project + per-file status/cancel/restart
   diarize.py    # v2: silero-VAD + per-speaker region transcription + timeline remap
+  leftovers.py  # the working folder; clears what stopped servers left; ffmpeg ends with its server
   main.py       # FastAPI app + static frontend mount
   routes/api.py # HTTP API
 backend/actions.py    # the action list the CLI and MCP server are built from (HTTP client + autostart)
@@ -829,7 +862,7 @@ The GPU path is verified separately with `python backend/smoke_test.py`.
 
 With the default settings, a test run writes nothing to the system temp folder. Everything it writes
 goes in `.test-tmp` at the top of the checkout (ignored by git): pytest's `tmp_path` folders, the
-app's upload folder, and the temp folder (`TEMP`, `TMP`, `TMPDIR`) of the tests and of every program
+app's upload folder and working folder, and the temp folder (`TEMP`, `TMP`, `TMPDIR`) of the tests and of every program
 they start. The run deletes `.test-tmp` when it ends, whether tests passed or failed. A run that was
 stopped hard (closed window, killed process) leaves it behind, and the next run deletes it first. If
 a file in it is still open, the run retries for a few seconds; on Windows it then ends the programs
@@ -841,7 +874,9 @@ its own must set `TEMP`, `TMP` and `TMPDIR` in it too.
 Two runs in the same checkout at the same time get in each other's way, because each deletes
 `.test-tmp` when it starts and ends. To run a second one, point `WM_TEST_TMP` at a separate folder
 used only for that run (it is deleted the same way), or use another checkout. An explicit
-`--basetemp` or `WM_UPLOAD_DIR` is respected, and those files then go where you pointed them.
+`--basetemp`, `WM_UPLOAD_DIR` or `WM_WORK_DIR` is respected, and those files then go where you pointed
+them. `WM_WORK_DIR` sets the app's working folder whatever the **Working folder** setting says, so a
+test run never uses or clears the app's own working folder.
 
 The dev scripts `smoke_test.py`, `bleed_sim.py`, `bleed_study.py` and `edge_clip_measure.py` (its
 `sim-truth` step) keep their scratch files in `.test-tmp` too, always the one at the top of the
