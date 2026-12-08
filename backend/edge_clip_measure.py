@@ -40,7 +40,6 @@ import argparse
 import json
 import re
 import sys
-import tempfile
 from pathlib import Path
 
 import numpy as np
@@ -49,6 +48,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))  # make `app` importabl
 
 from app.silence import (FLOOR_MARGIN_DB, FLOOR_PCT, HOP, INSIDE, MIN_SILENCE, NUMBER_REACH, RANGE_DB,  # noqa: E402,F401
                          SAFE_REACH, TrackSilence, frame_db, quiet_threshold, silence_mask, wav_db)
+from dev_scratch import scratch_dir  # noqa: E402
 
 SR = 16000
 INSIDE_MS = round(INSIDE * 1000)   # an edge with at least this much sound outside it sits inside sound (the app's)
@@ -580,8 +580,8 @@ def sim_truth(d: Path) -> None:
     import soundfile as sf
     import bleed_sim
     man = json.loads((d / "manifest.json").read_text("utf-8"))
-    with tempfile.TemporaryDirectory(prefix="wm_edgetruth_") as td:
-        clips, voices, _ = bleed_sim._speak_all(Path(td))
+    with scratch_dir("wm_edgetruth_") as tmp:
+        clips, voices, _ = bleed_sim._speak_all(tmp)
     for c in man["cases"]:
         n = int((max(l["end"] for l in c["lines"]) + 1.0) * SR)
         direct = [np.zeros(n), np.zeros(n)]
