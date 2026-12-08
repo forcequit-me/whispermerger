@@ -1,13 +1,19 @@
-"""What a server that stopped leaves behind: its folders in the system temp folder, and the ffmpeg
-it started.
+"""The app's working folder, and what a server that stopped leaves behind: its folders there, and
+the ffmpeg it started.
 
-Temp folders. Each folder the app makes in the system temp folder names its owner: the process id
-and the moment that process started (`owned`). Windows reuses process ids, but not an id together
-with its start time, so a folder whose owner is no longer running is nobody's, and a starting server
-removes it (`clear_left_over`). Several servers and test runs can share the temp folder: one still
-running keeps its folders, whatever their age. A folder made before folders named their owner (or
-by a copy of the app from before then) has no owner in its name: it is removed only once nothing in
-it has changed for UNOWNED_HOURS.
+Working folder. The app keeps its working files (audio extracted for a run, Label Track's speaker
+clips, the Benchmark's tests, a download's log, the page's previews in UPLOADS) in one folder:
+.app-tmp in the app's folder, or the "Working folder" setting (modelstore.working_folder). A run's
+folder is deleted when the run ends; UPLOADS is emptied when a server starts.
+
+Left-over folders. Each folder the app makes there names its owner: the process id and the moment
+that process started (`owned`). Windows reuses process ids, but not an id together with its start
+time, so a folder whose owner is no longer running is nobody's, and a starting server removes it
+(`clear_left_over`). Several servers and test runs can share the folder: one still running keeps its
+folders, whatever their age. A folder made before folders named their owner has no owner in its
+name: it is removed only once nothing in it has changed for UNOWNED_HOURS. A starting server also
+looks in the system temp folder, where copies of the app from before the working folder made them,
+and in working folders used before the setting changed (`clear_all_left_over`).
 
 ffmpeg. An extraction's ffmpeg is a program of its own and would run on to the end of its file
 after a server that crashed, was ended from Task Manager or by Ctrl+C. `tie` puts it in a Windows
@@ -29,7 +35,9 @@ import time
 from pathlib import Path
 from typing import Optional
 
-PREFIXES = ("wm_pipe_", "wm_perfile_", "wm_bench_", "wm_diar_")   # the app's folders in the temp folder
+PREFIXES = ("wm_pipe_", "wm_perfile_", "wm_bench_", "wm_diar_")   # the app's folders in the working folder
+UPLOADS = "wm_uploads"      # the page's working files, in the working folder (main.upload_dir)
+TEST_TMP = ".test-tmp"      # the test runs' scratch folder, emptied by every run: never the working folder
 UNOWNED_HOURS = 72          # a folder that names no owner is removed once unchanged this long
 
 if os.name == "nt":
@@ -109,6 +117,41 @@ def owned(prefix: str) -> str:
     return f"{prefix}{_OWNER}_"
 
 
+def working_dir() -> Path:
+    """The working folder (see the module's docstring), made if it isn't there."""
+    from . import modelstore
+    path = modelstore.working_folder()
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def make_dir(prefix: str) -> Path:
+    """A new folder in the working folder for one run, named `prefix` (one of PREFIXES) and its owner.
+    The caller deletes it when the run ends."""
+    return Path(tempfile.mkdtemp(prefix=owned(prefix), dir=working_dir()))
+
+
+def check_working_folder(path: str) -> Path:
+    """`path` as a working folder: a full path, not in a test scratch folder (.test-tmp, which every
+    test run empties), made if it isn't there, and one the app can write in. ValueError says why not."""
+    p = Path(path.strip()).expanduser()
+    if not p.is_absolute():
+        raise ValueError(f"give a full path, such as D:\\WhisperMerger work, not {path.strip()}")
+    p = p.resolve()
+    if any(part.lower() == TEST_TMP for part in p.parts):
+        raise ValueError(f"{p} is in a {TEST_TMP} folder, which every test run empties: choose another folder")
+    if p.exists() and not p.is_dir():
+        raise ValueError(f"{p} is a file, not a folder")
+    try:
+        p.mkdir(parents=True, exist_ok=True)
+        handle, probe = tempfile.mkstemp(prefix="wm_write_check_", dir=p)
+        os.close(handle)
+        os.remove(probe)
+    except OSError as e:
+        raise ValueError(f"the app can't make or write in {p}: {e.strerror or e}") from None
+    return p
+
+
 def _newest_and_size(path: str) -> tuple[float, int]:
     """The latest change to the folder or anything in it, and the bytes of its files."""
     newest, size = os.stat(path).st_mtime, 0
@@ -121,7 +164,7 @@ def _newest_and_size(path: str) -> tuple[float, int]:
 
 
 def clear_left_over(root: Optional[str | Path] = None, now: Optional[float] = None) -> list[str]:
-    """Remove the app's folders in the temp folder (or `root`) that are nobody's: their owner no
+    """Remove the app's folders in `root` (default: the system temp folder) that are nobody's: their owner no
     longer runs, or they name no owner and haven't changed for UNOWNED_HOURS. What it removed, and
     what it couldn't (a file in it still open), goes to the server log. Returns the removed names."""
     root = Path(root or tempfile.gettempdir())
@@ -156,9 +199,43 @@ def clear_left_over(root: Optional[str | Path] = None, now: Optional[float] = No
     return removed
 
 
+def _to_clear() -> tuple[Path, list[str]]:
+    """The working folder, and the ones used before (none when WM_WORK_DIR sets it: a test run or a
+    dev run leaves the app's own folders alone)."""
+    from . import modelstore
+    return modelstore.working_folder(), [] if os.environ.get("WM_WORK_DIR") else modelstore.working_folders_before()
+
+
+def clear_all_left_over(current: Optional[Path] = None, before: Optional[list[str]] = None) -> None:
+    """clear_left_over in the working folder (`current`), the system temp folder (copies of the app
+    from before the working folder made their folders there) and the working folders used before the
+    setting changed (`before`). Those also lose their UPLOADS, and are forgotten once nothing of the
+    app's is left in them. Both default to _to_clear()."""
+    from . import modelstore
+    if current is None:
+        current, before = _to_clear()
+    clear_left_over(tempfile.gettempdir())
+    if current.is_dir():
+        clear_left_over(current)
+    for old in before or []:
+        p = Path(old)
+        if p == current:
+            continue
+        if p.is_dir():
+            clear_left_over(p)
+            shutil.rmtree(p / UPLOADS, ignore_errors=True)
+        try:
+            left = any(e.name == UPLOADS or _NAME.match(e.name) for e in os.scandir(p))
+        except OSError:                      # gone; kept while its drive isn't there (unplugged)
+            left = not os.path.exists(p.anchor)
+        if not left:
+            modelstore.forget_working_folder_before(old)
+
+
 def clear_left_over_soon() -> None:
-    """clear_left_over on a thread of its own, so the server's start doesn't wait for it."""
-    threading.Thread(target=clear_left_over, name="clear-left-over", daemon=True).start()
+    """clear_all_left_over on a thread of its own, so the server's start doesn't wait for it. Which
+    folders is read now, from the settings in force as the server starts."""
+    threading.Thread(target=clear_all_left_over, args=_to_clear(), name="clear-left-over", daemon=True).start()
 
 
 _job = None                 # the job object ffmpeg is tied to (0 when it couldn't be made)

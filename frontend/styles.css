@@ -178,6 +178,8 @@ label.opt:has(> #opt-word-timing, > #batch-word-timing) > .muted { font-size: 12
 .row:has(> .field > .field-help) { align-items: flex-start; }
 .row:has(> .field > .field-help) > :is(button, .opt) { align-self: flex-start; margin-top: 22px; }
 .field input, .field select { width: 120px; }
+.field.work-folder { flex: 1 1 260px; max-width: 720px; }
+.field.work-folder input { width: 100%; }
 #opt-language, #batch-language, #label-language, #auto-portuguese { width: auto; }   /* fit "Portuguese (Portugal)" */
 /* A field is a caption stacked on a box: line a row's buttons and checkboxes up with the box, not the pair. */
 .row:has(> .field) > :is(button, .opt) { align-self: flex-end; }

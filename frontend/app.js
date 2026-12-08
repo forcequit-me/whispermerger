@@ -3512,6 +3512,7 @@ async function refreshModels(idle) {
   fillersFromModels(data);
   $("#auto-portuguese").value = data.auto_portuguese || "";
   $("#pt-punctuation").checked = !!data.pt_punctuation;
+  renderWorkingFolder(data);
   pollModels(data.models.some(isDownloading));
 }
 
@@ -3828,7 +3829,9 @@ async function saveSetting(url, value, err) {
     const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ value }) });
     if (!r.ok) err.textContent = failText("save this setting", await errorText(r));
+    return r.ok;
   } catch { err.textContent = failText("save this setting", "the server didn't answer"); }
+  return false;
 }
 
 // "Remove filler words": the switch, and one language's list at a time (a button per word, click to
@@ -3915,6 +3918,34 @@ $("#auto-portuguese").onchange = async (e) => {
   await saveSetting("/api/settings/auto-portuguese", e.target.value || null, $("#pt-settings-err"));
   refreshModels();   // shows the choice in force, if the save was refused
 };
+
+// "Working folder": the folder in force in the box (unless it is being edited), Save once the box
+// differs from it, and "Back to the default" while another folder is in use. Empty saves the default.
+let workingFolder = { path: "", fallback: "" };
+function renderWorkingFolder(data) {
+  workingFolder = { path: data.working_folder || "", fallback: data.working_folder_default || "" };
+  const box = $("#working-folder");
+  box.placeholder = workingFolder.fallback;
+  if (document.activeElement !== box) box.value = workingFolder.path;
+  $("#working-folder-reset").style.display = workingFolder.path === workingFolder.fallback ? "none" : "";
+  workingFolderEdited();
+}
+function workingFolderEdited() {
+  $("#working-folder-save").disabled = $("#working-folder").value.trim() === workingFolder.path;
+}
+async function saveWorkingFolder(value) {
+  if (await saveSetting("/api/settings/working-folder", value || null, $("#working-folder-err"))) {
+    $("#working-folder").blur();
+    refreshModels();   // the box shows the folder in force
+  }
+}
+$("#working-folder").oninput = workingFolderEdited;
+$("#working-folder").onkeydown = (e) => {
+  if (e.key === "Enter") { e.preventDefault(); saveWorkingFolder(e.target.value.trim()); }
+  else if (e.key === "Escape") { e.target.value = workingFolder.path; workingFolderEdited(); }
+};
+$("#working-folder-save").onclick = () => saveWorkingFolder($("#working-folder").value.trim());
+$("#working-folder-reset").onclick = () => saveWorkingFolder(null);
 
 $("#pt-punctuation").onchange = async (e) => {
   await saveSetting("/api/settings/pt-punctuation", e.target.checked, $("#pt-settings-err"));

@@ -14,7 +14,6 @@ GPU-independent except the injected transcribe_fn; fully testable with a stub.
 from __future__ import annotations
 
 import re
-import tempfile
 import threading
 from bisect import bisect_left, bisect_right
 from pathlib import Path
@@ -22,7 +21,7 @@ from typing import Callable, Optional
 
 import numpy as np
 
-from .leftovers import owned
+from .leftovers import make_dir
 from .merge import MergeOptions, merge
 from .models import MergedOutput
 from .pipeline import WAITING
@@ -241,7 +240,7 @@ def transcribe_regions(
     labels: list[str] = []
     secs = {spk: sum(e - s for s, e in regs) for spk, regs in speaker_regions.items()}
     total, done = sum(secs.values()) or 1.0, 0.0
-    tmpdir = Path(tempfile.mkdtemp(prefix=owned("wm_diar_")))
+    tmpdir = make_dir("wm_diar_")
     try:
         for k, (speaker, regions) in enumerate(speaker_regions.items(), 1):
             line = f"transcribing {speaker} ({k}/{len(speaker_regions)})"

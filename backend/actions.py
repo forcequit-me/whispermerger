@@ -1143,7 +1143,8 @@ def get_batch(batch_id: str) -> dict:
 def list_models(kind: str = "speech", installed_only: bool = False) -> dict:
     """Models: which are downloaded, which speech model runs (active), and download progress.
     Also the settings: "my_languages" ("Languages I use", see set_my_languages; empty = not set),
-    "auto_portuguese" (see set_auto_portuguese) and "pt_punctuation" (see set_pt_punctuation).
+    "auto_portuguese" (see set_auto_portuguese), "pt_punctuation" (see set_pt_punctuation) and
+    "working_folder" (see set_working_folder).
     "disk_free_mb" is the free space on the drive models download to. A model with "partial" has
     a stopped download on disk: download_model resumes it, remove_model deletes it.
     Speech models are the Whisper models ("whisper:large-v3") and the models beside Whisper, run
@@ -1165,6 +1166,7 @@ def list_models(kind: str = "speech", installed_only: bool = False) -> dict:
     models = [m for m in group if m["installed"] or not installed_only]
     return {"active": d["active"], "my_languages": d["my_languages"],
             "auto_portuguese": d["auto_portuguese"], "pt_punctuation": d["pt_punctuation"],
+            "working_folder": d["working_folder"],
             "disk_free_mb": round(d["disk_free"] / 1e6),
             "downloaded": f"{sum(m['installed'] for m in group)} of {len(group)}",
             "models": [{"id": m["id"], "name": m["name"], "size_mb": m["size_mb"], "installed": m["installed"],
@@ -1389,6 +1391,19 @@ def set_pt_punctuation(on: bool = False) -> dict:
     return _api("POST", "/api/settings/pt-punctuation", {"value": on})
 
 
+def set_working_folder(path: Optional[str] = None) -> dict:
+    """Set the working folder: where the app keeps its working files (list_models shows the current
+    one). Audio extracted from a recording for a run goes there, as large as the audio itself, and is
+    deleted when the run ends, canceled or failed included; the page's previews there are deleted
+    when the server next starts. The default is .app-tmp in the app's folder. Refused while a run or
+    a model download is in progress, for a folder inside a .test-tmp folder, and for a folder the app
+    can't make or write in.
+
+    path: the folder (made if it isn't there); leaving it out goes back to the default."""
+    return _api("POST", "/api/settings/working-folder",
+                {"value": str(Path(path).expanduser().resolve()) if path else None})
+
+
 def get_filler_words() -> dict:
     """"Remove filler words": whether it is on ("remove_fillers") and each language's list ("words",
     by language code such as en; pt-PT and pt-BR use pt). Lists the user changed differ from
@@ -1499,6 +1514,6 @@ ACTIONS = [add_files, transcribe, get_progress, answer, cancel, pause, resume, g
            export, run_batch, get_batch, retry_batch, list_models, download_model, cancel_download,
            remove_model, use_model, run_benchmark, get_benchmark, list_benchmarks, remove_benchmark,
            set_benchmark_recording, get_benchmark_recording, clear_benchmark_recording, set_my_languages,
-           set_auto_portuguese, set_pt_punctuation, get_filler_words, set_remove_fillers, set_filler_words,
+           set_auto_portuguese, set_pt_punctuation, set_working_folder, get_filler_words, set_remove_fillers, set_filler_words,
            cache_stats, clear_cache, status, release_gpu, shutdown]
 DESTRUCTIVE = {remove_model, remove_benchmark, clear_cache, shutdown}
