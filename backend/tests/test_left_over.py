@@ -236,7 +236,8 @@ uvicorn.run(main.app, host="127.0.0.1", port=0, log_level="warning")
 def _real_server(tmp_path, **kw) -> tuple[subprocess.Popen, "_Pid", "_Pid"]:
     """The app's server (uvicorn, app.main) in a process of its own, started through the venv's
     python.exe as the CLI starts it, with a slow extraction running; its own temp and upload folders."""
-    env = {**os.environ, "TEMP": str(tmp_path), "TMP": str(tmp_path), "WM_UPLOAD_DIR": str(tmp_path / "uploads"),
+    env = {**os.environ, "TEMP": str(tmp_path), "TMP": str(tmp_path), "TMPDIR": str(tmp_path),
+           "WM_UPLOAD_DIR": str(tmp_path / "uploads"),
            "CUDA_VISIBLE_DEVICES": "", "HF_HUB_OFFLINE": "1"}
     proc = subprocess.Popen([sys.executable, "-c", _REAL_SERVER, str(BACKEND), str(tmp_path / "out.wav")],
                             cwd=str(BACKEND), env=env, stdin=subprocess.DEVNULL,

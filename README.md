@@ -827,6 +827,14 @@ The suite is GPU-independent — it stubs transcription and exercises the merge 
 hierarchy, probe/extract, cache, export (incl. word-level SRT), pipeline, batch, and the API.
 The GPU path is verified separately with `python backend/smoke_test.py`.
 
+A test run writes nothing to the system temp folder. Everything it writes goes in `.test-tmp` at the
+top of the checkout (ignored by git): pytest's `tmp_path` folders, the app's upload folder, and the
+temp folder of the tests and of every program they start. The run deletes `.test-tmp` when it ends,
+whether tests passed or failed. A run that was stopped hard (closed window, killed process) leaves
+it behind, and the next run deletes it first. If a file in it is still open in another program, the
+run prints a warning and leaves it; the test results are unchanged. New tests should write only to
+`tmp_path` or the temp folder (`tempfile`), never to a fixed path elsewhere.
+
 To test the bleed settings on simulated recordings, from `backend/`:
 `..\.venv\Scripts\python.exe bleed_sim.py --out DIR` writes two-track files (two Windows voices,
 each mic also picking up the other voice at 3–50%, plus a no-bleed and a talking-at-once control)
