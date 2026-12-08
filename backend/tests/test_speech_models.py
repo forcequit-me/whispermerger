@@ -278,7 +278,7 @@ def test_list_models_shape_keeps_ingests_fields(api, monkeypatch):
     monkeypatch.setattr(ms, "disk_free", lambda: 1_000_000_000)
     m = actions.list_models()
     assert set(m) == {"active", "my_languages", "auto_portuguese", "pt_punctuation", "disk_free_mb",
-                      "downloaded", "models", "working_folder"}       # the earlier fields unchanged; one added
+                      "downloaded", "models", "working_folder", "working_folder_problem"}   # earlier fields unchanged
     assert m["my_languages"] == [] and m["auto_portuguese"] is None and m["active"] == "whisper:large-v3"
     n = len(ms.WHISPER_MODELS) + 12
     assert len(m["models"]) == n and m["downloaded"] == f"2 of {n}"

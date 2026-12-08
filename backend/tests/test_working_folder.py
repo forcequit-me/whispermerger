@@ -43,6 +43,7 @@ def default(tmp_path, monkeypatch) -> Path:
     path = tmp_path / "default"
     monkeypatch.delenv("WM_WORK_DIR")
     monkeypatch.setattr(modelstore, "default_working_folder", lambda: path)
+    monkeypatch.setattr(leftovers, "_checked", {})    # whether a saved folder can be used: asked afresh
     return path
 
 
@@ -110,9 +111,38 @@ def test_the_setting_is_read_and_set_through_actions_cli_and_mcp(api, default, t
     assert actions.list_models()["working_folder"] == str(mine)
 
 
-def test_a_relative_path_is_resolved_where_the_cli_runs(api, tmp_path, monkeypatch):
+def test_a_relative_path_is_refused_by_the_cli_and_mcp_as_by_the_page(api, default, tmp_path, monkeypatch, capsys):
+    import asyncio
+    import mcp_server
     monkeypatch.chdir(tmp_path)
-    assert actions.set_working_folder("here")["working_folder"] == str(tmp_path / "here")
+    assert cli.main(["set-working-folder", "--path", "here"]) == 1
+    assert "give a full path" in capsys.readouterr().err
+    with pytest.raises(Exception, match="give a full path"):
+        asyncio.run(mcp_server.server.call_tool("set_working_folder", {"path": "here"}))
+    assert modelstore.working_folder() == default and not (tmp_path / "here").exists()
+
+
+def test_a_saved_folder_it_cant_use_gives_way_to_the_default_and_says_why(api, default, tmp_path, monkeypatch, capsys):
+    from app import main
+    (tmp_path / "unplugged").write_text("x")      # no folder can be made in a file: like a drive that isn't there
+    gone = tmp_path / "unplugged" / "work"
+    modelstore.set_working_folder(gone)
+    m = actions.list_models()
+    assert m["working_folder"] == str(gone)       # the setting is kept: the drive may come back
+    assert m["working_folder_problem"].startswith(f"can't use {gone} (")
+    assert m["working_folder_problem"].endswith(f"the default {default} is in use until it can be")
+    assert cli.main(["models"]) == 0 and f"working_folder_problem: can't use {gone}" in capsys.readouterr().out
+    run = leftovers.make_dir("wm_pipe_")           # runs, the Benchmark and download logs use the default
+    assert run.parent == default and leftovers.working_dir() == default
+    run.rmdir()
+    monkeypatch.delenv("WM_UPLOAD_DIR")
+    assert main.upload_dir() == default / leftovers.UPLOADS                    # and so does the page
+    assert f"[startup] can't use {gone}" in capsys.readouterr().err
+    assert json.loads(modelstore.SETTINGS_FILE.read_text("utf-8"))["working_folder"] == str(gone)
+
+    (tmp_path / "unplugged").unlink()             # the drive is back
+    monkeypatch.setattr(leftovers, "CHECK_SECONDS", -1)
+    assert leftovers.working_dir() == gone and actions.list_models()["working_folder_problem"] is None
 
 
 def test_the_page_uses_the_new_folder_for_its_own_files_at_once(api, tmp_path, monkeypatch):

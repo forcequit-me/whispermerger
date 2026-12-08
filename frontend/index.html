@@ -461,13 +461,14 @@
         <div id="fillers-warn" class="warn" style="margin-top:6px"></div>
         <div class="muted" style="margin-top:6px">With this on, the words on a line's list are left out of the editors and of every export, and the text around them is tidied: "Um, we went" reads "We went". A line that held only filler words is left out of exports. The saved transcript keeps every word: turn this off, or take a word off its list, and the words come back, but not in files already exported. Editing a line keeps its hidden filler words where they were. Each line uses the list for the language its track was transcribed in.</div>
         <div class="row" style="margin-top:16px">
-          <label class="field work-folder" title="Where the app keeps its working files: the audio it extracts from a recording for a run (as large as the audio itself), Label Track's and the Benchmark's clips, and the page's previews. A run's files are deleted when the run ends, also when it is canceled or fails; the previews when the app next starts."><span>Working folder</span>
+          <label class="field work-folder" title="Where the app keeps its working files: the audio it extracts for a run (one mono 16 kHz WAV per track, so a multi-track recording needs about the sum of its tracks), Label Track's and the Benchmark's clips, and the page's previews. A run's files are deleted when the run ends, also when it is canceled or fails; the previews when the app next starts."><span>Working folder</span>
             <input id="working-folder" type="text" spellcheck="false"></label>
           <button id="working-folder-save" class="ghost" disabled>Save</button>
           <button id="working-folder-reset" class="ghost" style="display:none">Back to the default</button>
           <span id="working-folder-err" class="err"></span>
         </div>
-        <div class="muted" style="margin-top:6px">Where the audio extracted for a run goes, as large as the recording's audio. Save an empty box to go back to the default, .app-tmp in the app's folder. It can't change while a run or a model download is in progress.</div>
+        <div id="working-folder-problem" class="err" style="margin-top:6px; display:none"></div>
+        <div class="muted" style="margin-top:6px">Where the audio extracted for a run goes: one WAV per track, about the sum of the tracks of a multi-track recording. Save an empty box to go back to the default, .app-tmp in the app's folder. It can't change while a run (queued or paused included) or a model download is in progress. Nothing moves from the folder used before; the app's files left in it are deleted at the next start.</div>
       </div>
       <div id="models-alignp" style="display:none">
         <div class="muted" style="margin-bottom:10px">One per language. Pins every word to its exact time for subtitles and per-line playback. A language without one still transcribes, with line timings only.</div>

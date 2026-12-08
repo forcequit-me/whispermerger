@@ -1144,7 +1144,8 @@ def list_models(kind: str = "speech", installed_only: bool = False) -> dict:
     """Models: which are downloaded, which speech model runs (active), and download progress.
     Also the settings: "my_languages" ("Languages I use", see set_my_languages; empty = not set),
     "auto_portuguese" (see set_auto_portuguese), "pt_punctuation" (see set_pt_punctuation) and
-    "working_folder" (see set_working_folder).
+    "working_folder" (see set_working_folder) and "working_folder_problem": null, or why the saved
+    working folder can't be used (a drive that isn't there now) and that the default is in use until it can.
     "disk_free_mb" is the free space on the drive models download to. A model with "partial" has
     a stopped download on disk: download_model resumes it, remove_model deletes it.
     Speech models are the Whisper models ("whisper:large-v3") and the models beside Whisper, run
@@ -1166,7 +1167,7 @@ def list_models(kind: str = "speech", installed_only: bool = False) -> dict:
     models = [m for m in group if m["installed"] or not installed_only]
     return {"active": d["active"], "my_languages": d["my_languages"],
             "auto_portuguese": d["auto_portuguese"], "pt_punctuation": d["pt_punctuation"],
-            "working_folder": d["working_folder"],
+            "working_folder": d["working_folder"], "working_folder_problem": d["working_folder_problem"],
             "disk_free_mb": round(d["disk_free"] / 1e6),
             "downloaded": f"{sum(m['installed'] for m in group)} of {len(group)}",
             "models": [{"id": m["id"], "name": m["name"], "size_mb": m["size_mb"], "installed": m["installed"],
@@ -1393,15 +1394,17 @@ def set_pt_punctuation(on: bool = False) -> dict:
 
 def set_working_folder(path: Optional[str] = None) -> dict:
     """Set the working folder: where the app keeps its working files (list_models shows the current
-    one). Audio extracted from a recording for a run goes there, as large as the audio itself, and is
-    deleted when the run ends, canceled or failed included; the page's previews there are deleted
-    when the server next starts. The default is .app-tmp in the app's folder. Refused while a run or
-    a model download is in progress, for a folder inside a .test-tmp folder, and for a folder the app
+    one). A run extracts each selected track there as a mono 16 kHz WAV, so a multi-track recording
+    needs about the sum of its tracks; that is deleted when the run ends, canceled or failed included.
+    The page's previews there are deleted when the server next starts. The default is .app-tmp in the
+    app's folder. Nothing moves from the folder used before: what is left in it goes at the next start.
+    Refused, with the reason, while a run (queued or paused included) or a model download is in
+    progress, for a relative path, for a folder inside a .test-tmp folder, and for a folder the app
     can't make or write in.
 
-    path: the folder (made if it isn't there); leaving it out goes back to the default."""
-    return _api("POST", "/api/settings/working-folder",
-                {"value": str(Path(path).expanduser().resolve()) if path else None})
+    path: the folder, as a full path (made if it isn't there); leaving it out goes back to the default.
+    """
+    return _api("POST", "/api/settings/working-folder", {"value": path or None})
 
 
 def get_filler_words() -> dict:

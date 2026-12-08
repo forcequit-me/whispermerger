@@ -3928,6 +3928,9 @@ function renderWorkingFolder(data) {
   box.placeholder = workingFolder.fallback;
   if (document.activeElement !== box) box.value = workingFolder.path;
   $("#working-folder-reset").style.display = workingFolder.path === workingFolder.fallback ? "none" : "";
+  const problem = data.working_folder_problem || "", line = $("#working-folder-problem");
+  line.textContent = problem && problem[0].toUpperCase() + problem.slice(1) + ".";   // the saved folder can't be used
+  line.style.display = problem ? "" : "none";
   workingFolderEdited();
 }
 function workingFolderEdited() {
