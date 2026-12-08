@@ -6574,7 +6574,129 @@ The reference has 90 full stops, 174 commas and 6 question marks in the 11-minut
 
 **Still not checked:**
 - The 60% bar on a real recording whose best guess falls near 0.6.
-- Whether CAMÕES or large-v3 hears Portuguese better once numbers are written the same way.
+- Whether CAMÕES or large-v3 hears Portuguese better once numbers are written the same way
+  (measured in the next entry).
+
+## European Portuguese: CAMÕES against Whisper large-v3 alone, with numbers written the same way (2026-12-08)
+
+Measurement only; no code changed. The question: once numbers are written the same way in the
+transcript and the reference, does Whisper large-v3 alone (Portuguese chosen) do better than
+CAMÕES on European Portuguese, for words and for punctuation? Set up as in the entry above: a
+separate checkout of `main` on its own port, the cache emptied and the GPU released before every
+run, the working folder in the checkout's scratch folder, and a copy of the owner's settings
+(large-v3 in use, Portugal punctuation on), which ended as it began. The card ran at x16; other
+programs held 525 to 924 MiB at the start of each run (this includes about 350 MiB the server
+keeps after releasing its models).
+
+**Material.**
+- Three European Portuguese TEDx talks with human-made subtitles, 39.7 minutes in all: the two
+  from the entry above (11 and 12 min) and a third of 16 min. The third has one speaker, an
+  economist at a Lisbon university. Its manual subtitle track is labelled pt-PT, and both the
+  human text and the machine-made captions show pt-PT grammar and spelling ("estava a fazer",
+  "facto", "ecrã", "autocontrolo").
+- 37 short parliament pieces (11 to 20 s each, 9.0 min) from Portugal's parliament, with the
+  official record as the reference. Two of the 39 were dropped before any run: 16 to 18 s of
+  audio, but a reference of only a 4-word name. In many pieces the audio starts or ends a few
+  words beyond the record's text, and all three runs hear the same extra words. So each piece is
+  scored only from the first to the last word that its transcript and its reference share, the same
+  way for every run; a transcript that shares no word with its reference counts in full. After
+  that, no piece needed dropping for a text that doesn't match.
+
+**Scoring.** As in the entry above, plus:
+- Numbers: before comparing, figures in both texts are written out as European Portuguese words,
+  so "14", "catorze" and "quatorze" are the same word. This covers thousands ("105 000",
+  "1500 milhões"), decimals and percentages ("2,1%"), euros, years and ordinals ("1.º", "2.ª"),
+  and "duas"/"duzentas" against "2"/"200". Not handled: "um" against "uma" for the figure 1,
+  "duas vezes e meia" against "2,5 vezes", Roman numerals and clock times.
+- "Sr.", "Sr.ª" and "Dr." are written out, so their dots never count as full stops, and
+  sentences glued together in the parliament record ("melhorar.Ora") are split. In the
+  parliament pieces the mark after the last shared word isn't judged, since the piece was cut there.
+- Word errors are also split into three kinds: a wrong word, a reference word missing, and an extra word.
+- Each reference scored against itself gives 0% word errors and 100% punctuation, and its marks
+  count the same as in the entry above (90 full stops, 174 commas and 6 question marks in the
+  11-minute talk). The 16-minute talk has 135, 158 and 26.
+
+**Word errors.** The CAMÕES runs with the setting on and off had the same words on every
+recording this time, so one CAMÕES column serves both. Taking out filler words changed no figure
+by more than 0.1 point; counting accents added at most 0.2.
+
+| Recording | CAMÕES, as written | CAMÕES, numbers the same | large-v3 alone, as written | large-v3 alone, numbers the same |
+|---|---|---|---|---|
+| 11-min talk | 13.3% | 12.4% | 8.4% | 8.1% |
+| 12-min talk | 7.5% | 5.7% | 3.8% | 3.7% |
+| 16-min talk | 12.3% | 11.1% | 9.1% | 8.6% |
+| Three talks together | 11.0% | 9.7% | 7.1% | 6.8% |
+| 37 parliament pieces | 7.6% | 5.2% | 6.2% | 5.9% |
+| Everything together | 10.5% | 9.0% | 7.0% | 6.7% |
+
+- Writing numbers the same way closes about a third of the gap on the talks (3.9 points becomes
+  2.9) but large-v3 alone still has fewer errors on each talk, and fewer of every kind: over the
+  three talks, wrong words 2.6% against 3.7%, missing words 1.5% against 2.9%, extra words 2.7%
+  against 3.1%. So CAMÕES's extra errors are not from writing the speech more word for word than
+  the human did.
+- On the parliament pieces CAMÕES comes out ahead only because of one piece: there large-v3
+  wrote "Muito bem." for 14 s of speech that CAMÕES wrote out with 1 word wrong.
+  Without that piece it is 5.2% for CAMÕES and 4.1% for large-v3. The two pieces dropped before
+  the runs show the same thing: large-v3 wrote 3 and 4 words where CAMÕES wrote 30 or more words of
+  coherent parliament speech. Large-v3 alone sometimes leaves out most of a short clip. Nothing
+  like it happened on the talks: large-v3 left out no stretch of 5 or more words there; CAMÕES left out one of 7.
+- Where the two differ and one of them matches the reference, large-v3 is the right one 239
+  times and CAMÕES 107 times.
+
+Where CAMÕES gets it right and large-v3 doesn't, it is often European vocabulary or spelling:
+"camioneta" (large-v3: the Brazilian "caminhonete"), "Gronelândia" (Brazilian "Groenlândia",
+twice), "câmara fotográfica" ("câmera"), "esparguete" ("aspargueta"), "negoceiem" ("negociem"),
+"excecional" (the pre-1990 "excepcional"), "alentejanos" ("santos").
+
+Where large-v3 gets it right and CAMÕES doesn't: CAMÕES leaves out short words ("eu" 12 times,
+"e" 10, "que" 9), writes words that don't exist ("dovidei", "recentmente", "promissional",
+"contextiros", "inquarência" for "incoerência"), turns an infinitive into a past tense
+("arranquei" for "arrancar", "andei" for "andar", "deixei" for "deixar"), and isn't always
+European either: "vocês estão olhando para mim" where the speaker said "estão a olhar" (as
+large-v3 wrote it), and once "dezenove" for "dezanove".
+
+**Punctuation**, precision / recall. Over the three talks and the parliament pieces together:
+
+| Run | Full stops | Commas | Question marks | All sentence ends |
+|---|---|---|---|---|
+| CAMÕES, setting off | 66% / 30% | 70% / 31% | 88% / 24% | 74% / 31% |
+| CAMÕES, setting on | 82% / 76% | 75% / 69% | 90% / 84% | 85% / 79% |
+| large-v3 alone | 83% / 79% | 76% / 73% | 89% / 87% | 85% / 82% |
+
+- The two talks from the entry above came out within 2 points of its figures, except the
+  setting-off run on the 11-minute talk, 3 to 4 points lower on full stops (47% / 27% against 51% / 29%). On the new
+  16-minute talk, all sentence ends: setting off 87% / 33%, setting on 95% / 87%, large-v3 alone 93% / 89%.
+- The parliament pieces have few sentence ends (11 in the scored stretches); there large-v3 alone
+  found 11 and the setting 10, and commas came out at 91% / 60% against 90% / 56%.
+- The setting is as precise as large-v3 alone and finds 2 to 4 points fewer of the reference's
+  marks. It can't do better: it copies large-v3's marks only where the two models' words line up.
+
+**Times** (GPU released before each run, so each includes loading its models):
+
+| Recording | CAMÕES, setting off | CAMÕES, setting on | large-v3 alone |
+|---|---|---|---|
+| 11-min talk | 49.0 s (first run: includes loading the speech libraries) | 37.3 s | 27.5 s |
+| 12-min talk | 28.7 s | 40.0 s | 28.4 s |
+| 16-min talk | 34.5 s | 48.6 s | 34.6 s |
+| 39 parliament pieces, one batch | 51 s | 347 s | 48 s |
+
+**Found: Portugal punctuation makes a batch of short files about 7 times slower.** With the
+setting on, each file unloads CAMÕES, loads large-v3, and the next file loads CAMÕES again
+(`transcribe.py`, the two-pass step keeps one model on the card at a time). Each 12-to-20-second
+piece then took 8 to 9 s on the card instead of about 1 s. On one long file the two loads
+cost about 40% instead. Not fixed here.
+
+**Reading.** With numbers written the same way, Whisper large-v3 alone still makes fewer word
+errors than CAMÕES on all three talks (6.8% against 9.7% over the three), and matches or slightly
+beats CAMÕES with the Portugal punctuation setting on punctuation, in less time. CAMÕES's
+advantages are European words and spellings that large-v3 writes the Brazilian way, and that it
+didn't leave out any short clip, which large-v3 did in 3 of 39 parliament pieces.
+
+**Still not checked:**
+- Listening to the three parliament clips large-v3 nearly left out, to confirm what was said there
+  (no sound in these runs); the CAMÕES text there reads as plausible parliament speech.
+- Whether large-v3 leaves out stretches of longer real recordings (none in 40 minutes of talks).
+- CAMÕES int8, and other speakers and settings: 40 minutes of three talks and 9 minutes of parliament is a small sample.
 
 ## Not started / deferred
 
