@@ -6423,10 +6423,7 @@ own temp folders filled and never emptied, a `pytest-of-<user>` folder from earl
   stand-in system temp folder and a left-over scratch folder, once passing and once failing, and
   checks that the stand-in stays empty, the left-over is gone when the session starts, and the
   scratch folder is gone at the end, also when a program the test started still holds a file in it.
-- Not changed: the app's own temp folders, and the dev scripts in `backend/`. Of those,
-  `smoke_test.py` leaves `whispermerger_smoke_tone.wav` in the system temp folder (replaced on each
-  run) and `bleed_sim.py` writes its recordings to `whispermerger_bleed_sim` there unless given
-  `--out`; `bleed_study.py` and `edge_clip_measure.py` delete their scratch folders.
+- The dev scripts in `backend/` changed too: `smoke_test.py`, `bleed_sim.py`, `bleed_study.py` and `edge_clip_measure.py` keep their scratch in `.test-tmp` (`backend/dev_scratch.py`) and delete it, and `bleed_sim.py` now requires `--out` for the recordings it keeps. The app's own temp folders are unchanged.
 
 ## Not started / deferred
 

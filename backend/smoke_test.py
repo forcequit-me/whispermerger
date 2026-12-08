@@ -9,26 +9,27 @@ Usage:
     python backend/smoke_test.py [path/to/clip.wav]
 
 With a short real speech clip you get real word timestamps. With no argument a few
-seconds of tone is generated via ffmpeg — that confirms the pipeline executes without
-crashing, but produces no words (word accuracy is validated later on a real stem).
+seconds of tone is generated via ffmpeg (in .test-tmp, deleted at the end) — that confirms
+the pipeline executes without crashing, but produces no words (word accuracy is validated
+later on a real stem).
 """
 
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # make `app` importable
 from app.transcribe import _allow_full_torch_load
+from dev_scratch import scratch_dir
 
 DEVICE = "cuda"
 COMPUTE_TYPE = "float16"
 MODEL = "large-v3"
 
 
-def make_tone_clip() -> str:
+def make_tone_clip(folder: Path) -> str:
     """Generate a 4s tone wav (mono/16k/pcm_s16le) so the pipeline has audio to run on."""
-    path = Path(tempfile.gettempdir()) / "whispermerger_smoke_tone.wav"
+    path = folder / "whispermerger_smoke_tone.wav"
     subprocess.run(
         ["ffmpeg", "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=4",
          "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(path)],
@@ -37,7 +38,7 @@ def make_tone_clip() -> str:
     return str(path)
 
 
-def main() -> int:
+def main(scratch: Path) -> int:
     import torch
     print(f"torch {torch.__version__}  cuda_available={torch.cuda.is_available()}")
     if not torch.cuda.is_available():
@@ -52,7 +53,7 @@ def main() -> int:
         audio_path = sys.argv[1]
         synthetic = False
     else:
-        audio_path = make_tone_clip()
+        audio_path = make_tone_clip(scratch)
         synthetic = True
         print(f"no clip given -> generated tone at {audio_path} (expect 0 words)")
 
@@ -87,4 +88,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    with scratch_dir("wm_smoke_") as scratch:
+        raise SystemExit(main(scratch))
