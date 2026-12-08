@@ -6787,6 +6787,71 @@ after loading the libraries, 74 loads. Each piece's output, text and every word'
 identical to what the batch saved, for all 37, although CAMÕES ran at batch size 14 in the batch and
 15 track by track.
 
+## Working folder on a removable drive that is unplugged, and paths with ~ (2026-12-08)
+
+Checked on a real removable drive, with a separate server on its own port (its own copy of the
+settings, the graphics card hidden from it, so no model could load), and the Working folder set to a
+new folder on that drive. Only steps that need no model: adding a two-track file, audition samples,
+preview clips, the editor's waveform, Label Track's track copies and its joined file, and the folder
+a run makes (made by the server's own function in a separate process, since a real run transcribes).
+
+**Drive plugged in:** every one of those wrote into the drive's folder (`wm_uploads\samples`,
+`clips`, `diar`, `combined`; the waveform's temporary downmix was made and deleted; a run folder
+`wm_pipe_*`).
+
+**Drive unplugged, server restarted:** the server started, the default `.app-tmp` took over for
+everything, and the page (red line under the box), `models` (CLI) and `list_models` (MCP) gave the
+same reason. The reason said only "The system cannot find the path specified", without saying what
+to do.
+
+**Drive unplugged while the server runs** (repeated with a `subst` drive letter removed while an
+in-process app ran, because the first server had stopped before the drive was pulled). Two faults:
+- The page's own files kept the folder chosen when the server started. With the drive gone, audition,
+  preview clips, waveforms and Label Track's tracks all failed with a bare 500 Internal Server Error,
+  until a restart. Likewise a server started with the drive out kept the page's files in the default
+  folder after the drive came back, until a restart.
+- For up to 30 s after the last check, a new run failed with a raw "path not found" while `models`
+  still reported no problem.
+
+**Changes.**
+- `routes/api.py`: the page's routes ask for the folder in use on every request (`_uploads`), so they
+  follow the drive going and coming back with no restart. `app.state.upload_dir` still holds the last
+  one (the tests read it).
+- `leftovers.working_dir_in_use`: a folder that could be used and is now gone is checked again at
+  once, not after 30 s. When the drive itself isn't there the reason is now "can't use <folder>: its
+  drive isn't there. Plug the drive in or choose another folder; until then the default <folder> is
+  in use", and saving a folder on such a drive is refused with "can't use <folder>: its drive isn't
+  there. Plug the drive in or choose another folder". Page, CLI and MCP all show the server's text.
+- After the fix, with the real drive: the server restarted with the drive out gave the new message in
+  the page, the CLI and MCP. When the drive was plugged back in, that server, still running, went back
+  to the drive's folder by itself (the page's new files landed there, the red line went,
+  `working_folder_problem` null). The `subst` check passed in full: drive in, out while running, back,
+  with no restart.
+
+**Paths with ~** (through the page's route, the CLI and MCP, with the home folder pointed at a
+scratch folder, and on the real server with a `~` path leading into the checkout). `~\work`, `~/work`,
+`~` alone and a path with spaces around it become the user's folder, and the page, `models` and MCP
+show the full path. A folder named `~` further along a path is an ordinary folder. A path leading
+into `.test-tmp` through `~\..` is refused as before. One fault: `~name\work` (another user's folder)
+either crashed the save with a 500, or, as on a real account, became `C:\Users\name\work` and was
+only refused because Windows denied making it. Now it is refused before anything is made: "give a
+full path, such as D:\WhisperMerger work, not ~name\work (only ~ on its own, as in ~\work, stands for
+your user folder)". README and the `set_working_folder` help say what ~ does.
+
+**Tests:** four new in `tests/test_working_folder.py` (a drive unplugged and plugged in while the app
+runs, the two drive-missing messages through actions, CLI and MCP, and the ~ paths); each failed on
+the code before the change. Whole GPU-free suite (graphics card hidden from the run): 905 passed, exit code 0.
+
+**Still not checked.**
+- A real transcription, Label Track run or Benchmark writing on the drive and the drive pulled out
+  mid-run (needs the graphics card). From the code, a run already writing there most likely fails
+  with the drive's error rather than moving to the default; only new runs move.
+- A model download's log on the drive (needs a download).
+- A Label Track joined file kept on the drive when it is pulled out: the page still knows it by its old
+  path, so from the code Label Track on that joined file most likely fails until it is joined again.
+- The unplug-while-running case on the real drive itself (done with `subst`, which removes the drive
+  letter the same way).
+
 ## Card checks left open: engine models at every group size, the Portuguese Benchmark, Ingest's question, music, LM Studio (2026-12-08)
 
 Checking pass on the card; one data fix (Canary-Qwen's memory figure, below). A separate checkout of

@@ -391,6 +391,16 @@ def _upload(app_state, file_id: str) -> dict:
     return entry
 
 
+def _uploads(app_state) -> Path:
+    """The page's working files: UPLOADS in the working folder in use, asked for each time, so a drive
+    unplugged or plugged back in while the app runs is followed (leftovers.working_dir_in_use), with no
+    restart; WM_UPLOAD_DIR (tests) replaces it. Made if it isn't there; kept in app_state.upload_dir."""
+    if not os.environ.get("WM_UPLOAD_DIR"):
+        app_state.upload_dir = leftovers.working_dir() / leftovers.UPLOADS
+    app_state.upload_dir.mkdir(parents=True, exist_ok=True)
+    return app_state.upload_dir
+
+
 @router.post("/add-path", response_model=list[UploadItem])
 def add_path(request: Request, body: AddPathRequest) -> list[UploadItem]:
     """Register local files by path (programmatic / scriptable). The UI uses /browse. A file with
@@ -496,7 +506,7 @@ def add_folder(request: Request, body: AddFolderRequest | None = None) -> list[U
 def audition(request: Request, file_id: str, track_index: int) -> FileResponse:
     """Serve a short sample of one track so the user can confirm its label."""
     entry = _upload(request.app.state, file_id)
-    samples = request.app.state.upload_dir / "samples"
+    samples = _uploads(request.app.state) / "samples"
     samples.mkdir(exist_ok=True)
     dest = samples / f"{file_id}_t{track_index}.wav"
     if not dest.exists():
@@ -512,7 +522,7 @@ def clip(request: Request, file_id: str, start: float = 0.0, dur: float = 5.0,
     jump-to-line and jump-to-position — input-seek makes it instant even on huge files."""
     entry = _upload(request.app.state, file_id)
     dur = max(0.5, min(dur, 120.0))  # cap clip length
-    clips = request.app.state.upload_dir / "clips"
+    clips = _uploads(request.app.state) / "clips"
     clips.mkdir(exist_ok=True)
     dest = clips / f"{file_id}_{start:.2f}_{dur:.2f}_{track}.wav"
     if not dest.exists():
@@ -589,7 +599,7 @@ def peaks(request: Request, file_id: str, buckets: int = 2000, track: int | None
         if got is None:
             if not Path(entry["path"]).is_file():          # moved, renamed or deleted since it was added
                 raise HTTPException(404, "the recording is no longer where it was")
-            out_dir = request.app.state.upload_dir / "peaks"
+            out_dir = _uploads(request.app.state) / "peaks"
             out_dir.mkdir(exist_ok=True)
             dest = out_dir / f"{file_id}.wav"
             extract_clip(entry["path"], dest, 0.0, entry["source"].duration,
@@ -615,7 +625,7 @@ def _track_wav(app_state, file_id: str, track_index: int) -> Path:
     entry = _upload(app_state, file_id)
     if "boundaries" in entry:                # combined recording (see /combine)
         return Path(entry["path"])
-    out_dir = app_state.upload_dir / "diar"
+    out_dir = _uploads(app_state) / "diar"
     out_dir.mkdir(exist_ok=True)
     dest = out_dir / f"{file_id}_t{track_index}.wav"
     if not dest.exists():
@@ -629,7 +639,7 @@ def release(request: Request, file_id: str) -> dict:
     recording, the combined wav and its registration). Unknown ids are a no-op. Cleanup follows
     what the user removes, so nothing still in use is ever deleted."""
     state = request.app.state
-    paths = list((state.upload_dir / "diar").glob(f"{file_id}_t*.wav"))
+    paths = list((_uploads(state) / "diar").glob(f"{file_id}_t*.wav"))
     entry = state.uploads.get(file_id)
     if entry and "boundaries" in entry:
         paths.append(Path(entry["path"]))
@@ -673,7 +683,7 @@ def combine(request: Request, body: CombineRequest) -> CombineResult:
                              boundaries=e["boundaries"])
 
     wavs = [_track_wav(state, f.file_id, f.track_index) for f in body.files]
-    out_dir = state.upload_dir / "combined"
+    out_dir = _uploads(state) / "combined"
     out_dir.mkdir(exist_ok=True)
     dest = out_dir / f"{hashlib.sha256(combo_key.encode()).hexdigest()[:16]}.wav"
     total, boundaries = concat_wavs(wavs, dest)
@@ -1326,9 +1336,7 @@ def set_working_folder(request: Request, body: WorkingFolderIn) -> dict:
     else:
         path = None
     modelstore.set_working_folder(path)
-    if not os.environ.get("WM_UPLOAD_DIR"):          # the page's own working files go there from now on
-        state.upload_dir = leftovers.working_dir() / leftovers.UPLOADS
-        state.upload_dir.mkdir(parents=True, exist_ok=True)
+    _uploads(state)                                  # the page's own working files go there from now on
     return {"working_folder": str(modelstore.working_folder())}
 
 

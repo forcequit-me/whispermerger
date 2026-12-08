@@ -369,6 +369,8 @@ A reload opens the tab you were on (only the tab: recordings, transcripts and ru
   (ignored by git). To use another folder, for example on a drive with more space, type its full path
   and click **Save** (or press Enter); **Back to the default**, or saving an empty box, returns to
   `.app-tmp`. Use a folder of its own: a crash leaves large `wm_*` folders in it until the next start.
+  A path can start with `~` for your user folder (`~\work`); `~` followed by a name (`~name\work`) is
+  refused. A folder named `~` further along the path is an ordinary folder.
   The app makes the folder if it isn't there and refuses a relative path, one it can't write in, and
   any folder named `.test-tmp` or inside one, because every test run empties that folder. The folder
   can't change while a run (Transcribe, Label Track, Batch, Benchmark, queued or paused included) or
@@ -377,8 +379,12 @@ A reload opens the tab you were on (only the tab: recordings, transcripts and ru
   stay until the next start, which deletes the app's left-over `wm_*` run folders and `wm_uploads` there and
   leaves the folder itself and everything else in it alone. When the saved folder can't be used at
   all (a drive that isn't there now), the app uses `.app-tmp` instead and keeps the setting; a line
-  in red under the box, and `working_folder_problem` in `models`, say so and why. The saved folder is
-  used again once it can be.
+  in red under the box, and `working_folder_problem` in `models`, say so and why; when its drive isn't
+  there, they say to plug the drive in or choose another folder. Saving a folder on a drive that isn't
+  there is refused with the same advice. A drive unplugged while the app runs is noticed at the next
+  file the app writes or the next `models`, and the default takes over for new runs and the page's
+  files alike. Once the drive is back, the saved folder is used again within 30 seconds, with no
+  restart.
 
   Cleanup: each run's folder is deleted when the run ends, also when it is canceled or fails, and
   the previews are deleted when the app next starts. A starting app also deletes run folders left by
