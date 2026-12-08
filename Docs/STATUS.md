@@ -7064,9 +7064,34 @@ read 4 times a second from Windows' counters (the spill watch's), the whole card
   Before this change, the run without word timing would have run at batch 1 and the run with it on
   the same worker.
 
+**On the card with the Portuguese word-timing model** (1,262 MB, on disk; nothing downloaded): the
+same setup, other programs holding about 1.07 GB, one 655-second track of European Portuguese
+parliament speech (39 pieces).
+- **large-v3, European Portuguese, 1.5 GB held:** without word timing, batch 13 (10 with the room),
+  done in 20 s; the card peaked at 10,691 MiB. Word timing on, the same loaded model: "loading again
+  with room for word timing (batch size 13 was fitted without it)", the load took about 3.3 s, then
+  batch 10; the Portuguese word-timing model loaded and the run finished in 25.5 s, the card at
+  9,942 MiB at most. The server's shared graphics memory stayed at 82 MiB (no spill).
+- **Parakeet Ultra, about 3.8 GB free:** a track set to European Portuguese always goes to the
+  Portugal model (large-v3), so these runs used Portuguese ("pt"), which uses the same word-timing
+  model. Without word timing, batch 8 (worker peak 1,844 MiB, shared 31 MiB), done in 6.9 s. Word
+  timing on: no new worker, since batch 8 still fitted with the room by the free memory it was fitted
+  to (3.815 GB needed, about 3.82 free). The Portuguese model loaded beside the batch-8 worker, the
+  card peaked at 11,920 of 12,288 MiB, shared memory stayed at 82 MiB (server) and 32 MiB (worker),
+  done in 17.9 s.
+- **Parakeet Ultra, about 3.7 GB free** (aimed so batch 8 no longer fits with the room, while batch 4
+  still does after the 0.39 GB of voice detection): without word timing, batch 8 (peak 1,844 MiB),
+  done in 13 s. Word timing on: finished in 25 s, the Portuguese model on the card. But a process
+  under the server held up to 4,166 MiB of graphics memory during that run and after it, until the
+  GPU was released, and the server's shared graphics memory rose from 80 to 310 MiB (about 230 MiB
+  moved out of the card) with the card at 11,933 MiB at most. The log doesn't say whether the worker
+  was started again or at which batch, and the watch didn't keep figures per process, so which
+  process held 4,166 MiB (a worker's catalogue peak is 1,845 MiB at batch 8) is open.
+
 **Still not checked:**
-- A word-timing model of 1.2 GB or more (English's is about 0.4 GB) after a run fitted without the
-  room.
+- The 3.7 GB Parakeet Ultra run above: whether the worker was started again at batch 4, which process
+  held 4,166 MiB, and why the server's shared memory rose about 230 MiB. A run reading each process
+  separately and logging the worker's batch would tell.
 - Whether the first fit of a model beside Whisper should count the voice detection the server loads
   after it (about 0.39 GB on this card), a gap from before this change. And the refusal can read
   "needs about 2.8 GB free …, 2.8 GB is free", since both numbers are rounded.
