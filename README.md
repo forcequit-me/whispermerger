@@ -65,7 +65,7 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   does this, not our copy of it). Optional fix, off by default: **Portugal: add punctuation from
   large-v3** in the Models tab also transcribes with large-v3 and copies its capitals and
   punctuation onto CAMÕES's matching words; where the two disagree, CAMÕES's word stays, bare.
-  Costs about 2× GPU time on Portugal runs (the two models load one after another).
+  Portugal runs are up to 2× slower, less on long recordings (the two models load one after another).
   **Experimental — needs more thorough testing:** so far verified only on one short, clean,
   synthetic European Portuguese clip (Windows voice); real recordings are still to be tested
   (see issue #23). To compare on your own audio, from `backend/`:

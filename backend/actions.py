@@ -1383,7 +1383,7 @@ def set_auto_portuguese(variant: Optional[str] = None) -> dict:
 
 def set_pt_punctuation(on: bool = False) -> dict:
     """Turn the Portugal punctuation option on or off (list_models shows it): pt-PT runs then also
-    run large-v3 and take its capitals and punctuation, at about twice the GPU time.
+    run large-v3 and take its capitals and punctuation. Up to 2x slower; less on long recordings.
 
     on: turn it on; leaving it out turns it off."""
     return _api("POST", "/api/settings/pt-punctuation", {"value": on})

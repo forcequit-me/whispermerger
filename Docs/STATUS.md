@@ -6400,6 +6400,8 @@ Portugal (CAMÕES)"; the box beside it says whether punctuation is added. Checke
 the box off and on: the option reads the same, nothing overflows. README, CLI and MCP help made no
 such claim.
 
+**Portugal punctuation cost.** The box, its tooltip, the README and the `set-pt-punctuation` help now say "up to 2× slower" (less on long recordings) instead of "about 2×": the 55-minute video above took 40% longer.
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.
