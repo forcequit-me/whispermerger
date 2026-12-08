@@ -27,6 +27,37 @@ def _own_settings(tmp_path_factory, monkeypatch):
     monkeypatch.setattr(modelstore, "SETTINGS_FILE", tmp_path_factory.mktemp("settings") / "settings.json")
 
 
+@pytest.fixture(autouse=True)
+def _no_real_speech_model(monkeypatch):
+    """No test loads a real speech model: not Whisper's or a word-timing model (whisperx.load_model,
+    load_align_model; a test that needs one puts its own stand-in over this) and not one beside Whisper in a real engine (transcribe.cpp
+    or Phonon; the tests use tests/standin_engine.py). Which models are downloaded differs between
+    machines: a test that reached a real one would load it onto the graphics card (or download it)
+    where it is downloaded, and pass by luck where it isn't. The load is refused before the card is
+    asked for its free memory or a worker starts, and the test fails, naming the model."""
+    import whisperx
+    from app import engine_worker, engines
+    tried = []
+    load = engines.EngineModel.load
+
+    def guarded(self, *a, **k):
+        if self.engine in engine_worker.ENGINES:
+            tried.append(self.key)
+            raise engines.EngineError(f"a test tried to load the real speech model {self.key}")
+        return load(self, *a, **k)
+
+    def whisper(name=None, *a, **k):
+        name = name or f"word timing ({k.get('language_code')})"
+        tried.append(name)
+        raise RuntimeError(f"a test tried to load the real speech model {name}")
+
+    monkeypatch.setattr(engines.EngineModel, "load", guarded)
+    monkeypatch.setattr(whisperx, "load_model", whisper)
+    monkeypatch.setattr(whisperx, "load_align_model", whisper)
+    yield
+    assert not tried, f"a test tried to load the real speech model: {', '.join(tried)}"
+
+
 @pytest.fixture(scope="session")
 def two_stream_file(tmp_path_factory) -> Path:
     """A 2-second .mkv with two audio streams (no video) — an OBS-like multi-track input."""
