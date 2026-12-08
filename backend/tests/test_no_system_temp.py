@@ -17,10 +17,11 @@ BACKEND = Path(__file__).resolve().parents[1]
 
 if os.environ.get("WM_SCRATCH_PROBE"):
     def test_scratch_probe(tmp_path, tmp_path_factory):
+        from app.leftovers import make_dir          # a run's folder in the app's working folder
         scratch = Path(os.environ["WM_TEST_TMP"]).resolve()
         assert not (scratch / "left").exists(), "the folder an earlier run left is still there"
         made = [tmp_path / "a.txt", tmp_path_factory.mktemp("more") / "b.txt",
-                Path(tempfile.mkdtemp(prefix="wm_probe_")) / "c.txt"]
+                Path(tempfile.mkdtemp(prefix="wm_probe_")) / "c.txt", make_dir("wm_pipe_") / "d.txt"]
         for path in made:
             path.write_text("x")
         handle, name = tempfile.mkstemp()
@@ -50,6 +51,7 @@ def test_a_test_run_writes_nothing_in_the_system_temp_folder(tmp_path, probe):
     env = {**os.environ, "TEMP": str(system_temp), "TMP": str(system_temp), "TMPDIR": str(system_temp),
            "WM_TEST_TMP": str(scratch), "WM_SCRATCH_PROBE": probe}
     env.pop("WM_UPLOAD_DIR")
+    env.pop("WM_WORK_DIR")
     run = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
                           "tests/test_no_system_temp.py::test_scratch_probe"],
                          cwd=str(BACKEND), env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True,

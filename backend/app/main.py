@@ -8,6 +8,7 @@ from __future__ import annotations
 import contextlib
 import os
 import shutil
+import sys
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -16,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .batch import BatchRegistry
 from .cache import Cache
-from . import extract, leftovers
+from . import extract, leftovers, modelstore
 from .jobs import JobRegistry
 from .routes.api import router as api_router
 
@@ -24,8 +25,26 @@ from .routes.api import router as api_router
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 REPO_DIR = BACKEND_DIR.parent
 FRONTEND_DIR = REPO_DIR / "frontend"
-UPLOAD_DIR = Path(os.environ.get("WM_UPLOAD_DIR") or BACKEND_DIR / "tmp" / "uploads")   # tests override
+OLD_UPLOAD_DIR = BACKEND_DIR / "tmp" / "uploads"     # where it was before the working folder
 CACHE_DIR = BACKEND_DIR / "tmp" / "cache"
+
+
+def upload_dir() -> Path:
+    """The page's working files (UPLOADS in the working folder; WM_UPLOAD_DIR, for tests, replaces
+    it), made if it isn't there. A working folder that can't be made (a drive that isn't there now)
+    falls back to the default one, so the server still starts."""
+    if os.environ.get("WM_UPLOAD_DIR"):
+        path = Path(os.environ["WM_UPLOAD_DIR"])
+    else:
+        path = modelstore.working_folder() / leftovers.UPLOADS
+        try:
+            path.mkdir(parents=True, exist_ok=True)
+        except OSError as e:
+            path = modelstore.default_working_folder() / leftovers.UPLOADS
+            print(f"[startup] can't use the working folder {modelstore.working_folder()} ({e.strerror or e}); "
+                  f"the page's working files go in {path.parent}", file=sys.stderr, flush=True)
+    path.mkdir(parents=True, exist_ok=True)
+    return path
 
 
 def _clear_working_dir(path: Path) -> None:
@@ -58,10 +77,12 @@ def create_app() -> FastAPI:
         allow_origins=["*"], allow_methods=["*"], allow_headers=["*"],
     )
 
-    UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    uploads = upload_dir()
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    _clear_working_dir(UPLOAD_DIR)   # drop last session's temp audio; keep the cache
-    leftovers.clear_left_over_soon()  # and the temp folders of servers no longer running
+    _clear_working_dir(uploads)   # drop last session's temp audio; keep the cache
+    if not (os.environ.get("WM_UPLOAD_DIR") or os.environ.get("WM_WORK_DIR")):   # never in a test run
+        shutil.rmtree(OLD_UPLOAD_DIR, ignore_errors=True)
+    leftovers.clear_left_over_soon()  # and the working folders of servers no longer running
 
     # Shared state, reached in routes via request.app.state.
     app.state.jobs = JobRegistry()
@@ -70,7 +91,7 @@ def create_app() -> FastAPI:
     app.state.uploads = {}          # file_id -> {"path": str, "source": InputSource}
     app.state.combined = {}         # combo key -> combined file_id (Label Track sequencing)
     app.state.benchmarks = {}       # job_id -> the Benchmark's results and tests so far (kept on cancel or error); None once removed from the history
-    app.state.upload_dir = UPLOAD_DIR
+    app.state.upload_dir = uploads
     app.state.export_folders = {}   # id -> a folder this server wrote an export into (Open folder)
     app.state.stopping = False      # set by Shutdown; from then on every API request is refused
 

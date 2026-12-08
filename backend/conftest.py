@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).parent))  # ensure `app` is importable
 
 # Everything a test run writes goes in one folder in the checkout, .test-tmp (ignored by git), never in
 # the system temp folder: pytest's tmp_path folders, the temp folder of the tests and of every program
-# they start, and the app's upload folder. A run removes it when it ends, passed or failed; a run that
+# they start, and the app's upload and working folders. A run removes it when it ends, passed or failed; a run that
 # was stopped hard can't, so the next run removes it when it starts. WM_TEST_TMP puts it elsewhere: the
 # test that checks all this runs a test session of its own, which must leave this run's folder alone.
 TEST_TMP = Path(os.environ.get("WM_TEST_TMP") or Path(__file__).resolve().parents[1] / ".test-tmp")
@@ -96,6 +96,9 @@ _TEMP = TEST_TMP / "temp"
 _TEMP.mkdir(parents=True, exist_ok=True)
 # app.main wipes its upload dir on import; give tests their own so a running app keeps its files
 os.environ.setdefault("WM_UPLOAD_DIR", str(TEST_TMP / "uploads"))
+# ...and the app's working folder (runs' extracted audio, the Benchmark's tests): never the app's own,
+# whatever the "Working folder" setting says. A test of that setting removes this in the test.
+os.environ.setdefault("WM_WORK_DIR", str(TEST_TMP / "app-tmp"))
 # ...and clears the app's left-over folders in the temp folder: tests (and servers they start) get a
 # temp folder of their own, so a test run never touches the folders of the servers on this machine.
 # Python looks at TMPDIR first (Git Bash sets it), then TEMP, then TMP.
