@@ -1,0 +1,286 @@
+"""The app's working folder: where it is by default, the "Working folder" setting (page, CLI, MCP),
+what it refuses, that runs make their folders in it and delete them, and that a starting server
+removes what was left in it, in the system temp folder and in a folder used before. No GPU."""
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+import numpy as np
+import pytest
+import soundfile as sf
+from fastapi.testclient import TestClient
+
+import actions
+import cli
+from app import NO_WINDOW, benchmark, leftovers, modelstore
+from app.diarize import transcribe_regions
+from app.main import create_app
+from app.models import InputSource, Track
+from app.pipeline import PreparedSource, run_merge_pipeline
+
+REPO = Path(__file__).resolve().parents[2]
+SCRATCH = "test-scratch"     # what the setting refuses in place of .test-tmp, in the tests that use `api`
+STUB = {"segments": [{"start": 0.0, "end": 1.0, "text": "hi", "words": [{"word": "hi", "start": 0.0, "end": 1.0}]}]}
+
+
+@pytest.fixture
+def work(tmp_path, monkeypatch) -> Path:
+    """WM_WORK_DIR, which the test run sets, points the working folder at a folder of this test."""
+    path = tmp_path / "work"
+    monkeypatch.setenv("WM_WORK_DIR", str(path))
+    return path
+
+
+@pytest.fixture
+def default(tmp_path, monkeypatch) -> Path:
+    """No WM_WORK_DIR, so the setting counts, and a default in this test's folder in place of .app-tmp
+    in the app's folder, which a test never touches."""
+    path = tmp_path / "default"
+    monkeypatch.delenv("WM_WORK_DIR")
+    monkeypatch.setattr(modelstore, "default_working_folder", lambda: path)
+    monkeypatch.setattr(leftovers, "_checked", {})    # whether a saved folder can be used: asked afresh
+    return path
+
+
+@pytest.fixture
+def api(default, monkeypatch):
+    """The actions talk to an in-process app. A test's own folders are all in .test-tmp, which the
+    setting refuses: here it refuses SCRATCH in its place (test_test_tmp_is_refused checks .test-tmp)."""
+    monkeypatch.setattr(leftovers, "TEST_TMP", SCRATCH)
+    client = TestClient(create_app())
+
+    def request(method, path, body=None, timeout=120, raw=False):
+        r = client.request(method, path, json=body)
+        if r.status_code >= 400:
+            raise actions.ActionError(f"{r.status_code}: {r.json().get('detail')}")
+        return r.content if raw else r.json()
+
+    monkeypatch.setattr(actions, "_request", request)
+    monkeypatch.setattr(actions, "_listening", lambda: True)
+    monkeypatch.setattr(actions, "ensure_server", lambda: None)
+    return client
+
+
+def _made_in(work: Path) -> list[Path]:
+    return list(work.iterdir()) if work.exists() else []
+
+
+# --- where it is ---------------------------------------------------------------------------------
+
+def test_by_default_it_is_app_tmp_in_the_apps_folder(monkeypatch, tmp_path):
+    monkeypatch.delenv("WM_WORK_DIR")
+    assert modelstore.working_folder() == REPO / ".app-tmp"      # only the path: nothing is made there
+    modelstore.set_working_folder(tmp_path / "mine")
+    assert modelstore.working_folder() == tmp_path / "mine"
+    monkeypatch.setenv("WM_WORK_DIR", str(tmp_path / "forced"))       # tests and dev runs: the setting doesn't count
+    assert modelstore.working_folder() == tmp_path / "forced"
+
+
+def test_app_tmp_is_ignored_by_git():
+    assert ".app-tmp/" in (REPO / ".gitignore").read_text("utf-8").splitlines()
+
+
+# --- the setting -----------------------------------------------------------------------------------
+
+def test_the_setting_is_read_and_set_through_actions_cli_and_mcp(api, default, tmp_path, capsys):
+    import asyncio
+    import mcp_server
+    assert actions.list_models()["working_folder"] == str(default)
+    mine = tmp_path / "a" / "b"
+    assert actions.set_working_folder(str(mine)) == {"working_folder": str(mine)}
+    assert mine.is_dir() and list(mine.iterdir()) == []               # made; the write check left nothing
+    assert actions.list_models()["working_folder"] == str(mine)
+    assert api.get("/api/models").json()["working_folder_default"] == str(default)
+
+    other = tmp_path / "c"
+    assert cli.main(["--json", "set-working-folder", "--path", str(other)]) == 0
+    assert json.loads(capsys.readouterr().out) == {"working_folder": str(other)}
+    assert cli.main(["set-working-folder"]) == 0 and actions.list_models()["working_folder"] == str(default)
+    # the folders used before are remembered, so a starting server clears what is left in them
+    assert modelstore.working_folders_before() == sorted([str(mine), str(other)])   # the default is in use again
+
+    tools = asyncio.run(mcp_server.server.list_tools())
+    tool = next(t for t in tools if t.name == "set_working_folder")
+    assert set(tool.input_schema["properties"]) == {"path"} and not tool.annotations.destructive_hint
+    asyncio.run(mcp_server.server.call_tool("set_working_folder", {"path": str(mine)}))
+    assert actions.list_models()["working_folder"] == str(mine)
+
+
+def test_a_relative_path_is_refused_by_the_cli_and_mcp_as_by_the_page(api, default, tmp_path, monkeypatch, capsys):
+    import asyncio
+    import mcp_server
+    monkeypatch.chdir(tmp_path)
+    assert cli.main(["set-working-folder", "--path", "here"]) == 1
+    assert "give a full path" in capsys.readouterr().err
+    with pytest.raises(Exception, match="give a full path"):
+        asyncio.run(mcp_server.server.call_tool("set_working_folder", {"path": "here"}))
+    assert modelstore.working_folder() == default and not (tmp_path / "here").exists()
+
+
+def test_a_saved_folder_it_cant_use_gives_way_to_the_default_and_says_why(api, default, tmp_path, monkeypatch, capsys):
+    from app import main
+    (tmp_path / "unplugged").write_text("x")      # no folder can be made in a file: like a drive that isn't there
+    gone = tmp_path / "unplugged" / "work"
+    modelstore.set_working_folder(gone)
+    m = actions.list_models()
+    assert m["working_folder"] == str(gone)       # the setting is kept: the drive may come back
+    assert m["working_folder_problem"].startswith(f"can't use {gone} (")
+    assert m["working_folder_problem"].endswith(f"the default {default} is in use until it can be")
+    assert cli.main(["models"]) == 0 and f"working_folder_problem: can't use {gone}" in capsys.readouterr().out
+    run = leftovers.make_dir("wm_pipe_")           # runs, the Benchmark and download logs use the default
+    assert run.parent == default and leftovers.working_dir() == default
+    run.rmdir()
+    monkeypatch.delenv("WM_UPLOAD_DIR")
+    assert main.upload_dir() == default / leftovers.UPLOADS                    # and so does the page
+    assert f"[startup] can't use {gone}" in capsys.readouterr().err
+    assert json.loads(modelstore.SETTINGS_FILE.read_text("utf-8"))["working_folder"] == str(gone)
+
+    (tmp_path / "unplugged").unlink()             # the drive is back
+    monkeypatch.setattr(leftovers, "CHECK_SECONDS", -1)
+    assert leftovers.working_dir() == gone and actions.list_models()["working_folder_problem"] is None
+
+
+def test_the_page_uses_the_new_folder_for_its_own_files_at_once(api, tmp_path, monkeypatch):
+    monkeypatch.delenv("WM_UPLOAD_DIR")                 # as the app runs (the app above was made with it)
+    actions.set_working_folder(str(tmp_path / "w"))
+    assert api.app.state.upload_dir == tmp_path / "w" / leftovers.UPLOADS and api.app.state.upload_dir.is_dir()
+
+
+def test_test_tmp_is_refused(tmp_path):
+    for bad in (REPO / ".test-tmp", REPO / ".Test-Tmp" / "x", tmp_path, Path("D:/elsewhere/.test-tmp/x")):
+        with pytest.raises(ValueError, match=r"is in a \.test-tmp folder, which every test run empties"):
+            leftovers.check_working_folder(str(bad))
+
+
+@pytest.mark.parametrize("bad, said", [
+    ("relative\\folder", "give a full path"),
+    (SCRATCH, "every test run empties"),
+    (f"inside/{SCRATCH.upper()}/x", "every test run empties"),
+    ("a_file", "is a file, not a folder"),
+])
+def test_a_folder_it_cant_use_is_refused_and_nothing_changes(api, default, tmp_path, bad, said):
+    (tmp_path / "a_file").write_text("x")
+    value = bad if bad.startswith("relative") else str(tmp_path / bad)
+    r = api.post("/api/settings/working-folder", json={"value": value})
+    assert r.status_code == 400 and said in r.json()["detail"]
+    assert modelstore.working_folder() == default and "working_folder" not in json.loads(
+        modelstore.SETTINGS_FILE.read_text("utf-8") if modelstore.SETTINGS_FILE.exists() else "{}")
+
+
+def test_a_folder_it_cant_write_in_is_refused(api, default, tmp_path, monkeypatch):
+    def refuse(*a, **kw):
+        raise PermissionError(13, "Access is denied")
+    monkeypatch.setattr(leftovers.tempfile, "mkstemp", refuse)
+    with pytest.raises(actions.ActionError, match="can't make or write in .*Access is denied"):
+        actions.set_working_folder(str(tmp_path / "locked"))
+    assert modelstore.working_folder() == default
+
+
+def test_it_cant_change_while_a_run_or_a_download_is_in_progress(api, default, tmp_path, monkeypatch):
+    from app.routes import api as routes
+    monkeypatch.setattr(routes, "_gpu_runs", lambda state: [{"kind": "batch", "id": "b1", "state": "running"}])
+    with pytest.raises(actions.ActionError, match="409: a batch is in progress"):
+        actions.set_working_folder(str(tmp_path / "w"))
+    monkeypatch.setattr(routes, "_gpu_runs", lambda state: [])
+
+    class Downloading:
+        active = True
+    monkeypatch.setitem(modelstore.downloads.downloads, "whisper:tiny", Downloading())
+    with pytest.raises(actions.ActionError, match="409: a model download is in progress"):
+        actions.set_working_folder(str(tmp_path / "w"))
+    assert modelstore.working_folder() == default and not (tmp_path / "w").exists()
+
+
+# --- runs make their folders there and delete them -----------------------------------------------
+
+def test_a_runs_folder_is_made_in_the_working_folder_and_deleted(work, two_stream_file, monkeypatch):
+    seen = []
+
+    def transcribe(wav):
+        seen.append(Path(wav))
+        return STUB
+    src = InputSource(filename="x.mkv", duration=2.0, tracks=[Track(track_index=0, speaker="A")])
+    run_merge_pipeline([PreparedSource(str(two_stream_file), src)], transcribe)
+    assert seen and all(work in p.parents for p in seen)
+    assert seen[0].parents[1].name.startswith(leftovers.owned("wm_pipe_"))
+    assert _made_in(work) == []
+
+
+def test_a_canceled_runs_folder_is_deleted(work, two_stream_file):
+    def cancel(wav):
+        assert work in Path(wav).parents
+        raise RuntimeError("canceled")
+    src = InputSource(filename="x.mkv", duration=2.0, tracks=[Track(track_index=0, speaker="A")])
+    with pytest.raises(RuntimeError, match="canceled"):
+        run_merge_pipeline([PreparedSource(str(two_stream_file), src)], cancel)
+    assert _made_in(work) == []
+
+
+def test_label_tracks_speaker_clips_go_in_the_working_folder(work, tmp_path):
+    sf.write(str(tmp_path / "t.wav"), np.zeros(16000 * 10, dtype=np.float32), 16000, subtype="PCM_16")
+    seen = []
+    transcribe_regions(str(tmp_path / "t.wav"), {"A": [(1, 3)]}, lambda w: seen.append(Path(w)) or STUB)
+    assert seen[0].parent.name.startswith(leftovers.owned("wm_diar_")) and seen[0].parent.parent == work
+    assert _made_in(work) == []
+
+
+def test_the_benchmarks_tests_go_in_the_working_folder(work, monkeypatch):
+    seen = []
+
+    def tests(tmp, names):
+        seen.append(tmp)
+        raise RuntimeError("stop here")
+    monkeypatch.setattr(benchmark, "_tests", tests)
+    with pytest.raises(RuntimeError, match="stop here"):
+        benchmark.run(lambda f, m: None, names=["tiny"])
+    assert seen[0].parent == work and seen[0].name.startswith(leftovers.owned("wm_bench_"))
+    assert _made_in(work) == []
+
+
+# --- a starting server clears what was left -------------------------------------------------------
+
+def _left(root: Path, name: str) -> Path:
+    d = root / name
+    d.mkdir(parents=True)
+    (d / "track_0.wav").write_bytes(b"\0" * 10)
+    return d
+
+
+@pytest.fixture
+def ended():
+    proc = subprocess.Popen([sys.executable, "-c", "pass"], creationflags=NO_WINDOW)
+    owner = f"o{proc.pid}-{leftovers._started(int(proc._handle)) if os.name == 'nt' else 0}_"
+    proc.wait()
+    return owner
+
+
+@pytest.mark.skipif(os.name != "nt", reason="the app runs on Windows")
+def test_a_starting_server_clears_the_working_folder_the_system_temp_and_folders_used_before(
+        default, tmp_path, monkeypatch, ended):
+    system_temp, old, current = tmp_path / "temp", tmp_path / "old", tmp_path / "current"
+    monkeypatch.setattr(tempfile, "tempdir", str(system_temp))
+    modelstore.set_working_folder(old)
+    modelstore.set_working_folder(current)
+    assert modelstore.working_folders_before() == sorted([str(default), str(old)])
+    gone = [_left(system_temp, f"wm_pipe_{ended}abcd1234"), _left(current, f"wm_perfile_{ended}abcd1234"),
+            _left(old, f"wm_diar_{ended}abcd1234"), _left(old, leftovers.UPLOADS)]
+    mine = Path(tempfile.mkdtemp(prefix=leftovers.owned("wm_bench_"), dir=current))    # this server's: kept
+    theirs = _left(old, "notes")                                                     # not the app's: kept
+    leftovers.clear_all_left_over()
+    assert not any(d.exists() for d in gone) and mine.exists() and theirs.exists()
+    # the default (never made here) and the old folder hold nothing of the app's now: forgotten
+    assert modelstore.working_folders_before() == []
+
+
+def test_the_app_starting_clears_the_working_folder(work, monkeypatch, ended):
+    left = _left(work, f"wm_pipe_{ended}abcd1234")
+    create_app()
+    deadline = time.monotonic() + 10
+    while left.exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert not left.exists()

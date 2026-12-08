@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from . import NO_WINDOW, engines, modelstore
-from .leftovers import owned
+from .leftovers import owned, working_dir
 from .transcribe import (BATCH_SIZE, COMPUTE_TYPE, DEVICE, _cut_pieces, _gpu_turn, _load_model, _load_vad,
                          _transcribe_counted, choose_language, chunk_progress, gpu_memory_mb, language_probs,
                          model_built, unload_models)
@@ -381,7 +381,7 @@ def run(progress: Callable[[float, str], None], names: Optional[list[str]] = Non
     info = {} if info is None else info
     notes = info.setdefault("notes", [])
     own = None
-    with tempfile.TemporaryDirectory(prefix=owned("wm_bench_")) as tmp:
+    with tempfile.TemporaryDirectory(prefix=owned("wm_bench_"), dir=working_dir()) as tmp:
         progress(0.0, "Preparing the tests")
         tests = _tests(Path(tmp), names)
         if recording:

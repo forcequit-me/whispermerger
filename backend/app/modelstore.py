@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from . import NO_WINDOW
+from .leftovers import working_dir
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 STALL_SECONDS = 90         # no new bytes for this long = dropped connection; restart and resume
@@ -263,6 +264,46 @@ def pt_punctuation() -> bool:
 def set_pt_punctuation(on: bool) -> None:
     SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
     SETTINGS_FILE.write_text(json.dumps({**_settings(), "pt_punctuation": bool(on)}, indent=2), "utf-8")
+
+
+def default_working_folder() -> Path:
+    """.app-tmp in the app's folder; WM_WORK_DIR (tests, dev runs) replaces it and the setting."""
+    return Path(os.environ.get("WM_WORK_DIR") or BACKEND_DIR.parent / ".app-tmp")
+
+
+def working_folder() -> Path:
+    """Where the app keeps its working files (app.leftovers.working_dir): the "Working folder"
+    setting, or default_working_folder()."""
+    v = _settings().get("working_folder")
+    if os.environ.get("WM_WORK_DIR") or not (isinstance(v, str) and v):
+        return default_working_folder()
+    return Path(v)
+
+
+def working_folders_before() -> list[str]:
+    """Working folders used before the current one, whose left-overs a starting server still removes."""
+    v = _settings().get("working_folders_before")
+    return [p for p in v if isinstance(p, str)] if isinstance(v, list) else []
+
+
+def set_working_folder(path: Optional[Path]) -> None:
+    """Use `path` as the working folder (None: the default). The one used until now is remembered
+    in working_folders_before."""
+    old, new = str(working_folder()), str(path or default_working_folder())
+    before = [p for p in working_folders_before() if p != new] + ([old] if old != new else [])
+    settings = {**_settings(), "working_folders_before": sorted(set(before))}
+    if path is None:
+        settings.pop("working_folder", None)
+    else:
+        settings["working_folder"] = str(path)
+    SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    SETTINGS_FILE.write_text(json.dumps(settings, indent=2, ensure_ascii=False), "utf-8")
+
+
+def forget_working_folder_before(path: str) -> None:
+    settings = {**_settings(), "working_folders_before": [p for p in working_folders_before() if p != path]}
+    SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    SETTINGS_FILE.write_text(json.dumps(settings, indent=2, ensure_ascii=False), "utf-8")
 
 
 def remove_fillers() -> bool:
@@ -673,7 +714,7 @@ class DownloadManager:
         while True:
             attempt += 1
             before = measure()
-            log = tempfile.TemporaryFile()
+            log = tempfile.TemporaryFile(prefix="wm_download_log_", dir=working_dir())   # deleted when closed
             proc = subprocess.Popen([sys.executable, "-m", "app.fetch", json.dumps(spec)],
                                     cwd=str(BACKEND_DIR), env=env, stdout=subprocess.DEVNULL, stderr=log,
                                     stdin=subprocess.PIPE, creationflags=NO_WINDOW)   # closes when the server dies: fetch quits

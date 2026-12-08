@@ -6,6 +6,8 @@ __pycache__/
 
 # App runtime
 backend/tmp/
+# The app's working folder (extracted audio, previews), by default
+.app-tmp/
 
 # Note: model caches live outside the repo
 #   ~/.cache/huggingface  (faster-whisper large-v3, wav2vec2 align)

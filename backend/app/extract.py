@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Callable, Iterator, Optional
 
 from . import NO_WINDOW
-from .leftovers import tie
+from .leftovers import tie, working_dir
 
 
 def unreadable(name: str) -> str:
@@ -324,12 +324,12 @@ def span_rms(profile, start: float, end: float, hop: float = LOUDNESS_HOP) -> fl
 
 @contextlib.contextmanager
 def extracted_audio(src: str | Path, track_indices: list[int]) -> Iterator[list[Path]]:
-    """Extract the given tracks into a temp dir, yield their paths, delete the dir on exit.
+    """Extract the given tracks into a folder in the working folder, yield their paths, delete the dir on exit.
 
     Honors FR-IN-6 / NFR-3: temp audio is removed once the caller (transcription) is done.
     """
     src = Path(src)
-    tmpdir = Path(tempfile.mkdtemp(prefix="whispermerger_"))
+    tmpdir = Path(tempfile.mkdtemp(prefix="whispermerger_", dir=working_dir()))
     try:
         paths = [
             extract_track(src, ti, tmpdir / f"{src.stem}_track{ti}.wav")
