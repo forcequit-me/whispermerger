@@ -197,10 +197,17 @@ def run_merge_pipeline(
         def on_chunk(f: float, waiting=False, detected=None, aligning=False) -> None:
             report((d + f * w) / total_weight, f"{label} · {WAITING if waiting else f'{int(f * 100)}%'}")
 
-        with chunk_progress(on_chunk), first_pass():
-            transcribe_fn(wav)
-        first_done += 1
-        done_weight += w
+        try:
+            with chunk_progress(on_chunk), first_pass():
+                transcribe_fn(wav)
+        except Exception as exc:                 # a cancel ends the run; a failure is left to the usual pass
+            if cancel_pending and cancel_pending():
+                raise
+            print(f"[first pass] {p.input.filename}: {exc}; its usual pass runs that track instead", flush=True)
+            return False
+        finally:
+            first_done += 1
+            done_weight += w
         return True
 
     ahead = _stopped_is_cancel(

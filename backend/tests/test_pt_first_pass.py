@@ -148,6 +148,63 @@ def test_the_cache_keeps_camoes_and_large_v3_results_apart(rig, tmp_path):
         assert transcribe.transcribe_track(rig.files[0], cache=cache, **kw)["model"] == "whisper:large-v3"
 
 
+def test_other_languages_keep_their_saved_auto_detect_results(rig, tmp_path, monkeypatch):
+    """With "treat as Portugal", only a track that turns out European Portuguese gets a key of its
+    own for large-v3: results saved for other languages (before the Portugal model setting, when the
+    key had no model in it) are still reused, and so is a saved CAMÕES result when CAMÕES is chosen."""
+    from app.cache import Cache
+    cache = Cache(tmp_path / "cache")
+    ms.set_pt_default("pt-PT")
+    ms.set_pt_model("camoes")                      # as every run was before the setting
+    english, portuguese = rig.files[0], rig.files[1]
+    monkeypatch.setattr(transcribe, "language_probs", lambda pipe, audio: {"en": 0.9, "pt": 0.1})
+    assert transcribe.transcribe_track(english, cache=cache)["language"] == "en"
+    monkeypatch.setattr(transcribe, "language_probs", lambda pipe, audio: {"pt": 0.9, "es": 0.1})
+    assert transcribe.transcribe_track(portuguese, cache=cache)["model"] == "whisper:camoes"
+
+    ms.set_pt_model("large-v3")                    # the new default
+    rig.builds.clear()
+    transcribe._load_model.cache_clear()
+    monkeypatch.setattr(transcribe, "language_probs", lambda pipe, audio: {"en": 0.9, "pt": 0.1})
+    assert transcribe.transcribe_track(english, cache=cache)["language"] == "en"
+    assert rig.builds == []                        # reused
+    monkeypatch.setattr(transcribe, "language_probs", lambda pipe, audio: {"pt": 0.9, "es": 0.1})
+    assert transcribe.transcribe_track(portuguese, cache=cache)["model"] == "whisper:large-v3"
+    assert rig.builds == ["large-v3"]              # CAMÕES's result isn't taken for large-v3's
+
+    rig.builds.clear()
+    ms.set_pt_model("camoes")
+    assert transcribe.transcribe_track(portuguese, cache=cache)["model"] == "whisper:camoes"
+    ms.set_pt_model("large-v3")
+    assert transcribe.transcribe_track(portuguese, cache=cache)["model"] == "whisper:large-v3"
+    assert rig.builds == []                        # both saved results are still there
+
+
+def test_a_failed_first_pass_leaves_the_track_to_the_usual_pass(rig, capsys):
+    """Transcribe & Merge and Batch alike: large-v3 failing on one track in the first pass doesn't
+    end the run; that track runs the usual way (CAMÕES, then large-v3) with the same words."""
+    ms.set_pt_model("camoes")
+    ms.set_pt_punctuation(True)
+    expected = _track_by_track(rig.files, language="pt-PT")
+    fn = partial(transcribe.transcribe_track, language="pt-PT")
+    for run in ("joined", "per file"):
+        calls = []
+
+        def fail_once(name):
+            calls.append(name)
+            if calls == ["large-v3"]:              # the first file's first pass
+                raise RuntimeError("out of memory")
+        rig.hook = fail_once
+        transcribe._load_model.cache_clear()
+        if run == "joined":
+            out = run_merge_pipeline(_prepared(rig.files), fn)
+            assert [s.text for s in out.segments] == [t[0] for t in expected]
+        else:
+            assert _per_file(rig.files, fn) == expected
+        assert "[first pass] piece0.wav: out of memory; its usual pass runs that track instead" in capsys.readouterr().out
+        assert calls.count("large-v3") == 5        # 4 in the first pass, the failed one again in the usual pass
+
+
 def test_a_cached_track_skips_the_first_pass(rig, tmp_path):
     from app.cache import Cache
     cache = Cache(tmp_path / "cache")
