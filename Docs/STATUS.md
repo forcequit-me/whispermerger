@@ -6450,10 +6450,21 @@ in the app's folder by default (ignored by git), which the new **Working folder*
   there) falls back to the default for the page's files, so the server still starts.
 - Tests: `WM_WORK_DIR` (set by `backend/conftest.py` to `.test-tmp/app-tmp`) replaces the working
   folder whatever the setting says, and with it set a starting server leaves earlier working folders
-  alone. New `backend/tests/test_working_folder.py` (18 tests): default location, round trip through
+  alone. New `backend/tests/test_working_folder.py` (19 tests): default location, round trip through
   actions, CLI and MCP, every refusal, pipeline / Label Track / Benchmark folders made there and
   removed (also on a failure), and the start-up cleanup. `test_no_system_temp.py` also checks a run
   folder lands in the test scratch folder.
+- After review: the CLI and MCP no longer turn a relative path into a full one; like the page, they
+  refuse it. A saved folder that can't be used at all (a drive not there) now gives way to the
+  default for everything (runs, Benchmark, download logs, the page's files), not only the page's
+  files; the setting is kept, the page shows why in red under the box, and `list_models` has
+  `working_folder_problem` (null when all is well). Whether the saved folder can be used is checked
+  at most every 30 s, so it is used again soon after the drive returns (the page's own files only
+  after a restart). While a saved folder is in use, a start also clears the default folder's
+  left-overs. README: extracted audio is one mono 16 kHz WAV per track, the cache and models don't
+  move, queued and paused runs block a change, what happens to the previous folder, the old
+  `backend/tmp/uploads` deletion, which items the app deletes, the 72-hour rule, and two copies
+  sharing a folder.
 
 ## Not started / deferred
 

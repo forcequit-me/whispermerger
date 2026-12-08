@@ -30,19 +30,16 @@ CACHE_DIR = BACKEND_DIR / "tmp" / "cache"
 
 
 def upload_dir() -> Path:
-    """The page's working files (UPLOADS in the working folder; WM_UPLOAD_DIR, for tests, replaces
-    it), made if it isn't there. A working folder that can't be made (a drive that isn't there now)
-    falls back to the default one, so the server still starts."""
+    """The page's working files (UPLOADS in the working folder in use; WM_UPLOAD_DIR, for tests,
+    replaces it), made if it isn't there. A saved working folder that can't be used (a drive that
+    isn't there now) gives way to the default one (leftovers.working_dir_in_use), and the log says so."""
     if os.environ.get("WM_UPLOAD_DIR"):
         path = Path(os.environ["WM_UPLOAD_DIR"])
     else:
-        path = modelstore.working_folder() / leftovers.UPLOADS
-        try:
-            path.mkdir(parents=True, exist_ok=True)
-        except OSError as e:
-            path = modelstore.default_working_folder() / leftovers.UPLOADS
-            print(f"[startup] can't use the working folder {modelstore.working_folder()} ({e.strerror or e}); "
-                  f"the page's working files go in {path.parent}", file=sys.stderr, flush=True)
+        folder, problem = leftovers.working_dir_in_use()
+        if problem:
+            print(f"[startup] {problem}", file=sys.stderr, flush=True)
+        path = folder / leftovers.UPLOADS
     path.mkdir(parents=True, exist_ok=True)
     return path
 

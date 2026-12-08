@@ -1245,6 +1245,7 @@ def list_models() -> dict:
             "pt_punctuation": modelstore.pt_punctuation(),
             "working_folder": str(modelstore.working_folder()),
             "working_folder_default": str(modelstore.default_working_folder()),
+            "working_folder_problem": leftovers.working_dir_in_use()[1],
             "disk_free": modelstore.disk_free(),     # bytes, for the Download all warning
             # what each dropdown variant needs on disk, so the dropdowns can show the download size
             "variants": {"pt-PT": ["align:pt", f"whisper:{modelstore.portugal_model()}"]
@@ -1313,7 +1314,7 @@ def set_working_folder(request: Request, body: WorkingFolderIn) -> dict:
         path = None
     modelstore.set_working_folder(path)
     if not os.environ.get("WM_UPLOAD_DIR"):          # the page's own working files go there from now on
-        state.upload_dir = modelstore.working_folder() / leftovers.UPLOADS
+        state.upload_dir = leftovers.working_dir() / leftovers.UPLOADS
         state.upload_dir.mkdir(parents=True, exist_ok=True)
     return {"working_folder": str(modelstore.working_folder())}
 
