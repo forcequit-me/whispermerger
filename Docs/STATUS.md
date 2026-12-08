@@ -6377,6 +6377,29 @@ models, Granite Speech and Canary 180M Flash left out).
 - Whether the merged punctuation is right (needs a hand-punctuated reference).
 - The Benchmark on a quiet card.
 
+## A Benchmark test that hung where the speech models are downloaded; Portugal option wording (2026-12-08)
+
+**The test.** `test_a_benchmark_canceled_or_failed_part_way_keeps_what_it_timed` failed every time
+on a machine with the 12 speech models beside Whisper downloaded. Its "the second model fails" part
+used an "out of memory" error, which since 2026-12-06 makes the Benchmark note the model and go on
+with the next one instead of ending the run. With every model marked downloaded, the run skipped
+each Whisper model and reached Parakeet Ultra, whose real engine then started and loaded its model
+onto the graphics card; the test gave up after 5 s. Where the models weren't downloaded, the worker
+found no model file and the run ended with an error, so the test passed by luck. The app behaves as
+intended. The test now marks only Whisper's models downloaded and fails the second model with a
+damaged-file error, which still ends the run.
+- New guard for every test (backend/conftest.py): loading a real Whisper or word-timing model, or
+  starting a real speech engine worker, is refused before the card is touched and fails the test,
+  naming the model. Tests use their own stand-ins, as before.
+- The whole suite also passed with the model cache pointed at an empty folder, so no test depends
+  on which models are downloaded.
+
+**Portugal option.** "When Auto-detect hears Portuguese" read "treat as Portugal (CAMÕES, no
+punctuation)" even with "Portugal: add punctuation from large-v3" ticked. It now reads "treat as
+Portugal (CAMÕES)"; the box beside it says whether punctuation is added. Checked at 700 px wide with
+the box off and on: the option reads the same, nothing overflows. README, CLI and MCP help made no
+such claim.
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.
