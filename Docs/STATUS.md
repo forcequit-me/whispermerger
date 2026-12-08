@@ -6985,6 +6985,71 @@ Whole suite after the change: 903 pass, exit code 0.
   model should be refused, like the models beside Whisper, when the card has less free memory than it needs.
 - A run that answers "download" to the question (a 3.85 GB download, not done on purpose).
 
+## Word-timing room kept only when word timing is on (2026-12-08)
+
+Before a run, the batch fitting kept about 1.3 GB of graphics memory free for the word-timing model,
+even for a run with word timing off (`--no-word-timing`, the **Word timing** tick box off). Such runs
+got smaller batches than they needed, and the models beside Whisper were refused with "needs about X
+GB free" sooner than necessary, for example with LM Studio holding memory. Now the room is kept only
+for a run with word timing on, for Whisper models and for the models beside Whisper alike. With word
+timing on, nothing changes.
+
+**Word timing coming on later.** Every way a model loaded for a run without word timing can then
+serve a track with it goes through `transcribe_track`, which knows each track's word timing: a batch
+whose projects differ, Label Track (always on), a joined project, a resumed or retried run, and a
+model kept loaded between jobs (Ingest's run, then one in the app). A resume after Pause loads the
+models again anyway. The Auto-detect question can only turn word timing off ("continue without word
+timing"), never on. The Benchmark never runs word timing and unloads every model before and after.
+- Choice: fit again at that point, not keep the room whenever word timing might come on. A model kept
+  loaded between jobs can always meet a later run with word timing, so keeping the room in case it
+  comes on would mean keeping it always.
+- Whisper: a model loaded for a run without word timing is loaded again (a few seconds), with the room
+  kept, before a track with word timing on uses it. Lowering the batch alone isn't enough, since
+  CTranslate2 keeps the memory of the bigger batch it ran. It isn't loaded again when the room changes
+  nothing (the same batch either way: a card with plenty free, or a word-timing model already on it).
+  The batch with and without the room are both read right after the load (`_build_model`); the first
+  track on that load picks one (`transcribe._load_whisper`).
+- Models beside Whisper: a worker started without the room is ended and a new one started, fitted
+  with it (`engines.load_model`, `EngineModel.fits_with`), when the room would change its batch by the
+  free memory the worker was fitted to. When the room doesn't fit at all, the new start is refused
+  with the number for a run with word timing.
+- A model fitted with the room keeps it for a later track without word timing: the word-timing model
+  is on the card by then, in the room kept for it.
+
+**The refusal's number.** "<model> needs about X GB free on the graphics card" gives the need at one
+piece at a time, plus the room only for a run with word timing on: Parakeet Ultra needs about 1.5 GB
+without word timing and 2.8 GB with it. The same goes for the message when the spill watch ends a
+worker.
+
+**Command line and MCP.** Nothing they report changes: `status`, `list-models` (with `my_languages`
+and `auto_portuguese`), `get-progress`, `answer`, `release-gpu` and `shutdown` give the same fields.
+The refusal text keeps its wording; for a run with `--no-word-timing` its X is lower, and fewer runs
+are refused. Ingest's `transcribe … --no-word-timing --wait` now gets the larger batch and needs about
+1.3 GB less free memory for a model beside Whisper. No page files changed.
+
+**The Benchmark** keeps the room as before (Whisper and models beside Whisper), so its figures stay
+comparable with the History, and they show what a transcription with word timing (the default) gets.
+
+README: the batch-size paragraph and **Graphics memory** under Speech models beside Whisper say the
+room is kept only when word timing is on, and that Whisper models are never refused for lack of
+graphics memory (they drop to a smaller batch, down to 1), while the models beside Whisper are.
+
+Tests (`tests/test_word_timing_room.py`, 12, no card): the Whisper batch with and without the room;
+a Whisper model loaded without the room loaded again when word timing comes on, not loaded again when
+the room changes nothing, and keeping the room when loaded with it; the Benchmark's loads keeping the
+room; the engine batch and its refusal number with and without the room; a worker started without
+the room started again for word timing, kept when the room changes nothing, and refused when the room
+isn't there; `transcribe_track` with a model beside Whisper, without and then with word timing; the
+refusal's number per run; and the run's word timing reaching every Whisper load (the language check,
+large-v3's text beside a model that doesn't cover the language, CAMÕES with large-v3's Portugal
+punctuation). Two older tests' stand-in for the fitting take the new argument. Whole suite: 919 tests, exit code 0.
+
+**Still not checked** (the card was in use by another timed run):
+- A real run on the card: a run without word timing at the bigger batch, then one with it on the same
+  loaded model, reading the shared graphics memory to see nothing spills, and the reload's time.
+- Whether a Whisper model's batch without the room (16 on a free 12 GB card, from 14) runs without
+  spilling when no word-timing model loads.
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.

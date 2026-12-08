@@ -42,7 +42,7 @@ BATCHES = (8, 4, 1)          # the batch sizes measured (modelstore's gpu_peak_m
 # 1.7B at batch 2 peaked at 4,328 MiB, 392 MiB above its highest measured peak (2026-12-05).
 MARGIN_GB = 0.6
 # Room kept for one word-timing model (transcribe.ALIGN_MODEL_GB): it loads after the text is
-# written and stays on the card.
+# written and stays on the card. A run without word timing passes reserve_gb=0.
 ALIGN_RESERVE_GB = 1.3
 SPILL_LIMIT_MIB = 500        # the worker's "shared" graphics memory past this = it ran out of room
 WATCH_EVERY_S = 0.25         # how often the watch reads the worker's memory
@@ -143,6 +143,7 @@ class EngineModel:
         self._spill: Optional[int] = None  # the shared figure that ended the worker
         self._free_after_spill: Optional[float] = None
         self._reserve_gb = ALIGN_RESERVE_GB
+        self.free_gb: Optional[float] = None   # the card's free memory the batch was fitted to
         self._stderr: collections.deque = collections.deque(maxlen=20)
         self._lock = threading.Lock()      # one command at a time
 
@@ -162,7 +163,8 @@ class EngineModel:
         self._reserve_gb = reserve_gb
         file = self.file or model_file(self.key)
         if self.on_gpu:
-            self.batch = fit_batch(self.key, _card_free_gb(), reserve_gb)
+            self.free_gb = _card_free_gb()
+            self.batch = fit_batch(self.key, self.free_gb, reserve_gb)
         self.proc = subprocess.Popen(
             [sys.executable, "-m", "app.engine_worker", self.engine], cwd=str(BACKEND_DIR),
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=NO_WINDOW,
@@ -188,6 +190,16 @@ class EngineModel:
             self.cancel()
             raise
         return self
+
+    def fits_with(self, reserve_gb: float) -> bool:
+        """Whether the running worker's batch still fits with `reserve_gb` kept, by the free memory it
+        was fitted to: a worker started for a run without word timing, asked for a run with it."""
+        if reserve_gb <= self._reserve_gb or not self.on_gpu:
+            return True
+        try:
+            return fit_batch(self.key, self.free_gb, reserve_gb) == self.batch
+        except EngineMemoryError:
+            return False
 
     def _drain_stderr(self) -> None:
         for line in iter(self.proc.stderr.readline, b""):
@@ -353,12 +365,14 @@ _current_lock = threading.Lock()
 def load_model(key: str, file: Optional[str] = None, engine: Optional[str] = None,
                reserve_gb: float = ALIGN_RESERVE_GB,
                started: Optional[Callable[[EngineModel], None]] = None) -> EngineModel:
-    """The loaded model `key`: the running one if it is that model and its worker lives, else a new
-    worker, after the one before (any other model) has ended. `started`: see EngineModel.load (not
-    called when the running one is returned)."""
+    """The loaded model `key`: the running one if it is that model, its worker lives and its batch
+    fits with `reserve_gb` kept, else a new worker, after the one before has ended. So a worker
+    started without room for word timing starts again, fitted with it, for a track with word timing
+    on, when that room changes its batch (or no longer fits): the worker keeps the memory of the
+    batch it ran. `started`: see EngineModel.load (not called when the running one is returned)."""
     global _current
     with _current_lock:
-        if _current is not None and _current.key == key and _current.alive:
+        if _current is not None and _current.key == key and _current.alive and _current.fits_with(reserve_gb):
             return _current
         if _current is not None:
             _current.close()
