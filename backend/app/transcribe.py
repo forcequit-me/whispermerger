@@ -20,7 +20,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Callable, Optional
 
-from .cache import Cache, cache_key
+from .cache import Cache, cache_key, file_sha256
 from . import NO_WINDOW, modelstore
 from .modelstore import EXTRA_ALIGN_MODELS   # extra word-timing models (e.g. Swedish)
 from .punctmerge import merge_punctuation
@@ -599,17 +599,18 @@ FALLBACK_MODEL = "large-v3"
 DETECT_MODEL = FALLBACK_MODEL
 
 
-def speech_plan(in_use: str, language: Optional[str], portugal: str = "camoes") -> dict:
+def speech_plan(in_use: str, language: Optional[str], portugal: str = "large-v3") -> dict:
     """The language rules for one track, as a pure function. `in_use` is the model in use
     ("whisper:<name>" or "speech:<key>"); `language` the track's language, or None before Auto-detect;
-    `portugal` the CAMOES model on disk (modelstore.portugal_model).
+    `portugal` the Whisper model that writes European Portuguese (modelstore.portugal_model: large-v3,
+    or the CAMOES model on disk).
 
     language None: {"language": "en"} when the model in use is English only (Auto-detect assumes
     English and checks nothing), else {"detect": <the Whisper model that checks the language>}: the
     model in use itself for Whisper, Whisper large-v3 for a model beside Whisper.
 
     A language: {"model": <id of the model that writes the text>, "note": <what the track's progress
-    line adds, or None>}. European Portuguese ("pt-PT") always goes to CAMOES. A Whisper model in use
+    line adds, or None>}. European Portuguese ("pt-PT") always goes to `portugal`. A Whisper model in use
     writes every other language (an English-only one refuses another language later, as before). A
     model beside Whisper writes the languages it lists ("pt" and "pt-BR" count as "pt"); any other
     goes to Whisper large-v3, and the note says so."""
@@ -620,7 +621,7 @@ def speech_plan(in_use: str, language: Optional[str], portugal: str = "camoes") 
             return {"language": "en"}
         return {"detect": DETECT_MODEL if engine else name}
     if language == "pt-PT":
-        label = modelstore.WHISPER_MODELS.get(portugal, {}).get("label", portugal).split(" (")[0]
+        label = modelstore.WHISPER_MODELS.get(portugal, {}).get("label", f"Whisper {portugal}").split(" (")[0]
         return {"model": f"whisper:{portugal}",
                 "note": f"using {label} for European Portuguese" if engine else None}
     if engine is None:
@@ -813,6 +814,95 @@ def _own_gpu_mb() -> Optional[int]:
         return None
 
 
+# Portugal runs on CAMOES with Portugal punctuation (#23) use two models per track, CAMOES for the
+# words and large-v3 for the capitals and punctuation, and the card holds one at a time. Track after
+# track, both loaded again for every track: 39 short parliament pieces took 347 s in one batch,
+# against 51 s for CAMOES alone (2026-12-08). So the pipeline runs a "first pass" over a group of
+# tracks before the usual one (pipeline._first_pass): transcribe_track inside first_pass()
+# does only the large-v3 part (the language check too, for Auto-detect) and keeps the result in this
+# thread's stash (first_pass_results); the usual pass then loads CAMOES once and takes large-v3's
+# text from the stash. The words are the same as track by track: the same models write the same
+# audio, only in another order.
+@contextmanager
+def first_pass_results():
+    """Keep this thread's first-pass results (see above) while inside, and drop them at the end."""
+    prev = getattr(_chunk, "stash", None)
+    _chunk.stash = {}
+    try:
+        yield
+    finally:
+        _chunk.stash = prev
+
+
+@contextmanager
+def first_pass():
+    """transcribe_track inside does only the first pass (see above) and returns None."""
+    prev = getattr(_chunk, "first", False)
+    _chunk.first = True
+    try:
+        yield
+    finally:
+        _chunk.first = prev
+
+
+def in_first_pass() -> bool:
+    return getattr(_chunk, "first", False)
+
+
+def _stashed(key: tuple):
+    """A first-pass result for this thread, taken out of the stash; None when there is none."""
+    stash = getattr(_chunk, "stash", None)
+    return stash.pop(key, None) if stash is not None else None
+
+
+def _detect(name: str, audio, compute_type: str, device: str, digest: Optional[str]) -> dict[str, float]:
+    """Each language's probability for `audio` by Whisper `name` (language_probs), or the first
+    pass's answer for the same audio and model."""
+    probs = _stashed(("detect", digest, name)) if digest else None
+    if probs is not None:
+        return probs
+    with _gpu_turn():
+        from . import engines
+        engines.unload()                 # the worker never shares the card with a Whisper model
+        modelstore.ensure(modelstore.whisper_entry(name))   # downloads visibly if missing
+        return language_probs(_load_model(name, compute_type, device), audio)
+
+
+def _punctuation_text(audio, compute_type: str, device: str, batch_size: int, lo: float, hi: float) -> str:
+    """large-v3's text for a Portugal track (#23), its progress reported into [lo, hi]. Called inside
+    the GPU turn."""
+    if _whisper_name != "large-v3":      # the first pass's next track finds it loaded already
+        unload_models()                  # one model in VRAM at a time (12 GB cards)
+    modelstore.ensure(modelstore.whisper_entry("large-v3"))
+    v3 = _transcribe_counted(_load_model("large-v3", compute_type, device), audio, lo, hi,
+                             batch_size=batch_size, language="pt")
+    return " ".join(s["text"] for s in v3["segments"])
+
+
+def _first_pass_track(audio_path, in_use: str, language: Optional[str], pt_default: Optional[str],
+                      mine: list[str], digest: Optional[str], compute_type: str, device: str,
+                      batch_size: int) -> None:
+    """transcribe_track's first pass for a track that may be European Portuguese with Portugal
+    punctuation (see first_pass_results): the language check for Auto-detect, then, for Portuguese
+    treated as Portugal's, large-v3's text. Both go to the stash; nothing is cached."""
+    import whisperx
+    if digest is None:                           # no stash to keep it in
+        return None
+    audio = whisperx.load_audio(str(audio_path))
+    if language is None:
+        check = speech_plan(in_use, None)
+        if "detect" not in check:                # an English-only model: never Portuguese
+            return None
+        probs = _detect(check["detect"], audio, compute_type, device, None)
+        _chunk.stash[("detect", digest, check["detect"])] = probs
+        used = set(mine) | ({"pt"} if pt_default else set())
+        if choose_language(probs, sorted(used) if mine else []) != "pt" or pt_default != "pt-PT":
+            return None
+    with _gpu_turn():
+        _chunk.stash[("punct", digest)] = _punctuation_text(audio, compute_type, device, batch_size, 0.0, 1.0)
+    return None
+
+
 def transcribe_track(
     audio_path: str | Path,
     *,
@@ -823,7 +913,7 @@ def transcribe_track(
     cache: Optional[Cache] = None,
     language: Optional[str] = LANGUAGE,
     word_timing: bool = True,
-) -> dict:
+) -> Optional[dict]:
     """Transcribe + align one mono/16k WAV. Returns the WhisperX output dict (cache-aware).
     `language` (e.g. "en") forces both transcription and alignment to that code; None
     auto-detects from speech across the file (the output then also has "language_probability").
@@ -835,7 +925,8 @@ def transcribe_track(
     30 s, not per sentence), and the output has "word_timing": False (#39; alignment takes about
     as long as the transcription itself, or longer).
     With a model beside Whisper in use, speech_plan decides which model writes the text (and which
-    checks the language); the output's "model" is the id of the model that wrote it."""
+    checks the language); the output's "model" is the id of the model that wrote it.
+    Inside first_pass() it does only the first pass and returns None (see first_pass_results)."""
     import whisperx
 
     in_use = f"whisper:{model_name}" if model_name else modelstore.active_speech()
@@ -857,17 +948,32 @@ def transcribe_track(
         # Its own tag, not "none": a run without word timing and one with it never get each
         # other's result, whatever the language and whether it has a model.
         tag = NO_WORDS_TAG
-    punct = modelstore.pt_punctuation() and "pt-PT" in (language, pt_default)
+    punct = modelstore.punctuation_pass() and "pt-PT" in (language, pt_default)
     if punct:                                    # a merged result isn't a CAMOES-only one
         tag += "+punct"
-    steer = "+".join(x for x in (pt_default, ",".join(mine)) if x)
+    # Auto-detect treating Portuguese as Portugal's: which model writes it is part of the key too.
+    # CAMOES keeps the plain "pt-PT" it always had, so its results saved before the Portugal model
+    # setting are still reused; large-v3 gets its own.
+    pt_steer = pt_default
+    if pt_default == "pt-PT" and modelstore.pt_model() != "camoes":
+        pt_steer = f"pt-PT={modelstore.pt_model()}"
+    steer = "+".join(x for x in (pt_steer, ",".join(mine)) if x)
     key_lang = language or (f"auto:{steer}" if steer else None)
-    if language == "pt-PT":                      # European Portuguese runs on CAMOES, whatever is chosen
+    if language == "pt-PT":                      # European Portuguese runs on the Portugal model, whatever is chosen
         model_name = modelstore.portugal_model()
     key = cache_key(audio_path, model_name, tag, key_lang) if cache else None
+    first = in_first_pass()
+    if first and not punct:                      # nothing to do ahead for this track
+        return None
     if cache and (hit := cache.get(key)) is not None:
+        if first:
+            return None
         _chunk.hits = cache_tally()[0] + 1
         return hit
+    digest = file_sha256(audio_path) if punct and getattr(_chunk, "stash", None) is not None else None
+    if first:
+        return _first_pass_track(audio_path, in_use, language, pt_default, mine, digest,
+                                 compute_type, device, batch_size)
     _chunk.fresh = cache_tally()[1] + 1
 
     audio = model = align_model = metadata = None
@@ -879,11 +985,7 @@ def transcribe_track(
         if "language" in check:                  # an English-only model
             language = check["language"]
         elif auto:
-            with _gpu_turn():
-                from . import engines
-                engines.unload()                 # the worker never shares the card with a Whisper model
-                modelstore.ensure(modelstore.whisper_entry(check["detect"]))   # downloads visibly if missing
-                probs = language_probs(_load_model(check["detect"], compute_type, device), audio)
+            probs = _detect(check["detect"], audio, compute_type, device, digest)
             used = set(mine) | ({"pt"} if pt_default else set())      # a Portuguese default counts as using it
             language = choose_language(probs, sorted(used) if mine else [])
             confidence = probs[language]
@@ -903,12 +1005,13 @@ def transcribe_track(
         # One run at a time on the shared models; while another run has the GPU, say so.
         with _gpu_turn():
             plan = speech_plan(in_use, language,
-                               modelstore.portugal_model() if language == "pt-PT" else "camoes")
+                               modelstore.portugal_model() if language == "pt-PT" else "large-v3")
             text_model = plan["model"]
             if plan["note"]:
                 _note(plan["note"])
             whisper_lang = modelstore.LANGUAGE_VARIANTS.get(language, language)
             two_pass = False
+            v3_text = None
             if text_model.startswith("speech:"):
                 ran_engine = True
                 result = _engine_text(text_model.partition(":")[2], audio, whisper_lang, device)
@@ -917,21 +1020,20 @@ def transcribe_track(
                 if whisper_lang != "en" and modelstore.english_only(model_name):
                     raise ValueError(f"Whisper {model_name} only transcribes English. Choose another speech model "
                                      f"in the Models tab, or set Language to English or Auto-detect.")
+                two_pass = punct and language == "pt-PT"
+                if two_pass and digest:
+                    v3_text = _stashed(("punct", digest))
                 from . import engines
                 engines.unload()                         # the worker never shares the card with this model
                 modelstore.ensure(modelstore.whisper_entry(model_name))   # downloads visibly if missing
                 model = _load_model(model_name, compute_type, device)
-                two_pass = punct and language == "pt-PT"
-                result = _transcribe_counted(model, audio, 0.0, 0.5 if two_pass else 1.0,
+                result = _transcribe_counted(model, audio, 0.0, 0.5 if two_pass and v3_text is None else 1.0,
                                              batch_size=batch_size, language=whisper_lang)  # VAD on by default
             if two_pass:                                 # #23: large-v3's capitals and punctuation on CAMOES's words
                 model = None
-                unload_models()                          # one model in VRAM at a time (12 GB cards)
-                modelstore.ensure(modelstore.whisper_entry("large-v3"))
-                v3 = _transcribe_counted(_load_model("large-v3", compute_type, device), audio, 0.5, 1.0,
-                                         batch_size=batch_size, language="pt")
-                texts = merge_punctuation([s["text"] for s in result["segments"]],
-                                          " ".join(s["text"] for s in v3["segments"]))
+                if v3_text is None:
+                    v3_text = _punctuation_text(audio, compute_type, device, batch_size, 0.5, 1.0)
+                texts = merge_punctuation([s["text"] for s in result["segments"]], v3_text)
                 for s, t in zip(result["segments"], texts):
                     s["text"] = t
 

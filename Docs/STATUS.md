@@ -6698,6 +6698,63 @@ didn't leave out any short clip, which large-v3 did in 3 of 39 parliament pieces
 - Whether large-v3 leaves out stretches of longer real recordings (none in 40 minutes of talks).
 - CAMÕES int8, and other speakers and settings: 40 minutes of three talks and 9 minutes of parliament is a small sample.
 
+## European Portuguese runs on Whisper large-v3 by default; CAMÕES is an option; a batch with Portugal punctuation loads each model once (2026-12-08)
+
+Owner's decision after the two entries above: European Portuguese (`pt-PT`) is written by Whisper
+large-v3 by default, and CAMÕES becomes an option.
+
+**Portugal model setting.** Models tab, beside "When Auto-detect hears Portuguese": **Portugal
+model**, Whisper large-v3 (the default) or CAMÕES. Stored as `pt_model` in the settings file; a
+settings file without it reads as large-v3, so every existing user now gets large-v3, including
+those with Portugal punctuation on (that value is kept). It applies to `pt-PT` chosen as the
+language and to Portuguese that Auto-detect treats as Portugal's, in Transcribe & Merge, Batch and
+Label Track, whatever speech model is in use (with a model beside Whisper in use the progress line
+says "using Whisper large-v3 for European Portuguese"). The option "treat as Portugal (CAMÕES)"
+is now "treat as Portugal". Each track's result still names the model that wrote it.
+- **Portugal punctuation** applies only with CAMÕES. With large-v3 the box is greyed out with
+  "only with CAMÕES" beside it, and no run does the extra pass.
+- **Cache:** an explicit `pt-PT` run is keyed by the model that writes it, as before. An Auto-detect
+  run treating Portuguese as Portugal's keeps the key it had with CAMÕES, so saved CAMÕES results
+  are still reused when CAMÕES is chosen; with large-v3 it gets a key of its own.
+- **Models tab:** a CAMÕES row says "used for Portuguese (Portugal)" only while it is the one in use
+  (the full model when both are downloaded), else "not in use: see Portugal model". CAMÕES's catalog
+  line now reads "Portugal spelling and words, no punctuation" (it read "best for European
+  Portuguese"). The download size shown beside Portuguese (Portugal) in the language dropdowns
+  counts large-v3 by default, and CAMÕES (plus large-v3 with punctuation on) when CAMÕES is chosen.
+- **CLI and MCP:** `set-pt-model --model large-v3|camoes` (MCP `set_pt_model`; no `--model` means
+  large-v3), and `pt_model` in `list-models` / `list_models` beside `auto_portuguese` and
+  `pt_punctuation`. Help texts for `transcribe`, `use-model`, `list-models` and
+  `set-pt-punctuation` say so.
+
+**Batch slowdown fixed.** With CAMÕES and Portugal punctuation, every track unloaded CAMÕES, loaded
+large-v3, and the next track loaded CAMÕES again (39 short pieces: 347 s against 51 s). Now a
+pipeline run (Transcribe & Merge, or one Batch project, joined or one transcript per file) does a
+first pass: the files are extracted as before, large-v3 transcribes each track (Auto-detect's
+language check too) and its text is kept in memory; then the usual pass loads CAMÕES once, and
+merges large-v3's capitals and punctuation into CAMÕES's words exactly as before. The extracted audio
+waits on disk between the two, in groups of up to 2 hours of track audio, after which that group's
+usual pass runs. The words are the same as track by track: the same models transcribe the same
+audio, only in another order.
+- **Progress:** each track's first pass is the first half of its share of the bar. Transcribe &
+  Merge says "Punctuation (large-v3) · track 3/39 · Speaker 1 · 40%". In Batch, a file's row says
+  "track 1/1 · punctuation (large-v3)" and fills to half, goes back to queued ("punctuation
+  (large-v3) done") until its usual pass, which fills the second half. Its time includes both parts.
+- **Pause and cancel:** a pause lands between tracks of the first pass as anywhere else (the GPU is
+  freed, large-v3 loads again on resume); a cancel of the batch, the project or one file stops it the
+  same way. A track whose first pass fails is run the usual way in the second pass, which reports
+  any real error.
+- A track already in the cache is skipped by the first pass. Not covered: Auto-detect with CAMÕES and
+  punctuation while a Whisper model other than large-v3 is in use still alternates that model (the
+  language check) and large-v3 within the first pass; and in a batch of several projects each
+  project loads both models once.
+
+**Tests** (no graphics card, stand-in models): large-v3 by default for `pt-PT` chosen and through
+Auto-detect; CAMÕES when chosen; punctuation only with CAMÕES; the cache keeps the two apart; a
+four-file run with CAMÕES and punctuation loads large-v3 once and CAMÕES once (8 loads before) with
+the same text as track by track, per file and joined; a cached run loads nothing; a cancel during the
+first pass ends the batch canceled with CAMÕES never loaded; a pause during it frees the models and
+the run resumes with the same text; the setting round trip through the actions, the CLI and MCP.
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.
