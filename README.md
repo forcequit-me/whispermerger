@@ -827,13 +827,21 @@ The suite is GPU-independent — it stubs transcription and exercises the merge 
 hierarchy, probe/extract, cache, export (incl. word-level SRT), pipeline, batch, and the API.
 The GPU path is verified separately with `python backend/smoke_test.py`.
 
-A test run writes nothing to the system temp folder. Everything it writes goes in `.test-tmp` at the
-top of the checkout (ignored by git): pytest's `tmp_path` folders, the app's upload folder, and the
-temp folder of the tests and of every program they start. The run deletes `.test-tmp` when it ends,
-whether tests passed or failed. A run that was stopped hard (closed window, killed process) leaves
-it behind, and the next run deletes it first. If a file in it is still open in another program, the
-run prints a warning and leaves it; the test results are unchanged. New tests should write only to
-`tmp_path` or the temp folder (`tempfile`), never to a fixed path elsewhere.
+With the default settings, a test run writes nothing to the system temp folder. Everything it writes
+goes in `.test-tmp` at the top of the checkout (ignored by git): pytest's `tmp_path` folders, the
+app's upload folder, and the temp folder (`TEMP`, `TMP`, `TMPDIR`) of the tests and of every program
+they start. The run deletes `.test-tmp` when it ends, whether tests passed or failed. A run that was
+stopped hard (closed window, killed process) leaves it behind, and the next run deletes it first. If
+a file in it is still open, the run retries for a few seconds; on Windows it then ends the programs
+it started that are still running and tries once more. Whatever is still left is reported as a
+warning, and the test results are unchanged. New tests should write only to `tmp_path` or the temp
+folder (`tempfile`), never to a fixed path elsewhere; a test that starts a program with an `env` of
+its own must set `TEMP`, `TMP` and `TMPDIR` in it too.
+
+Two runs in the same checkout at the same time get in each other's way, because each deletes
+`.test-tmp` when it starts and ends. To run a second one, point `WM_TEST_TMP` at a separate folder
+used only for that run (it is deleted the same way), or use another checkout. An explicit
+`--basetemp` or `WM_UPLOAD_DIR` is respected, and those files then go where you pointed them.
 
 To test the bleed settings on simulated recordings, from `backend/`:
 `..\.venv\Scripts\python.exe bleed_sim.py --out DIR` writes two-track files (two Windows voices,
