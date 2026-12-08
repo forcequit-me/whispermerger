@@ -22,7 +22,7 @@ from . import modelstore
 from .export import ExportOptions, export_all, export_times, without_fillers
 from .merge import MergeOptions
 from .models import MergedOutput
-from .pipeline import WAITING, WORD_TIMING, PreparedSource, run_merge_pipeline, run_per_file_pipeline
+from .pipeline import FIRST_PASS, WAITING, WORD_TIMING, PreparedSource, run_merge_pipeline, run_per_file_pipeline
 from .jobs import WAITING_ANSWER, canceled_message, fmt_duration
 from .transcribe import asking, cache_tally, holding_gpu_turn, reused_since
 
@@ -342,7 +342,8 @@ def _process_project(
 
     def transcribe_fn(wav: str) -> dict:
         out = run_fn(wav)
-        row[0].transcribed += 1                  # it returned, so it is in the cache
+        if out is not None:                      # None: a first pass (pipeline._first_pass), nothing cached
+            row[0].transcribed += 1              # it returned, so it is in the cache
         return out
 
     ex = project.export or ExportOptions()
@@ -378,10 +379,35 @@ def _process_project(
                 fs.message = "extracting audio"
                 _recalc_project(ps)
 
+            # A first pass (pipeline._first_pass) is the first half of a file's row and of its GPU
+            # clock; the file then waits for its usual pass, which is the second half.
+            first_s: dict[int, float] = {}               # each file's first pass, in seconds
+
+            def on_first_pass(i: int, j: int, total_tracks: int, frac: float, waiting: bool = False) -> None:
+                fs = files[i]
+                if j == total_tracks:                    # its first pass has ended: back in the queue
+                    if fs.status is Status.RUNNING:
+                        fs.message = ""                  # only its audio was extracted
+                        if fs.started_at:
+                            first_s[i] = fs.elapsed
+                            fs.progress = 0.5
+                            fs.message = f"{FIRST_PASS} done"
+                        fs.status, fs.started_at, fs.paused_total, fs.pause_started = Status.QUEUED, 0.0, 0.0, 0.0
+                    _recalc_project(ps)
+                    return
+                fs.status = Status.RUNNING
+                fs.started_at = fs.started_at or time.time()
+                fs.tracks = total_tracks
+                fs.progress = 0.5 * (j + frac) / max(total_tracks, 1)
+                fs.message = f"track {j + 1}/{total_tracks} · {FIRST_PASS}" + (f" · {WAITING}" if waiting else "")
+                _recalc_project(ps)
+                if (is_cancelled() if waiting else cancel_pending()) or fs.cancel_requested:   # as on_chunk
+                    raise Cancelled()
+
             def on_start(i: int, src: PreparedSource, extract_s: float) -> None:
                 fs = files[i]
                 fs.status = Status.RUNNING
-                fs.started_at = fs.started_at or time.time()   # GPU clock starts now
+                fs.started_at = fs.started_at or time.time() - first_s.get(i, 0.0)   # GPU clock starts now
                 fs.finished_at = 0.0
                 fs.error = None
                 fs.tracks = _selected_count(src)
@@ -399,14 +425,16 @@ def _process_project(
                 row[0] = fs
                 fs.track = j + 1
                 fs.tracks = total_tracks
-                fs.progress = j / max(total_tracks, 1)
+                lo = 0.5 if i in first_s else 0.0
+                fs.progress = lo + (1 - lo) * j / max(total_tracks, 1)
                 fs.message = label[i] = f"track {j + 1}/{total_tracks} · {speaker}"
                 _recalc_project(ps)
 
             def on_chunk(i: int, j: int, total_tracks: int, frac: float, waiting: bool = False,
                          detected: Optional[str] = None, aligning: bool = False) -> None:
                 # Moves the row within a track; transcription is 90% of it, word timing the rest.
-                files[i].progress = (j + 0.9 * frac) / max(total_tracks, 1)
+                lo = 0.5 if i in first_s else 0.0
+                files[i].progress = lo + (1 - lo) * (j + 0.9 * frac) / max(total_tracks, 1)
                 if detected:                             # what Auto-detect chose stays on the track's line
                     label[i] += f" · {detected}"
                 files[i].message = (f"{label[i]} · {WAITING}" if waiting else
@@ -472,7 +500,7 @@ def _process_project(
                 project.prepared, transcribe_fn, pending, options=options, is_cancelled=is_cancelled,
                 on_start=on_start, on_track=on_track, on_done=on_done, on_error=on_error,
                 on_skip=on_skip, is_file_cancelled=lambda i: files[i].cancel_requested,
-                on_wait=on_wait, on_chunk=on_chunk, cancel_pending=cancel_pending)
+                on_wait=on_wait, on_chunk=on_chunk, cancel_pending=cancel_pending, on_first_pass=on_first_pass)
             if cancel_pending():                 # not a park: a pause holds the next work, not this end
                 raise Cancelled()
             ps.output_dir = str(parent if output_mode == "source" else out_dir)

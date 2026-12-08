@@ -3456,6 +3456,7 @@ function updateBatchFile(row, f, pidx, fidx, id, btn, ended) {
 const LANG_SELECTS = ["#opt-language", "#batch-language", "#label-language"];
 // modelsAsked counts the requests for the list; modelsDrawn is the list on screen, as text.
 let modelsPoll = null, modelsAsked = 0, modelsDrawn = "";
+let ptModelId = "whisper:large-v3";   // the model that writes European Portuguese (the Portugal model setting)
 
 const fmtSize = (mb) => (mb >= 1000 ? `${(mb / 1000).toFixed(1)} GB` : `${mb} MB`);
 const isDownloading = (m) => !!(m.download && m.download.active);   // queued, connecting, downloading or retrying
@@ -3504,6 +3505,9 @@ async function refreshModels(idle) {
   const list = JSON.stringify({ ...data, disk_free: 0 });
   if (idle === true && !shownError && list === modelsDrawn) return pollModels(false);
   modelsDrawn = list;
+  ptModelId = data.pt_model !== "camoes" ? "whisper:large-v3"
+    : data.models.some((m) => m.id === "whisper:camoes" && m.installed) || !data.models.some((m) => m.id === "whisper:camoes-int8" && m.installed)
+      ? "whisper:camoes" : "whisper:camoes-int8";
   renderModels(data);
   renderGroup("whisper", data.models, data.disk_free);
   renderGroup("align", data.models, data.disk_free);
@@ -3511,7 +3515,10 @@ async function refreshModels(idle) {
   renderMyLanguages(data);
   fillersFromModels(data);
   $("#auto-portuguese").value = data.auto_portuguese || "";
+  $("#pt-model").value = data.pt_model || "large-v3";
   $("#pt-punctuation").checked = !!data.pt_punctuation;
+  $("#pt-punctuation").disabled = data.pt_model !== "camoes";   // large-v3 punctuates its own words
+  $("#pt-punctuation ~ .why").hidden = false;   // disabled and reason-less until the settings are known
   renderWorkingFolder(data);
   pollModels(data.models.some(isDownloading));
 }
@@ -3543,8 +3550,9 @@ function modelAction(m, active) {
     const rm = el("button", { className: "ghost danger", textContent: "Remove", disabled: inUse,
       title: inUse ? "in use — choose another speech model first" : "delete from disk" });
     rm.onclick = () => call("", "DELETE", "remove this model");
-    // A one-language model (CAMÕES) is used automatically for its language, not chosen app-wide.
-    const use = m.info.for_language ? el("span", { className: "meta", textContent: `used for ${m.info.languages}` })
+    // A one-language model (CAMÕES) is chosen as the Portugal model, never app-wide.
+    const use = m.info.for_language ? el("span", { className: "meta",
+      textContent: m.id === ptModelId ? `used for ${m.info.languages}` : "not in use: see Portugal model" })
       : m.kind !== "align" && !inUse ? el("button", { className: "ghost", textContent: "Use", title: "make this the speech model every run uses" }) : "";
     if (use.tagName === "BUTTON") use.onclick = () => call("/use", "POST", "use this model");
     // The name is green for downloaded (see renderModels); "In use" stands where Use would be.
@@ -3797,7 +3805,7 @@ function annotateLanguages(models, variants = {}, active = "") {
 function renderMyLanguages(data) {
   const mine = data.my_languages || [], box = $("#my-languages"), add = $("#my-languages-add");
   const model = data.models.find((m) => m.id === data.active);
-  // Portuguese, when Auto-detect treats it as Portugal's, runs on CAMÕES whatever is in use.
+  // Portuguese, when Auto-detect treats it as Portugal's, runs on the Portugal model whatever is in use.
   const off = notCovered(model, mine.map((c) => (c === "pt" && data.auto_portuguese === "pt-PT" ? "pt-PT" : c)));
   const sig = [mine.join(","), data.active, data.auto_portuguese].join("|");
   if (box.dataset.sig === sig && add.options.length) return;
@@ -3949,6 +3957,11 @@ $("#working-folder").onkeydown = (e) => {
 };
 $("#working-folder-save").onclick = () => saveWorkingFolder($("#working-folder").value.trim());
 $("#working-folder-reset").onclick = () => saveWorkingFolder(null);
+
+$("#pt-model").onchange = async (e) => {
+  await saveSetting("/api/settings/pt-model", e.target.value, $("#pt-settings-err"));
+  refreshModels();   // the punctuation box, the pt-PT download size and the CAMÕES rows follow it
+};
 
 $("#pt-punctuation").onchange = async (e) => {
   await saveSetting("/api/settings/pt-punctuation", e.target.checked, $("#pt-settings-err"));

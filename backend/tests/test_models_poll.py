@@ -19,7 +19,7 @@ const setTimeout = (fn, ms, ...args) => (timer = { fn, ms, args });
 const clearTimeout = (t) => { if (t && t === timer) timer = null; };
 const load = { style: { display: "none" }, firstChild: null, className: "",
                replaceChildren(text) { this.firstChild = { textContent: text }; } };
-const els = { "#models-load": load, "#models-whisper": { rows: [] }, "#auto-portuguese": {}, "#pt-punctuation": {},
+const els = { "#models-load": load, "#models-whisper": { rows: [] }, "#auto-portuguese": {}, "#pt-model": {}, "#pt-punctuation": {}, "#pt-punctuation ~ .why": {},
               "#tab-models": { classList: { contains: () => shown } } };
 const $ = (s) => els[s];
 const el = () => { built++; return {}; };

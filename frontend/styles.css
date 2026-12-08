@@ -180,7 +180,10 @@ label.opt:has(> #opt-word-timing, > #batch-word-timing) > .muted { font-size: 12
 .field input, .field select { width: 120px; }
 .field.work-folder { flex: 1 1 260px; max-width: 720px; }
 .field.work-folder input { width: 100%; }
-#opt-language, #batch-language, #label-language, #auto-portuguese { width: auto; }   /* fit "Portuguese (Portugal)" */
+#opt-language, #batch-language, #label-language, #auto-portuguese, #pt-model { width: auto; }   /* fit "Portuguese (Portugal)" */
+/* Portugal punctuation does nothing with large-v3 as the Portugal model: greyed, and why beside it. */
+label.opt:has(> #pt-punctuation:disabled) { opacity: .5; cursor: not-allowed; }
+label.opt:has(> #pt-punctuation:not(:disabled)) > .why { display: none; }
 /* A field is a caption stacked on a box: line a row's buttons and checkboxes up with the box, not the pair. */
 .row:has(> .field) > :is(button, .opt) { align-self: flex-end; }
 .row:has(> .field) > .opt { min-height: 35px; }

@@ -468,6 +468,34 @@ def test_portuguese_settings_are_read_and_set(api, monkeypatch, tmp_path, capsys
     assert cli.main(["set-pt-punctuation"]) == 0 and actions.list_models()["pt_punctuation"] is False
 
 
+def test_the_portugal_model_is_read_and_set(api, monkeypatch, tmp_path, capsys):
+    import asyncio
+    import mcp_server
+    from app import modelstore
+    monkeypatch.setattr(modelstore, "SETTINGS_FILE", tmp_path / "settings.json")
+    assert actions.list_models()["pt_model"] == "large-v3"                    # the default
+    assert actions.set_pt_model("camoes") == {"pt_model": "camoes"}
+    assert actions.list_models()["pt_model"] == "camoes" and modelstore.portugal_model() == "camoes"
+    with pytest.raises(actions.ActionError, match='model is "large-v3" or "camoes"'):
+        actions.set_pt_model("medium")
+    assert actions.list_models()["pt_model"] == "camoes"                      # a refused value changes nothing
+    assert cli.main(["--json", "set-pt-model", "--model", "large-v3"]) == 0
+    assert json.loads(capsys.readouterr().out) == {"pt_model": "large-v3"}
+    assert cli.main(["set-pt-model", "--model", "camoes"]) == 0 and actions.list_models()["pt_model"] == "camoes"
+    assert cli.main(["set-pt-model"]) == 0 and actions.list_models()["pt_model"] == "large-v3"   # no --model: the default
+    out = asyncio.run(mcp_server.server.call_tool("set_pt_model", {"model": "camoes"}))
+    assert "camoes" in str(out) and actions.list_models()["pt_model"] == "camoes"
+    tools = {t.name: t.description for t in asyncio.run(mcp_server.server.list_tools())}
+    assert "Portugal model" in tools["set_pt_model"] and "set_pt_model" in tools["set_pt_punctuation"]
+    # what a pt-PT run needs on disk follows it: large-v3 alone by default, CAMÕES and (with
+    # punctuation on) large-v3 when CAMÕES is chosen
+    actions.set_pt_punctuation(True)
+    assert api.get("/api/models").json()["variants"]["pt-PT"] == ["align:pt", "whisper:camoes", "whisper:large-v3"]
+    actions.set_pt_model("large-v3")
+    assert api.get("/api/models").json()["variants"]["pt-PT"] == ["align:pt", "whisper:large-v3"]
+    assert actions.list_models()["pt_punctuation"] is True                    # kept, though it does nothing now
+
+
 def test_model_downloads_are_cancelled_and_models_removed(api, monkeypatch, tmp_path):
     from app import modelstore
     monkeypatch.setattr(modelstore, "SETTINGS_FILE", tmp_path / "settings.json")   # speech model in use: large-v3
