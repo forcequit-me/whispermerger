@@ -1415,10 +1415,13 @@ def set_working_folder(path: Optional[str] = None) -> dict:
     The page's previews there are deleted when the server next starts. The default is .app-tmp in the
     app's folder. Nothing moves from the folder used before: what is left in it goes at the next start.
     Refused, with the reason, while a run (queued or paused included) or a model download is in
-    progress, for a relative path, for a folder inside a .test-tmp folder, and for a folder the app
-    can't make or write in.
+    progress, for a relative path or one starting with ~ and a name (~name), for a folder inside a
+    .test-tmp folder, for a folder on a drive that isn't there, and for a folder the app can't make
+    or write in. A saved folder whose drive is unplugged later gives way to the default until it is
+    back (list_models' working_folder_problem says so).
 
-    path: the folder, as a full path (made if it isn't there); leaving it out goes back to the default.
+    path: the folder, as a full path (~ alone stands for the user's folder, as in ~\\work; made if it
+    isn't there); leaving it out goes back to the default.
     """
     return _api("POST", "/api/settings/working-folder", {"value": path or None})
 
