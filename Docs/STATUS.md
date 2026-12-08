@@ -6875,7 +6875,7 @@ finished.
 - Text complete: every piece came back with text, no engine stopped a piece short, and the word
   errors per block against VoxPopuli's record had a median of 3.6 to 5.5% per model. One exception, the
   same at group sizes 6 and 8: Canary 1B v2 wrote the first of the three sentences in one 27 s
-  piece and left out the other two (53% for that block). The model does that, not the group size.
+  piece and left out the other two (53% for that block). This comes from the model, not the group size.
 - Word times sane: every word of every run (24,479) had a start and an end, none ended before it
   started, none fell outside the file or outside its piece, and none went back in time.
 - Graphics memory: the worker's highest reading against the catalogue figures (`gpu_peak_mib`, the
@@ -6883,9 +6883,8 @@ finished.
   **Canary-Qwen 2.5B**: 6,262, 6,404 and 6,502 MiB at 6, 7 and 8 pieces, against 4,726 for batch 8
   and 5,588 at most. Its need at batch 8 (the highest figure plus the margin, 6.46 GB) was 0.36 GB
   below the real peak, so on a card with just enough free memory by the old figures it could spill
-  once word timing loaded. Fixed: its batch 8 figure is now
-  6,502 MiB (`modelstore._GPU_PEAK_MIB`), so it needs about 8.7 GB free for batch 8 and runs at batch 4
-  from 7.8 GB (before: batch 8 from 7.8 GB). Test: `test_canary_qwen_batch_8_covers_its_peak_in_the_app`,
+  once word timing loaded. Fixed: its batch 8 figure is now 6,502 MiB (`modelstore._GPU_PEAK_MIB`),
+  so it needs about 8.7 GB free for batch 8 and runs at batch 4 from 7.8 GB (before: batch 8 from 7.8 GB). Test: `test_canary_qwen_batch_8_covers_its_peak_in_the_app`,
   and the batch fitting test now checks both sizes. Cohere Transcribe reached 4,657 MiB at 7 pieces,
   247 MiB above its catalogue figure, inside the margin.
 
@@ -6895,7 +6894,7 @@ finished.
 text, language pt-PT. Done in about 2.5 minutes, 61 rows, no notes, nothing skipped.
 - The European Portuguese sentence and the recording each ran on 17 models: the 7 Whisper models
   that aren't English-only, CAMÕES and CAMÕES int8, and the 8 models beside Whisper that list
-  Portuguese. The answer lists the 12 left out: the English-only Whisper models, Canary 180M Flash,
+  Portuguese. The Benchmark's answer lists the 12 models left out: the English-only Whisper models, Canary 180M Flash,
   Granite Speech, Canary-Qwen and Parakeet Unified English.
 - European Portuguese sentence, the same as on 2026-12-07 and 2026-12-08: no errors for Parakeet
   Ultra, Qwen3-ASR 1.7B, Phonon-2.5, Voxtral Mini 3B, Voxtral Realtime 4B, CAMÕES and CAMÕES int8;
@@ -6921,8 +6920,8 @@ Ingest calls it, on two Norwegian clips (FLEURS, 37 and 51 s). Norwegian's word-
   read `busy` and `gpu_busy` true, with the job "waiting for your answer". `answer <job>
   language --language en` (Ingest's answer) gave `answered: true` and the job finished; the track
   says `en` and Parakeet Ultra, with line timings from English word timing. Parakeet Ultra wrote the
-  Norwegian speech as Swedish-like text: what the "language" answer asks for when no engine model
-  covers the language.
+  Norwegian speech as Swedish-like text, which follows from the "language" answer when no engine
+  model covers the language.
 - The other clip answered `skip`: done, "Norwegian 99% (no word timing)", written by large-v3.
   Answering the finished job again: exit 1, "409: that job isn't waiting for an answer". Nothing was
   downloaded.
@@ -6935,8 +6934,8 @@ Portuguese), with the owner's settings (large-v3, no Languages I use).
   settings have no language list, so the 60% bar can't apply; with any list tried (en; en,pt; es,pt;
   de,fr,nl; en,es) Portuguese is kept, since 0.989 is above 60%.
 - Made-up text: YouTube's automatic captions mark 21 stretches of 5 s or more without words (245 s:
-  "[Música]", "[Aplausos]" or no caption). Large-v3 wrote 35 lines inside them; reading them against
-  the captions around them, none is invented. They are English speech the captions missed, which
+  "[Música]", "[Aplausos]" or no caption). Large-v3 wrote 35 lines inside them. Read against the
+  captions around them, none is invented. They are English speech the captions missed, which
   large-v3 wrote in Portuguese since the file is Portuguese ("Alexa, cala a boca"), short replies,
   and a chant the captions write "fifa" (large-v3 "Pifa!", 8 times). The sung stretch at 6:51 gave
   "E aí E aí E aí", as before. No stock phrases ("legendas", "inscreva-se", "obrigado por assistir").
@@ -6966,6 +6965,12 @@ left 1.4 GB free.
   free …") and in `skipped`; every Whisper model ran at a smaller batch (large-v3 and large-v2 at 1,
   turbo 4, medium 5); every timed English row had no word errors.
 - `lms unload qwen/qwen3.5-9b`: the card went back to 1,167 MiB used (1,256 before the load).
+
+**README fix.** The **Cache** bullet under "Graphics memory" said a European Portuguese track is
+cached under CAMÕES. It now says the Portugal model (large-v3 or CAMÕES), and that Auto-detect with
+large-v3 as the Portugal model saves a European Portuguese track under a key of its own, as
+`transcribe_track` does since the Portugal model setting. No other README sentence still said CAMÕES
+writes European Portuguese by default.
 
 Whole suite after the change: 903 pass, exit code 0.
 
