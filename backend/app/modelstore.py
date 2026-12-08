@@ -157,14 +157,16 @@ ENGINE_MODELS = {
 }
 # Graphics memory each model's worker process reached at batch 1, 4 and 8 (MiB, its own counter, its
 # Vulkan start-up included), on 30 s pieces, the longest the app sends: the 2026-12-05 spike (S4).
-# A smaller batch doesn't always need less: Cohere, both Qwen3 models and Canary-Qwen need the most
+# A smaller batch doesn't always need less: Cohere and both Qwen3 models need the most
 # at 1. app.engines fits the batch from these. Phonon runs on the processor and has none.
+# Canary-Qwen's batch-8 figure was measured in the app (2026-12-08): groups of 5 to 8 real pieces of
+# 21 to 28 s reached 5,583 to 6,502 MiB, against 4,726 in the spike, more than MARGIN_GB above it.
 _GPU_PEAK_MIB = {
     "parakeet-ultra": (882, 1287, 1845), "cohere-transcribe": (4410, 3988, 4171),
     "canary-1b-v2": (1716, 1818, 2024), "canary-180m-flash": (762, 827, 915),
     "voxtral-mini-3b": (5683, 6138, 7088), "voxtral-realtime-4b": (6263, 7068, 6923),
     "qwen3-asr-1.7b": (3936, 3183, 3668), "qwen3-asr-0.6b": (2826, 1893, 2368),
-    "granite-4.1-2b": (3379, 3623, 3965), "canary-qwen-2.5b": (5588, 5500, 4726),
+    "granite-4.1-2b": (3379, 3623, 3965), "canary-qwen-2.5b": (5588, 5500, 6502),
     "parakeet-unified-en-0.6b": (862, 1231, 1742),
 }
 for _key, _m in ENGINE_MODELS.items():

@@ -296,12 +296,19 @@ def test_need_counts_smaller_batches_too():
     ("voxtral-mini-3b", 9.0, 4),     # 6.44 + 0.6 + 1.3 = 8.34
     ("voxtral-mini-3b", 8.0, 1),     # 5.96 + 0.6 + 1.3 = 7.86
     ("cohere-transcribe", 6.6, 8),   # batch 1's peak is the highest: if 1 fits, 8 does too
-    ("canary-qwen-2.5b", 7.8, 8),
+    ("canary-qwen-2.5b", 8.8, 8),    # 6.82 + 0.6 + 1.3 = 8.72
+    ("canary-qwen-2.5b", 7.8, 4),    # 5.86 + 0.6 + 1.3 = 7.76
     ("parakeet-ultra", None, 8),     # free memory unknown: the largest, the spill watch guards it
     ("phonon-2.5", 0.1, 1),          # the processor: always one piece at a time
 ])
 def test_fit_batch(key, free, batch):
     assert engines.fit_batch(key, free) == batch
+
+
+def test_canary_qwen_batch_8_covers_its_peak_in_the_app():
+    # 2026-12-08, on the card: a group of 8 real 21-28 s pieces reached 6,502 MiB; with the spike's
+    # figures (4,726 at 8, 5,588 at most) the need at batch 8 was 0.36 GB below that peak
+    assert engines.need_gb("canary-qwen-2.5b", 8) >= 6502 * 2**20 / 1e9 + engines.MARGIN_GB
 
 
 def test_fit_batch_message_when_nothing_fits():
