@@ -6950,7 +6950,8 @@ Portuguese), with the owner's settings (large-v3, no Languages I use).
 **5. Batch fitting with LM Studio holding memory.** LM Studio (running, nothing loaded) loaded
 qwen/qwen3.5-9b with its default settings: it took about 9.7 GB, not the 6.5 GB of its file, and
 left 1.4 GB free.
-- At 1.4 GB free every model beside Whisper is refused before starting (calculated with
+- At 1.4 GB free every model beside Whisper on the graphics card is refused before starting (Phonon-2.5
+  runs on the processor; calculated with
   `engines.fit_batch`; Parakeet Ultra "needs about 2.8 GB free on the graphics card, 1.4 GB is free").
 - large-v3, English, 2-minute file: it loaded anyway at **batch size 1** ("[gpu] large-v3: batch size
   1 (not 16) to fit the free GPU memory; close other GPU apps for full speed") and finished in about
