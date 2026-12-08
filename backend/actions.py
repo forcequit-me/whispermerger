@@ -1417,8 +1417,8 @@ def set_working_folder(path: Optional[str] = None) -> dict:
     Refused, with the reason, while a run (queued or paused included) or a model download is in
     progress, for a relative path or one starting with ~ and a name (~name), for a folder inside a
     .test-tmp folder, for a folder on a drive that isn't there, and for a folder the app can't make
-    or write in. A saved folder whose drive is unplugged later gives way to the default until it is
-    back (list_models' working_folder_problem says so).
+    or write in. A saved folder whose drive is unplugged later gives way to the default until the
+    drive is back (list_models' working_folder_problem says so).
 
     path: the folder, as a full path (~ alone stands for the user's folder, as in ~\\work; made if it
     isn't there); leaving it out goes back to the default.

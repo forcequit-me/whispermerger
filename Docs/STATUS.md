@@ -6822,10 +6822,11 @@ in-process app ran, because the first server had stopped before the drive was pu
   drive isn't there. Plug the drive in or choose another folder; until then the default <folder> is
   in use", and saving a folder on such a drive is refused with "can't use <folder>: its drive isn't
   there. Plug the drive in or choose another folder". Page, CLI and MCP all show the server's text.
-- After the fix, with the real drive: the server restarted with it out gave the new message in the
-  page, the CLI and MCP; the drive plugged back in with that server still running, it went back to the
-  drive's folder by itself (the page's new files landed there, the red line went, `working_folder_problem`
-  null). The `subst` check passed in full: drive in, out while running, back, with no restart.
+- After the fix, with the real drive: the server restarted with the drive out gave the new message in
+  the page, the CLI and MCP. When the drive was plugged back in, that server, still running, went back
+  to the drive's folder by itself (the page's new files landed there, the red line went,
+  `working_folder_problem` null). The `subst` check passed in full: drive in, out while running, back,
+  with no restart.
 
 **Paths with ~** (through the page's route, the CLI and MCP, with the home folder pointed at a
 scratch folder, and on the real server with a `~` path leading into the checkout). `~\work`, `~/work`,
