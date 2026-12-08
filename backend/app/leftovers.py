@@ -121,6 +121,14 @@ CHECK_SECONDS = 30          # how long whether the saved working folder can be u
 _checked: dict[Path, tuple[float, Optional[str]]] = {}
 
 
+NO_DRIVE = "its drive isn't there. Plug the drive in or choose another folder"
+
+
+def _no_drive(path: Path) -> bool:
+    """Whether `path`'s drive (or network share) isn't there: unplugged, or not connected."""
+    return bool(path.anchor) and not os.path.exists(path.anchor)
+
+
 def _write_problem(path: Path) -> Optional[str]:
     """Why the app can't make `path` or write in it, None when it can (it is made if it isn't there)."""
     try:
@@ -136,17 +144,20 @@ def _write_problem(path: Path) -> Optional[str]:
 def working_dir_in_use() -> tuple[Path, Optional[str]]:
     """The working folder in use, and why the saved one isn't (None when it is). A saved folder the
     app can't make or write in (a drive that isn't there now) gives way to the default one; the setting
-    is kept, and the saved folder is used again once it can be. Checked at most every CHECK_SECONDS."""
+    is kept, and the saved folder is used again once it can be. Checked at most every CHECK_SECONDS,
+    and at once when a folder that could be used is gone (its drive unplugged while the app runs)."""
     from . import modelstore
     saved, default = modelstore.working_folder(), modelstore.default_working_folder()
     if saved != default:
         at, why = _checked.get(saved, (None, None))
-        if at is None or time.monotonic() - at > CHECK_SECONDS:
+        if at is None or time.monotonic() - at > CHECK_SECONDS or (why is None and not saved.is_dir()):
             why = _write_problem(saved)
             _checked[saved] = (time.monotonic(), why)
         if why is None:
             return saved, None
         default.mkdir(parents=True, exist_ok=True)
+        if _no_drive(saved):
+            return default, (f"can't use {saved}: {NO_DRIVE}; until then the default {default} is in use")
         return default, f"can't use {saved} ({why}): the default {default} is in use until it can be"
     default.mkdir(parents=True, exist_ok=True)
     return default, None
@@ -167,6 +178,9 @@ def check_working_folder(path: str) -> Path:
     """`path` as a working folder: a full path (~ is the user's folder), not in a test scratch folder
     (.test-tmp, which every test run empties), made if it isn't there, and one the app can write in.
     ValueError says why not."""
+    if re.match(r"~[^\\/]", path.strip()):  # ~name: another user's folder, never meant here
+        raise ValueError(f"give a full path, such as D:\\WhisperMerger work, not {path.strip()} "
+                         "(only ~ on its own, as in ~\\work, stands for your user folder)")
     p = Path(path.strip()).expanduser()
     if not p.is_absolute():
         raise ValueError(f"give a full path, such as D:\\WhisperMerger work, not {path.strip()}")
@@ -177,7 +191,7 @@ def check_working_folder(path: str) -> Path:
         raise ValueError(f"{p} is a file, not a folder")
     why = _write_problem(p)
     if why:
-        raise ValueError(f"the app can't make or write in {p}: {why}")
+        raise ValueError(f"can't use {p}: {NO_DRIVE}" if _no_drive(p) else f"the app can't make or write in {p}: {why}")
     _checked[p] = (time.monotonic(), None)
     return p
 
