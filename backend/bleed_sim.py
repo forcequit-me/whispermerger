@@ -1,16 +1,16 @@
 """Make two-track test recordings with simulated bleed (FR-MG-4), for tuning the bleed settings.
 
-    python bleed_sim.py [--out DIR]
+    python bleed_sim.py --out DIR
 
 Two installed Windows voices take turns on a dialogue, one voice per track. Each track also gets
 the other voice as bleed: delayed a few milliseconds, low-passed (some with a little room echo)
 and turned down to a set share of the direct voice's amplitude. Plus two controls: no bleed at
 all, and the two voices really talking at the same time with different words (no bleed).
 
-Writes one two-track .mkv per case and `manifest.json` (what was said, by whom, when) into DIR
-(default: a folder in the system temp dir). Speech is rendered straight to wav files; nothing is
-ever played. Needs ffmpeg and the venv's numpy, scipy and soundfile. `bleed_study.py` runs the
-files through transcription and the merge.
+Writes one two-track .mkv per case and `manifest.json` (what was said, by whom, when) into DIR,
+where they are kept. Speech is rendered straight to wav files; nothing is ever played. Needs
+ffmpeg and the venv's numpy, scipy and soundfile. `bleed_study.py` runs the files through
+transcription and the merge.
 """
 
 from __future__ import annotations
@@ -19,12 +19,13 @@ import argparse
 import json
 import os
 import subprocess
-import tempfile
 from pathlib import Path
 
 import numpy as np
 import soundfile as sf
 from scipy import signal
+
+from dev_scratch import scratch_dir
 
 SR = 16000          # what extraction hands transcription anyway
 LEVELS = [0.03, 0.06, 0.12, 0.25, 0.35, 0.50]      # bleed amplitude as a share of the direct voice
@@ -171,14 +172,13 @@ def _write_case(out: Path, name: str, tracks: list[np.ndarray], tmp: Path) -> st
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--out", default=str(Path(tempfile.gettempdir()) / "whispermerger_bleed_sim"))
+    ap.add_argument("--out", required=True)
     args = ap.parse_args()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     rng = np.random.default_rng(7)
 
-    with tempfile.TemporaryDirectory(prefix="wm_bleedsim_") as td:
-        tmp = Path(td)
+    with scratch_dir("wm_bleedsim_") as tmp:
         clips, voices, one_voice = _speak_all(tmp)
 
         def render(lines):
