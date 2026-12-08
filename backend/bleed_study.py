@@ -16,15 +16,14 @@ import argparse
 import difflib
 import json
 import re
-import shutil
 import statistics
 import sys
-import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # make `app` importable
 from app.extract import extract_tracks, loudness_profile, span_rms
 from app.merge import MergeOptions, merge
+from dev_scratch import scratch_dir
 
 LABELS = ["A", "B"]
 
@@ -41,15 +40,12 @@ def transcribe_all(d: Path) -> None:
         dest = res / f"{c['name']}.json"
         if dest.exists():
             continue
-        tmp = Path(tempfile.mkdtemp(prefix="wm_bleedstudy_"))
-        try:
+        with scratch_dir("wm_bleedstudy_") as tmp:
             wavs = extract_tracks(d / c["file"], [0, 1], tmp)
             outs, profs = [], []
             for ti in (0, 1):
                 outs.append(transcribe_track(wavs[ti], language="en", cache=None))
                 profs.append(np.asarray(loudness_profile(wavs[ti])).tolist())
-        finally:
-            shutil.rmtree(tmp, ignore_errors=True)
         dest.write_text(json.dumps({"outputs": outs, "profiles": profs}), "utf-8")
         print(f"{c['name']}: {[len(o['segments']) for o in outs]} lines", flush=True)
 

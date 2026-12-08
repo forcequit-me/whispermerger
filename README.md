@@ -843,6 +843,10 @@ Two runs in the same checkout at the same time get in each other's way, because 
 used only for that run (it is deleted the same way), or use another checkout. An explicit
 `--basetemp` or `WM_UPLOAD_DIR` is respected, and those files then go where you pointed them.
 
+The dev scripts `smoke_test.py`, `bleed_sim.py`, `bleed_study.py` and `edge_clip_measure.py` keep
+their scratch files in `.test-tmp` too and delete them when they finish, so don't start a test run
+while one of them is running.
+
 To test the bleed settings on simulated recordings, from `backend/`:
 `..\.venv\Scripts\python.exe bleed_sim.py --out DIR` writes two-track files (two Windows voices,
 each mic also picking up the other voice at 3–50%, plus a no-bleed and a talking-at-once control)
