@@ -561,7 +561,7 @@ def transcribe(paths: list[str], names: Optional[list[str]] = None, tracks: Opti
     a track with a language given skips the check. A track in a language that model doesn't cover
     (with an English-only model, any language but English) is written by large-v3. A missing
     large-v3 is downloaded first (about 3 GB): the run waits for the download, shown in get_progress. A European Portuguese (pt-PT) track is
-    written by CAMÕES and cached under it, whatever model is in use."""
+    written by the Portugal model (set_pt_model: large-v3 by default, or CAMÕES) and cached under it, whatever model is in use."""
     options = _merge_options(locals())
     items = _with_audio(_register(paths))
     bleed = _bleed_pairs(bleed_from)
@@ -1143,7 +1143,7 @@ def get_batch(batch_id: str) -> dict:
 def list_models(kind: str = "speech", installed_only: bool = False) -> dict:
     """Models: which are downloaded, which speech model runs (active), and download progress.
     Also the settings: "my_languages" ("Languages I use", see set_my_languages; empty = not set),
-    "auto_portuguese" (see set_auto_portuguese), "pt_punctuation" (see set_pt_punctuation) and
+    "auto_portuguese" (see set_auto_portuguese), "pt_model" (see set_pt_model), "pt_punctuation" (see set_pt_punctuation) and
     "working_folder" (see set_working_folder) and "working_folder_problem": null, or why the saved
     working folder can't be used (a drive that isn't there now) and that the default is in use until it can.
     "disk_free_mb" is the free space on the drive models download to. A model with "partial" has
@@ -1154,7 +1154,7 @@ def list_models(kind: str = "speech", installed_only: bool = False) -> dict:
     for; null for a Whisper model: every language Whisper knows, or English only), "english_only",
     "needs_language" (it must be told the language) and "credit" (maker, licence and changes; null
     for Whisper). Any downloaded speech model can be put in use with use_model, except the two CAMÕES
-    models, which are used automatically for European Portuguese (pt-PT).
+    models, which only write European Portuguese (pt-PT), when set_pt_model chooses CAMÕES.
 
     kind: "speech" (speech-to-text, default), "word-timing" (one per language, for word-level
     timing; about 40, mostly not downloaded) or "all".
@@ -1166,7 +1166,7 @@ def list_models(kind: str = "speech", installed_only: bool = False) -> dict:
     group = [m for m in d["models"] if want[kind] is None or m["kind"] in want[kind]]
     models = [m for m in group if m["installed"] or not installed_only]
     return {"active": d["active"], "my_languages": d["my_languages"],
-            "auto_portuguese": d["auto_portuguese"], "pt_punctuation": d["pt_punctuation"],
+            "auto_portuguese": d["auto_portuguese"], "pt_model": d["pt_model"], "pt_punctuation": d["pt_punctuation"],
             "working_folder": d["working_folder"], "working_folder_problem": d["working_folder_problem"],
             "disk_free_mb": round(d["disk_free"] / 1e6),
             "downloaded": f"{sum(m['installed'] for m in group)} of {len(group)}",
@@ -1201,12 +1201,12 @@ def use_model(model_id: str) -> dict:
     Auto-detect checks each track's language with Whisper large-v3 (downloaded on first need, about
     3 GB): it loads for the check (about 14 s) and is unloaded before that model starts; a track
     with a language given skips the check. A track in a language that model doesn't cover is
-    written by large-v3; European Portuguese (pt-PT) always uses CAMÕES. get_progress names the model writing each track, and get_transcript lists
+    written by large-v3; European Portuguese (pt-PT) always uses the Portugal model (set_pt_model). get_progress names the model writing each track, and get_transcript lists
     each track's model. A model beside Whisper runs in a worker process that stays loaded after a
     run, as a Whisper model does (status shows models_on_gpu.speech true while idle), until
-    release_gpu, pause, use_model, a track written by a Whisper model (CAMÕES, large-v3) or an
+    release_gpu, pause, use_model, a track written by a Whisper model (large-v3, CAMÕES) or an
     Auto-detect track's check ends it.
-    The two CAMÕES models can't be put in use: they are used automatically for pt-PT."""
+    The two CAMÕES models can't be put in use: set_pt_model chooses CAMÕES for pt-PT."""
     return _api("POST", f"/api/models/{urllib.parse.quote(model_id, safe='')}/use")
 
 
@@ -1384,9 +1384,25 @@ def set_auto_portuguese(variant: Optional[str] = None) -> dict:
     return _api("POST", "/api/settings/auto-portuguese", {"value": variant})
 
 
+def set_pt_model(model: str = "large-v3") -> dict:
+    """Choose the Portugal model, the model that writes European Portuguese (pt-PT), whatever model
+    is in use (list_models shows it as pt_model). It applies to pt-PT chosen as the language and to
+    Portuguese that Auto-detect treats as Portugal's (set_auto_portuguese).
+
+    model: "large-v3" (the default): Whisper large-v3, which made fewer word errors in tests on
+    European Portuguese talks and writes its own capitals and punctuation. "camoes": CAMÕES, which
+    writes Portugal's spelling and words where large-v3 writes Brazil's, but lowercase with almost no
+    punctuation (set_pt_punctuation adds large-v3's)."""
+    if model not in ("large-v3", "camoes"):
+        raise ActionError('model is "large-v3" or "camoes"')
+    return _api("POST", "/api/settings/pt-model", {"value": model})
+
+
 def set_pt_punctuation(on: bool = False) -> dict:
-    """Turn the Portugal punctuation option on or off (list_models shows it): pt-PT runs then also
-    run large-v3 and take its capitals and punctuation. Up to 2x slower; less on long recordings.
+    """Turn the Portugal punctuation option on or off (list_models shows it): pt-PT runs on CAMÕES
+    then also run large-v3 and take its capitals and punctuation.
+    Up to 2x slower; less on long recordings. It applies only while the Portugal model is CAMÕES
+    (set_pt_model): large-v3 writes its own, so the setting is kept but does nothing then.
 
     on: turn it on; leaving it out turns it off."""
     return _api("POST", "/api/settings/pt-punctuation", {"value": on})
@@ -1517,6 +1533,6 @@ ACTIONS = [add_files, transcribe, get_progress, answer, cancel, pause, resume, g
            export, run_batch, get_batch, retry_batch, list_models, download_model, cancel_download,
            remove_model, use_model, run_benchmark, get_benchmark, list_benchmarks, remove_benchmark,
            set_benchmark_recording, get_benchmark_recording, clear_benchmark_recording, set_my_languages,
-           set_auto_portuguese, set_pt_punctuation, set_working_folder, get_filler_words, set_remove_fillers, set_filler_words,
+           set_auto_portuguese, set_pt_model, set_pt_punctuation, set_working_folder, get_filler_words, set_remove_fillers, set_filler_words,
            cache_stats, clear_cache, status, release_gpu, shutdown]
 DESTRUCTIVE = {remove_model, remove_benchmark, clear_cache, shutdown}

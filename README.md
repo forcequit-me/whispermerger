@@ -57,18 +57,38 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   into one transcript; in Batch, "Track 1 of 2 · Speaker 1 · word timing"; Label Track is
   unchanged). `get-progress` and `get-batch` add ` · word timing` to `message` (for example
   `track 1/2 · Speaker 1 · word timing`); a run with `--no-word-timing` never says it.
-  **Portuguese** comes in two: *Portugal* runs on CAMÕES (INESC-ID's large-v3 fine-tune on 425 h
-  of European Portuguese, ~35% fewer errors than large-v3 on their benchmark) and *Brazil* on the
-  chosen speech model; results are labeled `pt-PT` / `pt-BR`. Whisper can't tell the two apart
-  by ear, so the Models tab sets what Auto-detect treats detected Portuguese as. Known limit:
-  CAMÕES writes European spelling but lowercase with almost no punctuation (the model itself
-  does this, not our copy of it). Optional fix, off by default: **Portugal: add punctuation from
-  large-v3** in the Models tab also transcribes with large-v3 and copies its capitals and
-  punctuation onto CAMÕES's matching words; where the two disagree, CAMÕES's word stays, bare.
-  Portugal runs are up to 2× slower, less on long recordings (the two models load one after another).
-  **Experimental — needs more thorough testing:** so far verified only on one short, clean,
-  synthetic European Portuguese clip (Windows voice); real recordings are still to be tested
-  (see issue #23). To compare on your own audio, from `backend/`:
+  **Portuguese** comes in two, *Portugal* (`pt-PT`) and *Brazil* (`pt-BR`), and results are
+  labeled with the variant. Whisper can't tell the two apart by ear, so the Models tab sets what
+  Auto-detect treats detected Portuguese as. *Brazil* runs on the chosen speech model. *Portugal*
+  runs on the **Portugal model**, set in the Models tab, whatever speech model is in use:
+  - **Whisper large-v3**, the default. On three European Portuguese talks it made fewer word errors
+    than CAMÕES (6.8% against 9.7%, with numbers written the same way) and it writes its own capitals
+    and punctuation. It writes some words the Brazilian way ("caminhonete" for "camioneta"), and on 3
+    of 39 short parliament clips it wrote only a few words for a longer stretch of speech (on a
+    55-minute casual recording it left out no stretch). If large-v3 isn't downloaded, the first
+    Portugal run downloads it (about 3 GB).
+  - **CAMÕES**, INESC-ID's large-v3 fine-tune on 425 h of European Portuguese. It writes Portugal's
+    spelling and words where large-v3 writes Brazil's, but in lowercase with almost no punctuation
+    (the model itself does this, not our copy of it). **Portugal: add punctuation from large-v3**,
+    off by default, also transcribes with large-v3 and copies its capitals and punctuation onto
+    CAMÕES's matching words; where the two disagree, CAMÕES's word stays, bare. It needs both models
+    on disk; a run downloads whichever is missing.
+    Portugal runs are up to 2× slower, less on long recordings. In a run of several tracks or files
+    (Transcribe & Merge, or one Batch project), large-v3 transcribes them first and CAMÕES after, in
+    groups, so each model loads once per group instead of once per track. A group ends with the file
+    that brings it to 2 hours of track audio (duration × tracks), so it can be longer, and a file that
+    long is a group of its own. Its extracted audio waits in the working folder meanwhile: at least
+    about 230 MB for 2 hours, and gigabytes for a very long multi-track file. large-v3's text is kept
+    in memory only, for that run: Pause keeps it, Cancel or a crash throws it away. A Batch with several
+    projects loads both models once per project; Label Track still loads both for every track.
+    During large-v3's part, the progress line says "Punctuation (large-v3) · track 3/39", and a Batch
+    file's line says "track 1/1 · punctuation (large-v3)" while its bar fills the first half.
+
+  Updating moves every installation to large-v3, including those that used CAMÕES before: choose
+  CAMÕES again as the Portugal model to keep it. With large-v3 as the Portugal model, the
+  punctuation box is greyed out with "only with CAMÕES" beside it and does nothing; it keeps its
+  setting for when CAMÕES is chosen. The measurements are in
+  `Docs/STATUS.md` (2026-12-08). To compare on your own audio, from `backend/`:
   `..\.venv\Scripts\python.exe compare_pt.py recording.wav [reference.txt]` prints CAMÕES alone,
   large-v3 alone and the merge, with punctuation counts and word errors counting and ignoring
   accents.
@@ -389,8 +409,9 @@ A reload opens the tab you were on (only the tab: recordings, transcripts and ru
   medium, small, base, tiny, and English-only distil-large-v3.5 / distil-large-v3 / medium.en /
   distil-medium.en / small.en / distil-small.en / base.en / tiny.en, or one of the models run by
   other engines), saved across restarts.
-  CAMÕES (full or compressed) isn't chosen app-wide — it's used automatically for Portuguese
-  (Portugal), whatever model is in use. A model run by another engine changes how a run works: see
+  CAMÕES (full or compressed) isn't chosen app-wide. It writes Portuguese (Portugal) when it is the
+  **Portugal model**, whatever model is in use; its row then says "used for Portuguese (Portugal)", and
+  "not in use: see Portugal model" otherwise. With both downloaded, the full one is used. A model run by another engine changes how a run works: see
   [Speech models beside Whisper](#speech-models-beside-whisper) below. **Benchmark**, on its own tab, times each downloaded model on this machine, Whisper
   models and the models beside Whisper (load and
   transcription speed) and scores its **Word errors**: the words it got wrong, left out or added, as
@@ -517,8 +538,10 @@ track 1/2 · A · French 98% · Cohere Transcribe"), and each track's result rec
   first such track downloads it first (about 3 GB); when Auto-detect picked that language, the
   large-v3 already loaded for the check writes the text without loading again. With Granite Speech
   in use, Portuguese tracks are written by large-v3.
-- **European Portuguese** (`pt-PT`) always uses CAMÕES, whatever model is in use ("using CAMÕES for
-  European Portuguese"). Plain Portuguese and Brazilian Portuguese (`pt-BR`) go to the model in use
+- **European Portuguese** (`pt-PT`) always uses the Portugal model, whatever model is in use:
+  Whisper large-v3 by default, or CAMÕES. With a model beside Whisper in use, the track's progress line
+  says so ("using Whisper large-v3 for European Portuguese", or "using
+  CAMÕES for European Portuguese"). Plain Portuguese and Brazilian Portuguese (`pt-BR`) go to the model in use
   when it lists Portuguese.
 - **The language is passed on:** the app gives the run's language, set or detected, to every model
   that takes one. Cohere Transcribe, Canary 1B v2 and Canary 180M Flash must be told it, or they
@@ -630,7 +653,8 @@ whispermerger set-benchmark-recording talk.wav --text-file talk.txt --language e
 whispermerger list-benchmarks                           :: the Benchmark history; get-benchmark <id>, remove-benchmark <id>
 whispermerger set-my-languages --languages en,pt        :: "Languages I use" (models shows it); no --languages empties it
 whispermerger set-auto-portuguese --variant pt-PT       :: what Auto-detect treats Portuguese as: pt-PT | pt-BR; no --variant = neither
-whispermerger set-pt-punctuation --on                   :: Portugal punctuation (also run large-v3); without --on it turns off
+whispermerger set-pt-model --model camoes              :: the Portugal model, what writes pt-PT: large-v3 | camoes; no --model = large-v3
+whispermerger set-pt-punctuation --on                   :: Portugal punctuation (with CAMÕES, also run large-v3); without --on it turns off
 whispermerger set-remove-fillers --on                   :: leave filler words out of what is shown and exported; without --on it turns off
 whispermerger get-filler-words                          :: the setting and every language's list
 whispermerger set-filler-words en --add ah --remove hmm   :: change one language's list; --reset puts back its default
@@ -804,7 +828,7 @@ with it, and a word after a hidden filler word that began a sentence gets its ca
 Tools: `add_files`, `transcribe`, `get_progress`, `answer`, `cancel`, `pause`, `resume`,
 `get_transcript`, `edit_lines`, `export`, `run_batch`, `get_batch`, `retry_batch`, `list_models`, `download_model`, `cancel_download`, `use_model`,
 `run_benchmark`, `get_benchmark`, `list_benchmarks`, `set_benchmark_recording`, `get_benchmark_recording`,
-`clear_benchmark_recording`, `set_my_languages`, `set_auto_portuguese`, `set_pt_punctuation`,
+`clear_benchmark_recording`, `set_my_languages`, `set_auto_portuguese`, `set_pt_model`, `set_pt_punctuation`,
 `set_working_folder`, `get_filler_words`, `set_remove_fillers`, `set_filler_words`, `cache_stats`, `status`, `release_gpu`, and `remove_model`, `remove_benchmark`, `clear_cache` and
 `shutdown` (all four marked destructive).
 
