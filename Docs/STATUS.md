@@ -7044,11 +7044,32 @@ refusal's number per run; and the run's word timing reaching every Whisper load 
 large-v3's text beside a model that doesn't cover the language, CAMÕES with large-v3's Portugal
 punctuation). Two older tests' stand-in for the fitting take the new argument. Whole suite: 919 tests, exit code 0.
 
-**Still not checked** (the card was in use by another timed run):
-- A real run on the card: a run without word timing at the bigger batch, then one with it on the same
-  loaded model, reading the shared graphics memory to see nothing spills, and the reload's time.
-- Whether a Whisper model's batch without the room (16 on a free 12 GB card, from 14) runs without
-  spilling when no word-timing model loads.
+**On the card** (RTX 3080 Ti, 12 GB, driver 621.47), after the build: a server of its own on its own
+port, with its own settings and cache, Hugging Face offline, one 10-minute English track (19 pieces
+of speech) with English set, batch limit 16. A small program holding part of the card's memory stood
+in for another program such as LM Studio. The server's and the engine worker's graphics memory were
+read 4 times a second from Windows' counters (the spill watch's), the whole card's once a second.
+- Free card (about 330 MiB used): large-v3 got batch 16 with and without the room, so nothing was
+  loaded again, as designed. Parakeet Ultra without word timing: batch 8.
+- **Whisper, 1.5 GB held:** large-v3 without word timing ran at batch 16 (12 with the room), done in
+  15 s; the card peaked at 10,626 of 12,288 MiB. Word timing on, the same loaded model: the log said
+  "loading again with room for word timing", the load took about 3 s, then batch 12, done in 15 s.
+  The server's shared graphics memory stayed at 82 MiB throughout, as on the free card (no spill).
+- **Parakeet Ultra, about 3 GB free:** without word timing, batch 8 (the worker peaked at 1,802 MiB,
+  its shared memory at 30 MiB, no spill), done in 4 s. Word timing on, the same worker: it was ended
+  as designed, and the new start was refused: "Parakeet Ultra needs about 2.8 GB free on the graphics
+  card, 2.8 GB is free; close other programs using it" (2.83 needed, a little under that free).
+  Between the two runs, the server's voice detection had taken about 0.39 GB (342 to 732 MiB): it
+  loads after the worker is fitted, so the first fit doesn't count it, and the second one does.
+  Before this change, the run without word timing would have run at batch 1 and the run with it on
+  the same worker.
+
+**Still not checked:**
+- A word-timing model of 1.2 GB or more (English's is about 0.4 GB) after a run fitted without the
+  room.
+- Whether the first fit of a model beside Whisper should count the voice detection the server loads
+  after it (about 0.39 GB on this card), a gap from before this change. And the refusal can read
+  "needs about 2.8 GB free …, 2.8 GB is free", since both numbers are rounded.
 
 ## Not started / deferred
 
