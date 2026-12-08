@@ -6283,6 +6283,10 @@ Whole suite after merging main: 864 pass, exit code 0.
 
 ## Measurements: cold start, the 60% bar, Portugal punctuation, Benchmark of 29 models (2026-12-07)
 
+**Timings replaced** by "Measurements again on a card at full link width" (2026-12-08): the
+graphics card ran at half its PCIe link width (x8) for these runs. The word and punctuation counts
+and the 60% bar results still stand.
+
 Measurement only; no code changed. The runs used a separate checkout of `main` (545d42e) on its own
 port, with an empty cache and a copy of the owner's settings: Whisper large-v3 in use, Portugal
 punctuation on, Languages I use not set, no Portuguese preference. The card was an RTX 3080 Ti
@@ -6465,6 +6469,112 @@ in the app's folder by default (ignored by git), which the new **Working folder*
   move, queued and paused runs block a change, what happens to the previous folder, the old
   `backend/tmp/uploads` deletion, which items the app deletes, the 72-hour rule, and two copies
   sharing a folder.
+
+## Measurements again on a card at full link width: cold start, two Benchmarks, Portugal punctuation against human subtitles (2026-12-08)
+
+Measurement only; no code changed. The 2026-12-07 timings are replaced: that day the graphics card
+(RTX 3080 Ti, 12 GB) ran at half its PCIe link width (x8). It was reseated and now runs at x16
+(PCIe 4), read every half second during every run here, under full load too. As before, the runs
+used a separate checkout of `main` (92c9c1e) on its own port, an empty cache, the app's working
+folder in the checkout's scratch folder, and a copy of the owner's settings (Whisper large-v3 in
+use, Portugal punctuation on). The settings copy ended as it began.
+
+**Cold start.** The first start after a reboot; no WhisperMerger server or Ingest run had started
+since. Other programs held 3,110 MiB of the card, about 2 GB more than on 2026-12-07, so the app ran
+large-v3 at batch size 9 instead of 16 ("to fit the free GPU memory").
+
+| Step | 2026-12-08 (x16) | 2026-12-07 (x8) |
+|---|---|---|
+| Server answers | 2.6 s | 2.3 s |
+| First transcription, 3-minute English clip, Auto-detect | 46.9 s | 47.0 s |
+| … speech libraries, building and loading large-v3 | 35.0 s | about 35 s |
+| … voice detection and language check | 4.6 s | 4.3 s |
+| … transcription | 3.3 s | 3.4 s |
+| … word timing (including loading the English word-timing model) | 3.9 s | 3.8 s |
+| Same clip, model still loaded | 8.4 s | 7.8 s |
+| Same clip after Release GPU | 12.6 s | 12.0 s |
+| Server restart answers | 2.6 s | 1.2 s |
+| After the restart: loading before voice detection starts / whole run | 17.4 s / 28.0 s | about 16 s / not given |
+
+A cold start costs about 18 s, once (35.0 s against 17.4 s after a restart). The link width makes
+no difference here: the time goes into reading files and loading libraries, not into the card.
+Each repeat cleared the cache first, since the cache knows a file by its content.
+
+**Benchmark of all 29 models, twice.** Each run came after a fresh server start, with the default
+tests: the built-in English and European Portuguese sentences, read by a Windows voice. All 29
+models were timed both times, with none skipped and no notes.
+
+| | First run | Second run |
+|---|---|---|
+| Held by other programs at the start | 3,077 MiB | 564 MiB |
+| Whole run | 119.2 s | 116.7 s |
+| Model loads (each model counted once) | 47.9 s | 46.4 s |
+| Transcriptions (all 44 rows) | 15.3 s | 15.1 s |
+| Batch size cut to fit free memory | large-v3 and large-v2 9; large-v3-turbo, medium, medium.en, distil-large-v3 and distil-large-v3.5 14; CAMÕES 8, CAMÕES int8 13 | CAMÕES 15 only |
+
+- Against the earlier runs: 122.4 s on 2026-12-07 (x8, 3.5 GB held by others), and 75.4 s on
+  2026-12-05 for the 17 Whisper models alone; here those 17 had finished about 70 s into the run.
+- The two runs differ by 2.5 s in all. The tests are 12-second sentences, so the batch size hardly
+  matters: the largest change in one model's transcription was 0.07 s (Voxtral Realtime 4B,
+  0.78 s and 0.85 s), in both directions.
+- Second run, English: all 27 models had no word errors. Transcription took from 0.09 s (Parakeet
+  Unified English, 130 times real time) to 0.85 s (Voxtral Realtime 4B, 14 times); large-v3 took
+  0.60 s (0.63 s in the first run). Loads ran from 0.17 s (tiny.en) to 4.7 s (Voxtral Realtime 4B);
+  Phonon-2.5 loads in 4.3 s, on the processor.
+- European Portuguese, both runs the same as on 2026-12-07: seven models had no errors (Parakeet
+  Ultra, Phonon-2.5, Qwen3-ASR 1.7B, Voxtral Mini 3B, Voxtral Realtime 4B, CAMÕES, CAMÕES int8);
+  Cohere Transcribe, large-v3-turbo, small, medium, large-v2 and large-v3 were at 2.9% (Brazilian
+  "econômico"); Canary 1B v2 5.7%, Qwen3-ASR 0.6B 11.4%, base 14.3%, tiny 17.1%.
+- Graphics memory: Voxtral Mini 3B used the most (5,726 MB both times), large-v3 4,721 MB.
+  Canary-Qwen 2.5B read 4,243 MB in the first run and 3,718 MB in the second.
+
+**Portugal punctuation (#23) against human-made subtitles.** Two European Portuguese TEDx talks
+(11 and 12 minutes, one speaker each) with subtitles written and reviewed by people, punctuated
+and capitalised. The reference text leaves out the credit line and the applause marks. Three runs
+per talk: CAMÕES with the Portugal punctuation setting off, with it on, and Whisper large-v3
+alone with Portuguese chosen. The GPU was released before each run, so each time includes loading
+its models; word timing, with loading the Portuguese word-timing model, took 14 to 19 s of each.
+
+How the scoring works: words are compared ignoring case, punctuation and accents, as
+`compare_pt.word_errors` does. For punctuation, filler sounds (eh, ah, hum and the like) are taken
+out of both texts, the words are aligned, and full stops, commas and question marks are counted
+separately: right (both texts have that mark after the same word), extra (only the transcript),
+missing (only the reference). A mark one word off because of an extra or missing word still
+counts as right. Marks inside a stretch of 3 or more words that only one text has are not scored.
+P (precision) is the share of the transcript's marks that are right; R (recall) is the share of
+the reference's marks found. Exclamation marks and "..." count as full stops.
+
+| Talk and run | Time | Word errors | Full stops P / R | Commas P / R | Question marks P / R | All sentence ends P / R |
+|---|---|---|---|---|---|---|
+| 11 min, CAMÕES, setting off | 34.5 s | 13.4% | 51% / 29% | 73% / 37% | 33% / 17% | 57% / 32% |
+| 11 min, CAMÕES, setting on | 41.6 s | 13.3% | 70% / 56% | 65% / 67% | 100% / 83% | 74% / 59% |
+| 11 min, large-v3 alone | 27.4 s | 8.4% | 73% / 62% | 67% / 73% | 100% / 83% | 74% / 64% |
+| 12 min, CAMÕES, setting off | 30.2 s | 7.5% | 68% / 29% | 65% / 23% | 100% / 26% | 80% / 31% |
+| 12 min, CAMÕES, setting on | 39.8 s | 7.5% | 78% / 79% | 78% / 77% | 86% / 81% | 84% / 83% |
+| 12 min, large-v3 alone | 28.9 s | 3.8% | 78% / 81% | 79% / 80% | 87% / 84% | 84% / 86% |
+
+The reference has 90 full stops, 174 commas and 6 question marks in the 11-minute talk, and 89,
+152 and 31 in the 12-minute one.
+
+- The setting does what it is for. Its marks are about as often right as CAMÕES's own (more often for
+  full stops; commas on the 11-minute talk less often, 65% against 73%), and it finds two to three times as many of the human's marks. On the 12-minute talk
+  about four marks in five are right and four in five are found.
+- It is not closer to the human text than large-v3 alone. Large-v3 alone matches or slightly beats
+  it on punctuation on both talks, has fewer word errors (8.4% against 13.4%, 3.8% against 7.5%),
+  and was the fastest run. Part of CAMÕES's extra word errors are numbers written as words
+  ("quatorze") where the human wrote figures ("14"); large-v3 writes figures.
+- Filler words don't explain the word errors: taking them out changes no figure, since all three
+  runs leave them out already. Counting accents adds at most 0.2 points.
+- The setting costs 21% more time on the 11-minute talk and 32% on the 12-minute one.
+- Not like for like: other programs' memory fell from about 3 GB to about 0.8 GB during these runs,
+  so CAMÕES ran at batch size 8 to 10 in the first three runs and the last three ran at 15.
+- On the 11-minute talk the "setting on" run's words differ from the "setting off" run's in 7 places;
+  on the 12-minute talk they are the same. The likely cause is CAMÕES's batch size (8 against 10),
+  not the merge, which keeps CAMÕES's words; not proved.
+
+**Still not checked:**
+- The 60% bar on a real recording whose best guess falls near 0.6.
+- Whether CAMÕES or large-v3 hears Portuguese better once numbers are written the same way.
 
 ## Not started / deferred
 
