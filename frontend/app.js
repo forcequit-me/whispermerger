@@ -3518,6 +3518,7 @@ async function refreshModels(idle) {
   $("#pt-model").value = data.pt_model || "large-v3";
   $("#pt-punctuation").checked = !!data.pt_punctuation;
   $("#pt-punctuation").disabled = data.pt_model !== "camoes";   // large-v3 punctuates its own words
+  $("#pt-punctuation ~ .why").hidden = false;   // disabled and reason-less until the settings are known
   renderWorkingFolder(data);
   pollModels(data.models.some(isDownloading));
 }

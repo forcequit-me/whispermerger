@@ -64,21 +64,30 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   - **Whisper large-v3**, the default. On three European Portuguese talks it made fewer word errors
     than CAMÕES (6.8% against 9.7%, with numbers written the same way) and it writes its own capitals
     and punctuation. It writes some words the Brazilian way ("caminhonete" for "camioneta"), and on 3
-    of 39 short parliament clips it wrote only a few words for a longer stretch of speech.
+    of 39 short parliament clips it wrote only a few words for a longer stretch of speech (on a
+    55-minute casual recording it left out no stretch). If large-v3 isn't downloaded, the first
+    Portugal run downloads it (about 3 GB).
   - **CAMÕES**, INESC-ID's large-v3 fine-tune on 425 h of European Portuguese. It writes Portugal's
     spelling and words where large-v3 writes Brazil's, but in lowercase with almost no punctuation
     (the model itself does this, not our copy of it). **Portugal: add punctuation from large-v3**,
     off by default, also transcribes with large-v3 and copies its capitals and punctuation onto
-    CAMÕES's matching words; where the two disagree, CAMÕES's word stays, bare.
+    CAMÕES's matching words; where the two disagree, CAMÕES's word stays, bare. It needs both models
+    on disk; a run downloads whichever is missing.
     Portugal runs are up to 2× slower, less on long recordings. In a run of several tracks or files
     (Transcribe & Merge, or one Batch project), large-v3 transcribes them first and CAMÕES after, in
-    groups of up to 2 hours of track audio, so each model loads once per group instead of once per
-    track. A group's extracted audio (about 230 MB for 2 hours) waits in the working folder meanwhile.
+    groups, so each model loads once per group instead of once per track. A group ends with the file
+    that brings it to 2 hours of track audio (duration × tracks), so it can be longer, and a file that
+    long is a group of its own. Its extracted audio waits in the working folder meanwhile: at least
+    about 230 MB for 2 hours, and gigabytes for a very long multi-track file. large-v3's text is kept
+    in memory only, for that run: Pause keeps it, Cancel or a crash throws it away. A Batch with several
+    projects loads both models once per project; Label Track still loads both for every track.
     During large-v3's part, the progress line says "Punctuation (large-v3) · track 3/39", and a Batch
     file's line says "track 1/1 · punctuation (large-v3)" while its bar fills the first half.
 
-  With large-v3 as the Portugal model, the punctuation box is greyed out with "only with CAMÕES"
-  beside it and does nothing; it keeps its setting for when CAMÕES is chosen. The measurements are in
+  Updating moves every installation to large-v3, including those that used CAMÕES before: choose
+  CAMÕES again as the Portugal model to keep it. With large-v3 as the Portugal model, the
+  punctuation box is greyed out with "only with CAMÕES" beside it and does nothing; it keeps its
+  setting for when CAMÕES is chosen. The measurements are in
   `Docs/STATUS.md` (2026-12-08). To compare on your own audio, from `backend/`:
   `..\.venv\Scripts\python.exe compare_pt.py recording.wav [reference.txt]` prints CAMÕES alone,
   large-v3 alone and the merge, with punctuation counts and word errors counting and ignoring
@@ -530,7 +539,8 @@ track 1/2 · A · French 98% · Cohere Transcribe"), and each track's result rec
   large-v3 already loaded for the check writes the text without loading again. With Granite Speech
   in use, Portuguese tracks are written by large-v3.
 - **European Portuguese** (`pt-PT`) always uses the Portugal model, whatever model is in use:
-  Whisper large-v3 by default ("using Whisper large-v3 for European Portuguese"), or CAMÕES ("using
+  Whisper large-v3 by default, or CAMÕES. With a model beside Whisper in use, the track's progress line
+  says so ("using Whisper large-v3 for European Portuguese", or "using
   CAMÕES for European Portuguese"). Plain Portuguese and Brazilian Portuguese (`pt-BR`) go to the model in use
   when it lists Portuguese.
 - **The language is passed on:** the app gives the run's language, set or detected, to every model

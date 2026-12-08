@@ -6714,8 +6714,10 @@ is now "treat as Portugal". Each track's result still names the model that wrote
 - **Portugal punctuation** applies only with CAMÕES. With large-v3 the box is greyed out with
   "only with CAMÕES" beside it, and no run does the extra pass.
 - **Cache:** an explicit `pt-PT` run is keyed by the model that writes it, as before. An Auto-detect
-  run treating Portuguese as Portugal's keeps the key it had with CAMÕES, so saved CAMÕES results
-  are still reused when CAMÕES is chosen; with large-v3 it gets a key of its own.
+  run treating Portuguese as Portugal's keeps its usual key for every language, so results saved
+  before the setting are still reused; only a track that turns out European Portuguese with
+  large-v3 as the Portugal model is saved under a key of its own, so a saved CAMÕES result is never
+  taken for large-v3's, and is still there when CAMÕES is chosen again.
 - **Models tab:** a CAMÕES row says "used for Portuguese (Portugal)" only while it is the one in use
   (the full model when both are downloaded), else "not in use: see Portugal model". CAMÕES's catalog
   line now reads "Portugal spelling and words, no punctuation" (it read "best for European
@@ -6732,8 +6734,10 @@ pipeline run (Transcribe & Merge, or one Batch project, joined or one transcript
 first pass: the files are extracted as before, large-v3 transcribes each track (Auto-detect's
 language check too) and its text is kept in memory; then the usual pass loads CAMÕES once, and
 merges large-v3's capitals and punctuation into CAMÕES's words exactly as before. The extracted audio
-waits on disk between the two, in groups of up to 2 hours of track audio, after which that group's
-usual pass runs. The words are the same as track by track: the same models transcribe the same
+waits on disk between the two. A group ends with the file that brings it to 2 hours of track audio
+(duration × tracks), so it can be longer and a very long file is a group of its own (its extracted
+audio then takes gigabytes in the working folder); then that group's usual pass runs. large-v3's
+text is kept in memory for the run only: a pause keeps it, a cancel or a crash throws it away. The words are the same as track by track: the same models transcribe the same
 audio, only in another order.
 - **Progress:** each track's first pass is the first half of its share of the bar. Transcribe &
   Merge says "Punctuation (large-v3) · track 3/39 · Speaker 1 · 40%". In Batch, a file's row says
@@ -6742,18 +6746,46 @@ audio, only in another order.
 - **Pause and cancel:** a pause lands between tracks of the first pass as anywhere else (the GPU is
   freed, large-v3 loads again on resume); a cancel of the batch, the project or one file stops it the
   same way. A track whose first pass fails is run the usual way in the second pass, which reports
-  any real error.
+  any real error (Transcribe & Merge and Batch alike).
 - A track already in the cache is skipped by the first pass. Not covered: Auto-detect with CAMÕES and
   punctuation while a Whisper model other than large-v3 is in use still alternates that model (the
-  language check) and large-v3 within the first pass; and in a batch of several projects each
-  project loads both models once.
+  language check) and large-v3 within the first pass; in a batch of several projects each project
+  loads both models once; Label Track, which runs track by track outside the pipeline, still loads
+  both for every track.
 
 **Tests** (no graphics card, stand-in models): large-v3 by default for `pt-PT` chosen and through
 Auto-detect; CAMÕES when chosen; punctuation only with CAMÕES; the cache keeps the two apart; a
 four-file run with CAMÕES and punctuation loads large-v3 once and CAMÕES once (8 loads before) with
 the same text as track by track, per file and joined; a cached run loads nothing; a cancel during the
 first pass ends the batch canceled with CAMÕES never loaded; a pause during it frees the models and
-the run resumes with the same text; the setting round trip through the actions, the CLI and MCP.
+the run resumes with the same text; a failed first pass leaves the track to the usual pass, joined
+and per file; with "treat as Portugal", Auto-detect results saved for other languages are still
+reused; the setting round trip through the actions, the CLI and MCP. The punctuation box starts
+disabled, without its reason, until the page has the settings.
+
+**On the card** (RTX 3080 Ti, 12 GB, x16; other programs held about 500 MiB; a separate server on its
+own port with an empty cache, the working folder in the checkout's scratch folder, and a copy of the
+owner's settings: large-v3 in use, Portugal punctuation on, no Portugal model saved, so large-v3; it
+ended as it began). The server now prints `[gpu] loaded <model>` for every Whisper model load.
+
+*A 55-minute casual European Portuguese recording* (some music and Spanish), Portuguese (Portugal)
+chosen, the GPU released before each run: large-v3 123.4 s and 8,042 words; CAMÕES with
+punctuation 151.6 s and 7,650 words (3 loads in all: large-v3, large-v3, CAMÕES). In 30-second
+windows by word times, one window has one model under 30% of the other's words with the other at 10
+or more: 47:00 to 47:30, where large-v3 wrote 60 words of dialogue ("Estás a ver muito bem, pá. Já
+sabias há mais de um ano…") and CAMÕES 8 ("coisa. Fui parar às urgências com muitas dores"). At a
+50% bar one more appears, 6:30 to 7:00, likely sung: large-v3 "E aí E aí E aí", CAMÕES "Você me
+fez futebol, você me fez amor. Não perca esse jogo, porque." Per 5 minutes large-v3 wrote as many
+words as CAMÕES or more in every stretch. So large-v3 did not leave out speech on this long real
+recording; it is CAMÕES that dropped one stretch. Nobody listened to check (no sound in these runs).
+
+*The 37 parliament pieces* (000 and 016 left out), CAMÕES with punctuation, Portuguese (Portugal)
+chosen, one batch, one transcript per file, GPU released first: 78.5 s and 2 model loads (large-v3,
+CAMÕES). On 2026-12-08 the 39 pieces took 347 s. The same 37 pieces track by track in the order
+before the fix (`transcribe_track` outside a pipeline, in its own process, GPU released first): 336.1 s
+after loading the libraries, 74 loads. Each piece's output, text and every word's time, was
+identical to what the batch saved, for all 37, although CAMÕES ran at batch size 14 in the batch and
+15 track by track.
 
 ## Not started / deferred
 

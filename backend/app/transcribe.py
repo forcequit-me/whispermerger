@@ -288,6 +288,7 @@ def _build_model(model_name: str, compute_type: str, device: str):
     # later would shrink after every run. ponytail: an app grabbing VRAM mid-run isn't seen until the
     # model reloads (next run after a Pause, a model switch or a restart).
     pipe.fit_batch = _fit_batch(BATCH_SIZE)
+    print(f"[gpu] loaded {model_name}", flush=True)   # one line per load, so a run's loads can be counted
     if pipe.fit_batch < BATCH_SIZE:
         print(f"[gpu] {model_name}: batch size {pipe.fit_batch} (not {BATCH_SIZE}) to fit the free GPU "
               "memory; close other GPU apps for full speed", flush=True)
@@ -951,21 +952,25 @@ def transcribe_track(
     punct = modelstore.punctuation_pass() and "pt-PT" in (language, pt_default)
     if punct:                                    # a merged result isn't a CAMOES-only one
         tag += "+punct"
-    # Auto-detect treating Portuguese as Portugal's: which model writes it is part of the key too.
-    # CAMOES keeps the plain "pt-PT" it always had, so its results saved before the Portugal model
-    # setting are still reused; large-v3 gets its own.
-    pt_steer = pt_default
-    if pt_default == "pt-PT" and modelstore.pt_model() != "camoes":
-        pt_steer = f"pt-PT={modelstore.pt_model()}"
-    steer = "+".join(x for x in (pt_steer, ",".join(mine)) if x)
+    steer = "+".join(x for x in (pt_default, ",".join(mine)) if x)
     key_lang = language or (f"auto:{steer}" if steer else None)
     if language == "pt-PT":                      # European Portuguese runs on the Portugal model, whatever is chosen
         model_name = modelstore.portugal_model()
     key = cache_key(audio_path, model_name, tag, key_lang) if cache else None
+    # Auto-detect treating Portuguese as Portugal's, with large-v3 as the Portugal model: a track that
+    # turns out European Portuguese is saved under a key of its own, so a CAMOES result saved under
+    # the usual key (before the Portugal model setting, or with CAMOES chosen) isn't taken for it, and
+    # is still there when CAMOES is chosen again. Every other language keeps the usual key, and its
+    # saved results.
+    pt_key = (cache_key(audio_path, model_name, tag, f"{key_lang}|pt-PT={modelstore.pt_model()}")
+              if cache and pt_default == "pt-PT" and modelstore.pt_model() != "camoes" else None)
     first = in_first_pass()
     if first and not punct:                      # nothing to do ahead for this track
         return None
-    if cache and (hit := cache.get(key)) is not None:
+    hit = cache.get(key) if cache else None
+    if pt_key and (hit is None or hit.get("language") == "pt-PT"):
+        hit = cache.get(pt_key)
+    if hit is not None:
         if first:
             return None
         _chunk.hits = cache_tally()[0] + 1
@@ -1076,7 +1081,7 @@ def transcribe_track(
             if not word_timing:                          # skipped by choice: the option, or the "skip" answer
                 output["word_timing"] = False
             if cache:
-                cache.put(key, output)
+                cache.put(pt_key if pt_key and output["language"] == "pt-PT" else key, output)
             return output
     except BaseException:
         # A track that stops part-way after using the worker (Cancel, during the text or the word
