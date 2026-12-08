@@ -16,15 +16,20 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional
 
+from . import modelstore
 from .extract import ExtractionStopped, extract_ahead, extract_tracks, loudness_profile, span_rms
 from .leftovers import make_dir
 from .merge import MergeOptions, merge
 from .models import InputSource, MergedOutput
 from .silence import NUMBER_REACH, TrackSilence
-from .transcribe import chunk_progress
+from .transcribe import chunk_progress, first_pass, first_pass_results
 
 WAITING = "waiting for another run to finish"   # shown while another job has the GPU
 WORD_TIMING = "word timing"                     # shown once a track is transcribed, while its words are timed
+FIRST_PASS = "punctuation (large-v3)"           # shown while a track's first pass runs (see _first_pass)
+# A first pass covers files until it has this much track audio (duration × tracks), about 230 MB of
+# extracted audio waiting on disk for the usual pass; then that group's usual pass runs.
+FIRST_PASS_GROUP_S = 2 * 3600
 
 # transcribe_fn(audio_path) -> WhisperX output dict ({"segments": [...]})
 TranscribeFn = Callable[[str], dict]
@@ -100,6 +105,44 @@ def _stopped_is_cancel(ahead, report: ProgressCb, fraction: Callable[[], float])
         raise
 
 
+def _first_pass(ahead, source_of: Callable, run_track: Callable, stop: IsCancelled,
+                item_done: Callable = lambda item: None):
+    """The prefetched items, after a first pass over each group of them when Portugal runs add
+    large-v3's punctuation to CAMOES (see transcribe.first_pass_results): for each item, in order,
+    `run_track(item, j, n, track, wav)` runs track j of its n selected tracks inside first_pass();
+    False skips the item's other tracks. The items and their extracted audio wait until their group
+    has FIRST_PASS_GROUP_S of track audio, or the items end; then the group is yielded, for the usual
+    pass. `item_done(item)` follows each item's first pass. `stop()` true (a cancel; a pause parks in
+    it) ends the first pass: the rest pass straight through. Without the punctuation pass, items pass
+    straight through."""
+    try:
+        if not modelstore.punctuation_pass():
+            yield from ahead
+            return
+        group, size = [], 0.0
+        for item, wavs in ahead:
+            group.append((item, wavs))
+            selected = [t for t in source_of(item).input.tracks if t.selected]
+            if not isinstance(wavs, Exception):
+                for j, t in enumerate(selected):
+                    if stop():
+                        item_done(item)
+                        yield from group
+                        yield from ahead
+                        return
+                    if not run_track(item, j, len(selected), t, str(wavs[t.track_index])):
+                        break
+            item_done(item)
+            size += source_of(item).input.duration * len(selected)
+            if size >= FIRST_PASS_GROUP_S:
+                yield from group
+                group, size = [], 0.0
+        yield from group
+    finally:
+        ahead.close()                    # a pass ended early: stop the extraction behind it (see _close)
+
+
+@first_pass_results()                  # the first pass's results live as long as the run
 def run_merge_pipeline(
     prepared: list[PreparedSource],
     transcribe_fn: TranscribeFn,
@@ -140,8 +183,29 @@ def run_merge_pipeline(
     tmpdir = make_dir("wm_pipe_")
     finished = threading.Event()
     stop = lambda: finished.is_set() or bool(cancel_pending and cancel_pending())
+    # With a first pass (see _first_pass), each track's weight is shared: half for its first pass,
+    # half for the usual one.
+    share = 0.5 if modelstore.punctuation_pass() else 1.0
+    first_done = 0
+
+    def first_track(p: PreparedSource, j: int, n: int, track, wav: str) -> bool:
+        nonlocal first_done, done_weight
+        label = f"{FIRST_PASS.capitalize()} · track {first_done + 1}/{total} · {track.speaker}"
+        w, d = (1 - share) * p.input.duration, done_weight
+        report(d / total_weight, label)
+
+        def on_chunk(f: float, waiting=False, detected=None, aligning=False) -> None:
+            report((d + f * w) / total_weight, f"{label} · {WAITING if waiting else f'{int(f * 100)}%'}")
+
+        with chunk_progress(on_chunk), first_pass():
+            transcribe_fn(wav)
+        first_done += 1
+        done_weight += w
+        return True
+
     ahead = _stopped_is_cancel(
-        extract_ahead(prepared, lambda src: _extract_into(tmpdir, src, stop), is_cancelled=is_cancelled),
+        _first_pass(extract_ahead(prepared, lambda src: _extract_into(tmpdir, src, stop), is_cancelled=is_cancelled),
+                    lambda src: src, first_track, lambda: bool(is_cancelled and is_cancelled())),
         report, lambda: done_weight / total_weight)
     try:
         if prepared:
@@ -154,7 +218,7 @@ def run_merge_pipeline(
                 report(done_weight / total_weight, label)
 
                 # ponytail: chunks fill 90% of the track's share; word timing (no progress hook) the rest
-                def on_chunk(f: float, waiting=False, detected=None, aligning=False, w=p.input.duration,
+                def on_chunk(f: float, waiting=False, detected=None, aligning=False, w=share * p.input.duration,
                              d=done_weight, label=[label]) -> None:
                     if detected:                   # what Auto-detect chose stays on this track's line
                         label[0] += f" · {detected}"
@@ -170,7 +234,7 @@ def run_merge_pipeline(
                 labels.append(track.speaker)
                 offsets.append(base)
                 done += 1
-                done_weight += p.input.duration
+                done_weight += share * p.input.duration
             base += p.input.duration
 
         report(0.99, "Merging tracks…")
@@ -183,6 +247,7 @@ def run_merge_pipeline(
         shutil.rmtree(tmpdir, ignore_errors=True)
 
 
+@first_pass_results()                  # the first pass's results live as long as the run
 def run_per_file_pipeline(
     prepared: list[PreparedSource],
     transcribe_fn: TranscribeFn,
@@ -199,6 +264,7 @@ def run_per_file_pipeline(
     on_wait: Optional[Callable[[int, "PreparedSource"], None]] = None,
     on_chunk: Optional[Callable[..., None]] = None,
     cancel_pending: Optional[IsCancelled] = None,
+    on_first_pass: Optional[Callable[..., None]] = None,
 ) -> None:
     """Transcribe the given file positions (one transcript each) with depth-1 prefetch: while one
     file transcribes, the next extracts in the background. Per-file lifecycle is reported through
@@ -207,7 +273,11 @@ def run_per_file_pipeline(
     (`is_cancelled`) stops the whole pass. A file's extraction, prefetched or not, stops at once when
     that file is canceled or `cancel_pending()` (the project/batch cancel, asked without stopping for
     a pause) is true; the file in progress is not disturbed by a later file's cancel. This runs ONE
-    pass over `indices`; a single-file restart is just a later call with that file back in `indices`."""
+    pass over `indices`; a single-file restart is just a later call with that file back in `indices`.
+    With a first pass (see _first_pass), `on_first_pass(i, j, tracks, share of track j done, waiting)`
+    reports it, and once more with j == tracks when the file's first pass has ended; the file then
+    waits for its usual pass, which on_start begins as before. A failed first pass is left to the
+    usual pass, which runs that track the usual way."""
     def cancelled() -> bool:
         return bool(is_cancelled and is_cancelled())
 
@@ -229,9 +299,36 @@ def run_per_file_pipeline(
         extract_secs[it[0]] = time.perf_counter() - t0
         return wavs
 
+    def first_track(item, j: int, n: int, track, wav: str) -> bool:
+        i, p = item
+        if is_file_cancelled(i):
+            return False
+        report = (lambda f, waiting=False, detected=None, aligning=False:
+                  on_first_pass(i, j, n, f, waiting)) if on_first_pass else None
+        try:
+            if report:
+                report(0.0)
+            with chunk_progress(report), first_pass():
+                transcribe_fn(wav)
+        except Exception as exc:
+            if is_file_cancelled(i):
+                return False
+            if cancelled():
+                raise
+            print(f"[first pass] {p.input.filename}: {exc}; its usual pass runs that track instead", flush=True)
+            return False
+        return True
+
+    def first_done(item) -> None:
+        i, p = item
+        if on_first_pass:
+            n = sum(1 for t in p.input.tracks if t.selected)
+            on_first_pass(i, n, n, 1.0, False)
+
     items = [(i, prepared[i]) for i in indices]
-    ahead = extract_ahead(items, extract_one, is_cancelled=cancelled,
-                          on_wait=(lambda it: on_wait(it[0], it[1])) if on_wait else None)
+    ahead = _first_pass(extract_ahead(items, extract_one, is_cancelled=cancelled,
+                                      on_wait=(lambda it: on_wait(it[0], it[1])) if on_wait else None),
+                        lambda it: it[1], first_track, cancelled, first_done)
     try:
         for (i, p), wavs in ahead:
             if cancelled():

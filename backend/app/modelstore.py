@@ -64,11 +64,13 @@ WHISPER_MODELS = {
     "distil-small.en":   dict(size_mb=336, accuracy="rough", speed="very fast", languages="English only"),
     "base.en":           dict(size_mb=148, accuracy="rough", speed="very fast", languages="English only"),
     "tiny.en":           dict(size_mb=78, accuracy="roughest", speed="fastest", languages="English only"),
-    # one language: used automatically for that language (not chosen app-wide). CAMOES is INESC-ID's
+    # one language: used for that language when chosen as the Portugal model (pt_model), never app-wide. CAMOES is INESC-ID's
     # large-v3 fine-tune on 425 h of European Portuguese (arXiv 2508.19721: 12.5% vs 19.2% WER);
     # these are community CTranslate2 conversions of it. License unstated by the authors. It writes
-    # lowercase with almost no punctuation (so do the official weights; tested 2026-11).
-    "camoes":            dict(size_mb=3092, accuracy="best for European Portuguese, no punctuation", speed="slowest",
+    # lowercase with almost no punctuation (so do the official weights; tested 2026-11). On three
+    # European Portuguese talks it made more word errors than large-v3, but wrote Portugal's spelling
+    # and words where large-v3 wrote Brazil's (2026-12-08).
+    "camoes":            dict(size_mb=3092, accuracy="Portugal spelling and words, no punctuation", speed="slowest",
                               languages="Portuguese (Portugal)", for_language="pt-PT",
                               label="CAMÕES (European Portuguese)", repo="tigopt/CAMOES-whisper-asr-CT2"),
     "camoes-int8":       dict(size_mb=1564, accuracy="near CAMÕES, no punctuation", speed="slow",
@@ -216,17 +218,42 @@ def set_active_speech(model_id: str) -> None:
 
 
 # Dropdown language codes that Whisper itself doesn't have: variant -> Whisper's code. Results are
-# labeled with the variant; European Portuguese is transcribed with CAMOES.
+# labeled with the variant; European Portuguese is transcribed with the "Portugal model" (pt_model).
 LANGUAGE_VARIANTS = {"pt-PT": "pt", "pt-BR": "pt"}
 
+# The "Portugal model" setting: what writes European Portuguese. Whisper large-v3 by default: on three
+# European Portuguese talks it made fewer word errors than CAMOES (6.8% against 9.7%, numbers written
+# the same way) and punctuated as well as CAMOES with Portugal punctuation, in less time; CAMOES writes
+# Portugal-only spelling and words better (owner's decision, 2026-12-08).
+PT_MODELS = ("large-v3", "camoes")
 
-def portugal_model() -> str:
-    """CAMOES for European Portuguese: the full model if it's on disk, else the compressed one if
-    that is, else the full one (downloaded on first use)."""
+
+def pt_model() -> str:
+    """The "Portugal model" setting: "large-v3" (the default) or "camoes"."""
+    v = _settings().get("pt_model")
+    return v if v in PT_MODELS else PT_MODELS[0]
+
+
+def set_pt_model(value: str) -> None:
+    if value not in PT_MODELS:
+        raise ValueError(f"the Portugal model is {' or '.join(PT_MODELS)}, not {value}")
+    SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    SETTINGS_FILE.write_text(json.dumps({**_settings(), "pt_model": value}, indent=2), "utf-8")
+
+
+def camoes_model() -> str:
+    """The CAMOES model to use: the full one if it's on disk, else the compressed one if that is,
+    else the full one (downloaded on first use)."""
     for name in ("camoes", "camoes-int8"):
         if is_installed(whisper_entry(name)):
             return name
     return "camoes"
+
+
+def portugal_model() -> str:
+    """The Whisper model that writes European Portuguese, as the Portugal model setting says:
+    large-v3, or CAMOES (camoes_model)."""
+    return camoes_model() if pt_model() == "camoes" else "large-v3"
 
 
 def pt_default() -> Optional[str]:
@@ -256,9 +283,16 @@ def set_my_languages(codes: list[str]) -> None:
 
 
 def pt_punctuation() -> bool:
-    """Portugal runs also transcribe with large-v3 and copy its capitalization and punctuation onto
-    CAMOES's words (about 2x GPU time). Off = CAMOES alone."""
+    """The stored "Portugal punctuation" setting: Portugal runs on CAMOES also transcribe with
+    large-v3 and copy its capitalization and punctuation onto CAMOES's words (about 2x GPU time).
+    Off = CAMOES alone. It does nothing while the Portugal model is large-v3: see punctuation_pass."""
     return bool(_settings().get("pt_punctuation", False))
+
+
+def punctuation_pass() -> bool:
+    """Whether a Portugal run adds large-v3's punctuation: the setting is on and CAMOES writes the
+    words (large-v3 punctuates its own)."""
+    return pt_punctuation() and pt_model() == "camoes"
 
 
 def set_pt_punctuation(on: bool) -> None:

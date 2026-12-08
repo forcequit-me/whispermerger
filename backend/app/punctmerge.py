@@ -1,6 +1,6 @@
 """Portugal runs (#23): CAMOES's words and spelling, large-v3's capitalization and punctuation.
 
-CAMOES hears European speech better and spells it the European way, but writes lowercase with
+CAMOES spells European speech the European way (large-v3 often the Brazilian way), but writes lowercase with
 almost no punctuation. The two word sequences are aligned ignoring case, punctuation and accents;
 where a word lines up, it takes large-v3's capitalization and the punctuation around it. Where
 they disagree, CAMOES's word stays as it is.

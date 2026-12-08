@@ -28,7 +28,8 @@ REV = ms.ENGINE_MODELS["parakeet-ultra"]["revision"]
     ("whisper:distil-large-v3.5", None, {"language": "en"}),                  # English only: assumed
     ("whisper:large-v3", "sv", {"model": "whisper:large-v3", "note": None}),
     ("whisper:large-v3", "pt-BR", {"model": "whisper:large-v3", "note": None}),
-    ("whisper:large-v3", "pt-PT", {"model": "whisper:camoes", "note": None}),
+    ("whisper:large-v3", "pt-PT", {"model": "whisper:large-v3", "note": None}),
+    ("whisper:medium", "pt-PT", {"model": "whisper:large-v3", "note": None}),   # the Portugal model, large-v3 by default
     ("whisper:small.en", "de", {"model": "whisper:small.en", "note": None}),  # refused later, as before
     # a model beside Whisper: Whisper large-v3 checks the language
     ("speech:parakeet-ultra", None, {"detect": "large-v3"}),
@@ -51,16 +52,18 @@ REV = ms.ENGINE_MODELS["parakeet-ultra"]["revision"]
                                         "note": "Canary 180M Flash doesn't cover Italian: using Whisper large-v3"}),
     ("speech:canary-qwen-2.5b", "de", {"model": "whisper:large-v3",
                                        "note": "Canary-Qwen 2.5B doesn't cover German: using Whisper large-v3"}),
-    # European Portuguese: CAMÕES, whatever is in use
-    ("speech:parakeet-ultra", "pt-PT", {"model": "whisper:camoes", "note": "using CAMÕES for European Portuguese"}),
-    ("speech:granite-4.1-2b", "pt-PT", {"model": "whisper:camoes", "note": "using CAMÕES for European Portuguese"}),
-    ("speech:canary-qwen-2.5b", "pt-PT", {"model": "whisper:camoes", "note": "using CAMÕES for European Portuguese"}),
+    # European Portuguese: the Portugal model (large-v3 by default), whatever is in use
+    ("speech:parakeet-ultra", "pt-PT", {"model": "whisper:large-v3", "note": "using Whisper large-v3 for European Portuguese"}),
+    ("speech:granite-4.1-2b", "pt-PT", {"model": "whisper:large-v3", "note": "using Whisper large-v3 for European Portuguese"}),
+    ("speech:canary-qwen-2.5b", "pt-PT", {"model": "whisper:large-v3", "note": "using Whisper large-v3 for European Portuguese"}),
 ])
 def test_speech_plan(in_use, language, plan):
     assert transcribe.speech_plan(in_use, language) == plan
 
 
 def test_speech_plan_uses_the_camoes_on_disk():
+    assert transcribe.speech_plan("speech:parakeet-ultra", "pt-PT", "camoes") == {
+        "model": "whisper:camoes", "note": "using CAMÕES for European Portuguese"}
     assert transcribe.speech_plan("speech:parakeet-ultra", "pt-PT", "camoes-int8") == {
         "model": "whisper:camoes-int8", "note": "using CAMÕES compressed for European Portuguese"}
     assert transcribe.speech_plan("whisper:large-v3", "pt-PT", "camoes-int8") == {
@@ -192,7 +195,12 @@ def test_a_language_the_model_doesnt_cover_uses_large_v3(rig, tmp_path):
     assert rig.events == ["ensure whisper:large-v3", "load large-v3"]   # downloaded if missing; no worker
 
 
-def test_european_portuguese_uses_camoes_whatever_is_in_use(rig, tmp_path):
+def test_european_portuguese_uses_the_portugal_model_whatever_is_in_use(rig, tmp_path):
+    notes = []
+    out = _track(tmp_path, notes, language="pt-PT")          # large-v3 by default
+    assert out["model"] == "whisper:large-v3" and out["language"] == "pt-PT"
+    assert notes == ["using Whisper large-v3 for European Portuguese"]
+    ms.set_pt_model("camoes")
     notes = []
     out = _track(tmp_path, notes, language="pt-PT")
     assert out["model"] == "whisper:camoes" and out["language"] == "pt-PT"
@@ -201,6 +209,8 @@ def test_european_portuguese_uses_camoes_whatever_is_in_use(rig, tmp_path):
     rig.probs["pt"] = 0.95
     ms.set_pt_default("pt-PT")                               # Auto-detect with the Portugal default
     assert _track(tmp_path)["model"] == "whisper:camoes"
+    ms.set_pt_model("large-v3")
+    assert _track(tmp_path)["model"] == "whisper:large-v3"
     ms.set_pt_default("pt-BR")                               # Brazilian: the model in use lists Portuguese
     out = _track(tmp_path)
     assert out["model"] == "speech:parakeet-ultra" and out["language"] == "pt-BR"
@@ -210,6 +220,7 @@ def test_the_worker_and_other_whisper_models_never_share_the_card(rig, tmp_path)
     """English, then pt-PT, then a language the model doesn't cover, then English: the worker ends
     before CAMÕES or large-v3 loads, and they are unloaded before the worker starts again. The
     language checker, large-v3, is no exception."""
+    ms.set_pt_model("camoes")
     seen = lambda: [e for e in rig.events if not e.startswith("ensure")]
     _track(tmp_path)                                         # English, Auto-detect
     assert seen() == ["load large-v3", "drop large-v3", "start worker parakeet-ultra"]

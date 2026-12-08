@@ -98,19 +98,30 @@ def test_portuguese_variants_route_model_language_and_label(monkeypatch, tmp_pat
     monkeypatch.setattr(transcribe, "_load_model", load)
     monkeypatch.setattr(transcribe, "language_probs", lambda pipe, audio: {detect: 0.9})
     detect = "pt"
+    ms.set_active_whisper("small")                                   # so the Portugal model shows apart from it
 
-    assert transcribe.transcribe_track(tmp_path / "x.wav", language="pt-PT")["language"] == "pt-PT"
-    assert loaded[-1] == "camoes-int8" and sent[-1] == "pt"          # CAMOES (what's on disk), Whisper "pt"
+    # The Portugal model is large-v3 by default (owner's decision, 2026-12-08), whatever is in use.
+    out = transcribe.transcribe_track(tmp_path / "x.wav", language="pt-PT")
+    assert out["language"] == "pt-PT" and out["model"] == "whisper:large-v3"
+    assert loaded[-1] == "large-v3" and sent[-1] == "pt"             # Whisper's "pt"
 
     assert transcribe.transcribe_track(tmp_path / "x.wav", language="pt-BR")["language"] == "pt-BR"
-    assert loaded[-1] == "large-v3" and sent[-1] == "pt"             # the app-wide model
+    assert loaded[-1] == "small" and sent[-1] == "pt"                # the app-wide model
 
     ms.set_pt_default("pt-PT")                                       # Auto-detect + Portugal default
-    assert transcribe.transcribe_track(tmp_path / "x.wav")["language"] == "pt-PT"
-    assert loaded[-2:] == ["large-v3", "camoes-int8"]               # detect with chosen, transcribe with CAMOES
+    out = transcribe.transcribe_track(tmp_path / "x.wav")
+    assert out["language"] == "pt-PT" and out["model"] == "whisper:large-v3"
+    assert loaded[-2:] == ["small", "large-v3"]                      # detect with chosen, transcribe with large-v3
+
+    ms.set_pt_model("camoes")                                        # CAMOES chosen: what's on disk
+    out = transcribe.transcribe_track(tmp_path / "x.wav", language="pt-PT")
+    assert out["model"] == "whisper:camoes-int8" and loaded[-1] == "camoes-int8" and sent[-1] == "pt"
+    out = transcribe.transcribe_track(tmp_path / "x.wav")
+    assert out["language"] == "pt-PT" and out["model"] == "whisper:camoes-int8"
+    assert loaded[-2:] == ["small", "camoes-int8"]
     detect = "es"                                                    # not Portuguese: default doesn't apply
     assert transcribe.transcribe_track(tmp_path / "x.wav")["language"] == "es"
-    assert loaded[-1] == "large-v3" and sent[-1] == "es"
+    assert loaded[-1] == "small" and sent[-1] == "es"
 
 
 class _PunctModel:
@@ -132,7 +143,15 @@ def test_portugal_punctuation_is_optional(monkeypatch, tmp_path):
     monkeypatch.setattr(transcribe, "_load_model", lambda name, *a: loaded.append(name) or _PunctModel(name))
     monkeypatch.setattr(transcribe, "unload_models", lambda: loaded.append("unload"))
 
-    off = transcribe.transcribe_track(tmp_path / "x.wav", language="pt-PT")       # default: CAMOES alone
+    ms.set_pt_punctuation(True)                         # with large-v3 as the Portugal model, it does nothing
+    on_v3 = transcribe.transcribe_track(tmp_path / "x.wav", language="pt-PT")
+    assert loaded == ["large-v3"] and on_v3["segments"][0]["text"] == " Bom dia. O crescimento econômico."
+    assert ms.pt_punctuation() and not ms.punctuation_pass()   # the stored value is kept
+
+    ms.set_pt_model("camoes")
+    ms.set_pt_punctuation(False)
+    loaded.clear()
+    off = transcribe.transcribe_track(tmp_path / "x.wav", language="pt-PT")       # CAMOES alone
     assert loaded == ["camoes"] and off["segments"][0]["text"] == " bom dia o crescimento económico"
 
     ms.set_pt_punctuation(True)

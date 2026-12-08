@@ -758,7 +758,8 @@ def transcribe(request: Request, body: TranscribeRequest) -> JobCreated:
 
         def fn(wav):
             out = transcribe_track(wav, cache=cache, language=body.language, word_timing=body.word_timing)
-            done.append(wav)
+            if out is not None:                   # None: a first pass, nothing cached (see pipeline._first_pass)
+                done.append(wav)
             return out
 
         try:
@@ -1243,13 +1244,14 @@ def list_models() -> dict:
             "auto_portuguese": modelstore.pt_default(),
             "my_languages": modelstore.my_languages(),
             "pt_punctuation": modelstore.pt_punctuation(),
+            "pt_model": modelstore.pt_model(),
             "working_folder": str(modelstore.working_folder()),
             "working_folder_default": str(modelstore.default_working_folder()),
             "working_folder_problem": leftovers.working_dir_in_use()[1],
             "disk_free": modelstore.disk_free(),     # bytes, for the Download all warning
             # what each dropdown variant needs on disk, so the dropdowns can show the download size
             "variants": {"pt-PT": ["align:pt", f"whisper:{modelstore.portugal_model()}"]
-                         + (["whisper:large-v3"] if modelstore.pt_punctuation() else []),
+                         + (["whisper:large-v3"] if modelstore.punctuation_pass() else []),
                          "pt-BR": ["align:pt"]}}
 
 
@@ -1288,6 +1290,17 @@ def set_pt_punctuation(body: PtPunctuationIn) -> dict:
     """Portugal runs: also run large-v3 for capitalization and punctuation (saved across restarts)."""
     modelstore.set_pt_punctuation(body.value)
     return {"pt_punctuation": body.value}
+
+
+class PtModelIn(BaseModel):
+    value: Literal["large-v3", "camoes"]
+
+
+@router.post("/settings/pt-model")
+def set_pt_model(body: PtModelIn) -> dict:
+    """The Portugal model: what writes European Portuguese, large-v3 or CAMOES (saved across restarts)."""
+    modelstore.set_pt_model(body.value)
+    return {"pt_model": body.value}
 
 
 class WorkingFolderIn(BaseModel):
