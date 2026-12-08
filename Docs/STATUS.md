@@ -7062,8 +7062,9 @@ A whole answer took 1.2 s alone and a median of 4.6 s during a transcription.
   the card's processing. The rest is memory: with WhisperMerger idle but its models still loaded,
   LM Studio still ran at 44 to 46 tokens/s.
 - **After the transcription**, LM Studio stays at that speed as long as WhisperMerger keeps its
-  models on the card. An idle server does, until `release-gpu`, Pause or Shutdown.
-- **Once WhisperMerger frees the card**, LM Studio's speed comes back by itself, with no reload:
+  models on the card. An idle server does, until `release-gpu`, **Use** on another model, a Benchmark
+  or Shutdown (Pause frees the card only while a run is in progress).
+- **Once WhisperMerger unloads its models** (about 0.3 GB stays with the server until it stops), LM Studio's speed comes back by itself, with no reload:
   97 tokens/s on the first request, 109 to 114 within 25 to 50 s, and 116 (as alone) by 75 to 100 s.
   Reloading the model gives the same 116.5 at once.
 - **WhisperMerger** is 2.3 times slower with word timing when LM Studio only holds its model (batch
