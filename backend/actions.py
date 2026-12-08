@@ -1420,8 +1420,7 @@ def set_working_folder(path: Optional[str] = None) -> dict:
     or write in. A saved folder whose drive is unplugged later gives way to the default until the
     drive is back (list_models' working_folder_problem says so).
 
-    path: the folder, as a full path (~ alone stands for the user's folder, as in ~\\work; made if it
-    isn't there); leaving it out goes back to the default.
+    path: the folder, as a full path (~ alone stands for the user's folder, as in ~\\work; made if it isn't there); leaving it out goes back to the default.
     """
     return _api("POST", "/api/settings/working-folder", {"value": path or None})
 

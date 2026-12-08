@@ -382,8 +382,9 @@ A reload opens the tab you were on (only the tab: recordings, transcripts and ru
   in red under the box, and `working_folder_problem` in `models`, say so and why; when its drive isn't
   there, they say to plug the drive in or choose another folder. Saving a folder on a drive that isn't
   there is refused with the same advice. A drive unplugged while the app runs is noticed at the next
-  file the app writes, and the default takes over for runs and the page's files alike. Once the drive
-  is back, the saved folder is used again within 30 seconds, with no restart.
+  file the app writes or the next `models`, and the default takes over for new runs and the page's
+  files alike. Once the drive is back, the saved folder is used again within 30 seconds, with no
+  restart.
 
   Cleanup: each run's folder is deleted when the run ends, also when it is canceled or fails, and
   the previews are deleted when the app next starts. A starting app also deletes run folders left by
