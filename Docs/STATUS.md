@@ -6281,6 +6281,102 @@ Whole suite after merging main: 864 pass, exit code 0.
 - On the card, eight of the 12 models inside a full transcription (all 12 ran in the worker on their
   own, piece C) and nine in a Benchmark.
 
+## Measurements: cold start, the 60% bar, Portugal punctuation, Benchmark of 29 models (2026-12-07)
+
+Measurement only; no code changed. The runs used a separate checkout of `main` (545d42e) on its own
+port, with an empty cache and a copy of the owner's settings: Whisper large-v3 in use, Portugal
+punctuation on, Languages I use not set, no Portuguese preference. The card was an RTX 3080 Ti
+(12 GB), with about 1 GB held by other programs (except during the Benchmark, see below).
+
+**Cold start.** This was the first start after a reboot. No WhisperMerger server or Ingest run had
+started since the reboot; only the idle MCP servers were running, and they don't load the speech
+libraries. Windows doesn't record file reads, so it can't be proved that the model files were unread.
+- The server answered after 2.3 s. The speech libraries load at the first run, not at start.
+- First transcription, a 3-minute English clip on Auto-detect: 47.0 s in all. Loading the speech
+  libraries and building and loading large-v3 took about 35 s. Voice detection and the language
+  check took 4.3 s, transcription 3.4 s, and word timing 3.8 s (including loading the English
+  word-timing model).
+- The same clip again with the model still loaded: 7.8 s. After Release GPU (model files still in
+  Windows' memory): 12.0 s.
+- A server restart answered after 1.2 s. Loading the libraries and the model before its first run
+  then took about 16 s, against about 35 s cold. A cold start therefore costs about 19 s once.
+
+**The 60% bar on real recordings.** The bar never came close on either recording.
+- A 10-minute English screen recording on Auto-detect, with the owner's settings: English 100%,
+  39.4 s for the whole file. Spot by spot (large-v3, four spots of 30 s of speech each), English
+  scored 1.000 every time and no other language reached 0.001. `choose_language` keeps English with
+  Languages I use not set, `en`, `en,pt`, `pt,es` and `de,fr,nl`. A run in the app with `pt,es`
+  (English left out) also gave English 100%.
+- A 55-minute public European Portuguese YouTube video (casual speech, some music and Spanish):
+  Portuguese scored 0.994, 0.971, 0.993 and 0.997 by spot, with the first spot holding only 7.6 s of
+  speech after a music opening. The next best was English at 0.020 at most, and the average was
+  Portuguese at 0.989. Every list keeps Portuguese, including lists without it.
+- Not covered: a recording whose best guess falls near 0.6 (mixed languages, mostly music), which
+  is the case the bar is for.
+
+**Portugal punctuation (#23)** on the same 55-minute video. The video's subtitles are YouTube's
+automatic ones, with no punctuation and no manual version, so no transcript here is the truth.
+
+| Run | Time | Words | Sentence ends | Commas | Lines after word timing |
+|---|---|---|---|---|---|
+| CAMÕES alone (setting off) | 105.3 s | 7,644 | 243 | 141 | 244 |
+| CAMÕES + large-v3 punctuation (setting on) | 147.7 s | 7,644 | 908 | 549 | 857 |
+| Whisper large-v3 alone (Portuguese) | 105.6 s | 8,042 | 1,172 | 654 | 1,094 |
+| YouTube automatic subtitles | | 7,811 | 4 | 1 | |
+
+- Words, with `compare_pt.word_errors` (ignoring accents; counting them adds at most 0.2 points):
+  CAMÕES against YouTube 27.0%, large-v3 against YouTube 24.0%, CAMÕES against large-v3 21.8%. The
+  three disagree on a fifth to a quarter of the words: the speech is fast and overlapping, with
+  music under it. YouTube's text is a little closer to large-v3's. Large-v3 writes about 5% more
+  words, and in a sample these were short interjections (toasts, "Parabéns") that CAMÕES left out.
+- The merge keeps CAMÕES's words exactly (0.0% difference) and takes large-v3's marks:
+  `punct_placement` against large-v3 gives 100% for sentence ends and commas on the words they share.
+  CAMÕES alone writes a fifth as many sentence ends as large-v3, with long stretches of no
+  punctuation, though 85% of the ones it writes fall where large-v3 also ends a sentence.
+- Reading: the merge does what it is for. It turns CAMÕES's text into sentences (3.7 times as many
+  sentence ends, and 3.5 times as many lines, so subtitles are cut at sentences) for 40% more time.
+  Whether those marks are right, and whether CAMÕES or large-v3 has the words more right, can't be
+  measured without a hand-punctuated transcript.
+
+**Benchmark of all 29 models.** This was the first Benchmark after a server start, with the default
+tests: the built-in English and European Portuguese sentences, both read by a Windows voice, and no
+recording of the owner's. All 29 models were timed with none skipped and no notes, in **122.4 s**
+(the 2026-12-05 baseline was 75.4 s for the 17 Whisper models, same tests). There were 27 English
+rows (the two CAMÕES models run only for Portugal) and 17 European Portuguese rows (English-only
+models, Granite Speech and Canary 180M Flash left out).
+- English: all 27 had no word errors. Transcription took from 0.10 s (Parakeet Unified English,
+  120 times real time) to 0.78 s (Voxtral Realtime 4B, 15 times); large-v3 took 0.67 s. Loads ran from
+  0.17 s (tiny) to 4.8 s (Phonon-2.5, on the processor). The timed loads add up to 44.6 s and the
+  transcriptions to 15.7 s. The rest of the 122.4 s is untimed set-up: worker starts, warm-ups,
+  first builds and the two voices.
+- European Portuguese: seven had no errors (Parakeet Ultra, Phonon-2.5, Qwen3-ASR 1.7B, Voxtral Mini
+  3B, Voxtral Realtime 4B, CAMÕES, CAMÕES int8). Six were at 2.9%, one word: Cohere Transcribe,
+  large-v3-turbo, small, medium, large-v2 and large-v3 all wrote Brazilian "econômico" for
+  "económico". Canary 1B v2 was at 5.7% (also "Antônio"), Qwen3-ASR 0.6B at 11.4%, base at 14.3%
+  and tiny at 17.1%.
+- Graphics memory: Voxtral Mini 3B used the most (5,726 MB); large-v3 used 4,721 MB.
+- At the start of the run, other programs held about 3.5 GB of the card: an app window had taken
+  2.5 GB after a restart minutes before. That was noticed only after the run. No model was refused
+  for room. The tests are 12-second sentences, so fitting the batch size to free memory hardly comes
+  into it, but the times may be slightly slower than on a quiet card.
+
+**Models page at 700 px wide** (Opera):
+- The Phonon-2.5 credit line wraps onto two lines between words, with no overflow and no sideways
+  scrolling.
+- With Canary 180M Flash in use and Languages I use set to English, Portuguese and Swedish, the
+  Portuguese and Swedish chips are in the warning colour and the note reads "Canary 180M Flash
+  doesn't cover Portuguese or Swedish; recordings in those languages use Whisper large-v3."
+- With "When Auto-detect hears Portuguese" set to "treat as Portugal", the Portuguese chip goes back
+  to normal and the note reads "Canary 180M Flash doesn't cover Swedish; Swedish recordings use
+  Whisper large-v3." Both notes match the run rules.
+- Found, not changed: that dropdown option reads "treat as Portugal (CAMÕES, no punctuation)" even
+  with "Portugal: add punctuation from large-v3" ticked, when Portugal runs do get punctuation.
+
+**Still not checked:**
+- The 60% bar on a real recording whose best guess falls near 0.6.
+- Whether the merged punctuation is right (needs a hand-punctuated reference).
+- The Benchmark on a quiet card.
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.
