@@ -15,3 +15,6 @@ backend/tmp/
 .claude/
 Transcription App/
 stat screenshots/
+
+# Test runs: all their scratch files, removed when a run ends
+.test-tmp/
