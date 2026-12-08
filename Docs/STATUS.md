@@ -6985,6 +6985,28 @@ Whole suite after the change: 903 pass, exit code 0.
   model should be refused, like the models beside Whisper, when the card has less free memory than it needs.
 - A run that answers "download" to the question (a 3.85 GB download, not done on purpose).
 
+## LM Studio beside WhisperMerger: long prompts, a long run, and the text at batch 1 (2026-12-08)
+
+In progress: the card run hasn't started yet.
+
+A measurement only; no code changed. It closes three gaps left by the earlier LM Studio measurement:
+how a long prompt and a longer answer fare, whether a long transcription leaves LM Studio slow for
+longer, and whether a transcript written at batch 1 differs from one written at batch 16.
+
+**Setup.** A separate checkout of `main` (415070e) runs its own server on its own port, with its own
+settings file (large-v3, Portugal model large-v3, Portugal punctuation off, Remove filler words off,
+no Languages I use) and its own cache, emptied before every run. The working folder and the temp
+folder are in an ignored scratch folder inside the checkout, and Hugging Face is offline. Every run
+has the language set to pt-PT and word timing on. The audio is a public European Portuguese video
+(casual speech, music and applause): its first 30 minutes for the long run, and a 9-minute piece
+with dense speech for the batch comparison (16 kHz mono).
+
+LM Studio loads qwen/qwen3.5-9b as a summarising tool would: context length 8,192 and full offload
+to the card. Each request is streamed through LM Studio's OpenAI-compatible chat API: a long prompt
+(about 5,800 tokens of the video's automatic captions, with an instruction to summarise them), up to
+500 tokens out, temperature 0.2, reasoning off. Each prompt starts with a different first line and a
+different stretch of the captions, so no request can reuse the last one's work.
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.
