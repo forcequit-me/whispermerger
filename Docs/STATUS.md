@@ -6852,6 +6852,139 @@ the code before the change. Whole GPU-free suite (graphics card hidden from the 
 - The unplug-while-running case on the real drive itself (done with `subst`, which removes the drive
   letter the same way).
 
+## Card checks left open: engine models at every group size, the Portuguese Benchmark, Ingest's question, music, LM Studio (2026-12-08)
+
+Checking pass on the card; one data fix (Canary-Qwen's memory figure, below). A separate checkout of
+`main` (441b7a1) ran its own server on its own port, with its own settings (a copy of the owner's:
+large-v3 in use, Portugal punctuation on, no Languages I use), its own empty cache, the working folder
+and the temp folder in the checkout's scratch folder, and Hugging Face offline so nothing could
+download. The card was the RTX 3080 Ti (12 GB, x16); other programs held about 1.2 to 3.1 GB. The PC
+wasn't quiet, so times are rough.
+
+**1. Models beside Whisper at group sizes 2 to 8.** Test files of real English speech (VoxPopuli
+pieces joined into blocks of 21 to 28.5 s, the blocks far enough apart that WhisperX's 30 s merge
+can't join two), so each file cuts into exactly N pieces, N = 2 to 8. Each of the 11 card models
+ran each file through `transcribe.transcribe_track` (the path every run takes), English set, word
+timing on, in a fresh worker each time, with the group sizes sent to the worker recorded. 77 runs, all
+finished.
+- Covered: 9 models ran at batch 8 and got single groups of 2, 3, 4, 5, 6, 7 and 8. Voxtral Mini 3B
+  was fitted to batch 4 with about 8.9 GB free, so it got groups of 2, 3, 4 and last groups of 1, 2,
+  3 after a full 4; its last group can't be larger than 4 there. Voxtral Realtime 4B was fitted to
+  batch 1 (batch 4 needs 9.3 GB with word-timing room), so it never sends groups of 2 to 7 on a card
+  with less than that free. Phonon-2.5 always runs one piece at a time.
+- Text complete: every piece came back with text, no engine stopped a piece short, and the word
+  errors per block against VoxPopuli's record had a median of 3.6 to 5.5% per model. One exception, the
+  same at group sizes 6 and 8: Canary 1B v2 wrote the first of the three sentences in one 27 s
+  piece and left out the other two (53% for that block). This comes from the model, not the group size.
+- Word times sane: every word of every run (24,479) had a start and an end, none ended before it
+  started, none fell outside the file or outside its piece, and none went back in time.
+- Graphics memory: the worker's highest reading against the catalogue figures (`gpu_peak_mib`, the
+  2026-12-05 spike). All stayed within the catalogue's highest figure plus the 0.6 GB margin, except
+  **Canary-Qwen 2.5B**: 6,262, 6,404 and 6,502 MiB at 6, 7 and 8 pieces, against 4,726 for batch 8
+  and 5,588 at most. Its need at batch 8 (the highest figure plus the margin, 6.46 GB) was 0.36 GB
+  below the real peak, so on a card with just enough free memory by the old figures it could spill
+  once word timing loaded. Fixed: its batch 8 figure is now 6,502 MiB (`modelstore._GPU_PEAK_MIB`),
+  so it needs about 8.7 GB free for batch 8 and runs at batch 4 from 7.8 GB (before: batch 8 from 7.8 GB). Test: `test_canary_qwen_batch_8_covers_its_peak_in_the_app`,
+  and the batch fitting test now checks both sizes. Cohere Transcribe reached 4,657 MiB at 7 pieces,
+  247 MiB above its catalogue figure, inside the margin.
+
+**2. The European Portuguese Benchmark with models beside Whisper**, through the server's
+`run-benchmark --wait` (the same path as the page and `run_benchmark`): the built-in tests plus a
+3-minute recording of 12 European Portuguese parliament pieces with the official record as its
+text, language pt-PT. Done in about 2.5 minutes, 61 rows, no notes, nothing skipped.
+- The European Portuguese sentence and the recording each ran on 17 models: the 7 Whisper models
+  that aren't English-only, CAMÕES and CAMÕES int8, and the 8 models beside Whisper that list
+  Portuguese. The Benchmark's answer lists the 12 models left out: the English-only Whisper models, Canary 180M Flash,
+  Granite Speech, Canary-Qwen and Parakeet Unified English.
+- European Portuguese sentence, the same as on 2026-12-07 and 2026-12-08: no errors for Parakeet
+  Ultra, Qwen3-ASR 1.7B, Phonon-2.5, Voxtral Mini 3B, Voxtral Realtime 4B, CAMÕES and CAMÕES int8;
+  2.9% (Brazilian "econômico") for Cohere Transcribe and the large Whisper models.
+- The recording: 14.6% for large-v3, then Phonon 16.0%, Voxtral Realtime 16.5%, Cohere and Voxtral
+  Mini 17.3%; CAMÕES 23.6%. The official record is edited and the Benchmark's score writes no numbers
+  out, so these figures are high for all models.
+- The skipped-with-a-note path was seen in check 5, with LM Studio holding memory.
+
+**3. Ingest's question and answer, with Parakeet Ultra in use**, through the CLI with `--json` as
+Ingest calls it, on two Norwegian clips (FLEURS, 37 and 51 s). Norwegian's word-timing model is a
+3.85 GB download, not on disk; no engine model covers Norwegian.
+- Ingest's own calls in order: `add-files` (one track), `list-models` (`my_languages` [],
+  `auto_portuguese` null), `set-my-languages --languages en,pt`, `set-auto-portuguese --variant
+  pt-PT`, then `transcribe <file> --tracks 1 --no-word-timing --wait`: done in about 5 s,
+  "Norwegian 100% (no word timing)", written by large-v3. **No question**: the question is only
+  about the word-timing download, and Ingest always passes `--no-word-timing`, so Ingest's own
+  question handling can't be reached today. Norwegian stays Norwegian: at 100% it is above the 60%
+  bar for a language outside the list.
+- The same clip with word timing on: the run stopped with "This sounds like Norwegian (100% sure).
+  Its word-timing model is a 3.9 GB download that isn't on this computer yet.", `question` with
+  `text`, `language` "no", `confidence`, `size_mb` 3850 and the three choices. `status` meanwhile
+  read `busy` and `gpu_busy` true, with the job "waiting for your answer". `answer <job>
+  language --language en` (Ingest's answer) gave `answered: true` and the job finished; the track
+  says `en` and Parakeet Ultra, with line timings from English word timing. Parakeet Ultra wrote the
+  Norwegian speech as Swedish-like text, which follows from the "language" answer when no engine
+  model covers the language.
+- The other clip answered `skip`: done, "Norwegian 99% (no word timing)", written by large-v3.
+  Answering the finished job again: exit 1, "409: that job isn't waiting for an answer". Nothing was
+  downloaded.
+
+**4. Auto-detect on a long recording with music and sound effects**: the 55-minute public European
+Portuguese video of the 2026-12-07 entry (casual speech, music, applause, some English and Brazilian
+Portuguese), with the owner's settings (large-v3, no Languages I use).
+- Spot by spot (large-v3, the four spots Auto-detect uses): Portuguese 0.994, 0.971, 0.993, 0.999,
+  average 0.989, as on 2026-12-07. The run in the app: "Portuguese 99%", no question. The owner's
+  settings have no language list, so the 60% bar can't apply; with any list tried (en; en,pt; es,pt;
+  de,fr,nl; en,es) Portuguese is kept, since 0.989 is above 60%.
+- Made-up text: YouTube's automatic captions mark 21 stretches of 5 s or more without words (245 s:
+  "[Música]", "[Aplausos]" or no caption). Large-v3 wrote 35 lines inside them. Read against the
+  captions around them, none is invented. They are English speech the captions missed, which
+  large-v3 wrote in Portuguese since the file is Portuguese ("Alexa, cala a boca"), short replies,
+  and a chant the captions write "fifa" (large-v3 "Pifa!", 8 times). The sung stretch at 6:51 gave
+  "E aí E aí E aí", as before. No stock phrases ("legendas", "inscreva-se", "obrigado por assistir").
+- The same file with Parakeet Ultra in use (large-v3 checks the language, Parakeet writes):
+  Portuguese 99%, 1,007 lines. Parakeet writes the English speech in English, and in the sung
+  stretch English lines that look like lyrics; nobody listened, so whether they were sung is open.
+- Found, not changed: a few lines start several seconds before their speech, across music. The first
+  line runs 0.0 to 10.8 s for words said from about 8 s, and "Oi, o que está acontecendo?" 518 to
+  544 s for five words. The same lines start early with large-v3 and Parakeet Ultra, so it comes from
+  the shared voice detection and word timing, not from either text model.
+
+**5. Batch fitting with LM Studio holding memory.** LM Studio (running, nothing loaded) loaded
+qwen/qwen3.5-9b with its default settings: it took about 9.7 GB, not the 6.5 GB of its file, and
+left 1.4 GB free.
+- At 1.4 GB free every model beside Whisper on the graphics card is refused before starting (Phonon-2.5
+  runs on the processor; calculated with
+  `engines.fit_batch`; Parakeet Ultra "needs about 2.8 GB free on the graphics card, 1.4 GB is free").
+- large-v3, English, 2-minute file: it loaded anyway at **batch size 1** ("[gpu] large-v3: batch size
+  1 (not 16) to fit the free GPU memory; close other GPU apps for full speed") and finished in about
+  12 s. A Whisper model is never refused: it runs at batch 1 at least. After it, the card read about
+  5.8 GB free with LM Studio's model still listed as loaded: Windows had moved part of LM Studio's
+  memory out of the card. How that slows LM Studio was not checked.
+- Then Parakeet Ultra and Canary 1B v2 finished (3-piece file). Cohere Transcribe and Voxtral Mini 3B
+  were refused cleanly, nothing started: "Cohere Transcribe needs about 6.5 GB free on the graphics
+  card, 5.8 GB is free; close other programs using it" (exit 1 from `transcribe --wait`).
+- A Benchmark with the built-in tests in this state: done, 35 rows; five models beside Whisper were
+  skipped, each with a note ("Qwen3-ASR 1.7B wasn't timed: … needs about 6.0 GB free …, 5.8 GB is
+  free …") and in `skipped`; every Whisper model ran at a smaller batch (large-v3 and large-v2 at 1,
+  turbo 4, medium 5); every timed English row had no word errors.
+- `lms unload qwen/qwen3.5-9b`: the card went back to 1,167 MiB used (1,256 before the load).
+
+**README fix.** The **Cache** bullet under "Graphics memory" said a European Portuguese track is
+cached under CAMÕES. It now says the Portugal model (large-v3 or CAMÕES), and that Auto-detect with
+large-v3 as the Portugal model saves a European Portuguese track under a key of its own, as
+`transcribe_track` does since the Portugal model setting. No other README sentence still said CAMÕES
+writes European Portuguese by default.
+
+Whole suite after the change: 903 pass, exit code 0.
+
+**Still not checked:**
+- Voxtral Realtime 4B at batch 4 or 8, and Voxtral Mini 3B at batch 8 (groups of 5 to 7): both need
+  more free memory than this card had with the desktop programs of the day.
+- Whether the early line starts across music (check 4) need fixing, and how often they happen.
+- Listening to the sung stretch and the caption-less stretches of the 55-minute video (no sound in
+  these runs).
+- How LM Studio behaves after Windows moves its memory out for a Whisper model; and whether a Whisper
+  model should be refused, like the models beside Whisper, when the card has less free memory than it needs.
+- A run that answers "download" to the question (a 3.85 GB download, not done on purpose).
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.

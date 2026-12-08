@@ -583,8 +583,11 @@ follows.
   track's check. Cancel ends the worker only when the track being canceled was using it; a run
   canceled while it waits for its turn or between tracks leaves it loaded.
 - **Cache:** a result is cached under the model in use and its pinned revision. A track set to
-  European Portuguese is cached under CAMÕES, not the model in use. A reused result still records the
-  model that wrote its text, so a track written by large-v3 still says so.
+  European Portuguese is cached under the Portugal model (Whisper large-v3 or CAMÕES), not the model
+  in use. When Auto-detect treats Portuguese as Portugal's and large-v3 is the Portugal model, a track
+  that turns out European Portuguese is saved under a key of its own: a CAMÕES result saved earlier is
+  never reused for it, and is still there when CAMÕES is chosen again. A reused result still records
+  the model that wrote its text, so a track written by large-v3 still says so.
 
 ### Benchmark
 
