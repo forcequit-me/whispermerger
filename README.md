@@ -622,7 +622,9 @@ follows.
 - **Cooperative matrix 2 off:** the worker turns off the engine's use of NVIDIA's cooperative matrix 2
   (`GGML_VK_DISABLE_COOPMAT2=1`). With it on, a worker took 0.2 to 4.6 GB more graphics memory after a
   few calls and kept it until it ended, for seven of the 11 models past what the app checks is free
-  at some batch sizes; with it off, every model stayed within that. Cards and drivers without the
+  at some batch sizes; with it off, every model stayed within that. Turning it off costs about 1% of a
+  whole transcription on a quiet PC, and Cohere Transcribe is about 13% slower (one card, batch 8).
+  Cards and drivers without the
   feature (AMD, Intel) aren't affected. To turn it back on, set `GGML_VK_DISABLE_COOPMAT2=0` in the
   environment the server starts from (a Windows user environment variable, which reaches programs
   opened after it is set, or `set GGML_VK_DISABLE_COOPMAT2=0` in a Command Prompt before `Startup.bat`
