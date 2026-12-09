@@ -24,7 +24,7 @@ from .merge import MergeOptions
 from .models import MergedOutput
 from .pipeline import FIRST_PASS, WAITING, WORD_TIMING, PreparedSource, run_merge_pipeline, run_per_file_pipeline
 from .jobs import WAITING_ANSWER, canceled_message, fmt_duration
-from .transcribe import asking, cache_tally, holding_gpu_turn, reused_since
+from .transcribe import asking, cache_tally, card_warnings, holding_gpu_turn, reused_since
 
 TranscribeFn = Callable[[str], dict]
 
@@ -133,6 +133,11 @@ class BatchStatus:
     paused_total: float = 0.0                     # total wall time spent paused (excluded from elapsed)
     pause_started: float = 0.0                    # start of the current pause, 0 when running
     on_pause: Optional[Callable[[], None]] = field(default=None, repr=False)  # frees the GPU on park
+    # Runs once when a run of the batch ends (not between its files), before it reads ended: frees the
+    # card for another program (routes.api.release_after_run). An error in it never fails the batch.
+    on_end: Optional[Callable[["BatchStatus"], None]] = field(default=None, repr=False)
+    gpu_warning: Optional[str] = None             # other programs hold so much of the card that this run is squeezed
+    gpu_released_at_end: bool = False             # the run unloaded its models when it ended, for those programs
     # Project indices requested for re-run while the worker is busy — the worker drains these
     # when it frees up (one GPU, so re-runs queue instead of starting a competing thread).
     rerun_pending: list[int] = field(default_factory=list)
@@ -917,34 +922,50 @@ class BatchRegistry:
     def run(self, batch: BatchStatus, work: Callable[[], None]) -> None:
         """Run `work` on a background thread, then keep draining any re-runs requested while it
         ran (so a single worker, single GPU, processes everything in sequence)."""
+        def end() -> None:
+            if batch.on_end:
+                try:
+                    batch.on_end(batch)
+                except Exception:
+                    traceback.print_exc()
+
         def _target() -> None:
             # The batch clock is this run's (a retry or restart is a new run): not the earlier
-            # run's end, nor its paused time.
+            # run's end, nor its paused time. So is what it found on the card.
             batch.started_at = time.time()
             batch.finished_at = batch.paused_total = batch.pause_started = 0.0
+            batch.gpu_warning, batch.gpu_released_at_end = None, False
             batch.status = Status.RUNNING
             try:
-                work()
-                while True:
-                    spec = self._specs.get(batch.id)
-                    with batch.lock:
-                        pending = [] if (spec is None or batch.cancelled) else batch.rerun_pending
-                        if batch.cancelled:
-                            for i in batch.rerun_pending:
-                                _cancel_queued(batch.projects[i])
-                        batch.rerun_pending = []
-                        if not pending:
-                            # Finalize under the lock so a re-run request can't slip in after we've
-                            # decided to stop (it would see RUNNING, enqueue, and never get drained).
-                            batch.finished_at = time.time()
-                            batch.status = Status.CANCELED if _ended_canceled(batch) else Status.DONE
-                            return
-                    self._run_indices(batch, spec, pending)
+                with card_warnings(lambda w: setattr(batch, "gpu_warning", w)):
+                    self._drain(batch, work, end)
             finally:
                 if batch.status is Status.RUNNING:   # safety net if work() raised unexpectedly
+                    end()
                     batch.finished_at = time.time()
                     batch.status = Status.CANCELED if _ended_canceled(batch) else Status.DONE
         threading.Thread(target=_target, daemon=True).start()
+
+    def _drain(self, batch: BatchStatus, work: Callable[[], None], end: Callable[[], None]) -> None:
+        """`work`, then every re-run asked for meanwhile; then the batch ends (`end` first)."""
+        work()
+        while True:
+            spec = self._specs.get(batch.id)
+            with batch.lock:
+                pending = [] if (spec is None or batch.cancelled) else batch.rerun_pending
+                if batch.cancelled:
+                    for i in batch.rerun_pending:
+                        _cancel_queued(batch.projects[i])
+                batch.rerun_pending = []
+                if not pending:
+                    # Finalize under the lock so a re-run request can't slip in after we've
+                    # decided to stop (it would see RUNNING, enqueue, and never get drained).
+                    # A retry asked meanwhile waits for the card to be freed (about a second).
+                    end()
+                    batch.finished_at = time.time()
+                    batch.status = Status.CANCELED if _ended_canceled(batch) else Status.DONE
+                    return
+            self._run_indices(batch, spec, pending)
 
     def retry(self, batch_id: str, indices: list[int]) -> bool:
         """Re-run the given project indices, reusing the same BatchStatus so the UI keeps polling

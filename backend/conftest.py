@@ -124,6 +124,14 @@ def _own_settings(tmp_path_factory, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_card_size(monkeypatch):
+    """No test reads the real card's size, so no test gets a busy-card warning by the machine it runs
+    on (transcribe.busy_card_warning gives none when the size is unknown); a test that wants one sets it."""
+    from app import transcribe
+    monkeypatch.setattr(transcribe, "_card_total_gb", lambda: None)
+
+
+@pytest.fixture(autouse=True)
 def _no_real_speech_model(monkeypatch):
     """No test loads a real speech model: not Whisper's or a word-timing model (whisperx.load_model,
     load_align_model; a test that needs one puts its own stand-in over this) and not one beside Whisper in a real engine (transcribe.cpp

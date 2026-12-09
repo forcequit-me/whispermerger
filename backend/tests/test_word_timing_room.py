@@ -111,10 +111,10 @@ def test_engine_fit_without_word_timing_room():
     # Parakeet Ultra needs 1.53 GB at batch 1, 1.95 at 4, 2.53 at 8
     assert engines.fit_batch("parakeet-ultra", 3.0, reserve_gb=0) == 8
     assert engines.fit_batch("parakeet-ultra", 3.0) == 1
-    with pytest.raises(EngineMemoryError, match=r"needs about 2\.8 GB free on the graphics card, 2\.0 GB is free"):
+    with pytest.raises(EngineMemoryError, match=r"needs about 2\.83 GB free on the graphics card, 2\.00 GB is free"):
         engines.fit_batch("parakeet-ultra", 2.0)
     assert engines.fit_batch("parakeet-ultra", 2.0, reserve_gb=0) == 4
-    with pytest.raises(EngineMemoryError, match=r"needs about 1\.5 GB free on the graphics card, 1\.0 GB is free"):
+    with pytest.raises(EngineMemoryError, match=r"needs about 1\.53 GB free on the graphics card, 1\.00 GB is free"):
         engines.fit_batch("parakeet-ultra", 1.0, reserve_gb=0)
 
 
@@ -149,8 +149,8 @@ def test_engine_worker_refused_when_word_timing_comes_on_and_the_room_isnt_there
     try:
         plain = engines.load_model("parakeet-ultra", str(model_file), engine=STANDIN, reserve_gb=0)
         assert plain.batch == 4
-        with pytest.raises(EngineMemoryError, match=r"^Parakeet Ultra needs about 2\.8 GB free on the graphics "
-                                                    r"card, 2\.0 GB is free; close other programs using it$"):
+        with pytest.raises(EngineMemoryError, match=r"^Parakeet Ultra needs about 2\.83 GB free on the graphics "
+                                                    r"card, 2\.00 GB is free; close other programs using it$"):
             engines.load_model("parakeet-ultra", str(model_file), engine=STANDIN, reserve_gb=1.3)
         assert _gone(plain.pid) and engines.loaded() is None
     finally:
@@ -175,9 +175,9 @@ def test_track_without_word_timing_keeps_no_room_beside_the_engine_model(rig, tm
 
 def test_refusal_names_the_memory_that_run_needs(rig, tmp_path, monkeypatch):
     monkeypatch.setattr(engines, "_card_free_gb", lambda: 1.0)
-    with pytest.raises(EngineMemoryError, match=r"needs about 1\.5 GB free on the graphics card, 1\.0 GB is free"):
+    with pytest.raises(EngineMemoryError, match=r"needs about 1\.53 GB free on the graphics card, 1\.00 GB is free"):
         _track(tmp_path, language="en", word_timing=False)
-    with pytest.raises(EngineMemoryError, match=r"needs about 2\.8 GB free on the graphics card, 1\.0 GB is free"):
+    with pytest.raises(EngineMemoryError, match=r"needs about 2\.83 GB free on the graphics card, 1\.00 GB is free"):
         _track(tmp_path, language="en")
     monkeypatch.setattr(engines, "_card_free_gb", lambda: 2.0)
     assert _track(tmp_path, language="en", word_timing=False)["word_timing"] is False   # fits without the room
