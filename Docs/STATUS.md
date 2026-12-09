@@ -6985,10 +6985,110 @@ Whole suite after the change: 903 pass, exit code 0.
   model should be refused, like the models beside Whisper, when the card has less free memory than it needs.
 - A run that answers "download" to the question (a 3.85 GB download, not done on purpose).
 
+## LM Studio and a Whisper model on the same card: how much each slows down (2026-12-08)
+
+A measurement only; no code changed. It follows check 5 of the entry above: with an LM Studio model
+loaded, a Whisper model is never refused. It runs at a smaller batch size, and Windows moves part of
+LM Studio's memory off the card. This measures how much that slows LM Studio during the run and
+after it, whether LM Studio's speed comes back without reloading the model, and how much slower the
+transcription is.
+
+**Setup.** A separate checkout of `main` (415070e) ran its own server on its own port. It had its
+own settings (large-v3, Portugal punctuation off, no Languages I use) and its own cache, emptied
+before every run. The working folder and the temp folder were in the checkout's ignored scratch
+folder, and Hugging Face was offline. Every run had the language set to pt-PT, so no language
+check ran, and the Portugal model was large-v3. The audio was an 8-minute piece of a public European
+Portuguese talk (16 kHz mono). The card was an RTX 3080 Ti (12 GB, x16, driver 621.47), on a quiet
+PC; other programs held about 0.6 GB.
+
+LM Studio loaded qwen/qwen3.5-9b with its default settings (context 100,096, 4 parallel, as
+`lms ps` lists them): 9.7 GB on the card. LM Studio's speed came from one streamed request through
+its OpenAI-compatible chat API: the same 300-token prompt with a different first line each time, so
+no request could reuse the last one's work, temperature 0, and 128 tokens out (every request gave
+all 128). Tokens per second here means the tokens after the first, divided by the time after the
+first. The card's memory (`nvidia-smi`) and each process's memory on the card and in shared memory
+(Windows' GPU Process Memory counters) were recorded every 2 s. The card was in use for 11 minutes.
+
+Phases, in order:
+- (A) LM Studio alone.
+- (B) A transcription while LM Studio answered requests back to back, with word timing on and
+  then off. The second B ran after the first C.
+- (C) After each B: `release-gpu`, then a request every 25 s (every 20 s after the second B).
+- Two transcriptions with the model loaded but idle in LM Studio, then 3 requests.
+- (D) The model unloaded and loaded again in LM Studio, then 5 requests.
+
+**LM Studio:**
+
+| When | Requests | Tokens/s: median (range) | First token: median (worst) |
+|---|---|---|---|
+| A: alone | 5 | 116.7 (115.6 to 116.8) | 0.14 s (0.23 s) |
+| B: transcription with word timing | 28 | 41.9 (23.7 to 46.1) | 0.23 s (3.1 s) |
+| Just after it, WhisperMerger idle with its models still loaded | 1 | 43.9 | 0.20 s |
+| C: after `release-gpu`, at 0, 25, 50, 75, 100 and 125 s | 6 | 97.5, 109.5, 114.2, 115.5, 116.4, 116.1 | 0.49 s on the first, then 0.13 to 0.15 s |
+| B: transcription without word timing | 18 | 35.7 (26.8 to 53.8) | 0.23 s (1.85 s) |
+| Just after it, models still loaded | 1 | 45.6 | 0.30 s |
+| C: after `release-gpu`, at 0, 20 and 40 s | 3 | 97.1, 104.7, 109.1 | 0.41 s on the first, then 0.16 to 0.17 s |
+| After the two idle-LM transcriptions, before `release-gpu` | 1 | 100.4 | 2.45 s |
+| Right after `release-gpu` | 3 | 108.8 to 110.5 | 0.47 s on the first, then 0.16 to 0.17 s |
+| D: after unloading and reloading the model | 5 | 116.5 (116.1 to 116.7) | 0.13 s (0.19 s) |
+
+A whole answer took 1.2 s alone and a median of 4.6 s during a transcription.
+
+**WhisperMerger** (job time; the GPU was released and the cache emptied before each run):
+
+| LM Studio | Word timing | Batch size | Time | Against alone |
+|---|---|---|---|---|
+| No model loaded | on | 16 | 19.7 s (30.6 s as the server's first run, reading the models from disk) | 1× |
+| No model loaded | off | 16 | 9.2 s | 1× |
+| Model loaded, idle | on | 1 | 45.1 s | 2.3× |
+| Model loaded, idle, after the run above | off | 6 | 12.3 s | 1.3× |
+| Model loaded, answering requests | on | 1 | 124.6 s | 6.3× |
+| Model loaded, answering requests | off | 1 | 81.8 s | 8.9× |
+
+**Memory on the card:**
+- Alone, LM Studio's engine process (`llama-server`) held 9.7 GB on the card.
+- During each B the card was full (11.8 to 12.0 of 12.3 GB in use). The engine's share moved
+  between 5.7 and 9.5 GB, and WhisperMerger's between 2.1 and 6.0 GB, plus up to 1.4 GB in shared
+  memory. Windows moved memory back and forth as the two programs took turns.
+- LM Studio's shared-memory counter stayed under 0.5 GB the whole time, so memory moved out of the
+  card doesn't show there; it shows as the drop in its dedicated figure.
+- During the first idle-LM transcription, the engine went down to 3.9 GB on the card, so the next
+  transcription found 7.5 GB free and got batch 6. LM Studio's next request brought it back to
+  9.6 GB, with a first token after 2.45 s.
+
+**What the numbers mean:**
+- **During a transcription** LM Studio runs at about a third of its speed (median 36 to 42 tokens/s
+  against 117), and an answer takes about 4 times as long. Part of this is the two programs sharing
+  the card's processing. The rest is memory: with WhisperMerger idle but its models still loaded,
+  LM Studio still ran at 44 to 46 tokens/s.
+- **After the transcription**, LM Studio stays at that speed as long as WhisperMerger keeps its
+  models on the card. An idle server does, until `release-gpu`, **Use** on another model, a Benchmark
+  or Shutdown (Pause frees the card only while a run is in progress).
+- **Once WhisperMerger unloads its models** (about 0.3 GB stays with the server until it stops), LM Studio's speed comes back by itself, with no reload:
+  97 tokens/s on the first request, 109 to 114 within 25 to 50 s, and 116 (as alone) by 75 to 100 s.
+  Reloading the model gives the same 116.5 at once.
+- **WhisperMerger** is 2.3 times slower with word timing when LM Studio only holds its model (batch
+  1). Without word timing it is 1.3 times slower, but only because the run before it had pushed LM
+  Studio's memory out. When LM Studio is answering at the same time, WhisperMerger is 6 to 9 times
+  slower. The batch size depends on how much of LM Studio's memory Windows has already moved out, so
+  the same file can get batch 1 or batch 6.
+- Nothing failed or ran out of memory on either side.
+
+**Still not checked:**
+- Long answers and long prompts in LM Studio. Here the prompt was 300 tokens, so the first-token
+  times mostly show waiting for the card, not prompt reading under memory pressure.
+- How long LM Studio stays slow after a long transcription or a batch (here 1.5 to 2 minutes). Each
+  recovery was measured once or twice, and LM Studio was never left idle for long before the release.
+- Other LM Studio models, context lengths and settings, other cards, other drivers, and the NVIDIA
+  setting that lets the card spill into system memory (left at its default).
+- Whether the batch-1 transcripts differ in text from the batch-16 ones.
+- Whether a Whisper model should be refused while LM Studio holds the card, like the models beside
+  Whisper. That is a decision for the owner, not something to measure.
+
 ## LM Studio beside WhisperMerger: long prompts, a long run, and the text at batch 1 (2026-12-08)
 
-A measurement only; no code changed. It closes three gaps left by the earlier LM Studio measurement
-(on its own branch, not merged yet): how a long prompt and a longer answer fare, whether a long
+A measurement only; no code changed. It closes three gaps left by the LM Studio measurement in
+the entry above: how a long prompt and a longer answer fare, whether a long
 transcription leaves LM Studio slow for longer, and whether a transcript written at batch 1 differs
 from one written at full batch.
 
@@ -7117,6 +7217,7 @@ words and batch 1 by 21.17%.
   piece, compared once at each batch size.
 - Whether WhisperMerger should wait while LM Studio is answering, or refuse a Whisper model when the
   card has too little free memory. That is a decision for the owner, not something to measure.
+
 
 ## Not started / deferred
 
