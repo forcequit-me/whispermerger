@@ -7301,8 +7301,9 @@ read 4 times a second from Windows' counters (the spill watch's), the whole card
   the same worker.
 
 **On the card with the Portuguese word-timing model** (1,262 MB, on disk; nothing downloaded): the
-same setup, other programs holding about 1.07 GB, one 655-second track of European Portuguese
-parliament speech (39 pieces).
+same setup, other programs holding about 1.07 GB, 39 short recordings of European Portuguese
+parliament speech joined into one 655-second track with 2-second gaps (the app cut it into 25
+pieces of speech).
 - **large-v3, European Portuguese, 1.5 GB held:** without word timing, batch 13 (10 with the room),
   done in 20 s; the card peaked at 10,691 MiB. Word timing on, the same loaded model: "loading again
   with room for word timing (batch size 13 was fitted without it)", the load took about 3.3 s, then
