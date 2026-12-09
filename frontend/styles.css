@@ -231,6 +231,10 @@ dialog.confirm-box .confirm-text { margin: 0 0 16px; white-space: pre-line; }
 .progress-compact .progress-line + .err-beside { margin-top: 6px; }   /* a refused Pause or Cancel */
 .progress-compact.finished .progress-line { display: none; }
 .progress-compact.finished .progress-msg { margin-top: 0; color: var(--ok); }
+/* Another program holding much of the graphics card: in the warning colour under the run's progress,
+   and, once the run has ended, that the card was handed back, in the muted colour. */
+.gpu-note { margin-top: 6px; font-size: 12px; color: var(--overlap); }
+.gpu-note .freed { color: var(--muted); }
 #bench-progress { margin-top: 8px; padding-top: 0; border-top: none; }
 #bench-status.done { color: var(--ok); }
 .progress-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 12px; }
