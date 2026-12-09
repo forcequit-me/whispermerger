@@ -99,17 +99,44 @@ def _gpu_runs(state) -> list[dict]:
                    for b in state.batches.all() if b.status in (Status.QUEUED, Status.RUNNING)]
 
 
+def _in_progress(state) -> list:
+    """The jobs and batches _gpu_runs lists, as objects."""
+    return ([j for j in state.jobs.all() if j.status in (JobStatus.PENDING, JobStatus.RUNNING)]
+            + [b for b in state.batches.all() if b.status in (Status.QUEUED, Status.RUNNING)])
+
+
 @router.get("/gpu")
 def gpu(request: Request) -> dict:
     """Whether the GPU is in use (any run in _gpu_runs), the models on it, and the GPU memory this
     server process holds (MB, None if unknown). Also the model downloads queued or running, which
     use no GPU, and `busy`: whether anything at all is in progress that stopping the server would
-    cut off (a run or a download). Answers at once: it waits for nothing."""
-    runs = _gpu_runs(request.app.state)
+    cut off (a run or a download). `gpu_warning`: the busy-card warning of a run in progress
+    (transcribe.busy_card_warning), else None. Answers at once: it waits for nothing."""
+    state = request.app.state
+    runs = _gpu_runs(state)
     downloading = [{"model": d.id, "state": d.status, "progress": d.describe()}
                    for d in list(modelstore.downloads.downloads.values()) if d.active]
+    warning = next((r.gpu_warning for r in _in_progress(state) if r.gpu_warning), None)
     return {"busy": bool(runs or downloading), "gpu_busy": bool(runs), "busy_with": runs,
-            "downloading": downloading, "models_on_gpu": models_on_gpu(), "gpu_memory_mb": gpu_memory_mb()}
+            "downloading": downloading, "models_on_gpu": models_on_gpu(), "gpu_memory_mb": gpu_memory_mb(),
+            "gpu_warning": warning}
+
+
+def release_after_run(state, run) -> None:
+    """A transcription, Label Track run or batch ending (`run`, a Job or a BatchStatus, still reading
+    running) after it found the card busy (its gpu_warning) hands the card back, as release-gpu does:
+    another program holding that much of it, such as LM Studio with a large context, stays slow while
+    this server keeps its models there (2026-12-08). Not on a card that had room: its models stay
+    loaded for the next run, as before. Not while another run is in progress (release-gpu refuses
+    then too): that run's own end decides. Sets run.gpu_released_at_end when a model was unloaded;
+    a pause or a question has unloaded them already, and then nothing is said."""
+    if not run.gpu_warning or any(r is not run for r in _in_progress(state)):
+        return
+    loaded = release_models()
+    if loaded and any(loaded.values()):
+        run.gpu_released_at_end = True
+        print(f"[gpu] the run ended with the card busy: unloaded the "
+              f"{' and '.join(k.replace('_', '-') for k, on in loaded.items() if on)} model(s)", flush=True)
 
 
 @router.post("/gpu/release")
@@ -193,6 +220,8 @@ class ProgressResponse(BaseModel):
     reused: bool = False                     # done, and every track came from the cache
     language: str = ""                       # done: what Auto-detect chose, e.g. "English 97%"
     question: dict | None = None             # the job waits for the user to answer this (POST /answer)
+    gpu_warning: str | None = None           # other programs hold so much of the card that the run is squeezed
+    gpu_released_at_end: bool = False        # the run unloaded its models when it ended, for those programs
 
 
 class AnswerIn(BaseModel):
@@ -313,6 +342,8 @@ class BatchStatusOut(BaseModel):
     paused: bool = False                      # pause requested
     gpu_freed: bool = False                   # the GPU has actually been released (worker parked)
     question: dict | None = None              # the batch waits for the user to answer this (POST .../answer)
+    gpu_warning: str | None = None            # other programs hold so much of the card that the run is squeezed
+    gpu_released_at_end: bool = False         # the run unloaded its models when it ended, for those programs
     projects: list[ProjectStatusOut]
 
 
@@ -724,7 +755,8 @@ def diarize(request: Request, body: DiarizeRequest) -> JobCreated:
                 raise JobCancelled(canceled_message(len(done), len(speaker_regions), unit="speaker"))
             raise
 
-    request.app.state.jobs.run(job, work, on_pause=unload_models)
+    state = request.app.state
+    state.jobs.run(job, work, on_pause=unload_models, on_end=partial(release_after_run, state))
     return JobCreated(job_id=job.id)
 
 
@@ -781,7 +813,8 @@ def transcribe(request: Request, body: TranscribeRequest) -> JobCreated:
                     1 for p in prepared for t in p.input.tracks if t.selected)))
             raise
 
-    request.app.state.jobs.run(job, work, on_pause=unload_models)
+    state = request.app.state
+    state.jobs.run(job, work, on_pause=unload_models, on_end=partial(release_after_run, state))
     return JobCreated(job_id=job.id)
 
 
@@ -797,7 +830,8 @@ def progress(request: Request, job_id: str) -> ProgressResponse:
                             # an ended run isn't pausing any more, whatever was asked before it ended
                             paused=job.paused and job.status in (JobStatus.PENDING, JobStatus.RUNNING),
                             gpu_freed=job.gpu_freed, reused=job.reused,
-                            language=job.language, question=job.question)
+                            language=job.language, question=job.question,
+                            gpu_warning=job.gpu_warning, gpu_released_at_end=job.gpu_released_at_end)
 
 
 @router.get("/result/{job_id}", response_model=MergedOutput)
@@ -1010,6 +1044,7 @@ def start_batch(request: Request, body: BatchRequest) -> BatchCreated:
     options = body.options.to_options()
     batch = request.app.state.batches.create(projects)
     batch.on_pause = unload_models               # free the GPU when the worker parks on a pause
+    batch.on_end = partial(release_after_run, request.app.state)   # and when it ends with the card busy
 
     request.app.state.batches.set_spec(batch.id, _RunSpec(
         projects=projects, transcribe_fn=transcribe_fn,
@@ -1025,6 +1060,7 @@ def _batch_out(batch) -> BatchStatusOut:
         id=batch.id, status=batch.status.value, progress=batch.progress, elapsed=batch.elapsed,
         paused=batch.paused and batch.status in (Status.QUEUED, Status.RUNNING),   # not once it has ended
         gpu_freed=batch.gpu_freed, question=batch.question,
+        gpu_warning=batch.gpu_warning, gpu_released_at_end=batch.gpu_released_at_end,
         projects=[ProjectStatusOut(name=p.name, status=p.status.value, progress=p.progress,
                                    message=p.message, weight=p.weight, sources=p.sources,
                                    duration=p.duration,

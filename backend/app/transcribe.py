@@ -49,8 +49,11 @@ COMPUTE_TYPE = "float16"
 DEVICE = "cuda"
 # Transcription batch size (WhisperX batched inference). Higher = more GPU throughput per pass,
 # at the cost of VRAM. 16 is safe on 12 GB / large-v3 fp16; bump (24, 32) and validate no OOM on
-# a real run. Not part of cache_key — output is identical regardless, so changing it never busts
-# the cache.
+# a real run. Not part of cache_key, so changing it never busts the cache. The text is nearly but
+# not always the same at every batch size: on a 9-minute European Portuguese piece, batch 1 left out
+# 2 of 1,593 words and split one sentence in two against batch 15, while two batch-15 runs matched
+# exactly (2026-12-08). A track cached at a small batch (another program holding the card) keeps
+# that text until Clear cache.
 BATCH_SIZE = int(os.environ.get("WHISPERMERGER_BATCH_SIZE", "16"))
 # The batch size actually used is BATCH_SIZE or less: whatever fits the VRAM left once the model is
 # loaded (#37). Measured on a 3080 Ti, 2026-11-09: on top of the loaded model a batch needs at most
@@ -91,12 +94,81 @@ def _card_free_gb() -> Optional[float]:
     return (total - used) * 2**20 / 1e9
 
 
-def _fit_batch(cap: int, word_timing: bool = True) -> int:
-    """The largest batch up to `cap` that fits the free VRAM now (with the speech model loaded),
-    keeping room for one word-timing model when `word_timing` is on."""
+@lru_cache(maxsize=1)
+def _card_total_gb() -> Optional[float]:
+    """The graphics card's whole memory in GB, from nvidia-smi (as _card_free_gb); None where it
+    can't be read. Read once: it never changes."""
     try:
         import torch
-        free_gb = _card_free_gb()
+        uuid = torch.cuda.get_device_properties(torch.cuda.current_device()).uuid
+        out = subprocess.run(["nvidia-smi", f"--id=GPU-{uuid}", "--query-gpu=memory.total",
+                              "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=10,
+                             creationflags=NO_WINDOW, check=True).stdout
+        return float(out.strip()) * 2**20 / 1e9
+    except Exception:
+        return None
+
+
+# Another program holding much of the card (LM Studio with a model loaded, a game) gets a warning at
+# the start of a run, and the card back when the run ends (see busy_card_warning). Measured with LM
+# Studio on a 12 GB card (2026-12-08): a run then drops to batch 1, both programs are several times
+# slower while it runs (LM Studio at about a third of its speed, or nearly stalled; WhisperMerger 6 to
+# 9 times slower), and with LM Studio's large default context it stays at a third of its speed until
+# WhisperMerger lets go of the card.
+BUSY_CARD_WARNING = ("another program is using so much of the graphics card that this run and that "
+                     "program will both be much slower")
+# What other programs hold that counts as the desktop's, never as another program squeezing the run:
+# 0.3 to 1.07 GB on a quiet PC in the card checks of 2026-12-08.
+OTHERS_ALLOWANCE_GB = 1.0
+
+
+def busy_card_warning(free_gb: Optional[float], batch: int, fit: Callable[[float], int]) -> Optional[str]:
+    """The warning for a run whose batch other programs squeezed, or None. Other programs' memory is
+    the card's used memory less this server's own (the engine worker never runs while a model is
+    fitted). It warns when that memory, beyond OTHERS_ALLOWANCE_GB, cuts the batch to half or less of
+    what `fit(free GB)` would give without it: a model beside Whisper at 4 or 1 instead of 8, large-v3
+    at 7 or less instead of 15. None when the card's size, its free memory or this server's memory
+    can't be read."""
+    total, own = _card_total_gb(), _own_gpu_mb()
+    if free_gb is None or total is None or own is None:
+        return None
+    others = total - free_gb - own * 2**20 / 1e9
+    if others <= OTHERS_ALLOWANCE_GB or batch * 2 > fit(free_gb + others - OTHERS_ALLOWANCE_GB):
+        return None
+    return f"{BUSY_CARD_WARNING} (other programs hold {others:.1f} of {total:.1f} GB)"
+
+
+# A run hears of the card it found through this thread's callback (card_warnings): each track that
+# uses a model reports that model's warning, or None.
+_card = threading.local()
+
+
+@contextmanager
+def card_warnings(fn: Optional[Callable[[Optional[str]], None]]):
+    """Send this thread's busy-card reports (report_card) to `fn` while inside."""
+    prev = getattr(_card, "fn", None)
+    _card.fn = fn
+    try:
+        yield
+    finally:
+        _card.fn = prev
+
+
+def report_card(warning: Optional[str]) -> None:
+    """Tell the run on this thread whether the model a track uses found the card busy."""
+    fn = getattr(_card, "fn", None)
+    if fn:
+        fn(warning)
+
+
+def _fit_batch(cap: int, word_timing: bool = True, free_gb: Optional[float] = None) -> int:
+    """The largest batch up to `cap` that fits the free VRAM now (with the speech model loaded),
+    keeping room for one word-timing model when `word_timing` is on. `free_gb`: the card's free
+    memory to fit to (default: read it now)."""
+    try:
+        import torch
+        if free_gb is None:
+            free_gb = _card_free_gb()
         if free_gb is None:
             free_gb = torch.cuda.mem_get_info()[0] / 1e9 - TORCH_READING_EXTRA_GB
         # a word-timing model already loaded is torch memory, already out of free_gb
@@ -305,7 +377,9 @@ def _load_whisper(model_name: str, compute_type: str, device: str, word_timing: 
     loaded: a batch's next project, Label Track, another job) then loads the model again, since
     CTranslate2 keeps the memory of the bigger batch it ran, and the new load fits the batch with the
     room kept. Not when the room changes nothing (the same batch either way). A model fitted with the
-    room keeps it for a track without word timing: the word-timing model is on the card by then."""
+    room keeps it for a track without word timing: the word-timing model is on the card by then.
+    The first track also decides whether other programs squeezed that batch (busy_card_warning); every
+    track reports the answer to its run (report_card)."""
     pipe = _load_model(model_name, compute_type, device)
     if not hasattr(pipe, "words_batch"):         # a stand-in in tests
         return pipe
@@ -315,11 +389,16 @@ def _load_whisper(model_name: str, compute_type: str, device: str, word_timing: 
             pipe.fit_batch = pipe.plain_batch
             print(f"[gpu] {model_name}: batch size {pipe.fit_batch} without word timing (no room kept for "
                   "a word-timing model)", flush=True)
+        pipe.card_warning = busy_card_warning(_card_free_gb(), pipe.fit_batch,
+                                              lambda free: _fit_batch(BATCH_SIZE, word_timing, free_gb=free))
+        if pipe.card_warning:
+            print(f"[gpu] {model_name}: batch size {pipe.fit_batch}: {pipe.card_warning}", flush=True)
     elif word_timing and pipe.fit_batch > pipe.words_batch:
         print(f"[gpu] {model_name}: loading again with room for word timing (batch size {pipe.fit_batch} "
               f"was fitted without it)", flush=True)
         _drop_whisper()
         return _load_whisper(model_name, compute_type, device, word_timing)
+    report_card(getattr(pipe, "card_warning", None))
     return pipe
 
 
@@ -680,12 +759,15 @@ def _engine_text(key: str, audio, language: str, device: str, word_timing: bool 
     the language checker included, is unloaded before the worker starts, so the two never share
     the card. The batch keeps room for the word-timing model only when `word_timing` is on (a
     worker fitted without it starts again when that room would change its batch, see
-    engines.load_model)."""
+    engines.load_model). The track is cut into pieces before the worker is fitted: voice detection
+    loads on the first cut and keeps its working memory (about 0.39 GB in all on a 12 GB card,
+    2026-12-09), so the fit's reading of the free memory leaves that out, on the first track too."""
     from . import engines
     _drop_whisper()
     modelstore.ensure(modelstore.speech_entry(key))   # downloads visibly if missing
-    model = engines.load_model(key, reserve_gb=_align_reserve_gb(word_timing))
     pieces = _cut_pieces(audio, device)
+    model = engines.load_model(key, reserve_gb=_align_reserve_gb(word_timing))
+    report_card(model.card_warning)
     result = model.transcribe(pieces, language, progress=getattr(_chunk, "fn", None))
     if result.get("engine_errors"):
         print(f"[engine] {key}: {len(result['engine_errors'])} piece(s) cut short, their text kept as far "

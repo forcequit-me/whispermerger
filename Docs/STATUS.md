@@ -7386,6 +7386,129 @@ than 30 s; nothing else on the card unless said):
   after it (about 0.39 GB on this card), a gap from before this change. And the refusal can read
   "needs about 2.8 GB free …, 2.8 GB is free", since both numbers are rounded.
 
+## Warning when another program holds the graphics card; the card freed after such a run (2026-12-09)
+
+This follows the two LM Studio measurements and the word-timing room entry of 2026-12-08. With another
+program holding most of the card, a Whisper run still starts, drops to a small batch (down to 1),
+and both programs are several times slower while it runs. Afterwards WhisperMerger kept its models on
+the card until `release-gpu`, which has no button in the app, and LM Studio with its default context
+stayed at about a third of its speed until then. The owner decided five changes.
+
+**1. The warning.** The trigger: other programs' memory (the card's used memory, from nvidia-smi,
+less the server's own, from Windows' counter) cuts the batch to half or less of what the card would
+give without it. The first 1.0 GB of other programs' memory counts as the desktop's (0.3 to 1.07 GB
+on a quiet PC in the 2026-12-08 checks) and never warns.
+- Why half, not "smaller than the cap": on a free 12 GB card, large-v3 with word timing already fits
+  15, not 16, so "smaller than the cap" would warn with nothing else running. And the warning says
+  both programs will be much slower: against batch 16, batch 8 took about 22% longer and batch 4 about
+  77% (2026-11-09), and batch 1 took 2.4 times as long as batch 15 (57.6 s against 23.6 s,
+  2026-12-08), before the two programs even compete. With large-v3 and word timing on a 12 GB card it
+  warns at batch 7 or less (other programs holding about 4 GB or more); a model beside Whisper warns
+  at batch 4 or 1 instead of 8. LM Studio holding a model (6.7 to 9.7 GB) gives batch 1 and the warning.
+- The check runs when a model is fitted: Whisper on the first track after a load, a model beside
+  Whisper when its worker starts (`transcribe.busy_card_warning`). Every track that uses the model
+  reports it to its run, so a run keeps the latest answer, and a run whose model was loaded earlier
+  still gets it. It is said at the start of each track, not before the run starts: the batch is only
+  known once the model is on the card. A run that comes all from the cache loads nothing and says
+  nothing. No warning when the card's size, its free memory or the server's memory can't be read.
+- Text: "another program is using so much of the graphics card that this run and that program will
+  both be much slower (other programs hold 7.7 of 12.9 GB)". "Most" became "so much … that",
+  since the trigger can fire with other programs holding a third of the card.
+- Where: under the progress line of Transcribe & Merge, Label Track and Batch, in the warning colour
+  (`.gpu-note`); the server log (`[gpu]` or `[engine]` with the batch size); and the CLI and MCP.
+
+**2. The card freed when such a run ends.** A transcription, a Label Track run or a batch that has
+the warning when it ends unloads its models as `release-gpu` does (`routes.api.release_after_run`),
+before it reads done, canceled or failed, so whoever sees it ended also sees what was freed.
+- Done, canceled and failed alike: a canceled run is often one stopped for being slow, and the other
+  program wants its memory back either way. Paused: a pause frees the card already, and a resume
+  loads and fits the models again. A run paused or waiting for an answer that is then canceled has
+  nothing loaded, so nothing is said.
+- A batch frees it once, when its last project ends (also after a retry run), never between files.
+- Not when another run is in progress, queued or paused (as `release-gpu`, which refuses then): that
+  run's own end decides. Not for the Benchmark (it unloads every model itself). Not on a card with
+  room, where the models stay loaded as before.
+- The page adds, in the muted colour: "WhisperMerger unloaded its models when the run ended, to give
+  the card back."
+
+**3. Voice detection in the first fit beside Whisper.** The track is now cut into pieces before the
+worker is fitted (`transcribe._engine_text`), rather than adding a size for voice detection: the fit
+then reads the real free memory, whatever voice detection holds on that card (14 MiB of weights and
+about 400 MiB of PyTorch's working memory on the 3080 Ti, kept for the next tracks). The Benchmark
+still loads it after the worker starts, since its load times include that and stay comparable with
+the History.
+
+**4. The refusal's numbers.** Two decimals, the need rounded up and the free memory rounded down, so
+a need above the free memory never reads the same: "needs about 2.83 GB …, 2.81 GB is free" where it
+read "2.8 GB, 2.8 GB". After the spill watch ends a worker, the need is what the worker reached on
+the card and in system memory together, plus the same 0.6 GB margin and the word-timing room (never
+less than the measured need at one piece). The free memory is still read 1 s after the worker has
+ended. Both leave the worker out, so the message can no longer name more free memory than needed:
+the 2026-12-09 case that read "needs about 2.8 GB …, 3.3 GB is free" would now read about 6.28 GB
+needed, 3.30 GB free.
+
+**5. The batch-size comment** in `transcribe.py` no longer says the transcript is identical at every
+batch size: it gives the 2 of 1,593 words and the split sentence at batch 1. Batch size stays out
+of the cache key; the README says so, and that a track cached at a small batch keeps that text until
+Clear cache.
+
+**Command line and MCP.** Ingest's fields keep their meaning and values: `status` (`running`,
+`gpu_busy`, `busy`, `busy_with`, `downloading`), `transcribe … --no-word-timing --wait` (`job_id`,
+`question`), `get-progress` (`status`, `error`, `message`), `answer`, `release-gpu`, `shutdown`,
+`my_languages` and `auto_portuguese`. Added:
+- `status`: `gpu_warning`, always there while the server runs: a run in progress's warning text, or
+  `null`.
+- `get-progress` and `get-batch`: `gpu_warning` (text) and `gpu_released_at_end` (`true`), each only
+  when there is something to say. `transcribe --wait` and `--out` return them too when the run is
+  done; `transcribe --wait` and `run-batch --wait` print `warning: …` once on stderr.
+- The HTTP answers (`/api/progress`, `/api/batch`) always carry both, `null` and `false` on a card
+  with room.
+- Behaviour Ingest sees: with LM Studio loaded, `transcribe --no-word-timing --wait` now ends with
+  WhisperMerger's models unloaded, so LM Studio gets the card back without a `release-gpu` call (one
+  still works: it says nothing was loaded). The next run loads them again (a few seconds). The
+  refusal for a model beside Whisper reads two decimals. Without word timing the trigger is less
+  likely to fire: no word-timing room is kept, so large-v3 at 4.1 GB free gets 9 against 16 and
+  doesn't warn, where with word timing it gets 5 against 15 and does.
+
+**Tests** (`tests/test_busy_card.py`, 28, no card): the trigger with the card's size or the server's
+memory unknown, the desktop's 1 GB, and the half rule; a Whisper load with LM Studio holding the card
+and on a free one, and the warning following the batch the run uses (word timing off then on); a
+model beside Whisper at batch 1, 4 and 8; a track reporting its warning, or none; voice detection
+cut before the worker starts; a job keeping the latest warning and freeing before it reads ended,
+canceled and failed too, and a failing hook never failing the job; a batch freeing once at its end
+and a retry starting clean; the free leaving a card with room alone, waiting for another run, and
+saying nothing when nothing was loaded; `transcribe --wait`, `get-progress`, `run-batch --wait`,
+`get-batch`, Label Track and `status` with the new fields, and nothing added on a card with room;
+the Benchmark never freeing through the hook; the refusal's two decimals and the spill message.
+Seven older tests expect the two-decimal text or the spill's new need. `conftest.py` now gives every
+test an unknown card size, so no test warns because of the machine it runs on. Whole suite: 947
+tests, exit code 0.
+
+**The page** was checked in Chrome on a server of its own, with the note filled in by hand (no run,
+the card being in use): the warning in the warning colour under the progress line on Transcribe &
+Merge and Batch, the freed sentence in grey after it once the run has ended, no errors in the page.
+
+**On the card** (RTX 3080 Ti, 12 GB, driver 621.47; untimed, with the desktop, a browser, a remote
+desktop program and NVIDIA Broadcast open: about 1.5 GB in use before). A server of its own on its
+own port, with its own settings and cache (emptied before each run), Hugging Face offline. One
+3-minute English recording made with a Windows voice, written straight to a file, language set to
+English, word timing on, large-v3. The CLI's `transcribe --wait --json`, with `status` read every 2 s.
+- **LM Studio holding the card:** `lms load qwen/qwen3.5-9b` with its default settings (context
+  100,096, 4 parallel: 6.55 GB), the card at 11,261 of 12,288 MiB. large-v3 got batch 1. The CLI printed
+  "warning: another program is using so much of the graphics card that this run and that program will
+  both be much slower (other programs hold 8.2 of 12.9 GB)" at the start of the track, and `status`
+  gave the same `gpu_warning` from the moment the model loaded to the end of the run. Done in 31 s,
+  with `gpu_warning` and `gpu_released_at_end: true` in the answer. The server log said "the run ended
+  with the card busy: unloaded the speech and word-timing model(s)". Right after, `status` showed no
+  model loaded and 342 MB held by the server, and the card was at 6,769 MiB: LM Studio's model and the
+  desktop.
+- **The same run after LM Studio unloaded its model** (card at 1,408 MiB): no warning, done in 11 s,
+  no new field in the answer, and both models still loaded afterwards (4,656 MB), as before this
+  change. `release-gpu` then unloaded them (342 MB left).
+- Not on the card: a model beside Whisper, Label Track, a batch, and the page during a real run (all
+  covered by the tests and the hand-filled page check above). LM Studio's speed during and after the
+  runs wasn't measured here.
+
 ## Engine models after many calls: graphics memory per call (2026-12-09)
 
 All 11 models beside Whisper that run on the graphics card take more graphics memory after a few

@@ -738,6 +738,7 @@ async function runTranscribe() {
 // speakerCount: how many speakers the run transcribes, for the finished line.
 function poll(jobId, btn, speakerCount) {
   let fails = 0;
+  window.showGpuNote($("#label-gpu"), {});            // a new run: nothing found on the card yet
   // Pause/Cancel mirror the Transcribe tab (app.js pollJob); both act at the next speaker boundary.
   const cancelBtn = $("#label-cancel"), pauseBtn = $("#label-pause");
   let paused = false;                                  // last-known server pause state
@@ -791,6 +792,7 @@ function poll(jobId, btn, speakerCount) {
     const msg = (p.paused && !p.gpu_freed) ? "Pausing… (finishing the current speaker)" : window.labelPercents(window.capFirst(p.message || p.status));
     setLabelBar(p.progress, msg + (p.elapsed ? " · " + window.fmtElapsed(p.elapsed) : ""));
     window.showQuestion($("#label-progress-msg"), p.question, `/api/answer/${jobId}`);
+    window.showGpuNote($("#label-gpu"), p);
     if (p.status === "done") {
       try {
         const rr = await window.fetchTO(`/api/result/${jobId}`);

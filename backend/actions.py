@@ -233,11 +233,28 @@ def _paused(p: dict, step: str) -> str:
     return "GPU released" if p["gpu_freed"] else f"pausing: {step} finishes first"
 
 
+def _card(p: dict) -> dict:
+    """A run's busy-card fields, as get_progress and get_batch give them: only when there is something
+    to say, so a run on a card with room answers as before."""
+    out = {"gpu_warning": p["gpu_warning"]} if p.get("gpu_warning") else {}
+    if p.get("gpu_released_at_end"):
+        out["gpu_released_at_end"] = True
+    return out
+
+
+def _say_warning(p: dict, said: list) -> None:
+    """Say the run's busy-card warning on the terminal once, when it first appears."""
+    if p.get("gpu_warning") and p["gpu_warning"] not in said:
+        said.append(p["gpu_warning"])
+        _say(f"warning: {p['gpu_warning']}")
+
+
 def _wait_job(job_id: str) -> dict:
     """Follow a job until it's done, or until it stops to ask something (then p["question"] is set)."""
-    last = None
+    last, said = None, []
     while True:
         p = _request("GET", f"/api/progress/{job_id}")
+        _say_warning(p, said)
         msg = f"{round(p['progress'] * 100)}% · {p['message']}"
         if msg != last and p["message"]:
             _say(msg)
@@ -561,7 +578,8 @@ def transcribe(paths: list[str], names: Optional[list[str]] = None, tracks: Opti
     a track with a language given skips the check. A track in a language that model doesn't cover
     (with an English-only model, any language but English) is written by large-v3. A missing
     large-v3 is downloaded first (about 3 GB): the run waits for the download, shown in get_progress. A European Portuguese (pt-PT) track is
-    written by the Portugal model (set_pt_model: large-v3 by default, or CAMÕES) and cached under it, whatever model is in use."""
+    written by the Portugal model (set_pt_model: large-v3 by default, or CAMÕES) and cached under it, whatever model is in use.
+    Waiting also returns "gpu_warning" and "gpu_released_at_end" when there are, as get_progress does."""
     options = _merge_options(locals())
     items = _with_audio(_register(paths))
     bleed = _bleed_pairs(bleed_from)
@@ -577,6 +595,7 @@ def transcribe(paths: list[str], names: Optional[list[str]] = None, tracks: Opti
         result.update(status="done", elapsed=round(p["elapsed"], 1))
         if p.get("language"):
             result["language"] = p["language"]
+        result.update(_card(p))
         if out:
             merged, name = _merged(job_id)
             result["files"] = _write(merged, out, name, formats, {})
@@ -594,12 +613,18 @@ def get_progress(job_id: str) -> dict:
     With a model beside Whisper in use, a track's stage names the model writing it, or the model
     used in its place, e.g. "Cohere Transcribe doesn't cover Swedish: using Whisper large-v3".
     A canceled job that had finished some of its tracks says how many, e.g. "canceled · 1 of 2
-    tracks transcribed, kept for a retry": nothing is written, but running it again reuses them."""
+    tracks transcribed, kept for a retry": nothing is written, but running it again reuses them.
+    When another program holds so much of the graphics card that the run gets half its batch size or
+    less, "gpu_warning" says so: both will be much slower. A run that had it and ended (done, canceled
+    or failed) with no other run in progress unloads its models, as release_gpu does, and then has
+    "gpu_released_at_end": true (not when a pause had unloaded them already). Neither appears on a
+    card with room."""
     p = _api("GET", f"/api/progress/{job_id}")
     out = {"status": p["status"], "percent": round(p["progress"] * 100), "message": p["message"],
            "elapsed": round(p["elapsed"], 1), "error": p["error"]}
     if p.get("language"):
         out["language"] = p["language"]
+    out.update(_card(p))
     if p["paused"]:
         out["paused"] = _paused(p, "the track being transcribed (Label Track: the speaker, Benchmark: the model)")
     if p.get("question"):
@@ -1089,9 +1114,10 @@ def run_batch(paths: list[str], out: Optional[str] = None, per_file: bool = True
     batch_id = _start("/api/batch", body, timeout=120)["batch_id"]
     if not wait:
         return {"batch_id": batch_id, "files": files}
-    last = None
+    last, said = None, []
     while True:
         b = get_batch(batch_id)
+        _say_warning(b, said)
         msg = f"{b['percent']}% · {b['done']}/{b['files']} files"
         if msg != last:
             _say(msg)
@@ -1116,7 +1142,9 @@ def get_batch(batch_id: str) -> dict:
     projects failed: count those in "failed". When the result has "question", the batch has stopped
     to ask about the file named in it and stays put until you call answer. An item with "canceling"
     was canceled and hasn't stopped yet: the track in progress stops at its next chunk, or at the end
-    of its word timing, and an audio extraction at once (an item not started yet reads "canceled" at once)."""
+    of its word timing, and an audio extraction at once (an item not started yet reads "canceled" at once).
+    "gpu_warning" and "gpu_released_at_end" are the batch's, as in get_progress; the models are unloaded
+    when the whole batch ends, never between its files."""
     b = _api("GET", f"/api/batch/{batch_id}")
     files, total, done, failed, canceled = [], 0, 0, 0, 0
     for n, p in enumerate(b["projects"], 1):
@@ -1132,7 +1160,7 @@ def get_batch(batch_id: str) -> dict:
         failed += each * sum(f["status"] == "error" for f in rows)
         canceled += each * sum(f["status"] == "canceled" for f in rows)
     out = {"batch_id": batch_id, "status": b["status"], "percent": round(b["progress"] * 100), "files": total,
-           "done": done, "failed": failed, "canceled": canceled, "items": files}
+           "done": done, "failed": failed, "canceled": canceled, "items": files, **_card(b)}
     if b["paused"]:
         out["paused"] = _paused(b, "the track being transcribed")
     if b.get("question"):
@@ -1493,8 +1521,10 @@ def status() -> dict:
     models are loaded (speech is also true while a model beside Whisper is loaded in its worker
     process, which stays loaded while idle after a run, as a Whisper model does; see use_model);
     gpu_memory_mb is the GPU memory the server holds (its models, working memory and CUDA context,
-    plus that worker's while it is loaded; not the whole card), or null when it can't be read. A
-    server that doesn't answer that within 2 seconds gives running and url alone."""
+    plus that worker's while it is loaded; not the whole card), or null when it can't be read.
+    gpu_warning is the warning of a run in progress that found another program holding so much of the
+    card that the run is squeezed (see get_progress), else null. A server that doesn't answer that
+    within 2 seconds gives running and url alone."""
     out = {"running": _up(), "url": BASE}
     if out["running"]:
         try:

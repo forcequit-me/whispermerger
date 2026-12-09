@@ -270,7 +270,7 @@ def test_a_model_refused_for_memory_is_said_and_the_run_goes_on(rig, monkeypatch
     msg = engines.memory_message("cohere-transcribe", 1.0)
     assert info["notes"] == [f"Cohere Transcribe wasn't timed: {msg}"]
     assert info["skipped"] == [{"model": "speech:cohere-transcribe", "error": msg}]
-    assert "needs about" in msg and "1.0 GB is free" in msg
+    assert "needs about" in msg and "1.00 GB is free" in msg
 
 
 def test_a_whisper_model_out_of_memory_is_said_the_same_way(rig, monkeypatch, fake):  # noqa: F811
