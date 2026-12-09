@@ -297,6 +297,33 @@ memory: they drop to a smaller batch, down to 1, and load even when that doesn't
 is too full shows as a slow run or an out-of-memory error. The models beside Whisper are refused instead, with "needs about X GB
 free" (see **Graphics memory** under Speech models beside Whisper).
 
+Batch size isn't part of the cache key. The text is nearly the same at every batch size, but not
+always: on a 9-minute test piece, batch 1 left out 2 of 1,593 words and split one sentence in two,
+while two runs at batch 15 matched exactly. A track transcribed at a small batch, because another
+program held the card, comes back as that text from the cache until **Clear cache**.
+
+**Another program holding the card.** When other programs hold so much of the graphics card that a
+run gets half its batch size or less, the run warns: "another program is using so much of the
+graphics card that this run and that program will both be much slower (other programs hold 7.7 of
+12.9 GB)". Measured with LM Studio holding a model on a 12 GB card, the run then dropped to batch 1
+and both programs were several times slower while it ran. Other programs' memory is the card's used
+memory less WhisperMerger's own. The first 1 GB of it counts as the desktop's and never warns. The
+warning shows under the progress of **Transcribe & Merge**, **Batch** and **Label Track**, in the
+warning colour, and in `get-progress`, `get-batch`, `transcribe --wait`, `run-batch --wait` and `status` (see the CLI
+section). When such a run ends (done, canceled or failed), WhisperMerger unloads its models as
+`release-gpu` does, so the other program gets the card back: with LM Studio's default context, LM
+Studio otherwise stayed at about a third of its speed until the card was freed. A batch does this
+once at its end, never between its files. It doesn't happen when another run is in progress, after a
+Benchmark (which doesn't warn, and unloads its models anyway), or on a card with room, where the models stay loaded
+for the next run as before. The page then adds "WhisperMerger unloaded its models when the run
+ended, to give the card back." The next run loads the models again by itself. A program that starts
+using the card after a model has loaded isn't seen until that model loads again, and a model left
+loaded by a warned run (another run was in progress) keeps its warning until it loads again, even
+after the other program has let go of the card. The warning shows when a track's model is fitted,
+not when you press Start. A track from the cache loads nothing, so a run that comes all from the
+cache neither warns nor frees the card. A run keeps its latest track's answer: a later track whose
+model found room clears the warning, and the models then stay loaded when the run ends.
+
 **Where the time actually goes:** prefetch only hides extraction when reading the source is *faster*
 than transcribing it. Pulling audio out of an 80–100 GB video means ffmpeg streams ~the whole file,
 so if your source files live on a slow medium — an external HDD, a network share / NAS — reading them
@@ -576,14 +603,22 @@ follows.
 - **Batch size:** before the worker starts, the app picks the largest batch (8, 4 or 1 pieces at a
   time) whose need fits the card's free memory, keeping room for the word-timing model (about
   1.3 GB) only when the run has word timing on (the Benchmark always keeps it); when the free memory
-  can't be read, it uses 8. When even one piece at
+  can't be read, it uses 8. Each track is cut into pieces by voice detection before that, so the free
+  memory the app reads already leaves out what voice detection holds (about 0.39 GB on a 12 GB card),
+  on the first track too. The Benchmark still loads voice detection after the worker starts. When even one piece at
   a time doesn't fit, nothing starts and the run stops with "<model> needs about X GB free on the
   graphics card, Y GB is free; close other programs using it". X includes the word-timing room only
-  for a run with word timing on. A worker started for a run without word timing starts again, with
+  for a run with word timing on. Both numbers have two decimals, X rounded up and Y rounded down, so
+  a refusal never reads the same number twice (for example "needs about 2.83 GB …, 2.81 GB is free").
+  When the worker's batch is half or less of what the card would give without other programs, the
+  run warns (see **Another program holding the card** above). A worker started for a run without word timing starts again, with
   that room, before a track with word timing on uses it, when the room would change its batch, or stops
   the run with that message when the room doesn't fit. The engine gives no error when it runs
   out of graphics memory, only a much slower run, so while the worker runs, the app watches its
-  "shared" memory; past 500 MiB it ends the worker and stops the run with the same message.
+  "shared" memory; past 500 MiB it ends the worker and stops the run with the same message. There X is
+  what the worker reached on the card and in system memory together, plus the same margin and room,
+  and Y is the free memory 1 s after the worker has ended. Both leave the worker out, so Y never
+  reads more than X.
 - **Never beside a Whisper model:** the worker never shares the card with any Whisper model (CAMÕES,
   or large-v3 for the check or the text). The worker is ended before one loads, and the Whisper model
   is unloaded before the worker starts again.
@@ -680,7 +715,7 @@ whispermerger set-filler-words en --add ah --remove hmm   :: change one language
 whispermerger set-working-folder --path D:\wm-work      :: where the app keeps its working files (a full path; models shows it); no --path = .app-tmp
 whispermerger transcript <job id> --raw                 :: the stored text, filler words included; edit-lines and export take --raw too
 whispermerger status                                    :: is the server up, and is its GPU in use (never starts it)
-whispermerger release-gpu                               :: an idle server unloads its models for another program; they load again at the next run
+whispermerger release-gpu                               :: an idle server unloads its models for another program; they load again at the next run (a run that found the card busy does this itself when it ends)
 whispermerger --help                                    :: every command; --json (before or after it) for machine-readable output
 ```
 
@@ -812,7 +847,8 @@ waiting for an answer; `busy_with` lists each one's kind, id and state, the kind
 `models_on_gpu` (`speech`, `word_timing`: loaded or not; `speech` is also true while a model run by
 another engine is loaded) and `gpu_memory_mb`, the GPU memory the server process itself holds
 (models, working memory and its CUDA context), plus what that engine's worker process holds while it
-runs (not the whole card; `null` when Windows can't tell). A server that doesn't answer that within 2 seconds gives
+runs (not the whole card; `null` when Windows can't tell). `gpu_warning` is the busy-card warning of
+a run in progress (see **Another program holding the card**), else `null`. A server that doesn't answer that within 2 seconds gives
 `running` and `url` alone. `release-gpu` unloads the models of an idle server and hands their
 memory back (and ends the worker process of a model run by another engine); the server stays up and the next run loads them again by itself, about 4 seconds
 more on a 12 GB card with large-v3 and English word timing. About 0.3 GB stays with the server
@@ -820,6 +856,11 @@ until it stops (`shutdown` frees everything). It is refused while anything is in
 what is in the way (`a batch is paused; nothing was released: cancel it or let it finish first`),
 says so when no model was loaded, and with the server down says there is nothing to release.
 A model download doesn't stand in its way and carries on.
+`get-progress` and `get-batch` add two fields only when they have something to say, so a run on a
+card with room answers as before: `gpu_warning` (the warning text) and `gpu_released_at_end: true`
+(the run unloaded its models when it ended, as `release-gpu` does). `transcribe --wait` (or `--out`)
+returns them too when the run is done, as `run-batch --wait` does, and `transcribe --wait` and `run-batch --wait` print the
+warning once on the terminal as `warning: …`. None of the other fields changes.
 `shutdown` (like the page's Shutdown button) stops the server taking requests at once: from its
 answer on, `status` says it isn't running and anything else sent to it is refused with
 `503: the server is shutting down`, so nothing is accepted and then lost. The next command starts

@@ -2004,8 +2004,20 @@ async function runPipeline() {
   pollJob(job_id, runBtn);
 }
 
+// The run's gpu_warning (another program holds so much of the graphics card that the run is squeezed)
+// and gpu_released_at_end (the run unloaded its models when it ended), under the run's progress.
+const CARD_FREED = "WhisperMerger unloaded its models when the run ended, to give the card back.";
+function showGpuNote(box, p) {
+  box.replaceChildren();
+  if (p.gpu_warning) box.append(el("span", { textContent: `${capFirst(p.gpu_warning)}.` }));
+  if (p.gpu_released_at_end) box.append(el("span", { className: "freed", textContent: (p.gpu_warning ? " " : "") + CARD_FREED }));
+  box.hidden = !box.childNodes.length;
+}
+window.showGpuNote = showGpuNote;
+
 function pollJob(jobId, runBtn) {
   let fails = 0;
+  showGpuNote($("#progress-gpu"), {});                 // a new run: nothing found on the card yet
   const cancelBtn = $("#cancel-job");
   // A refused Pause, Resume or Cancel: on a line under the bar and its buttons (no room beside them).
   const controlErr = (msg) => showError($("#progress-wrap .progress-line"), msg, "div");
@@ -2065,6 +2077,7 @@ function pollJob(jobId, runBtn) {
     setProgress(p.progress, `${msg}${p.elapsed ? " · " + fmtElapsed(p.elapsed) : ""}`, false,
       ended ? "ended" : p.paused && p.gpu_freed ? "paused" : "run");
     showQuestion($("#progress-msg"), p.question, `/api/answer/${jobId}`);
+    showGpuNote($("#progress-gpu"), p);
     if (p.status === "done") {
       refreshCacheStats();
       try {
@@ -3017,6 +3030,7 @@ function renderBatchStatus(b, id, btn) {
   const pct = Math.round((b.progress || 0) * 100);
   $("#batch-bar").style.width = pct + "%";
   $("#batch-pct").textContent = pct + "%";
+  showGpuNote($("#batch-gpu"), b);
 
   const ended = b.status === "done" || b.status === "canceled";
   batchParked = !!(b.paused && b.gpu_freed && !ended);
