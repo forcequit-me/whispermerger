@@ -32,10 +32,17 @@ def test_card_engine_turns_it_off_before_finding_the_device(fake_tc, monkeypatch
     assert fake_tc["value"] == "1"
 
 
-def test_a_value_set_outside_is_kept(fake_tc, monkeypatch):
+def test_zero_set_outside_turns_it_back_on(fake_tc, monkeypatch):
+    # ggml turns the feature off for any value of the variable, 0 too: the worker removes a 0
     monkeypatch.setenv(VAR, "0")
     engine_worker.TranscribeCpp()
-    assert fake_tc["value"] == "0"
+    assert fake_tc["value"] is None
+
+
+def test_another_value_set_outside_is_kept(fake_tc, monkeypatch):
+    monkeypatch.setenv(VAR, "yes")
+    engine_worker.TranscribeCpp()
+    assert fake_tc["value"] == "yes"
 
 
 def test_phonon_leaves_it_unset(monkeypatch, tmp_path):

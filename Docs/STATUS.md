@@ -7521,7 +7521,8 @@ the engine's Vulkan back-end (ggml) using NVIDIA's cooperative matrix 2 extensio
 off (`GGML_VK_DISABLE_COOPMAT2=1` in the worker's environment), none of the four runs tried that way
 stepped up. A second card run tried the switch on all 11 models at batch 1, 4 and 8: every model then
 stays within the app's need, the same calls take about 5% longer, and 32 of 504 pieces come out with
-slightly different text (73 of 13,918 words). No code changed.
+slightly different text (73 of 13,918 words). The worker now turns the feature off, and a third card
+run found word error rates within 0.12 points with and without it (the end of this entry).
 
 **How it was measured.** The app's own worker (`engines.EngineModel`, so `app.engine_worker` as the
 app starts it) was driven directly, with no server, on an RTX 3080 Ti (12 GB, driver 621.47) with
@@ -7765,16 +7766,91 @@ of the run without the switch, and the same calls with it.
   driver extension. On a card or driver without it, nothing changes. Whisper and the word-timing model
   run on CUDA in the server, not in this worker, so they aren't affected either way.
 
+**The change: the card engine's worker turns cooperative matrix 2 off** (2026-12-09).
+`engine_worker.TranscribeCpp.__init__` sets `GGML_VK_DISABLE_COOPMAT2=1` with `os.environ.setdefault`
+before `import transcribe_cpp`, so it is in place before the Vulkan device is set up. Only the
+transcribe.cpp worker runs this; Phonon's worker doesn't get it.
+- **Turning it back on:** ggml turns the feature off for any value of the variable, 0 too. On the card,
+  Canary 1B v2 at batch 8 with `GGML_VK_DISABLE_COOPMAT2=0` set stayed at about 1,750 MiB, like the
+  switch at 1, while the worker as `main` had it went to 3,285 MiB at call 4. So the worker removes a 0
+  set outside before the engine starts, which turns the feature back on. On the card, the same run with
+  0 set then went to 3,571 MiB at call 4. Any other value set outside is kept. The README says
+  how to set it (**Graphics memory** under Speech models beside Whisper).
+- Tests (`tests/test_coopmat2_switch.py`, 4, no card; stand-in `transcribe_cpp` and `fermion`
+  modules): the variable is 1 when the card engine looks up the device, a 0 set outside is removed, any
+  other value is kept, and Phonon's worker leaves it unset. The first fails without the change. Whole
+  suite: 951 tests, exit code 0.
+
+**Accuracy with and without the switch** (2026-12-09, a third card run of about 15 minutes, Ingest
+off the card, the PC not kept quiet, so no timing claims). Each model ran twice, each time in a fresh
+worker at batch 8: once as changed (the switch set), once with the variable removed before the engine
+loaded (as `main` had it; its memory peaks, such as 5,796 against 2,205 MiB for Canary 1B v2, confirm
+the feature was on). Each model ran only on the languages the app lists for it:
+- The public test sets with reference transcripts: English parliament speech, a meeting and read
+  sentences (three sets, 258 pieces, about 29 minutes); Spanish, French and German parliament speech
+  (177 pieces, about 29 minutes); Italian read sentences (24 pieces, about 5 minutes); and two
+  European Portuguese sets, parliament speech and interviews (206 pieces, about 19 minutes). Their
+  pieces are 30 s or less and were sent as they are, eight at a time, with the set's language.
+- Three European Portuguese talks with human-made subtitles (40 minutes in all), cut into the app's
+  pieces by its own voice detection (104 pieces), for Parakeet Ultra, Canary 1B v2, Cohere
+  Transcribe and both Qwen3-ASR models. A talk is scored as a whole: all its pieces' text against the
+  whole reference.
+- Scoring: the language round's normaliser, the same for both runs (lower case, punctuation removed,
+  hesitation sounds such as "uh" and "um" removed). It doesn't write numbers out, so the table also
+  gives the word error rate over the short pieces where neither the reference nor either run wrote a
+  digit, which takes number writing out of the comparison.
+- Not run: Voxtral Mini 3B and Voxtral Realtime 4B. The run stops before a model once 760 s of card
+  time are used, and the nine models before them took 858 s.
+
+| Model | Sets | Words | Error rate with the switch | Without | No-digit pieces, with | Without | Pieces with other text | Short pieces with fewer / more errors with the switch | Verdict |
+|---|---|---|---|---|---|---|---|---|---|
+| Parakeet Unified English 0.6B | English | 4,578 | 6.23% | 6.23% | 6.02% | 6.02% | 1 of 258 | 0 / 0 | the same |
+| Canary 180M Flash | English, Spanish, French, German | 8,915 | 10.36% | 10.24% | 9.97% | 9.83% | 3 of 435 | 1 / 2 | the same but for one empty piece |
+| Parakeet Ultra | all six | 17,647 | 11.19% | 11.17% | 12.34% | 12.34% | 8 of 769 | 1 / 1 | the same |
+| Canary-Qwen 2.5B | English | 4,578 | 6.36% | 6.25% | 6.11% | 5.99% | 10 of 258 | 3 / 6 | slightly worse |
+| Canary 1B v2 | all six | 17,647 | 12.46% | 12.44% | 13.62% | 13.59% | 14 of 769 | 1 / 4 | the same |
+| Qwen3-ASR 0.6B | all six | 17,647 | 16.94% | 16.85% | 16.68% | 16.61% | 72 of 769 | 13 / 18 | slightly worse |
+| Qwen3-ASR 1.7B | all six | 17,647 | 13.20% | 13.08% | 13.79% | 13.66% | 51 of 769 | 9 / 16 | slightly worse |
+| Cohere Transcribe | all six | 17,647 | 10.29% | 10.29% | 11.15% | 11.14% | 10 of 769 | 2 / 2 | the same |
+| Granite Speech 4.1 2B | English, Spanish, French, German | 8,915 | 6.71% | 6.76% | 6.37% | 6.41% | 16 of 435 | 6 / 8 | the same, slightly better in French |
+
+"All six" is English, Spanish, French, German, Italian and Portuguese, the talks included.
+
+**What it means.**
+- Per model the switch moves the error rate by 0.12 points at most, either way (Granite 0.05 better,
+  Qwen3-ASR 1.7B 0.12 worse), and the no-digit figures move the same way. Over all nine models it adds
+  54 errors in 115,221 words (0.05 points).
+- Where a short piece's text changes, the switch's text has more errors a little more often: 57
+  pieces against 36, most of them from the two Qwen3-ASR models (34 against 22). For any one set the
+  largest change is 0.93 points (Granite, French, better with the switch); the others stay within
+  0.65 points.
+- Most changed words are small (without the switch, then with it): "They are" and "They're",
+  "lançámos" and "lançamos", "characterization" and "characterisation", "can" and "could", "Sacks"
+  and "Sachs". A few pieces change more, either way:
+  - Worse with the switch: Canary 180M Flash left a meeting piece empty ("You know, it's not, it's not
+    the end of the world."); Qwen3-ASR 0.6B wrote "polítec" followed by an end-of-text token and an
+    English sentence about human rights into a Portuguese parliament piece; Granite wrote "No es una
+    pregunta" in place of "La propuesta" in a Spanish piece.
+  - Better with the switch: in two French parliament pieces Granite wrote words the speaker didn't
+    say either way, and the switch's text had 8 and 4 fewer errors; Qwen3-ASR 1.7B wrote
+    "arrendamento" where it had "alugamento".
+- So the switch leaves accuracy the same for six of the nine models, and slightly worse for both
+  Qwen3-ASR models and Canary-Qwen 2.5B, by about a tenth of a point.
+- Not a timed measurement, since the PC wasn't kept quiet: each model's whole run with the switch,
+  load and first call included, took 8 to 26% longer than without (458 s against 399 s over the nine
+  models, 15%). The second card run, with the PC quiet, measured 5% on the same calls with mixed pieces;
+  these runs sent mostly full groups of long pieces.
+
 **Still not checked:**
-- Whether the text with the switch is better or worse: that needs recordings with a reference
-  transcript, such as the public test sets.
-- Speed over a whole long run and with more repeats, Cohere Transcribe at batch 8 above all.
+- Accuracy with the switch for Voxtral Mini 3B and Voxtral Realtime 4B (left out by the card-time
+  limit), and at batch 1 and 4 (the accuracy run used batch 8).
+- Speed with the switch over a whole run on a quiet PC, with long pieces: the accuracy runs took 8 to
+  26% longer with it, the second run's same calls 5%.
 - More than 25 calls with the switch: held memory still grew by up to 480 MiB, in one run at call 24.
 - Other NVIDIA cards and drivers. AMD and Intel cards don't have cooperative matrix 2, so the switch
   changes nothing there, but no run was made on one.
 - A run in the app with the server's voice detection and the word-timing model on the card beside the
   worker.
-- Whether runs without the switch give the same text every time.
 
 ## Not started / deferred
 
