@@ -7085,6 +7085,143 @@ A whole answer took 1.2 s alone and a median of 4.6 s during a transcription.
 - Whether a Whisper model should be refused while LM Studio holds the card, like the models beside
   Whisper. That is a decision for the owner, not something to measure.
 
+## LM Studio beside WhisperMerger: long prompts, a long run, and the text at batch 1 (2026-12-08)
+
+A measurement only; no code changed. It closes three gaps left by the LM Studio measurement in
+the entry above: how a long prompt and a longer answer fare, whether a long
+transcription leaves LM Studio slow for longer, and whether a transcript written at batch 1 differs
+from one written at full batch.
+
+**Setup.** A separate checkout of `main` (415070e) ran its own server on its own port, with its own
+settings file (large-v3, Portugal model large-v3, Portugal punctuation off, Remove filler words off,
+no Languages I use) and its own cache, emptied before every run. The working folder and the temp
+folder were in an ignored scratch folder inside the checkout, and Hugging Face was offline. Every run
+had the language set to pt-PT and word timing on. The audio was a public European Portuguese video
+(casual speech, music and applause, 16 kHz mono): its first 30 minutes for the long run, and a
+9-minute piece with dense speech (about 1,600 words) for the batch comparison. The card was an RTX
+3080 Ti (12 GB, x16, driver 621.47) on a quiet PC; other programs held about 1.0 GB. The card was in
+use for about 24.5 minutes.
+
+LM Studio loaded qwen/qwen3.5-9b the way a summarising tool uses it: `lms load qwen/qwen3.5-9b
+--context-length 8192 --gpu max` (4 parallel, as `lms ps` lists it). That took 6.7 to 6.8 GB on the
+card, against 9.7 GB with the default 100,096 context in the earlier measurement. Each request was
+streamed through LM Studio's OpenAI-compatible chat API: about 5,750 to 5,870 prompt tokens (the
+video's automatic captions with an instruction to summarise them), 500 tokens out (every request
+gave all 500), temperature 0.2, `reasoning_effort: "none"` (no reasoning text came back). Each
+prompt started with a different first line and a different stretch of the captions, so no request
+could reuse the last one's work. First token is the time until the first answer token, which with a
+prompt this long is mostly prompt reading. Tokens per second counts the tokens after the first,
+divided by the time after the first. The card's memory (`nvidia-smi`) and each process's memory
+(Windows' GPU Process Memory counters) were recorded every 2 s.
+
+**1. Long prompts.** LM Studio alone, then the 9-minute piece transcribed while requests ran back to
+back, then two requests with WhisperMerger idle but its models still loaded, then `release-gpu` and a
+request every 20 s.
+
+| When | Requests | Tokens/s | First token | Whole answer |
+|---|---|---|---|---|
+| Alone | 4 | 112.1 to 112.4 | 1.47 to 1.52 s (about 3,900 prompt tokens/s) | 5.9 s |
+| During the run, before WhisperMerger had its model loaded (first 12 s) | 2 | 110.9 to 113.3 | 1.49 to 1.50 s | 5.9 to 6.0 s |
+| During the run | 1 | **1.0** | 1.70 s | **503 s** |
+| During the run's last 20 s, and as it ended | 2 | 43.7, 88.7 | 4.6 s, 5.1 s | 16.0 s, 10.7 s |
+| Just after, models still loaded; and 30 s later | 2 | 112.8, 112.1 | 1.67 s, 1.52 s | 6.1 s, 6.0 s |
+| After `release-gpu`, at 0, 20, 40 and 60 s | 4 | 111.7 to 113.3 | 1.48 to 1.74 s | 5.9 to 6.2 s |
+
+**2. The long run.** The first 30 minutes, with LM Studio loaded and one request planned every 60 s.
+On a free card the same 30 minutes took 57 s at batch 15. Here WhisperMerger got batch 1. The batch
+size is fixed when the model loads, so it got batch 1 only because its models were released before
+each run while LM Studio was already loaded; LM Studio loading after WhisperMerger's model wasn't
+tested. The run would have taken much longer than the time allowed, so it was canceled at 7 minutes, at 89%.
+- The first request went out 33 s into the run, with the run at 21%. Its first token came **394 s**
+  later, when the run was canceled. It then wrote its 500 tokens at 110 tokens/s. Since requests were
+  sent one after another, no other request went out during the run.
+- The run went from 21% to 89% in 390 s while that request waited. That is about 3 minutes of audio
+  per minute. On its own at batch 1, the 9-minute piece ran at about 9 minutes of audio per minute.
+- After the cancel, with WhisperMerger's model still loaded: 109.7 tokens/s at once and 110.1 a
+  minute later, with first tokens of 1.7 s. After `release-gpu`: 110.5 to 114.1 at 0, 20, 40 and 60 s.
+
+**WhisperMerger** (job time; cache emptied and the GPU released before each run):
+
+| Audio | LM Studio | Batch size | Time |
+|---|---|---|---|
+| 9-minute piece | No model loaded | 15 | 32.9 s (first run of the server, reading the models from disk), 23.6 s |
+| 9-minute piece | No model loaded, `WHISPERMERGER_BATCH_SIZE=1` | 1 | 57.6 s (first run of a new server) |
+| 9-minute piece | Model loaded, requests back to back | 1 | 535.5 s, 9.3 times the batch-1 run |
+| First 30 minutes | No model loaded | 15 | 57.2 s |
+| First 30 minutes | Model loaded, one request (above) | 1 | canceled at 89% after 427 s |
+
+With no other program loaded, the server fitted batch 15, not 16: other programs held about 1.0 GB
+and large-v3 with word-timing room needed the rest.
+
+**Memory on the card:**
+- During both runs with LM Studio the card was full (11.84 to 11.99 of 12.29 GB) and 100% busy.
+  LM Studio's engine (`llama-server`) held 6.6 to 6.7 GB and WhisperMerger 4.3 to 4.9 GB. Neither
+  had more than 0.3 GB in shared memory, and neither was pushed off the card as in the earlier
+  measurement.
+- With WhisperMerger idle and its models loaded, both fitted: 6.7 + 4.6 to 4.9 GB.
+
+**3. The text at batch 1.** The 9-minute piece at batch 15 twice (card free), at batch 1 from the
+environment variable `WHISPERMERGER_BATCH_SIZE=1` (card free), and at batch 1 from LM Studio holding memory (the
+run in part 1). Words compared after lower-casing and removing punctuation, and also as written.
+
+| Run | Words | Lines | Words different from the first batch-15 run |
+|---|---|---|---|
+| Batch 15, second run | 1,593 | 261 | none: the same text, lines and word times |
+| Batch 1, setting | 1,591 | 262 | 2 left out; as written, 3 more differ in punctuation or a capital |
+| Batch 1, LM Studio holding memory | 1,591 | 262 | the same as the batch-1 run above, line for line and time for time |
+
+The two runs differ in two lines:
+- At 1:25.9: batch 15 has "Se não fala, não sabe nada de vinhos, é tudo inventado também." Batch 1
+  splits it into "Se não fala, não sabe nada de vinhos." and "É tudo inventado também." The words
+  are the same.
+- At 2:07.8: batch 15 has "É uma colheita de 2022 e este já tem 13,5% de alcohol." Batch 1 has
+  "… e este já tem 13,5%." and leaves out "de alcohol". The speaker says "de álcool" (the next line
+  is "Este é mais álcool."), so batch 15 has the words, in a Spanish-English spelling, and batch 1
+  drops them.
+
+Every other word has the same start time in both, except one 0.3 s apart. Against the video's
+automatic captions (not checked by a person, so only a rough guide), batch 15 differs by 21.23% of
+words and batch 1 by 21.17%.
+
+**What the numbers mean:**
+- **With an 8,192 context, LM Studio is slowed only while a transcription is actually running.**
+  With WhisperMerger idle, models loaded or not, it runs as fast as alone (110 to 113 tokens/s,
+  first token 1.5 to 1.7 s for about 5,800 prompt tokens). Both programs fit on the card together, so
+  `release-gpu` changes nothing measurable, and there is nothing to recover from. In the earlier
+  measurement, with the 100k context, LM Studio stayed at about 44 tokens/s until `release-gpu`.
+- **While a transcription runs, a request barely moves.** One request wrote at 1 token per second
+  for 8 minutes. Another read no prompt for 6.5 minutes, then finished in 4.5 s once the run stopped.
+  In practice a request sent during a run finishes after the run. This is far worse than the
+  36 to 42 tokens/s of the earlier measurement. The card was full, with neither program pushed out,
+  so Windows probably had to move memory in and out each time it switched between the two. That
+  wasn't measured directly.
+- **WhisperMerger is slowed too:** 9.3 times slower than batch 1 alone with requests back to back,
+  and about 3 times slower with one request waiting. Batch 1 on its own costs less: 57.6 s against
+  23.6 s for the 9 minutes.
+- **A long run doesn't leave LM Studio slower for longer.** After the 30-minute run (7 minutes on the
+  card) and after the 9-minute one, LM Studio was at full speed on the first request. The run's length
+  sets how long a request waits, not how long LM Studio stays slow afterwards.
+- **Batch 1 changes almost nothing in the text.** Two runs at batch 15 matched exactly. Batch 1
+  differed by 2 words of 1,593 (0.13%) and one sentence split, with all word times but one the same.
+  The batch-1 text is the same whether batch 1 comes from the setting or from LM Studio holding
+  memory. Of the two differences, one dropped real words. That is too few to call batch 1 worse in
+  general. The cache ignores batch size, so a file transcribed at batch 1 comes back as that text
+  later, even on a free card, until Clear cache.
+- Nothing failed or ran out of memory on either side.
+
+**Still not checked:**
+- Word timing off, which is how a summarising tool that calls `transcribe --no-word-timing`
+  transcribes. Every run here had word timing on.
+- A long run to the end with LM Studio answering, and a request every 60 s during it: the first
+  request blocked the next ones, and the run was canceled at 89% to stay within the time allowed.
+- Why a request stalls almost completely here but ran at a third of its speed with the 100k context.
+  Other contexts, other models and LM Studio's parallel setting (left at 4) weren't tried.
+- The batch-1 text on other recordings and languages. Here it was one 9-minute European Portuguese
+  piece, compared once at each batch size.
+- Whether WhisperMerger should wait while LM Studio is answering, or refuse a Whisper model when the
+  card has too little free memory. That is a decision for the owner, not something to measure.
+
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.
