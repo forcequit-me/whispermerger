@@ -7338,7 +7338,8 @@ holding about 8.4 GB; 3.75 GB free at the first fit):
   system memory (4.2 GB together). The spill watch ended it and the run stopped with "Parakeet Ultra
   needs about 2.8 GB free on the graphics card, 3.3 GB is free" (the free memory read after the
   worker had ended). In the run before, with a little more room, the same worker reached 4,166 MiB on
-  the card, and the server lost about 230 MiB to system memory instead. The catalogue's batch-1
+  the card, and the server lost about 230 MiB to system memory instead (the spill watch reads only the
+  worker's shared memory, so that run finished). The catalogue's batch-1
   figure for Parakeet Ultra is 882 MiB (30 s English pieces); at batch 8 the same Portuguese pieces
   never went above 1,844 MiB. Which piece, and why batch 1 needs so much more, isn't known yet, nor
   whether it happens at batch 1 on a card with plenty free. The memory is the worker's own, not the
@@ -7357,15 +7358,19 @@ than 30 s; nothing else on the card unless said):
   (the 17th call above), to about 4.3 GB.
 - At batch 4 (21 calls, the track three times): 1,253 to 1,287 MiB, then 3,006 to 3,035 MiB from the
   15th call on. At batch 8 (24 calls, the track six times, a group of one piece every fourth call): at
-  most 1,844 MiB throughout, no jump.
+  most 1,844 MiB throughout, no jump. The worker sends a group of one piece through the engine's
+  single-piece call (`session.run`) and a larger group through `session.run_batch`, so the batch-4
+  and batch-8 runs used both.
 - So a Parakeet Ultra worker at batch 1 or 4 needs about 1.7 GB more after about 15 calls than the
   catalogue says, and with mixed lengths at batch 1 about 3.4 GB more. The worker stays loaded between
-  tracks and jobs, so the calls add up across them. This is why the restarted worker of the earlier
+  tracks and jobs, so the calls add up across them, until something ends it: a track or Auto-detect
+  language check that uses Whisper, another model, Pause, `release-gpu`, Cancel or an error. This is why the restarted worker of the earlier
   pair spilled. It isn't caused by the word-timing room, which only made a batch-1 worker more likely
   in that one run.
 - The catalogue figures (`modelstore._GPU_PEAK_MIB`, spike S4) were each measured in a fresh worker:
   one warm-up call, then 8 pieces of 30 s, that is 9 calls at batch 1, 3 at batch 4 and 2 at batch 8,
-  for all 11 models on the card. None of them reached 15 calls, so this can't show in any of them.
+  for all 11 models on the card. The one exception is Canary-Qwen 2.5B's batch-8 figure, taken from
+  runs in the app (2026-12-08). None of the spike's runs reached 15 calls, so this can't show in them.
   The app never sends a piece longer than 30 s (WhisperX's voice detection splits longer speech and
   joins pieces only up to 30 s), so piece length isn't the cause.
 - No code changed: why the engine takes more memory after about 15 calls isn't known, and other
