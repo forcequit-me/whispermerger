@@ -7859,7 +7859,8 @@ A timed measurement only; no code changed. Over a whole transcription in the app
 time over the 11 card models, and 3% of the time the model spends on its calls. Per model it ranges
 from 13% slower (Cohere Transcribe, the same in all four of its runs) to 7% faster (Voxtral Mini 3B).
 For eight models the job time moves by 5% or less either way. The 8 to 26% the accuracy run
-suggested didn't come back on a quiet PC, so it came from the busy PC.
+suggested didn't come back on a quiet PC, so it most likely came from the busy PC. This answers the
+entry above's open item on speed over a whole run on a quiet PC, at batch 8 with word timing off.
 
 **How it was measured.** A separate checkout of `main` (1c674b8) ran its own server on its own port,
 with its own settings file (a copy of the owner's: large-v3, Portugal punctuation on) and its own
@@ -7869,8 +7870,8 @@ and Hugging Face was offline. The card was the RTX 3080 Ti (12 GB, driver 621.47
 nothing loaded, and Ingest was off the card. The card was in use for about 7.5 minutes.
 - Each run was a full app transcription through the CLI's `transcribe --wait` path, with the model in
   use (`use-model`), word timing off, the cache emptied and the GPU released (`release-gpu`) before
-  it. With word timing off, every model gets batch 8 on a free 12 GB card, so batch 8 and the app's
-  own batch were the same run.
+  it. On a free 12 GB card every model gets batch 8 (its need there is at most 8.0 GB, 9.3 GB with
+  word timing's room), so batch 8 and the app's own batch were the same run.
 - Inputs: the first 9 minutes of a European Portuguese talk for the seven models that list
   Portuguese, sent as `pt` (with `pt-PT` the app hands the track to the Portugal model instead), and
   a 10-minute English meeting track for the four English-only models. The app's voice detection cut
@@ -7931,7 +7932,7 @@ second and third. "All 11" adds up the averages.
   Qwen3-ASR 1.7B and Canary-Qwen 2.5B reached the memory step that comes with the feature on (their
   peaks rose by 1.1 to 4.4 GB), while both Parakeet models and Canary 180M Flash didn't (within 100 MiB
   of the switch's). In the first test, at batch 8, those three stepped at call 6 to 10; after it, their
-calls could change speed.
+  calls could change speed.
 - The per-call figures rest on 1 or 2 full calls per run, 2 to 4 per model and kind.
 - Other NVIDIA cards and drivers.
 
