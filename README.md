@@ -621,12 +621,14 @@ follows.
   reads more than X.
 - **Cooperative matrix 2 off:** the worker turns off the engine's use of NVIDIA's cooperative matrix 2
   (`GGML_VK_DISABLE_COOPMAT2=1`). With it on, a worker took 0.2 to 4.6 GB more graphics memory after a
-  few calls and kept it until it ended, past what the app checks is free; with it off, every model
-  stayed within that. Cards and drivers without the feature (AMD, Intel) aren't affected. To turn it
-  back on, set `GGML_VK_DISABLE_COOPMAT2=0` in the environment the server starts from (a Windows user
-  environment variable, or `set GGML_VK_DISABLE_COOPMAT2=0` in a Command Prompt before `Startup.bat` or
-  `whispermerger start`), with the server stopped first (`Shutdown.bat`). The batch sizes the app
-  picks then don't allow for the extra memory.
+  few calls and kept it until it ended, for seven of the 11 models past what the app checks is free
+  at some batch sizes; with it off, every model stayed within that. Cards and drivers without the
+  feature (AMD, Intel) aren't affected. To turn it back on, set `GGML_VK_DISABLE_COOPMAT2=0` in the
+  environment the server starts from (a Windows user environment variable, which reaches programs
+  opened after it is set, or `set GGML_VK_DISABLE_COOPMAT2=0` in a Command Prompt before `Startup.bat`
+  or a `whispermerger` command in that window), with the server stopped first (`Shutdown.bat`). The
+  CLI and the MCP tools also start the server when it isn't running, with their own environment. The
+  batch sizes the app picks then don't always allow for the extra memory.
 - **Never beside a Whisper model:** the worker never shares the card with any Whisper model (CAMÕES,
   or large-v3 for the check or the text). The worker is ended before one loads, and the Whisper model
   is unloaded before the worker starts again.
