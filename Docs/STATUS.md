@@ -7209,10 +7209,35 @@ holding about 8.4 GB; 3.75 GB free at the first fit):
   word-timing model's: the server stayed at 686 MiB until then.
   Before this change, the first run would have got batch 4 (fitted with the room), not batch 1.
 
+**Parakeet Ultra piece by piece** (2026-12-09; the app's worker driven directly, no server; the
+track cut into the app's pieces on the processor: 25 pieces of 13 to 30 s, none silent, none longer
+than 30 s; nothing else on the card unless said):
+- At batch 1, one worker, the pieces in order: 790 to 880 MiB for the first 15 pieces, then 2,504 MiB
+  at the 16th (piece 15) and 4,278 to 4,287 MiB for every piece after, shared memory at most 33 MiB.
+  No piece is the cause: pieces 15, 16 and 18 alone in a fresh worker peaked at 869 to 879 MiB, and
+  piece 18 alone with another process holding 9.25 GB (about 3 GB free) also at 879 MiB.
+- The number of calls is: the same 16-second piece sent 25 times to one worker stayed at 803 MiB for
+  15 calls, then 2,517 to 2,553 MiB from the 16th on. Pieces of different lengths add a second step
+  (the 17th call above), to about 4.3 GB.
+- At batch 4 (21 calls, the track three times): 1,253 to 1,287 MiB, then 3,006 to 3,035 MiB from the
+  15th call on. At batch 8 (24 calls, the track six times, a group of one piece every fourth call): at
+  most 1,844 MiB throughout, no jump.
+- So a Parakeet Ultra worker at batch 1 or 4 needs about 1.7 GB more after about 15 calls than the
+  catalogue says, and with mixed lengths at batch 1 about 3.4 GB more. The worker stays loaded between
+  tracks and jobs, so the calls add up across them. This is why the restarted worker of the earlier
+  pair spilled. It isn't caused by the word-timing room, which only made a batch-1 worker more likely
+  in that one run.
+- The catalogue figures (`modelstore._GPU_PEAK_MIB`, spike S4) were each measured in a fresh worker:
+  one warm-up call, then 8 pieces of 30 s, that is 9 calls at batch 1, 3 at batch 4 and 2 at batch 8,
+  for all 11 models on the card. None of them reached 15 calls, so this can't show in any of them.
+  The app never sends a piece longer than 30 s (WhisperX's voice detection splits longer speech and
+  joins pieces only up to 30 s), so piece length isn't the cause.
+- No code changed: why the engine takes more memory after about 15 calls isn't known, and other
+  models weren't checked.
+
 **Still not checked:**
-- Why Parakeet Ultra at batch 1 reaches about 4.2 GB on these Portuguese pieces, against 882 MiB in
-  the catalogue: at batch 1 on a free card (no memory held), and piece by piece, to find the piece.
-  Until then, its batch-1 figure is too low for some real speech, and the batch-1 fit can spill.
+- Whether the other 10 models on the card take more memory after many calls too, and at which batch
+  sizes; and whether Parakeet Ultra at batch 8 jumps later than 24 calls.
 - The spill message can name more free memory than it says is needed ("needs about 2.8 GB …, 3.3 GB is
   free"), since it reads the card after the worker has ended.
 - Whether the first fit of a model beside Whisper should count the voice detection the server loads
