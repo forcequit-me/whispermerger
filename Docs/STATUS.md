@@ -7488,7 +7488,26 @@ tests, exit code 0.
 the card being in use): the warning in the warning colour under the progress line on Transcribe &
 Merge and Batch, the freed sentence in grey after it once the run has ended, no errors in the page.
 
-**Card check:** not run yet.
+**On the card** (RTX 3080 Ti, 12 GB, driver 621.47; untimed, with the desktop, a browser, a remote
+desktop program and NVIDIA Broadcast open: about 1.5 GB in use before). A server of its own on its
+own port, with its own settings and cache (emptied before each run), Hugging Face offline. One
+3-minute English recording made with a Windows voice, written straight to a file, language set to
+English, word timing on, large-v3. The CLI's `transcribe --wait --json`, with `status` read every 2 s.
+- **LM Studio holding the card:** `lms load qwen/qwen3.5-9b` with its default settings (context
+  100,096, 4 parallel: 6.55 GB), the card at 11,261 of 12,288 MiB. large-v3 got batch 1. The CLI printed
+  "warning: another program is using so much of the graphics card that this run and that program will
+  both be much slower (other programs hold 8.2 of 12.9 GB)" at the start of the track, and `status`
+  gave the same `gpu_warning` from the moment the model loaded to the end of the run. Done in 31 s,
+  with `gpu_warning` and `gpu_released_at_end: true` in the answer. The server log said "the run ended
+  with the card busy: unloaded the speech and word-timing model(s)". Right after, `status` showed no
+  model loaded and 342 MB held by the server, and the card was at 6,769 MiB: LM Studio's model and the
+  desktop.
+- **The same run after LM Studio unloaded its model** (card at 1,408 MiB): no warning, done in 11 s,
+  no new field in the answer, and both models still loaded afterwards (4,656 MB), as before this
+  change. `release-gpu` then unloaded them (342 MB left).
+- Not on the card: a model beside Whisper, Label Track, a batch, and the page during a real run (all
+  covered by the tests and the hand-filled page check above). LM Studio's speed during and after the
+  runs wasn't measured here.
 
 ## Not started / deferred
 
