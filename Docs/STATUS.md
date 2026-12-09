@@ -7852,6 +7852,10 @@ the feature was on). Each model ran only on the languages the app lists for it:
 - A run in the app with the server's voice detection and the word-timing model on the card beside the
   worker.
 
+## Cooperative matrix 2 switch: speed over a whole run in the app (2026-12-09, in progress)
+
+In progress.
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.
