@@ -317,7 +317,12 @@ once at its end, never between its files. It doesn't happen when another run is 
 Benchmark (which doesn't warn, and unloads its models anyway), or on a card with room, where the models stay loaded
 for the next run as before. The page then adds "WhisperMerger unloaded its models when the run
 ended, to give the card back." The next run loads the models again by itself. A program that starts
-using the card after a model has loaded isn't seen until that model loads again.
+using the card after a model has loaded isn't seen until that model loads again, and a model left
+loaded by a warned run (another run was in progress) keeps its warning until it loads again, even
+after the other program has let go of the card. The warning shows when a track's model is fitted,
+not when you press Start. A track from the cache loads nothing, so a run that comes all from the
+cache neither warns nor frees the card. A run keeps its latest track's answer: a later track whose
+model found room clears the warning, and the models then stay loaded when the run ends.
 
 **Where the time actually goes:** prefetch only hides extraction when reading the source is *faster*
 than transcribing it. Pulling audio out of an 80–100 GB video means ffmpeg streams ~the whole file,
