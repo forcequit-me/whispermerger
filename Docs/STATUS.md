@@ -7386,9 +7386,176 @@ than 30 s; nothing else on the card unless said):
   after it (about 0.39 GB on this card), a gap from before this change. And the refusal can read
   "needs about 2.8 GB free …, 2.8 GB is free", since both numbers are rounded.
 
-## Engine models after many calls: graphics memory per call (2026-12-09, in progress)
+## Engine models after many calls: graphics memory per call (2026-12-09)
 
-In progress.
+All 11 models beside Whisper that run on the graphics card take more graphics memory after a few
+calls, and keep it until their worker ends. For four models the step passes the app's need
+(`engines.need_gb`: the catalogue figure plus 0.6 GB) at every batch size, by 1,133 to 4,032 MiB:
+Parakeet Ultra, Parakeet Unified English 0.6B, Canary 180M Flash and Canary 1B v2. Granite Speech 4.1
+2B (batch 4 and 8) and both Qwen3-ASR models (batch 8) pass it by 205 to 605 MiB. The other runs stay
+within it, because their step is small or the catalogue figure was taken after it. The step comes from
+the engine's Vulkan back-end (ggml) using NVIDIA's cooperative matrix 2 extension: with it switched
+off (`GGML_VK_DISABLE_COOPMAT2=1` in the worker's environment), none of the four runs tried that way
+stepped up. No code changed.
+
+**How it was measured.** The app's own worker (`engines.EngineModel`, so `app.engine_worker` as the
+app starts it) was driven directly, with no server, on an RTX 3080 Ti (12 GB, driver 621.47) with
+nothing else loaded on it (about 1.5 GB in use by Windows and other programs), transcribe.cpp 0.5.2,
+Hugging Face offline. The pieces were two 10-minute English tracks of a meeting, cut by the app's own
+voice detection (`transcribe._cut_pieces`, on the processor): 36 pieces of 3 to 29 s. Each run is one
+fresh worker at one batch size, sent full groups of that many pieces in turn (the pieces cycled),
+English passed. The worker's own dedicated and shared graphics memory was read by its PID every 0.1 s
+(the spill watch's counters), and the whole card's memory before the run, at its end and after the
+worker ended. Phonon-2.5 runs on the processor and was left out.
+
+**What the tables say.** "Catalogue" is the model's `modelstore._GPU_PEAK_MIB` figure at that batch,
+in MiB. "Peak before the jump" and "Peak after it" are the worker's highest dedicated memory during a
+call, before and after its first step. "Held between calls" is what the worker kept with no call
+running, after the first and the last call. "Above the app's need" is how far the highest peak went
+past the highest catalogue figure at that batch or a smaller one plus 0.6 GB (572 MiB): the memory the
+app makes sure is free before it starts the worker. Parakeet Ultra at batch 4 was measured in the
+entry before this one (1,287 MiB, then 3,035 from call 15, 1,176 MiB above the need).
+
+**Parakeet Ultra**
+
+| Batch | Calls | Catalogue | Peak before the jump | Peak after it | Jumped at call | Held between calls, first to last | Above the app's need |
+|---|---|---|---|---|---|---|---|
+| 1 | 25 | 882 | 876 | 4,283 | 17 | 756 to 4,165 | 2,829 |
+| 8 | 40 | 1,845 | 1,802 | 3,550 | 9 | 866 to 2,623 | 1,133 |
+
+**Parakeet Unified English 0.6B**
+
+| Batch | Calls | Catalogue | Peak before the jump | Peak after it | Jumped at call | Held between calls, first to last | Above the app's need |
+|---|---|---|---|---|---|---|---|
+| 1 | 25 | 862 | 857 | 4,264 | 17, 18 | 738 to 4,146 | 2,830 |
+| 4 | 20 | 1,231 | 1,213 | 2,961 | 15 | 747 to 2,497 | 1,158 |
+| 8 | 20 | 1,742 | 1,704 | 3,453 | 10 | 775 to 2,526 | 1,139 |
+
+**Canary 180M Flash**
+
+| Batch | Calls | Catalogue | Peak before the jump | Peak after it | Jumped at call | Held between calls, first to last | Above the app's need |
+|---|---|---|---|---|---|---|---|
+| 1 | 25 | 762 | 743 | 3,704 | 20 | 342 to 3,317 | 2,370 |
+| 4 | 20 | 827 | 807 | 3,237 | 8 | 410 to 2,845 | 1,838 |
+| 8 | 20 | 915 | 894 | 3,869 | 6 | 495 to 3,481 | 2,382 |
+
+**Canary 1B v2**
+
+| Batch | Calls | Catalogue | Peak before the jump | Peak after it | Jumped at call | Held between calls, first to last | Above the app's need |
+|---|---|---|---|---|---|---|---|
+| 1 | 25 | 1,716 | 1,633 | 5,074 | 11, 12 | 1,265 to 4,684 | 2,786 |
+| 4 | 20 | 1,818 | 1,797 | 6,422 | 5 | 1,396 to 6,024 | 4,032 |
+| 8 | 20 | 2,024 | 1,970 | 5,976 | 3 | 1,566 to 5,585 | 3,380 |
+
+**Qwen3-ASR 0.6B**
+
+| Batch | Calls | Catalogue | Peak before the jump | Peak after it | Jumped at call | Held between calls, first to last | Above the app's need |
+|---|---|---|---|---|---|---|---|
+| 1 | 25 | 2,826 | 1,431 | 1,600 | 11 | 1,135 to 1,304 | no |
+| 4 | 20 | 1,893 | 1,898 | 3,121 | 6 | 1,590 to 2,822 | no |
+| 8 | 20 | 2,368 | 2,380 | 3,603 | 5 | 2,064 to 3,298 | 205 |
+
+**Qwen3-ASR 1.7B**
+
+| Batch | Calls | Catalogue | Peak before the jump | Peak after it | Jumped at call | Held between calls, first to last | Above the app's need |
+|---|---|---|---|---|---|---|---|
+| 1 | 20 | 3,936 | 2,704 | 3,038 | 4 | 2,409 to 2,743 | no |
+| 4 | 15 | 3,183 | 3,199 | 4,424 | 4 | 2,886 to 4,124 | no |
+| 8 | 12 | 3,668 | 3,712 | 4,935 | 3 | 3,387 to 4,629 | 427 |
+
+**Granite Speech 4.1 2B**
+
+| Batch | Calls | Catalogue | Peak before the jump | Peak after it | Jumped at call | Held between calls, first to last | Above the app's need |
+|---|---|---|---|---|---|---|---|
+| 1 | 20 | 3,379 | 2,747 | 3,550 | 3, 4 | 2,549 to 3,337 | no |
+| 4 | 15 | 3,623 | 3,076 | 4,781 | 2, 11 | 2,878 to 4,567 | 586 |
+| 8 | 12 | 3,965 | 3,961 | 5,142 | 6 | 3,744 to 4,928 | 605 |
+
+**Cohere Transcribe**
+
+| Batch | Calls | Catalogue | Peak before the jump | Peak after it | Jumped at call | Held between calls, first to last | Above the app's need |
+|---|---|---|---|---|---|---|---|
+| 1 | 25 | 4,410 | 2,644 | 4,401 | 4 | 2,468 to 4,213 | no |
+| 4 | 20 | 3,988 | 2,772 | 4,545 | 2 | 2,596 to 4,349 | no |
+| 8 | 20 | 4,171 | 2,945 | 4,625 | 2 | 2,769 to 4,436 | no |
+
+**Canary-Qwen 2.5B**
+
+| Batch | Calls | Catalogue | Peak before the jump | Peak after it | Jumped at call | Held between calls, first to last | Above the app's need |
+|---|---|---|---|---|---|---|---|
+| 1 | 20 | 5,588 | 3,776 | 5,613 | 3 | 3,394 to 5,222 | no |
+| 4 | 15 | 5,500 | 4,289 | 6,072 | 2 | 3,924 to 5,682 | no |
+| 8 | 12 | 6,502 | 5,987 | no jump | none | 5,585 to 5,597 | no |
+
+**Voxtral Mini 3B**
+
+| Batch | Calls | Catalogue | Peak before the jump | Peak after it | Jumped at call | Held between calls, first to last | Above the app's need |
+|---|---|---|---|---|---|---|---|
+| 1 | 20 | 5,683 | 5,465 | 5,781 | 11 | 5,411 to 5,731 | no |
+| 4 | 15 | 6,138 | 6,138 | 6,460 | 6 | 5,948 to 6,280 | no |
+| 8 | 12 | 7,088 | 6,876 | 7,088 | 4 | 6,506 to 6,728 | no |
+
+**Voxtral Realtime 4B**
+
+| Batch | Calls | Catalogue | Peak before the jump | Peak after it | Jumped at call | Held between calls, first to last | Above the app's need |
+|---|---|---|---|---|---|---|---|
+| 1 | 20 | 6,263 | 4,934 | 5,179 | 4 | 4,847 to 5,089 | no |
+| 4 | 15 | 7,068 | 5,697 | 6,042 | 3 | 5,365 to 5,690 | no |
+| 8 | 12 | 6,923 | 6,613 | 6,935 | 3 | 5,909 to 6,237 | no |
+
+**What it means.**
+- The step is real memory: the whole card rose by the same amount as the worker's own counter, and
+  all of it came back within a second of the worker ending. The worker's shared memory stayed at
+  118 MiB at most, so on a card with enough free memory nothing spilled.
+- The call where it comes differs per model and batch size, and comes sooner at a larger batch: call
+  2 to 4 for Cohere Transcribe and Canary-Qwen 2.5B, 3 to 12 for Canary 1B v2, 9 to 18 for the two
+  Parakeet models at batch 8 and 1. It isn't a fixed time or a fixed amount of audio. It depends on
+  the pieces too: Parakeet Ultra at batch 8 stepped at call 9 here, but stayed flat through 24 calls of
+  European Portuguese pieces in the entry before (groups of 8, 8, 8 and 1).
+- The size of the step, in memory held between calls, depends little on the batch: about 1,750 MiB
+  for Parakeet Ultra and Parakeet Unified at batch 4 and 8, and two such steps at batch 1 (to about
+  4,150 MiB); 2,430 to 2,940 MiB for Canary 180M Flash; 3,390 to 4,620 MiB for Canary 1B v2; 1,650 to
+  1,770 MiB for Cohere Transcribe and Canary-Qwen 2.5B; about 1,220 MiB for both Qwen3-ASR models and
+  1,180 to 1,690 MiB for Granite at batch 4 and 8, and 170 to 790 MiB for these three at batch 1; 210
+  to 330 MiB for both Voxtral models.
+- The spike behind the catalogue made 9 calls at batch 1, 3 at batch 4 and 2 at batch 8. Where it
+  reached the step, its figure covers it: Cohere Transcribe steps at call 2 to 4, and its batch-1
+  figure (4,410 MiB) is the 4,401 measured here after the step. Canary-Qwen 2.5B's batch-8 figure came
+  from runs in the app. In the runs that pass the need, the step (or its second part) came after the
+  spike's last call at that batch size: for example Canary 1B v2 at batch 4 stepped at call 5, where
+  the spike made 3.
+- A worker stays loaded between tracks and jobs, so in the app every model beside Whisper reaches its
+  step during a normal run of a few tracks. With other programs holding graphics memory (LM Studio),
+  or with the word-timing model loading after the text, the four models above can then spill.
+
+**The cause, as far as it could be found.** The engine is a compiled library (transcribe.cpp on
+ggml's Vulkan back-end), so its source couldn't be read here.
+- With the back-end's memory log on (`GGML_VK_MEMORY_LOGGER=1`), Canary 1B v2 at batch 8 logged its
+  buffers only while loading (1.89 GiB at most), and none during the calls, while the worker went
+  from 1,566 to 5,559 MiB at call 3. So the step isn't one of the engine's own buffers: it is memory
+  taken below it, most likely by the graphics driver.
+- Canary 1B v2 at batch 8, five calls, with one back-end switch at a time: with
+  `GGML_VK_DISABLE_COOPMAT2=1` it stayed at 1,821 to 1,902 MiB, with no step. With fusion off it
+  stepped higher (6,594 MiB); with submissions serialized it stepped at call 2; with graph optimizing,
+  descriptor reuse, async transfers or cooperative matrix 1 off it stepped at call 3 as before.
+- With `GGML_VK_DISABLE_COOPMAT2=1` three more runs stayed flat: Parakeet Ultra at batch 1 (25 calls,
+  845 MiB at most, against 4,283 with it on), Cohere Transcribe at batch 1 (8 calls, 2,540 against
+  4,401) and Canary 1B v2 at batch 4 (8 calls, 1,789 against 6,422).
+- Speed with it off: from the second call on, each call took about as long as with it on. The first
+  call of a fresh worker was slower: 1.3 s against 0.28 s (Cohere Transcribe, batch 1) and 5.1 s
+  against 0.83 s (Canary 1B v2, batch 8), probably the driver building shaders it hadn't built before.
+- Why the step comes only after some calls, and not at the first, isn't known.
+
+**Still not checked:**
+- Whether `GGML_VK_DISABLE_COOPMAT2=1` keeps every one of the 11 models flat at every batch size, and
+  whether it changes the text or the speed over a whole run; whether the slow first call repeats for
+  every new worker or only the first time on a machine.
+- More than 25 calls for most models (Parakeet Ultra at batch 8 went to 40, the slower models to 12
+  to 20): further steps after that aren't ruled out.
+- Other cards and drivers. AMD and Intel cards don't have cooperative matrix 2, so the step may be
+  NVIDIA only.
+- A run in the app with the server's voice detection and the word-timing model on the card beside a
+  stepped worker.
 
 ## Not started / deferred
 
