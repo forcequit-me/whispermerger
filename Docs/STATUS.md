@@ -7221,6 +7221,170 @@ words and batch 1 by 21.17%.
 - Whether WhisperMerger should wait while LM Studio is answering, or refuse a Whisper model when the
   card has too little free memory. That is a decision for the owner, not something to measure.
 
+## Word-timing room kept only when word timing is on (2026-12-08)
+
+Before a run, the batch fitting kept about 1.3 GB of graphics memory free for the word-timing model,
+even for a run with word timing off (`--no-word-timing`, the **Word timing** tick box off). Such runs
+got smaller batches than they needed, and the models beside Whisper were refused with "needs about X
+GB free" sooner than necessary, for example with LM Studio holding memory. Now the room is kept only
+for a run with word timing on, for Whisper models and for the models beside Whisper alike. With word
+timing on, nothing changes.
+
+**Word timing coming on later.** Every way a model loaded for a run without word timing can then
+serve a track with it goes through `transcribe_track`, which knows each track's word timing: a batch
+whose projects differ, Label Track (always on), a joined project, a resumed or retried run, and a
+model kept loaded between jobs (Ingest's run, then one in the app). A resume after Pause loads the
+models again anyway. The Auto-detect question can only turn word timing off ("continue without word
+timing"), never on. The Benchmark never runs word timing and unloads every model before and after.
+- Choice: fit again at that point, not keep the room whenever word timing might come on. A model kept
+  loaded between jobs can always meet a later run with word timing, so keeping the room in case it
+  comes on would mean keeping it always.
+- Whisper: a model loaded for a run without word timing is loaded again (a few seconds), with the room
+  kept, before a track with word timing on uses it. Lowering the batch alone isn't enough, since
+  CTranslate2 keeps the memory of the bigger batch it ran. It isn't loaded again when the room changes
+  nothing (the same batch either way: a card with plenty free, or a word-timing model already on it).
+  The batch with and without the room are both read right after the load (`_build_model`); the first
+  track on that load picks one (`transcribe._load_whisper`).
+- Models beside Whisper: a worker started without the room is ended and a new one started, fitted
+  with it (`engines.load_model`, `EngineModel.fits_with`), when the room would change its batch by the
+  free memory the worker was fitted to. When the room doesn't fit at all, the new start reads the free
+  memory again and is refused, with the number for a run with word timing, if it still doesn't fit.
+- A model fitted with the room keeps it for a later track without word timing: the word-timing model
+  is on the card by then, in the room kept for it.
+
+**The refusal's number.** "<model> needs about X GB free on the graphics card" gives the need at one
+piece at a time, plus the room only for a run with word timing on: Parakeet Ultra needs about 1.5 GB
+without word timing and 2.8 GB with it. The same goes for the message when the spill watch ends a
+worker.
+
+**Command line and MCP.** Nothing they report changes: `status`, `list-models` (with `my_languages`
+and `auto_portuguese`), `get-progress`, `answer`, `release-gpu` and `shutdown` give the same fields.
+The refusal text keeps its wording; for a run with `--no-word-timing` its X is lower, and fewer runs
+are refused. Ingest's `transcribe … --no-word-timing --wait` now gets the larger batch and needs about
+1.3 GB less free memory for a model beside Whisper. No page files changed.
+
+**The Benchmark** keeps the room as before (Whisper and models beside Whisper), so its figures stay
+comparable with the History, and they show what a transcription with word timing (the default) gets.
+
+README: the batch-size paragraph and **Graphics memory** under Speech models beside Whisper say the
+room is kept only when word timing is on, and that Whisper models are never refused for lack of
+graphics memory (they drop to a smaller batch, down to 1), while the models beside Whisper are.
+
+Tests (`tests/test_word_timing_room.py`, 12, no card): the Whisper batch with and without the room;
+a Whisper model loaded without the room loaded again when word timing comes on, not loaded again when
+the room changes nothing, and keeping the room when loaded with it; the Benchmark's loads keeping the
+room; the engine batch and its refusal number with and without the room; a worker started without
+the room started again for word timing, kept when the room changes nothing, and refused when the room
+isn't there; `transcribe_track` with a model beside Whisper, without and then with word timing; the
+refusal's number per run; and the run's word timing reaching every Whisper load (the language check,
+large-v3's text beside a model that doesn't cover the language, CAMÕES with large-v3's Portugal
+punctuation). Two older tests' stand-in for the fitting take the new argument. Whole suite: 919 tests, exit code 0.
+
+**On the card** (RTX 3080 Ti, 12 GB, driver 621.47), after the build: a server of its own on its own
+port, with its own settings and cache, Hugging Face offline, one 10-minute English track (19 pieces
+of speech) with English set, batch limit 16. A small program holding part of the card's memory stood
+in for another program such as LM Studio. The server's and the engine worker's graphics memory were
+read 4 times a second from Windows' counters (the spill watch's), the whole card's once a second.
+- Free card (about 330 MiB used): large-v3 got batch 16 with and without the room, so nothing was
+  loaded again, as designed. Parakeet Ultra without word timing: batch 8.
+- **Whisper, 1.5 GB held:** large-v3 without word timing ran at batch 16 (12 with the room), done in
+  15 s; the card peaked at 10,626 of 12,288 MiB. Word timing on, the same loaded model: the log said
+  "loading again with room for word timing", the load took about 3 s, then batch 12, done in 15 s.
+  The server's shared graphics memory stayed at 82 MiB throughout, as on the free card (no spill).
+- **Parakeet Ultra, about 3 GB free:** without word timing, batch 8 (the worker peaked at 1,802 MiB,
+  its shared memory at 30 MiB, no spill), done in 4 s. Word timing on, the same worker: it was ended
+  as designed, and the new start was refused: "Parakeet Ultra needs about 2.8 GB free on the graphics
+  card, 2.8 GB is free; close other programs using it" (2.83 needed, a little under that free).
+  Between the two runs, the server's voice detection had taken about 0.39 GB (342 to 732 MiB): it
+  loads after the worker is fitted, so the first fit doesn't count it, and the second one does.
+  Before this change, the run without word timing would have run at batch 1 and the run with it on
+  the same worker.
+
+**On the card with the Portuguese word-timing model** (1,262 MB, on disk; nothing downloaded): the
+same setup, other programs holding about 1.07 GB, 39 short recordings of European Portuguese
+parliament speech joined into one 655-second track with 2-second gaps (the app cut it into 25
+pieces of speech).
+- **large-v3, European Portuguese, 1.5 GB held:** without word timing, batch 13 (10 with the room),
+  done in 20 s; the card peaked at 10,691 MiB. Word timing on, the same loaded model: "loading again
+  with room for word timing (batch size 13 was fitted without it)", the load took about 3.3 s, then
+  batch 10; the Portuguese word-timing model loaded and the run finished in 25.5 s, the card at
+  9,942 MiB at most. The server's shared graphics memory stayed at 82 MiB (no spill).
+- **Parakeet Ultra, about 3.8 GB free:** a track set to European Portuguese always goes to the
+  Portugal model (large-v3), so these runs used Portuguese ("pt"), which uses the same word-timing
+  model. Without word timing, batch 8 (worker peak 1,844 MiB, shared 31 MiB), done in 6.9 s. Word
+  timing on: no new worker, since batch 8 still fitted with the room by the free memory it was fitted
+  to (3.815 GB needed, about 3.82 free). The Portuguese model loaded beside the batch-8 worker, the
+  card peaked at 11,920 of 12,288 MiB, shared memory stayed at 82 MiB (server) and 32 MiB (worker),
+  done in 17.9 s.
+- **Parakeet Ultra, about 3.7 GB free** (aimed so batch 8 no longer fits with the room, while batch 4
+  still does after the 0.39 GB of voice detection): without word timing, batch 8 (peak 1,844 MiB),
+  done in 13 s. Word timing on: finished in 25 s, the Portuguese model on the card. But a process
+  under the server held up to 4,166 MiB of graphics memory during that run and after it, until the
+  GPU was released, and the server's shared graphics memory rose from 80 to 310 MiB (about 230 MiB
+  moved out of the card) with the card at 11,933 MiB at most.
+
+**The same pair again, with every process's memory read by PID** (2026-12-09; the server ran from a
+copy of the code with extra log lines for each fit, batch, worker start and restart; a process
+holding about 8.4 GB; 3.75 GB free at the first fit):
+- Without word timing: batch 8, worker peak 1,844 MiB, done in 15 s. The server went from about 340
+  to 686 MiB when its voice detection loaded, after the worker was fitted.
+- Word timing on: room 1.286 GB (PyTorch held 14 MiB, with 412 MiB kept in its cache). Batch 8 no
+  longer fitted with the room by the first reading (3.82 GB needed), so the worker was ended: the old
+  process was gone 0.04 s later, its memory counter at 0. The new fit read 3.03 GB free, and the
+  reading stayed the same 0.25 and 0.5 s later, until the new worker loaded. So no memory was still
+  coming back from the old worker: there is no restart delay to fix. Batch 4 needed 3.24 GB, so the
+  new worker got batch 1 (2.81 GB with the room).
+- **The new worker at batch 1 is the process that held the extra memory.** It ran at about 760 to
+  870 MiB for 2 s, then, about 70% into the track, jumped to 2,742 MiB on the card plus 1,445 MiB in
+  system memory (4.2 GB together). The spill watch ended it and the run stopped with "Parakeet Ultra
+  needs about 2.8 GB free on the graphics card, 3.3 GB is free" (the free memory read after the
+  worker had ended). In the run before, with a little more room, the same worker reached 4,166 MiB on
+  the card, and the server lost about 230 MiB to system memory instead (the spill watch reads only the
+  worker's shared memory, so that run finished). The catalogue's batch-1
+  figure for Parakeet Ultra is 882 MiB (30 s English pieces); at batch 8 the same Portuguese pieces
+  never went above 1,844 MiB. Which piece, and why batch 1 needs so much more, isn't known yet, nor
+  whether it happens at batch 1 on a card with plenty free. The memory is the worker's own, not the
+  word-timing model's: the server stayed at 686 MiB until then.
+  Before this change, the first run would have got batch 4 (fitted with the room), not batch 1.
+
+**Parakeet Ultra piece by piece** (2026-12-09; the app's worker driven directly, no server; the
+track cut into the app's pieces on the processor: 25 pieces of 13 to 30 s, none silent, none longer
+than 30 s; nothing else on the card unless said):
+- At batch 1, one worker, the pieces in order: 790 to 880 MiB for the first 15 pieces, then 2,504 MiB
+  at the 16th (piece 15) and 4,278 to 4,287 MiB for every piece after, shared memory at most 33 MiB.
+  No piece is the cause: pieces 15, 16 and 18 alone in a fresh worker peaked at 869 to 879 MiB, and
+  piece 18 alone with another process holding 9.25 GB (about 3 GB free) also at 879 MiB.
+- The number of calls is: the same 16-second piece sent 25 times to one worker stayed at 803 MiB for
+  15 calls, then 2,517 to 2,553 MiB from the 16th on. Pieces of different lengths add a second step
+  (the 17th call above), to about 4.3 GB.
+- At batch 4 (21 calls, the track three times): 1,253 to 1,287 MiB, then 3,006 to 3,035 MiB from the
+  15th call on. At batch 8 (24 calls, the track six times, a group of one piece every fourth call): at
+  most 1,844 MiB throughout, no jump. The worker sends a group of one piece through the engine's
+  single-piece call (`session.run`) and a larger group through `session.run_batch`, so the batch-4
+  and batch-8 runs used both.
+- So a Parakeet Ultra worker at batch 1 or 4 needs about 1.7 GB more after about 15 calls than the
+  catalogue says, and with mixed lengths at batch 1 about 3.4 GB more. The worker stays loaded between
+  tracks and jobs, so the calls add up across them, until something ends it: a track or Auto-detect
+  language check that uses Whisper, another model, Pause, `release-gpu`, Cancel or an error. This is why the restarted worker of the earlier
+  pair spilled. It isn't caused by the word-timing room, which only made a batch-1 worker more likely
+  in that one run.
+- The catalogue figures (`modelstore._GPU_PEAK_MIB`, spike S4) were each measured in a fresh worker:
+  one warm-up call, then 8 pieces of 30 s, that is 9 calls at batch 1, 3 at batch 4 and 2 at batch 8,
+  for all 11 models on the card. The one exception is Canary-Qwen 2.5B's batch-8 figure, taken from
+  runs in the app (2026-12-08). None of the spike's runs reached 15 calls, so this can't show in them.
+  The app never sends a piece longer than 30 s (WhisperX's voice detection splits longer speech and
+  joins pieces only up to 30 s), so piece length isn't the cause.
+- No code changed: why the engine takes more memory after about 15 calls isn't known, and other
+  models weren't checked.
+
+**Still not checked:**
+- Whether the other 10 models on the card take more memory after many calls too, and at which batch
+  sizes; and whether Parakeet Ultra at batch 8 jumps later than 24 calls.
+- The spill message can name more free memory than it says is needed ("needs about 2.8 GB …, 3.3 GB is
+  free"), since it reads the card after the worker has ended.
+- Whether the first fit of a model beside Whisper should count the voice detection the server loads
+  after it (about 0.39 GB on this card), a gap from before this change. And the refusal can read
+  "needs about 2.8 GB free …, 2.8 GB is free", since both numbers are rounded.
 
 ## Not started / deferred
 
