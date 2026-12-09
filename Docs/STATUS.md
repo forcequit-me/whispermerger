@@ -7386,6 +7386,10 @@ than 30 s; nothing else on the card unless said):
   after it (about 0.39 GB on this card), a gap from before this change. And the refusal can read
   "needs about 2.8 GB free …, 2.8 GB is free", since both numbers are rounded.
 
+## Warning when another program holds the graphics card; the card freed after such a run (2026-12-09, in progress)
+
+In progress.
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.
