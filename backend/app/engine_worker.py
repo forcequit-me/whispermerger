@@ -95,6 +95,9 @@ class TranscribeCpp:
     """transcribe.cpp on the graphics card through Vulkan."""
 
     def __init__(self):
+        # With NVIDIA's cooperative matrix 2 in use, the worker took 0.2 to 4.6 GB more graphics memory
+        # after a few calls and kept it, past the catalogue figures (2026-12-09). Off unless set outside.
+        os.environ.setdefault("GGML_VK_DISABLE_COOPMAT2", "1")
         import transcribe_cpp as tc      # finds the Vulkan device: the worker's start level (~220 MiB)
         self.tc = tc
         gpus = [d for d in tc.backends() if d.kind == "vulkan" and d.device_type == "gpu"]
