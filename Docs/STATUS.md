@@ -7852,6 +7852,90 @@ the feature was on). Each model ran only on the languages the app lists for it:
 - A run in the app with the server's voice detection and the word-timing model on the card beside the
   worker.
 
+## Cooperative matrix 2 switch: speed over a whole run in the app (2026-12-09)
+
+A timed measurement only; no code changed. Over a whole transcription in the app, the switch
+(`GGML_VK_DISABLE_COOPMAT2=1`, the worker's default since the entry above) costs 1% of the job's
+time over the 11 card models, and 3% of the time the model spends on its calls. Per model it ranges
+from 13% slower (Cohere Transcribe, the same in all four of its runs) to 7% faster (Voxtral Mini 3B).
+For eight models the job time moves by 5% or less either way. The 8 to 26% the accuracy run
+suggested didn't come back on a quiet PC, so it most likely came from the busy PC. This answers the
+entry above's open item on speed over a whole run on a quiet PC, at batch 8 with word timing off.
+
+**How it was measured.** A separate checkout of `main` (1c674b8) ran its own server on its own port,
+with its own settings file (a copy of the owner's: large-v3, Portugal punctuation on) and its own
+cache. The working folder and the temp folder were in an ignored scratch folder inside the checkout,
+and Hugging Face was offline. The card was the RTX 3080 Ti (12 GB, driver 621.47) on a quiet PC: about
+590 MiB in use before the server started, about 890 MiB with the server idle. LM Studio was open with
+nothing loaded, and Ingest was off the card. The card was in use for about 7.5 minutes.
+- Each run was a full app transcription through the CLI's `transcribe --wait` path, with the model in
+  use (`use-model`), word timing off, the cache emptied and the GPU released (`release-gpu`) before
+  it. On a free 12 GB card every model gets batch 8 (its need there is at most 8.0 GB, 9.3 GB with
+  word timing's room), so batch 8 and the app's own batch were the same run.
+- Inputs: the first 9 minutes of a European Portuguese talk for the seven models that list
+  Portuguese, sent as `pt` (with `pt-PT` the app hands the track to the Portugal model instead), and
+  a 10-minute English meeting track for the four English-only models. The app's voice detection cut
+  them into 25 pieces (4 calls of up to 8) and 19 pieces (3 calls).
+- "Off" runs had the variable unset, as the app runs by default (the worker then sets it to 1). "On"
+  runs had `GGML_VK_DISABLE_COOPMAT2=0` in the server's environment (the worker then removes it). The
+  memory peaks confirm it: Canary 1B v2 reached 6,632 MiB with the feature on, 2,197 MiB with the
+  switch.
+- Order per model: off, on, on, off. The two first runs of seven models were within 3% by the wall
+  clock, which skipped their repeat at first. That clock moves in steps of 1 s (the CLI checks
+  once a second), too coarse for 3 to 9 s runs, so their repeats were run straight after, and every
+  model has all four runs. A 30-second warm-up run came first and isn't counted.
+- The times: "Job" is the server's own time for the job (`elapsed`, to 0.1 s), from the start to the
+  transcript written. "Calls" adds up the worker's own time for each call (`run_s`), read by a
+  launcher in the scratch folder that logged them without changing the app's code. "Per call" is the
+  median full call of 8 after the first, averaged over the runs (1 or 2 calls per run). The percentages
+  are how much longer the switch took than the feature on: plus is slower with the switch.
+
+| Model | Input | Pieces in calls | Job, switch (s) | Job, feature on (s) | Job | Calls, switch (s) | Calls, feature on (s) | Calls | Per call, switch / on (s) | Peak, switch / on (MiB) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Parakeet Ultra | Portuguese | 25 in 4 | 5.8, 4.8 | 5.9, 4.9 | -2% | 3.31, 2.46 | 3.33, 2.52 | -1% | 0.91 / 1.00 | 1,724 / 1,824 |
+| Canary 1B v2 | Portuguese | 25 in 4 | 5.5, 5.8 | 5.8, 5.9 | -3% | 2.98, 3.02 | 3.17, 3.24 | -7% | 1.04 / 1.21 | 2,197 / 6,632 |
+| Qwen3-ASR 0.6B | Portuguese | 25 in 4 | 5.9, 5.6 | 5.6, 5.1 | +7% | 3.14, 3.17 | 2.90, 2.86 | +10% | 1.07 / 0.92 | 2,473 / 2,382 |
+| Cohere Transcribe | Portuguese | 25 in 4 | 8.5, 8.5 | 7.3, 7.7 | +13% | 4.55, 4.53 | 3.73, 3.89 | +19% | 1.43 / 1.19 | 3,215 / 4,714 |
+| Qwen3-ASR 1.7B | Portuguese | 25 in 4 | 8.3, 8.0 | 8.4, 7.8 | +1% | 4.72, 4.72 | 4.43, 4.40 | +7% | 1.56 / 1.50 | 3,808 / 4,930 |
+| Voxtral Mini 3B | Portuguese | 25 in 4 | 13.1, 13.2 | 14.3, 13.9 | -7% | 7.66, 7.63 | 8.02, 7.90 | -4% | 2.52 / 2.51 | 6,837 / 7,088 |
+| Voxtral Realtime 4B | Portuguese | 25 in 4 | 22.2, 22.8 | 22.0, 21.8 | +3% | 16.23, 16.56 | 16.14, 16.15 | +2% | 5.41 / 5.33 | 6,630 / 6,950 |
+| Parakeet Unified English 0.6B | English | 19 in 3 | 3.7, 3.3 | 3.5, 3.7 | -3% | 1.06, 0.93 | 0.92, 1.04 | +1% | 0.46 / 0.43 | 1,694 / 1,704 |
+| Canary 180M Flash | English | 19 in 3 | 3.2, 3.4 | 3.3, 3.1 | +3% | 1.28, 1.32 | 1.28, 1.26 | +2% | 0.51 / 0.51 | 794 / 894 |
+| Granite Speech 4.1 2B | English | 19 in 3 | 8.6, 7.9 | 8.0, 8.4 | +1% | 4.52, 4.50 | 4.19, 4.18 | +8% | 1.85 / 1.74 | 3,910 / 3,989 |
+| Canary-Qwen 2.5B | English | 19 in 3 | 7.8, 7.5 | 7.2, 7.4 | +5% | 3.40, 3.42 | 3.16, 3.18 | +7% | 1.35 / 1.28 | 5,208 / 6,531 |
+| All 11 | | | 91.7 | 90.5 | +1% | 52.55 | 50.95 | +3% | | |
+
+The job times with the switch are the first and last run of each model, those with the feature on the
+second and third. "All 11" adds up the averages.
+
+**What it means.**
+- Over a whole run the switch costs little: 1.2 s more in 91 s of jobs over the 11 models, 1.6 s more
+  in 52.6 s of calls. Most of a job here is the same work either way (reading the file, voice detection,
+  loading the model), so a model's calls make up 28 to 73% of its job.
+- The model's calls move more than the job: the switch's calls are 7 to 19% slower for five models
+  (Cohere Transcribe, Qwen3-ASR 0.6B and 1.7B, Granite, Canary-Qwen 2.5B) and 4 to 7% faster for two
+  (Voxtral Mini 3B, Canary 1B v2); the other four are within 2%. For Cohere Transcribe and Granite the
+  two runs of each kind agree within 0.16 s, so their difference is real. Canary 1B v2 is faster with
+  the switch, where its memory stays at about 2.2 GB instead of stepping to 6.6 GB.
+- The first call was no slower with the switch: within 0.2 s of the feature on, for every model. The
+  second card run found a slower first call once per model, most likely while the driver built and
+  kept the shaders; they were in its cache by now.
+- How this fits the earlier figures: the second card run measured 5% on the same calls, with mixed
+  pieces and the PC quiet; here the calls take 3% longer over a whole app run. The accuracy run's 8 to
+  26% (whole model runs, load and first call included, the PC not quiet) didn't come back: no model is
+  more than 13% slower here in its job, or 19% in its calls.
+
+**Still not checked:**
+- Batch 4 and 1: on a free 12 GB card every model gets batch 8, so only batch 8 ran. Smaller
+  batches come when other programs hold part of the card.
+- Word timing on, and longer recordings. With 3 or 4 calls per run, Canary 1B v2, Cohere Transcribe,
+  Qwen3-ASR 1.7B and Canary-Qwen 2.5B reached the memory step that comes with the feature on (their
+  peaks rose by 1.1 to 4.4 GB), while both Parakeet models and Canary 180M Flash didn't (within 100 MiB
+  of the switch's). In the first test, at batch 8, those three stepped at call 6 to 10; after it, their
+  calls could change speed.
+- The per-call figures rest on 1 or 2 full calls per run, 2 to 4 per model and kind.
+- Other NVIDIA cards and drivers.
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.
