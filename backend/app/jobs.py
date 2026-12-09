@@ -15,7 +15,7 @@ from enum import Enum
 from typing import Callable, Optional
 
 from . import modelstore
-from .transcribe import asking, cache_tally, holding_gpu_turn, reused_since
+from .transcribe import asking, cache_tally, card_warnings, holding_gpu_turn, reused_since
 from .models import MergedOutput
 
 
@@ -66,6 +66,8 @@ class Job:
     label_track: bool = False                     # a Label Track run (GET /api/gpu names its kind)
     language: str = ""                            # what Auto-detect chose, e.g. "English 97%"
     question: Optional[dict] = None               # what the job is waiting for the user to answer
+    gpu_warning: Optional[str] = None             # other programs hold so much of the card that this run is squeezed
+    gpu_released_at_end: bool = False             # the run unloaded its models when it ended, for those programs
     started_at: float = 0.0
     finished_at: float = 0.0
     paused: bool = False
@@ -179,10 +181,22 @@ class JobRegistry:
             return list(self._jobs.values())
 
     def run(self, job: Job, work: Callable[[ProgressCb], MergedOutput],
-            *, on_pause: Optional[Callable[[], None]] = None) -> None:
+            *, on_pause: Optional[Callable[[], None]] = None,
+            on_end: Optional[Callable[[Job], None]] = None) -> None:
         """Run `work` in a background thread, streaming progress into the job. `on_pause` (if given)
-        runs on the worker thread when the job parks on a pause — used to free the GPU."""
+        runs on the worker thread when the job parks on a pause — used to free the GPU. `on_end` (if
+        given) runs on it once the work has ended, done, canceled or failed, while the job still
+        reads running, so whatever it does is in place when the job reads ended: it frees the card
+        for another program (routes.api.release_after_run). An error in it never fails the job."""
         job._on_pause = on_pause
+
+        def end(status: JobStatus) -> None:
+            if on_end:
+                try:
+                    on_end(job)
+                except Exception:
+                    traceback.print_exc()
+            job.status = status
 
         def _target() -> None:
             job.started_at = time.time()
@@ -191,7 +205,8 @@ class JobRegistry:
             try:
                 # A model download inside the work reports on the job's progress line; that same
                 # call is the pause/cancel checkpoint, so Cancel also stops the download.
-                with modelstore.reporting(lambda msg: job._set_progress(job.progress, msg)), asking(job.ask):
+                with modelstore.reporting(lambda msg: job._set_progress(job.progress, msg)), asking(job.ask), \
+                        card_warnings(lambda w: setattr(job, "gpu_warning", w)):
                     job.result = work(job._set_progress)
                 job.finished_at = time.time()
                 job.progress = 1.0
@@ -199,16 +214,16 @@ class JobRegistry:
                 job.language = job.result.language_note() if isinstance(job.result, MergedOutput) else ""
                 job.message = ("reused saved result" if job.reused else f"done in {fmt_duration(job.elapsed)}") \
                     + (f" · {job.language}" if job.language else "")
-                job.status = JobStatus.DONE
+                end(JobStatus.DONE)
             except JobCancelled as exc:  # cooperative cancel at a stage boundary
                 job.finished_at = time.time()
                 job.message = str(exc) or canceled_message()
-                job.status = JobStatus.CANCELED
+                end(JobStatus.CANCELED)
             except Exception as exc:  # surface failure via the job, not a crashed thread
                 traceback.print_exc()          # the job keeps the message; the console the whole story
                 job.finished_at = time.time()
                 job.error = str(exc)
-                job.status = JobStatus.ERROR
+                end(JobStatus.ERROR)
 
         job._thread = threading.Thread(target=_target, daemon=True)
         job._thread.start()

@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import collections
 import json
+import math
 import os
 import signal
 import subprocess
@@ -72,11 +73,16 @@ def need_gb(key: str, batch: int) -> float:
     return max(mib for b, mib in peaks.items() if b <= batch) * 2**20 / 1e9 + MARGIN_GB
 
 
-def memory_message(key: str, free_gb: Optional[float], reserve_gb: float = ALIGN_RESERVE_GB) -> str:
-    need = need_gb(key, min(BATCHES)) + reserve_gb
-    free = "an unknown amount" if free_gb is None else f"{max(free_gb, 0):.1f} GB"
-    return (f"{modelstore.ENGINE_MODELS[key]['label']} needs about {need:.1f} GB free on the graphics "
-            f"card, {free} is free; close other programs using it")
+def memory_message(key: str, free_gb: Optional[float], reserve_gb: float = ALIGN_RESERVE_GB,
+                   need: Optional[float] = None) -> str:
+    """"<model> needs about X GB free on the graphics card, Y GB is free; close other programs using
+    it". X is `need` (default: the need at one piece at a time) plus `reserve_gb`, rounded up to two
+    decimals, and Y is rounded down, so a need above the free memory never reads as the same number
+    (rounded to one decimal, 2.83 needed with 2.81 free read "2.8 GB, 2.8 GB")."""
+    need = (need_gb(key, min(BATCHES)) if need is None else need) + reserve_gb
+    free = "an unknown amount" if free_gb is None else f"{math.floor(max(free_gb, 0) * 100 + 1e-9) / 100:.2f} GB"
+    return (f"{modelstore.ENGINE_MODELS[key]['label']} needs about {math.ceil(need * 100 - 1e-9) / 100:.2f} GB "
+            f"free on the graphics card, {free} is free; close other programs using it")
 
 
 def fit_batch(key: str, free_gb: Optional[float], reserve_gb: float = ALIGN_RESERVE_GB) -> int:
@@ -144,6 +150,7 @@ class EngineModel:
         self._free_after_spill: Optional[float] = None
         self._reserve_gb = ALIGN_RESERVE_GB
         self.free_gb: Optional[float] = None   # the card's free memory the batch was fitted to
+        self.card_warning: Optional[str] = None   # other programs squeezed the batch (transcribe.busy_card_warning)
         self._stderr: collections.deque = collections.deque(maxlen=20)
         self._lock = threading.Lock()      # one command at a time
 
@@ -165,6 +172,11 @@ class EngineModel:
         if self.on_gpu:
             self.free_gb = _card_free_gb()
             self.batch = fit_batch(self.key, self.free_gb, reserve_gb)
+            from .transcribe import busy_card_warning
+            self.card_warning = busy_card_warning(self.free_gb, self.batch,
+                                                  lambda free: fit_batch(self.key, free, reserve_gb))
+            if self.card_warning:
+                print(f"[engine] {self.key}: batch size {self.batch}: {self.card_warning}", flush=True)
         self.proc = subprocess.Popen(
             [sys.executable, "-m", "app.engine_worker", self.engine], cwd=str(BACKEND_DIR),
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=NO_WINDOW,
@@ -200,6 +212,16 @@ class EngineModel:
             return fit_batch(self.key, self.free_gb, reserve_gb) == self.batch
         except EngineMemoryError:
             return False
+
+    def _spill_need_gb(self) -> float:
+        """What a worker the spill watch ended needs, without the word-timing room: what it reached on
+        the card and in system memory together, plus MARGIN_GB, and never less than the measured need
+        at one piece. The free memory beside it is read once the worker has ended, without it, the
+        same way as the need, so the message never names more free memory than needed (with the
+        measured need alone it read "needs about 2.8 GB …, 3.3 GB is free" after a worker reached 4.2 GB,
+        2026-12-09)."""
+        reached = (self.peak["dedicated_mib"] + self.peak["shared_mib"]) * 2**20 / 1e9 + MARGIN_GB
+        return max(need_gb(self.key, min(BATCHES)), reached)
 
     def _drain_stderr(self) -> None:
         for line in iter(self.proc.stderr.readline, b""):
@@ -237,7 +259,8 @@ class EngineModel:
             raise EngineError(f"the speech engine didn't start within {START_TIMEOUT_S} s")
         if self._spill is not None:
             self._watcher.join(timeout=SETTLE_S + 15)   # it reads the free memory once the card freed ours
-            raise EngineMemoryError(memory_message(self.key, self._free_after_spill, self._reserve_gb))
+            raise EngineMemoryError(memory_message(self.key, self._free_after_spill, self._reserve_gb,
+                                                   need=self._spill_need_gb()))
         if self._canceled:
             raise EngineCanceled("canceled")
         last = next((s for s in reversed(self._stderr) if s.strip()), "")

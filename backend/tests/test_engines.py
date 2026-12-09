@@ -223,7 +223,7 @@ def test_a_model_change_ends_the_worker_before(model_file, tmp_path, monkeypatch
 def test_spill_watch_ends_the_run_with_the_memory_message(model_file, monkeypatch):
     """A stand-in filler: the worker's "shared" graphics memory climbs past the limit mid-run, as when
     another program took the card's memory; the run stops with the same message as a batch that
-    doesn't fit."""
+    doesn't fit, its need what the worker reached (900 + 1300 MiB, + 0.6 margin + 1.3 room)."""
     filler = {"on": False}
 
     def counter(pid):
@@ -240,7 +240,7 @@ def test_spill_watch_ends_the_run_with_the_memory_message(model_file, monkeypatc
     filler["on"] = True
     t = time.time()
     with pytest.raises(EngineMemoryError,
-                       match=r"^Parakeet Ultra needs about 2\.8 GB free on the graphics card, 0\.8 GB is free; "
+                       match=r"^Parakeet Ultra needs about 4\.21 GB free on the graphics card, 0\.80 GB is free; "
                              r"close other programs using it$"):
         m.transcribe([_piece(0, 1, code=0.5)], language="en")
     assert time.time() - t < 5
@@ -314,7 +314,7 @@ def test_canary_qwen_batch_8_covers_its_peak_in_the_app():
 def test_fit_batch_message_when_nothing_fits():
     with pytest.raises(EngineMemoryError) as exc:
         engines.fit_batch("voxtral-mini-3b", 5.5)
-    assert str(exc.value) == ("Voxtral Mini 3B needs about 7.9 GB free on the graphics card, 5.5 GB is free; "
+    assert str(exc.value) == ("Voxtral Mini 3B needs about 7.86 GB free on the graphics card, 5.50 GB is free; "
                               "close other programs using it")
     assert engines.fit_batch("voxtral-mini-3b", 6.6, reserve_gb=0) == 1   # word timing already on the card
 
@@ -323,6 +323,6 @@ def test_load_refuses_before_starting_a_worker_when_nothing_fits(model_file, mon
     monkeypatch.setattr(engines, "_card_free_gb", lambda: 2.0)
     started = []
     monkeypatch.setattr(engines.subprocess, "Popen", lambda *a, **k: started.append(a))
-    with pytest.raises(EngineMemoryError, match="Granite Speech 4.1 2B needs about 5.4 GB free"):
+    with pytest.raises(EngineMemoryError, match="Granite Speech 4.1 2B needs about 5.45 GB free"):
         EngineModel("granite-4.1-2b", str(model_file), engine=STANDIN).load()
     assert not started
