@@ -66,7 +66,7 @@ def test_a_downloaded_speech_model_loads_without_asking_hugging_face(hub, monkey
 
     monkeypatch.setattr(whisperx, "load_model", fake_load)
     monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
-    monkeypatch.setattr(t, "_fit_batch", lambda cap: cap)
+    monkeypatch.setattr(t, "_fit_batch", lambda cap, word_timing=True: cap)
     monkeypatch.setattr(t, "_kept", {})
     monkeypatch.setattr(t, "_loaded", [])
     t._load_model.cache_clear()

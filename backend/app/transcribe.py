@@ -69,6 +69,7 @@ TORCH_READING_EXTRA_GB = 0.3
 # The word-timing model loads after the speech model and stays on the GPU (one at a time, see
 # _load_align): leave room for it, or a batch sized before it loaded spills once it's there.
 # Measured on a free 3080 Ti: speech model + batch 16 + one word-timing model leaves ~0.5 GB.
+# Kept only for a run with word timing on (see _load_whisper and _align_reserve_gb).
 ALIGN_MODEL_GB = 1.3
 
 
@@ -90,16 +91,16 @@ def _card_free_gb() -> Optional[float]:
     return (total - used) * 2**20 / 1e9
 
 
-def _fit_batch(cap: int) -> int:
+def _fit_batch(cap: int, word_timing: bool = True) -> int:
     """The largest batch up to `cap` that fits the free VRAM now (with the speech model loaded),
-    keeping room for one word-timing model."""
+    keeping room for one word-timing model when `word_timing` is on."""
     try:
         import torch
         free_gb = _card_free_gb()
         if free_gb is None:
             free_gb = torch.cuda.mem_get_info()[0] / 1e9 - TORCH_READING_EXTRA_GB
         # a word-timing model already loaded is torch memory, already out of free_gb
-        reserve = max(0.0, ALIGN_MODEL_GB - torch.cuda.memory_allocated() / 1e9)
+        reserve = max(0.0, ALIGN_MODEL_GB - torch.cuda.memory_allocated() / 1e9) if word_timing else 0.0
     except Exception:                  # no CUDA: nothing to fit
         return cap
     return max(1, min(cap, int((free_gb - VRAM_MARGIN_GB - reserve) / GB_PER_BATCH_ITEM)))
@@ -287,11 +288,38 @@ def _build_model(model_name: str, compute_type: str, device: str):
     # Measured once, right after loading: CTranslate2 keeps memory it has used, so free VRAM read
     # later would shrink after every run. ponytail: an app grabbing VRAM mid-run isn't seen until the
     # model reloads (next run after a Pause, a model switch or a restart).
-    pipe.fit_batch = _fit_batch(BATCH_SIZE)
+    # fit_batch keeps room for word timing; _load_whisper takes plain_batch for a run without it.
+    pipe.fit_batch = pipe.words_batch = _fit_batch(BATCH_SIZE)
+    pipe.plain_batch = max(pipe.words_batch, _fit_batch(BATCH_SIZE, word_timing=False))
     print(f"[gpu] loaded {model_name}", flush=True)   # one line per load, so a run's loads can be counted
     if pipe.fit_batch < BATCH_SIZE:
         print(f"[gpu] {model_name}: batch size {pipe.fit_batch} (not {BATCH_SIZE}) to fit the free GPU "
               "memory; close other GPU apps for full speed", flush=True)
+    return pipe
+
+
+def _load_whisper(model_name: str, compute_type: str, device: str, word_timing: bool):
+    """_load_model for a track, its batch fitted to the track's word timing. The first track on a
+    fresh load decides: without word timing it takes the batch that keeps no room for the word-timing
+    model. A later track with word timing on (a run with it after one without, while the model stayed
+    loaded: a batch's next project, Label Track, another job) then loads the model again, since
+    CTranslate2 keeps the memory of the bigger batch it ran, and the new load fits the batch with the
+    room kept. Not when the room changes nothing (the same batch either way). A model fitted with the
+    room keeps it for a track without word timing: the word-timing model is on the card by then."""
+    pipe = _load_model(model_name, compute_type, device)
+    if not hasattr(pipe, "words_batch"):         # a stand-in in tests
+        return pipe
+    if not getattr(pipe, "fitted", False):
+        pipe.fitted = True
+        if not word_timing and pipe.plain_batch != pipe.fit_batch:
+            pipe.fit_batch = pipe.plain_batch
+            print(f"[gpu] {model_name}: batch size {pipe.fit_batch} without word timing (no room kept for "
+                  "a word-timing model)", flush=True)
+    elif word_timing and pipe.fit_batch > pipe.words_batch:
+        print(f"[gpu] {model_name}: loading again with room for word timing (batch size {pipe.fit_batch} "
+              f"was fitted without it)", flush=True)
+        _drop_whisper()
+        return _load_whisper(model_name, compute_type, device, word_timing)
     return pipe
 
 
@@ -635,8 +663,11 @@ def speech_plan(in_use: str, language: Optional[str], portugal: str = "large-v3"
                     f"using Whisper {FALLBACK_MODEL}"}
 
 
-def _align_reserve_gb() -> float:
-    """Room to keep for one word-timing model, less one already on the card (as _fit_batch)."""
+def _align_reserve_gb(word_timing: bool = True) -> float:
+    """Room to keep for one word-timing model, less one already on the card (as _fit_batch); none
+    for a run without word timing."""
+    if not word_timing:
+        return 0.0
     try:
         import torch
         return max(0.0, ALIGN_MODEL_GB - torch.cuda.memory_allocated() / 1e9)
@@ -644,14 +675,16 @@ def _align_reserve_gb() -> float:
         return ALIGN_MODEL_GB
 
 
-def _engine_text(key: str, audio, language: str, device: str) -> dict:
+def _engine_text(key: str, audio, language: str, device: str, word_timing: bool = True) -> dict:
     """The track's text from model `key` beside Whisper, in WhisperX's shape. Any Whisper model,
     the language checker included, is unloaded before the worker starts, so the two never share
-    the card."""
+    the card. The batch keeps room for the word-timing model only when `word_timing` is on (a
+    worker fitted without it starts again when that room would change its batch, see
+    engines.load_model)."""
     from . import engines
     _drop_whisper()
     modelstore.ensure(modelstore.speech_entry(key))   # downloads visibly if missing
-    model = engines.load_model(key, reserve_gb=_align_reserve_gb())
+    model = engines.load_model(key, reserve_gb=_align_reserve_gb(word_timing))
     pieces = _cut_pieces(audio, device)
     result = model.transcribe(pieces, language, progress=getattr(_chunk, "fn", None))
     if result.get("engine_errors"):
@@ -856,7 +889,8 @@ def _stashed(key: tuple):
     return stash.pop(key, None) if stash is not None else None
 
 
-def _detect(name: str, audio, compute_type: str, device: str, digest: Optional[str]) -> dict[str, float]:
+def _detect(name: str, audio, compute_type: str, device: str, digest: Optional[str],
+            word_timing: bool = True) -> dict[str, float]:
     """Each language's probability for `audio` by Whisper `name` (language_probs), or the first
     pass's answer for the same audio and model."""
     probs = _stashed(("detect", digest, name)) if digest else None
@@ -866,23 +900,24 @@ def _detect(name: str, audio, compute_type: str, device: str, digest: Optional[s
         from . import engines
         engines.unload()                 # the worker never shares the card with a Whisper model
         modelstore.ensure(modelstore.whisper_entry(name))   # downloads visibly if missing
-        return language_probs(_load_model(name, compute_type, device), audio)
+        return language_probs(_load_whisper(name, compute_type, device, word_timing), audio)
 
 
-def _punctuation_text(audio, compute_type: str, device: str, batch_size: int, lo: float, hi: float) -> str:
+def _punctuation_text(audio, compute_type: str, device: str, batch_size: int, lo: float, hi: float,
+                      word_timing: bool = True) -> str:
     """large-v3's text for a Portugal track (#23), its progress reported into [lo, hi]. Called inside
     the GPU turn."""
     if _whisper_name != "large-v3":      # the first pass's next track finds it loaded already
         unload_models()                  # one model in VRAM at a time (12 GB cards)
     modelstore.ensure(modelstore.whisper_entry("large-v3"))
-    v3 = _transcribe_counted(_load_model("large-v3", compute_type, device), audio, lo, hi,
+    v3 = _transcribe_counted(_load_whisper("large-v3", compute_type, device, word_timing), audio, lo, hi,
                              batch_size=batch_size, language="pt")
     return " ".join(s["text"] for s in v3["segments"])
 
 
 def _first_pass_track(audio_path, in_use: str, language: Optional[str], pt_default: Optional[str],
                       mine: list[str], digest: Optional[str], compute_type: str, device: str,
-                      batch_size: int) -> None:
+                      batch_size: int, word_timing: bool = True) -> None:
     """transcribe_track's first pass for a track that may be European Portuguese with Portugal
     punctuation (see first_pass_results): the language check for Auto-detect, then, for Portuguese
     treated as Portugal's, large-v3's text. Both go to the stash; nothing is cached."""
@@ -894,13 +929,14 @@ def _first_pass_track(audio_path, in_use: str, language: Optional[str], pt_defau
         check = speech_plan(in_use, None)
         if "detect" not in check:                # an English-only model: never Portuguese
             return None
-        probs = _detect(check["detect"], audio, compute_type, device, None)
+        probs = _detect(check["detect"], audio, compute_type, device, None, word_timing)
         _chunk.stash[("detect", digest, check["detect"])] = probs
         used = set(mine) | ({"pt"} if pt_default else set())
         if choose_language(probs, sorted(used) if mine else []) != "pt" or pt_default != "pt-PT":
             return None
     with _gpu_turn():
-        _chunk.stash[("punct", digest)] = _punctuation_text(audio, compute_type, device, batch_size, 0.0, 1.0)
+        _chunk.stash[("punct", digest)] = _punctuation_text(audio, compute_type, device, batch_size, 0.0, 1.0,
+                                                            word_timing)
     return None
 
 
@@ -978,7 +1014,7 @@ def transcribe_track(
     digest = file_sha256(audio_path) if punct and getattr(_chunk, "stash", None) is not None else None
     if first:
         return _first_pass_track(audio_path, in_use, language, pt_default, mine, digest,
-                                 compute_type, device, batch_size)
+                                 compute_type, device, batch_size, word_timing)
     _chunk.fresh = cache_tally()[1] + 1
 
     audio = model = align_model = metadata = None
@@ -990,7 +1026,7 @@ def transcribe_track(
         if "language" in check:                  # an English-only model
             language = check["language"]
         elif auto:
-            probs = _detect(check["detect"], audio, compute_type, device, digest)
+            probs = _detect(check["detect"], audio, compute_type, device, digest, word_timing)
             used = set(mine) | ({"pt"} if pt_default else set())      # a Portuguese default counts as using it
             language = choose_language(probs, sorted(used) if mine else [])
             confidence = probs[language]
@@ -1019,7 +1055,7 @@ def transcribe_track(
             v3_text = None
             if text_model.startswith("speech:"):
                 ran_engine = True
-                result = _engine_text(text_model.partition(":")[2], audio, whisper_lang, device)
+                result = _engine_text(text_model.partition(":")[2], audio, whisper_lang, device, word_timing)
             else:
                 model_name = text_model.partition(":")[2]
                 if whisper_lang != "en" and modelstore.english_only(model_name):
@@ -1031,13 +1067,13 @@ def transcribe_track(
                 from . import engines
                 engines.unload()                         # the worker never shares the card with this model
                 modelstore.ensure(modelstore.whisper_entry(model_name))   # downloads visibly if missing
-                model = _load_model(model_name, compute_type, device)
+                model = _load_whisper(model_name, compute_type, device, word_timing)
                 result = _transcribe_counted(model, audio, 0.0, 0.5 if two_pass and v3_text is None else 1.0,
                                              batch_size=batch_size, language=whisper_lang)  # VAD on by default
             if two_pass:                                 # #23: large-v3's capitals and punctuation on CAMOES's words
                 model = None
                 if v3_text is None:
-                    v3_text = _punctuation_text(audio, compute_type, device, batch_size, 0.5, 1.0)
+                    v3_text = _punctuation_text(audio, compute_type, device, batch_size, 0.5, 1.0, word_timing)
                 texts = merge_punctuation([s["text"] for s in result["segments"]], v3_text)
                 for s, t in zip(result["segments"], texts):
                     s["text"] = t
