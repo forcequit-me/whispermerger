@@ -7159,7 +7159,7 @@ and large-v3 with word-timing room needed the rest.
 - With WhisperMerger idle and its models loaded, both fitted: 6.7 + 4.6 to 4.9 GB.
 
 **3. The text at batch 1.** The 9-minute piece at batch 15 twice (card free), at batch 1 from the
-setting `WHISPERMERGER_BATCH_SIZE=1` (card free), and at batch 1 from LM Studio holding memory (the
+environment variable `WHISPERMERGER_BATCH_SIZE=1` (card free), and at batch 1 from LM Studio holding memory (the
 run in part 1). Words compared after lower-casing and removing punctuation, and also as written.
 
 | Run | Words | Lines | Words different from the first batch-15 run |
