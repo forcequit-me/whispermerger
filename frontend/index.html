@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>WhisperMerger</title>
   <link rel="icon" type="image/svg+xml" href="favicon.svg" />
-  <link rel="stylesheet" href="styles.css?v=57" />
+  <link rel="stylesheet" href="styles.css?v=58" />
 </head>
 <body>
   <header>
@@ -148,6 +148,7 @@
           <button id="retry-batch" class="ghost" style="display:none">Retry failed</button>
           <span id="batch-run-err" class="err"></span>
         </div>
+        <div class="gpu-note" id="batch-gpu" hidden></div>
         <div id="batch-status" style="margin-top:12px"></div>
       </div>
     </section>
@@ -251,6 +252,7 @@
             <button id="cancel-job" class="ghost" style="display:none">Cancel</button>
           </div>
           <div class="progress-msg" id="progress-msg"></div>
+          <div class="gpu-note" id="progress-gpu" hidden></div>
         </div>
       </div>
 
@@ -350,6 +352,7 @@
             <button id="label-cancel" class="ghost" style="display:none">Cancel</button>
           </div>
           <div class="progress-msg" id="label-progress-msg"></div>
+          <div class="gpu-note" id="label-gpu" hidden></div>
         </div>
       </div>
 
@@ -530,7 +533,7 @@
     </section>
   </main>
 
-  <script src="app.js?v=108"></script>
-  <script type="module" src="labeltrack.js?v=29"></script>
+  <script src="app.js?v=109"></script>
+  <script type="module" src="labeltrack.js?v=30"></script>
 </body>
 </html>
