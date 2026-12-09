@@ -7184,14 +7184,37 @@ parliament speech (39 pieces).
   done in 13 s. Word timing on: finished in 25 s, the Portuguese model on the card. But a process
   under the server held up to 4,166 MiB of graphics memory during that run and after it, until the
   GPU was released, and the server's shared graphics memory rose from 80 to 310 MiB (about 230 MiB
-  moved out of the card) with the card at 11,933 MiB at most. The log doesn't say whether the worker
-  was started again or at which batch, and the watch didn't keep figures per process, so which
-  process held 4,166 MiB (a worker's catalogue peak is 1,845 MiB at batch 8) is open.
+  moved out of the card) with the card at 11,933 MiB at most.
+
+**The same pair again, with every process's memory read by PID** (2026-12-09; the server ran from a
+copy of the code with extra log lines for each fit, batch, worker start and restart; a process
+holding about 8.4 GB; 3.75 GB free at the first fit):
+- Without word timing: batch 8, worker peak 1,844 MiB, done in 15 s. The server went from about 340
+  to 686 MiB when its voice detection loaded, after the worker was fitted.
+- Word timing on: room 1.286 GB (PyTorch held 14 MiB, with 412 MiB kept in its cache). Batch 8 no
+  longer fitted with the room by the first reading (3.82 GB needed), so the worker was ended: the old
+  process was gone 0.04 s later, its memory counter at 0. The new fit read 3.03 GB free, and the
+  reading stayed the same 0.25 and 0.5 s later, until the new worker loaded. So no memory was still
+  coming back from the old worker: there is no restart delay to fix. Batch 4 needed 3.24 GB, so the
+  new worker got batch 1 (2.81 GB with the room).
+- **The new worker at batch 1 is the process that held the extra memory.** It ran at about 760 to
+  870 MiB for 2 s, then, about 70% into the track, jumped to 2,742 MiB on the card plus 1,445 MiB in
+  system memory (4.2 GB together). The spill watch ended it and the run stopped with "Parakeet Ultra
+  needs about 2.8 GB free on the graphics card, 3.3 GB is free" (the free memory read after the
+  worker had ended). In the run before, with a little more room, the same worker reached 4,166 MiB on
+  the card, and the server lost about 230 MiB to system memory instead. The catalogue's batch-1
+  figure for Parakeet Ultra is 882 MiB (30 s English pieces); at batch 8 the same Portuguese pieces
+  never went above 1,844 MiB. Which piece, and why batch 1 needs so much more, isn't known yet, nor
+  whether it happens at batch 1 on a card with plenty free. The memory is the worker's own, not the
+  word-timing model's: the server stayed at 686 MiB until then.
+  Before this change, the first run would have got batch 4 (fitted with the room), not batch 1.
 
 **Still not checked:**
-- The 3.7 GB Parakeet Ultra run above: whether the worker was started again at batch 4, which process
-  held 4,166 MiB, and why the server's shared memory rose about 230 MiB. A run reading each process
-  separately and logging the worker's batch would tell.
+- Why Parakeet Ultra at batch 1 reaches about 4.2 GB on these Portuguese pieces, against 882 MiB in
+  the catalogue: at batch 1 on a free card (no memory held), and piece by piece, to find the piece.
+  Until then, its batch-1 figure is too low for some real speech, and the batch-1 fit can spill.
+- The spill message can name more free memory than it says is needed ("needs about 2.8 GB …, 3.3 GB is
+  free"), since it reads the card after the worker has ended.
 - Whether the first fit of a model beside Whisper should count the voice detection the server loads
   after it (about 0.39 GB on this card), a gap from before this change. And the refusal can read
   "needs about 2.8 GB free …, 2.8 GB is free", since both numbers are rounded.
