@@ -233,11 +233,28 @@ def _paused(p: dict, step: str) -> str:
     return "GPU released" if p["gpu_freed"] else f"pausing: {step} finishes first"
 
 
+def _card(p: dict) -> dict:
+    """A run's busy-card fields, as get_progress and get_batch give them: only when there is something
+    to say, so a run on a card with room answers as before."""
+    out = {"gpu_warning": p["gpu_warning"]} if p.get("gpu_warning") else {}
+    if p.get("gpu_released_at_end"):
+        out["gpu_released_at_end"] = True
+    return out
+
+
+def _say_warning(p: dict, said: list) -> None:
+    """Say the run's busy-card warning on the terminal once, when it first appears."""
+    if p.get("gpu_warning") and p["gpu_warning"] not in said:
+        said.append(p["gpu_warning"])
+        _say(f"warning: {p['gpu_warning']}")
+
+
 def _wait_job(job_id: str) -> dict:
     """Follow a job until it's done, or until it stops to ask something (then p["question"] is set)."""
-    last = None
+    last, said = None, []
     while True:
         p = _request("GET", f"/api/progress/{job_id}")
+        _say_warning(p, said)
         msg = f"{round(p['progress'] * 100)}% · {p['message']}"
         if msg != last and p["message"]:
             _say(msg)
@@ -577,6 +594,7 @@ def transcribe(paths: list[str], names: Optional[list[str]] = None, tracks: Opti
         result.update(status="done", elapsed=round(p["elapsed"], 1))
         if p.get("language"):
             result["language"] = p["language"]
+        result.update(_card(p))
         if out:
             merged, name = _merged(job_id)
             result["files"] = _write(merged, out, name, formats, {})
@@ -600,6 +618,7 @@ def get_progress(job_id: str) -> dict:
            "elapsed": round(p["elapsed"], 1), "error": p["error"]}
     if p.get("language"):
         out["language"] = p["language"]
+    out.update(_card(p))
     if p["paused"]:
         out["paused"] = _paused(p, "the track being transcribed (Label Track: the speaker, Benchmark: the model)")
     if p.get("question"):
@@ -1089,9 +1108,10 @@ def run_batch(paths: list[str], out: Optional[str] = None, per_file: bool = True
     batch_id = _start("/api/batch", body, timeout=120)["batch_id"]
     if not wait:
         return {"batch_id": batch_id, "files": files}
-    last = None
+    last, said = None, []
     while True:
         b = get_batch(batch_id)
+        _say_warning(b, said)
         msg = f"{b['percent']}% · {b['done']}/{b['files']} files"
         if msg != last:
             _say(msg)
@@ -1132,7 +1152,7 @@ def get_batch(batch_id: str) -> dict:
         failed += each * sum(f["status"] == "error" for f in rows)
         canceled += each * sum(f["status"] == "canceled" for f in rows)
     out = {"batch_id": batch_id, "status": b["status"], "percent": round(b["progress"] * 100), "files": total,
-           "done": done, "failed": failed, "canceled": canceled, "items": files}
+           "done": done, "failed": failed, "canceled": canceled, "items": files, **_card(b)}
     if b["paused"]:
         out["paused"] = _paused(b, "the track being transcribed")
     if b.get("question"):
