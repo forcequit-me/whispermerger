@@ -617,7 +617,8 @@ def get_progress(job_id: str) -> dict:
     When another program holds so much of the graphics card that the run gets half its batch size or
     less, "gpu_warning" says so: both will be much slower. A run that had it and ended (done, canceled
     or failed) with no other run in progress unloads its models, as release_gpu does, and then has
-    "gpu_released_at_end": true. Neither appears on a card with room."""
+    "gpu_released_at_end": true (not when a pause had unloaded them already). Neither appears on a
+    card with room."""
     p = _api("GET", f"/api/progress/{job_id}")
     out = {"status": p["status"], "percent": round(p["progress"] * 100), "message": p["message"],
            "elapsed": round(p["elapsed"], 1), "error": p["error"]}

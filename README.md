@@ -309,12 +309,12 @@ graphics card that this run and that program will both be much slower (other pro
 and both programs were several times slower while it ran. Other programs' memory is the card's used
 memory less WhisperMerger's own. The first 1 GB of it counts as the desktop's and never warns. The
 warning shows under the progress of **Transcribe & Merge**, **Batch** and **Label Track**, in the
-warning colour, and in `get-progress`, `get-batch`, `transcribe --wait` and `status` (see the CLI
+warning colour, and in `get-progress`, `get-batch`, `transcribe --wait`, `run-batch --wait` and `status` (see the CLI
 section). When such a run ends (done, canceled or failed), WhisperMerger unloads its models as
 `release-gpu` does, so the other program gets the card back: with LM Studio's default context, LM
 Studio otherwise stayed at about a third of its speed until the card was freed. A batch does this
 once at its end, never between its files. It doesn't happen when another run is in progress, after a
-Benchmark (which unloads its models anyway), or on a card with room, where the models stay loaded
+Benchmark (which doesn't warn, and unloads its models anyway), or on a card with room, where the models stay loaded
 for the next run as before. The page then adds "WhisperMerger unloaded its models when the run
 ended, to give the card back." The next run loads the models again by itself. A program that starts
 using the card after a model has loaded isn't seen until that model loads again.
@@ -854,7 +854,7 @@ A model download doesn't stand in its way and carries on.
 `get-progress` and `get-batch` add two fields only when they have something to say, so a run on a
 card with room answers as before: `gpu_warning` (the warning text) and `gpu_released_at_end: true`
 (the run unloaded its models when it ended, as `release-gpu` does). `transcribe --wait` (or `--out`)
-returns them too when the run is done, and `transcribe --wait` and `run-batch --wait` print the
+returns them too when the run is done, as `run-batch --wait` does, and `transcribe --wait` and `run-batch --wait` print the
 warning once on the terminal as `warning: …`. None of the other fields changes.
 `shutdown` (like the page's Shutdown button) stops the server taking requests at once: from its
 answer on, `status` says it isn't running and anything else sent to it is refused with
