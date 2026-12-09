@@ -7128,8 +7128,10 @@ request every 20 s.
 | After `release-gpu`, at 0, 20, 40 and 60 s | 4 | 111.7 to 113.3 | 1.48 to 1.74 s | 5.9 to 6.2 s |
 
 **2. The long run.** The first 30 minutes, with LM Studio loaded and one request planned every 60 s.
-On a free card the same 30 minutes took 57 s at batch 15. Here WhisperMerger got batch 1. The run
-would have taken much longer than the time allowed, so it was canceled at 7 minutes, at 89%.
+On a free card the same 30 minutes took 57 s at batch 15. Here WhisperMerger got batch 1. The batch
+size is fixed when the model loads, so it got batch 1 only because its models were released before
+each run while LM Studio was already loaded; LM Studio loading after WhisperMerger's model wasn't
+tested. The run would have taken much longer than the time allowed, so it was canceled at 7 minutes, at 89%.
 - The first request went out 33 s into the run, with the run at 21%. Its first token came **394 s**
   later, when the run was canceled. It then wrote its 500 tokens at 110 tokens/s. Since requests were
   sent one after another, no other request went out during the run.
@@ -7203,7 +7205,8 @@ words and batch 1 by 21.17%.
   differed by 2 words of 1,593 (0.13%) and one sentence split, with all word times but one the same.
   The batch-1 text is the same whether batch 1 comes from the setting or from LM Studio holding
   memory. Of the two differences, one dropped real words. That is too few to call batch 1 worse in
-  general.
+  general. The cache ignores batch size, so a file transcribed at batch 1 comes back as that text
+  later, even on a free card, until Clear cache.
 - Nothing failed or ran out of memory on either side.
 
 **Still not checked:**
