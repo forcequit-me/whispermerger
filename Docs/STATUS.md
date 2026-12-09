@@ -7509,6 +7509,349 @@ English, word timing on, large-v3. The CLI's `transcribe --wait --json`, with `s
   covered by the tests and the hand-filled page check above). LM Studio's speed during and after the
   runs wasn't measured here.
 
+## Engine models after many calls: graphics memory per call (2026-12-09)
+
+All 11 models beside Whisper that run on the graphics card take more graphics memory after a few
+calls, and keep it until their worker ends. For four models the step passes the app's need
+(`engines.need_gb`: the catalogue figure plus 0.6 GB) at every batch size, by 1,133 to 4,032 MiB:
+Parakeet Ultra, Parakeet Unified English 0.6B, Canary 180M Flash and Canary 1B v2. Granite Speech 4.1
+2B (batch 4 and 8) and both Qwen3-ASR models (batch 8) pass it by 205 to 605 MiB. The other runs stay
+within it, because their step is small or the catalogue figure was taken after it. The step comes from
+the engine's Vulkan back-end (ggml) using NVIDIA's cooperative matrix 2 extension: with it switched
+off (`GGML_VK_DISABLE_COOPMAT2=1` in the worker's environment), none of the four runs tried that way
+stepped up. A second card run tried the switch on all 11 models at batch 1, 4 and 8: every model then
+stays within the app's need, the same calls take about 5% longer, and 32 of 504 pieces come out with
+slightly different text (73 of 13,918 words). The worker now turns the feature off, and a third card
+run found word error rates within 0.12 points with and without it (the end of this entry).
+
+**How it was measured.** The app's own worker (`engines.EngineModel`, so `app.engine_worker` as the
+app starts it) was driven directly, with no server, on an RTX 3080 Ti (12 GB, driver 621.47) with
+nothing else loaded on it (about 1.5 GB in use by Windows and other programs), transcribe.cpp 0.5.2,
+Hugging Face offline. The pieces were two 10-minute English tracks of a meeting, cut by the app's own
+voice detection (`transcribe._cut_pieces`, on the processor): 36 pieces of 3 to 29 s. Each run is one
+fresh worker at one batch size, sent full groups of that many pieces in turn (the pieces cycled),
+English passed. The worker's own dedicated and shared graphics memory was read by its PID every 0.1 s
+(the spill watch's counters), and the whole card's memory before the run, at its end and after the
+worker ended. Phonon-2.5 runs on the processor and was left out.
+
+**What the tables say.** "Catalogue" is the model's `modelstore._GPU_PEAK_MIB` figure at that batch,
+in MiB. "Peak before the jump" and "Peak after it" are the worker's highest dedicated memory during a
+call, before and after its first step. "Held between calls" is what the worker kept with no call
+running, after the first and the last call. "Above the app's need" is how far the highest peak went
+past the highest catalogue figure at that batch or a smaller one plus 0.6 GB (572 MiB): the memory the
+app makes sure is free before it starts the worker. Parakeet Ultra at batch 4 was measured in the
+entry before this one (1,287 MiB, then 3,035 from call 15, 1,176 MiB above the need).
+
+**Parakeet Ultra**
+
+| Batch | Calls | Catalogue | Peak before the jump | Peak after it | Jumped at call | Held between calls, first to last | Above the app's need |
+|---|---|---|---|---|---|---|---|
+| 1 | 25 | 882 | 876 | 4,283 | 17 | 756 to 4,165 | 2,829 |
+| 8 | 40 | 1,845 | 1,802 | 3,550 | 9 | 866 to 2,623 | 1,133 |
+
+**Parakeet Unified English 0.6B**
+
+| Batch | Calls | Catalogue | Peak before the jump | Peak after it | Jumped at call | Held between calls, first to last | Above the app's need |
+|---|---|---|---|---|---|---|---|
+| 1 | 25 | 862 | 857 | 4,264 | 17, 18 | 738 to 4,146 | 2,830 |
+| 4 | 20 | 1,231 | 1,213 | 2,961 | 15 | 747 to 2,497 | 1,158 |
+| 8 | 20 | 1,742 | 1,704 | 3,453 | 10 | 775 to 2,526 | 1,139 |
+
+**Canary 180M Flash**
+
+| Batch | Calls | Catalogue | Peak before the jump | Peak after it | Jumped at call | Held between calls, first to last | Above the app's need |
+|---|---|---|---|---|---|---|---|
+| 1 | 25 | 762 | 743 | 3,704 | 20 | 342 to 3,317 | 2,370 |
+| 4 | 20 | 827 | 807 | 3,237 | 8 | 410 to 2,845 | 1,838 |
+| 8 | 20 | 915 | 894 | 3,869 | 6 | 495 to 3,481 | 2,382 |
+
+**Canary 1B v2**
+
+| Batch | Calls | Catalogue | Peak before the jump | Peak after it | Jumped at call | Held between calls, first to last | Above the app's need |
+|---|---|---|---|---|---|---|---|
+| 1 | 25 | 1,716 | 1,633 | 5,074 | 11, 12 | 1,265 to 4,684 | 2,786 |
+| 4 | 20 | 1,818 | 1,797 | 6,422 | 5 | 1,396 to 6,024 | 4,032 |
+| 8 | 20 | 2,024 | 1,970 | 5,976 | 3 | 1,566 to 5,585 | 3,380 |
+
+**Qwen3-ASR 0.6B**
+
+| Batch | Calls | Catalogue | Peak before the jump | Peak after it | Jumped at call | Held between calls, first to last | Above the app's need |
+|---|---|---|---|---|---|---|---|
+| 1 | 25 | 2,826 | 1,431 | 1,600 | 11 | 1,135 to 1,304 | no |
+| 4 | 20 | 1,893 | 1,898 | 3,121 | 6 | 1,590 to 2,822 | no |
+| 8 | 20 | 2,368 | 2,380 | 3,603 | 5 | 2,064 to 3,298 | 205 |
+
+**Qwen3-ASR 1.7B**
+
+| Batch | Calls | Catalogue | Peak before the jump | Peak after it | Jumped at call | Held between calls, first to last | Above the app's need |
+|---|---|---|---|---|---|---|---|
+| 1 | 20 | 3,936 | 2,704 | 3,038 | 4 | 2,409 to 2,743 | no |
+| 4 | 15 | 3,183 | 3,199 | 4,424 | 4 | 2,886 to 4,124 | no |
+| 8 | 12 | 3,668 | 3,712 | 4,935 | 3 | 3,387 to 4,629 | 427 |
+
+**Granite Speech 4.1 2B**
+
+| Batch | Calls | Catalogue | Peak before the jump | Peak after it | Jumped at call | Held between calls, first to last | Above the app's need |
+|---|---|---|---|---|---|---|---|
+| 1 | 20 | 3,379 | 2,747 | 3,550 | 3, 4 | 2,549 to 3,337 | no |
+| 4 | 15 | 3,623 | 3,076 | 4,781 | 2, 11 | 2,878 to 4,567 | 586 |
+| 8 | 12 | 3,965 | 3,961 | 5,142 | 6 | 3,744 to 4,928 | 605 |
+
+**Cohere Transcribe**
+
+| Batch | Calls | Catalogue | Peak before the jump | Peak after it | Jumped at call | Held between calls, first to last | Above the app's need |
+|---|---|---|---|---|---|---|---|
+| 1 | 25 | 4,410 | 2,644 | 4,401 | 4 | 2,468 to 4,213 | no |
+| 4 | 20 | 3,988 | 2,772 | 4,545 | 2 | 2,596 to 4,349 | no |
+| 8 | 20 | 4,171 | 2,945 | 4,625 | 2 | 2,769 to 4,436 | no |
+
+**Canary-Qwen 2.5B**
+
+| Batch | Calls | Catalogue | Peak before the jump | Peak after it | Jumped at call | Held between calls, first to last | Above the app's need |
+|---|---|---|---|---|---|---|---|
+| 1 | 20 | 5,588 | 3,776 | 5,613 | 3 | 3,394 to 5,222 | no |
+| 4 | 15 | 5,500 | 4,289 | 6,072 | 2 | 3,924 to 5,682 | no |
+| 8 | 12 | 6,502 | 5,987 | no jump | none | 5,585 to 5,597 | no |
+
+**Voxtral Mini 3B**
+
+| Batch | Calls | Catalogue | Peak before the jump | Peak after it | Jumped at call | Held between calls, first to last | Above the app's need |
+|---|---|---|---|---|---|---|---|
+| 1 | 20 | 5,683 | 5,465 | 5,781 | 11 | 5,411 to 5,731 | no |
+| 4 | 15 | 6,138 | 6,138 | 6,460 | 6 | 5,948 to 6,280 | no |
+| 8 | 12 | 7,088 | 6,876 | 7,088 | 4 | 6,506 to 6,728 | no |
+
+**Voxtral Realtime 4B**
+
+| Batch | Calls | Catalogue | Peak before the jump | Peak after it | Jumped at call | Held between calls, first to last | Above the app's need |
+|---|---|---|---|---|---|---|---|
+| 1 | 20 | 6,263 | 4,934 | 5,179 | 4 | 4,847 to 5,089 | no |
+| 4 | 15 | 7,068 | 5,697 | 6,042 | 3 | 5,365 to 5,690 | no |
+| 8 | 12 | 6,923 | 6,613 | 6,935 | 3 | 5,909 to 6,237 | no |
+
+**What it means.**
+- The step is real memory: the whole card rose by the same amount as the worker's own counter, and
+  all of it came back within a second of the worker ending. The worker's shared memory stayed at
+  118 MiB at most, so on a card with enough free memory nothing spilled.
+- The call where it comes differs per model and batch size, and comes sooner at a larger batch: call
+  2 to 4 for Cohere Transcribe and Canary-Qwen 2.5B, 3 to 12 for Canary 1B v2, 9 to 18 for the two
+  Parakeet models at batch 8 and 1. It isn't a fixed time or a fixed amount of audio. It depends on
+  the pieces too: Parakeet Ultra at batch 8 stepped at call 9 here, but stayed flat through 24 calls of
+  European Portuguese pieces in the entry before (groups of 8, 8, 8 and 1).
+- The size of the step, in memory held between calls, depends little on the batch: about 1,750 MiB
+  for Parakeet Ultra and Parakeet Unified at batch 4 and 8, and two such steps at batch 1 (to about
+  4,150 MiB); 2,430 to 2,940 MiB for Canary 180M Flash; 3,390 to 4,620 MiB for Canary 1B v2; 1,650 to
+  1,770 MiB for Cohere Transcribe and Canary-Qwen 2.5B; about 1,220 MiB for both Qwen3-ASR models and
+  1,180 to 1,690 MiB for Granite at batch 4 and 8, and 170 to 790 MiB for these three at batch 1; 210
+  to 330 MiB for both Voxtral models.
+- The spike behind the catalogue made 9 calls at batch 1, 3 at batch 4 and 2 at batch 8. Where it
+  reached the step, its figure covers it: Cohere Transcribe steps at call 2 to 4, and its batch-1
+  figure (4,410 MiB) is the 4,401 measured here after the step. Canary-Qwen 2.5B's batch-8 figure came
+  from runs in the app. In the runs that pass the need, the step (or its second part) came after the
+  spike's last call at that batch size: for example Canary 1B v2 at batch 4 stepped at call 5, where
+  the spike made 3.
+- A worker stays loaded between tracks and jobs, so in the app every model beside Whisper reaches its
+  step during a normal run of a few tracks. With other programs holding graphics memory (LM Studio),
+  or with the word-timing model loading after the text, the four models above can then spill.
+
+**The cause, as far as it could be found.** The engine is a compiled library (transcribe.cpp on
+ggml's Vulkan back-end), so its source couldn't be read here.
+- With the back-end's memory log on (`GGML_VK_MEMORY_LOGGER=1`), Canary 1B v2 at batch 8 logged its
+  buffers only while loading (1.89 GiB at most), and none during the calls, while the worker went
+  from 1,566 to 5,559 MiB at call 3. So the step isn't one of the engine's own buffers: it is memory
+  taken below it, most likely by the graphics driver.
+- Canary 1B v2 at batch 8, five calls, with one back-end switch at a time: with
+  `GGML_VK_DISABLE_COOPMAT2=1` it stayed at 1,821 to 1,902 MiB, with no step. With fusion off it
+  stepped higher (6,594 MiB); with submissions serialized it stepped at call 2; with graph optimizing,
+  descriptor reuse, async transfers or cooperative matrix 1 off it stepped at call 3 as before.
+- With `GGML_VK_DISABLE_COOPMAT2=1` three more runs stayed flat: Parakeet Ultra at batch 1 (25 calls,
+  845 MiB at most, against 4,283 with it on), Cohere Transcribe at batch 1 (8 calls, 2,540 against
+  4,401) and Canary 1B v2 at batch 4 (8 calls, 1,789 against 6,422).
+- Speed with it off: from the second call on, each call took about as long as with it on. The first
+  call of a fresh worker was slower: 1.3 s against 0.28 s (Cohere Transcribe, batch 1) and 5.1 s
+  against 0.83 s (Canary 1B v2, batch 8), probably the driver building shaders it hadn't built before.
+- Why the step comes only after some calls, and not at the first, isn't known.
+
+**The switch on all 11 models** (2026-12-09, a second card run of 13 minutes, after the merge of the
+busy-card warning; the card at about 590 MiB with nothing else on it). The pieces and the way of
+measuring are the same as above. For each model and batch size: a fresh worker with
+`GGML_VK_DISABLE_COOPMAT2=1` (25 calls for the six faster models, 12 to 20 for four slower ones, 8
+to 15 for Voxtral Realtime 4B), then a fresh worker without it on the same first groups (2 to 8
+calls), for the text and the speed. At batch 8 a second fresh worker with the switch made 2 calls,
+to see whether a slow first call comes back. "Peak without" is the first test's peak on the same
+pieces in the same order, over the number of calls in brackets. "Same calls" adds up calls 2 onward
+of the run without the switch, and the same calls with it.
+
+| Model | Batch | Calls with the switch | Held between calls, first to last | Peak with the switch | Peak without (first test, calls) | First call with / without (s) | Same calls, time with / without (s) | Pieces with other text | Words changed |
+|---|---|---|---|---|---|---|---|---|---|
+| Parakeet Ultra | 1 | 25 | 725 to 727 | 845 | 4,283 (25) | 0.15 / 0.15 | 0.51 / 0.51 | 0 of 8 | 0 of 152 |
+| Parakeet Ultra | 4 | 25 | 746 to 930 | 1,394 | 3,035 (21) | 0.29 / 0.32 | 0.87 / 0.93 | 0 of 16 | 0 of 463 |
+| Parakeet Ultra | 8 | 25 | 774 to 965 | 1,892 | 3,550 (40) | 0.53 / 0.48 | 1.38 / 1.23 | 0 of 24 | 0 of 797 |
+| Parakeet Unified English 0.6B | 1 | 25 | 717 to 718 | 836 | 4,264 (25) | 0.14 / 0.12 | 0.52 / 0.49 | 0 of 8 | 0 of 148 |
+| Parakeet Unified English 0.6B | 4 | 25 | 738 to 740 | 1,205 | 2,961 (20) | 0.65 / 0.24 | 0.64 / 0.68 | 0 of 16 | 0 of 445 |
+| Parakeet Unified English 0.6B | 8 | 25 | 766 to 895 | 1,821 | 3,453 (20) | 0.42 / 0.36 | 0.97 / 0.85 | 0 of 24 | 0 of 771 |
+| Canary 180M Flash | 1 | 25 | 249 to 450 | 837 | 3,704 (25) | 0.37 / 0.21 | 0.52 / 0.53 | 0 of 8 | 0 of 147 |
+| Canary 180M Flash | 4 | 25 | 313 to 492 | 881 | 3,237 (20) | 0.40 / 0.36 | 0.97 / 0.91 | 1 of 16 | 2 of 438 |
+| Canary 180M Flash | 8 | 25 | 402 to 730 | 1,119 | 3,869 (20) | 0.52 / 0.52 | 1.00 / 1.09 | 2 of 24 | 4 of 765 |
+| Canary 1B v2 | 1 | 25 | 1,155 to 1,475 | 1,864 | 5,074 (25) | 0.26 / 0.27 | 0.78 / 0.75 | 0 of 8 | 0 of 146 |
+| Canary 1B v2 | 4 | 25 | 1,283 to 1,605 | 1,995 | 6,422 (20) | 0.52 / 0.53 | 1.47 / 1.46 | 3 of 16 | 3 of 431 |
+| Canary 1B v2 | 8 | 25 | 1,457 to 1,797 | 2,187 | 5,976 (20) | 0.85 / 0.83 | 1.81 / 1.98 | 2 of 24 | 2 of 747 |
+| Qwen3-ASR 0.6B | 1 | 25 | 1,051 to 1,190 | 1,485 | 1,600 (25) | 0.59 / 0.26 | 0.67 / 0.64 | 2 of 8 | 6 of 147 |
+| Qwen3-ASR 0.6B | 4 | 25 | 1,518 to 1,688 | 1,988 | 3,121 (20) | 0.69 / 0.47 | 1.30 / 1.25 | 2 of 16 | 5 of 437 |
+| Qwen3-ASR 0.6B | 8 | 25 | 1,994 to 2,177 | 2,482 | 3,603 (20) | 0.75 / 0.69 | 1.59 / 1.34 | 8 of 24 | 21 of 760 |
+| Qwen3-ASR 1.7B | 1 | 20 | 2,328 to 2,594 | 2,890 | 3,038 (20) | 0.40 / 0.40 | 0.78 / 0.73 | 0 of 6 | 0 of 117 |
+| Qwen3-ASR 1.7B | 4 | 15 | 2,815 to 3,003 | 3,303 | 4,424 (15) | 0.71 / 0.67 | 1.99 / 1.87 | 1 of 16 | 2 of 443 |
+| Qwen3-ASR 1.7B | 8 | 12 | 3,316 to 3,508 | 3,814 | 4,935 (12) | 1.10 / 1.01 | 2.39 / 2.16 | 2 of 24 | 3 of 765 |
+| Granite Speech 4.1 2B | 1 | 20 | 2,530 to 2,932 | 3,145 | 3,550 (20) | 1.28 / 0.54 | 1.12 / 1.15 | 0 of 6 | 0 of 113 |
+| Granite Speech 4.1 2B | 4 | 15 | 2,810 to 3,212 | 3,425 | 4,781 (15) | 1.10 / 1.18 | 2.87 / 2.72 | 1 of 16 | 4 of 407 |
+| Granite Speech 4.1 2B | 8 | 12 | 3,221 to 3,697 | 3,910 | 5,142 (12) | 1.88 / 1.73 | 3.74 / 3.50 | 1 of 24 | 4 of 719 |
+| Cohere Transcribe | 1 | 25 | 2,363 to 2,699 | 2,888 | 4,401 (25) | 0.29 / 0.29 | 1.06 / 1.00 | 0 of 8 | 0 of 146 |
+| Cohere Transcribe | 4 | 25 | 2,491 to 2,829 | 3,018 | 4,545 (20) | 0.70 / 0.63 | 1.96 / 1.80 | 1 of 16 | 3 of 413 |
+| Cohere Transcribe | 8 | 25 | 3,014 to 3,021 | 3,210 | 4,625 (20) | 1.24 / 1.06 | 3.05 / 2.17 | 0 of 24 | 0 of 725 |
+| Canary-Qwen 2.5B | 1 | 20 | 3,344 to 3,462 | 3,852 | 5,613 (20) | 0.99 / 0.43 | 0.90 / 0.95 | 0 of 6 | 0 of 114 |
+| Canary-Qwen 2.5B | 4 | 15 | 3,921 to 4,193 | 4,583 | 6,072 (15) | 0.96 / 0.90 | 2.20 / 2.10 | 2 of 16 | 3 of 439 |
+| Canary-Qwen 2.5B | 8 | 12 | 4,689 to 4,694 | 5,084 | 5,987 (12) | 1.41 / 1.34 | 2.72 / 2.44 | 1 of 24 | 4 of 768 |
+| Voxtral Mini 3B | 1 | 20 | 5,324 to 5,373 | 5,423 | 5,781 (20) | 0.65 / 0.65 | 1.32 / 1.30 | 0 of 6 | 0 of 112 |
+| Voxtral Mini 3B | 4 | 15 | 5,863 to 5,911 | 6,091 | 6,460 (15) | 1.15 / 1.16 | 2.98 / 3.00 | 0 of 16 | 0 of 394 |
+| Voxtral Mini 3B | 8 | 12 | 6,421 to 6,586 | 6,945 | 7,088 (12) | 2.02 / 1.97 | 3.97 / 3.98 | 1 of 24 | 2 of 701 |
+| Voxtral Realtime 4B | 1 | 15 | 4,743 to 4,915 | 5,008 | 5,179 (20) | 2.12 / 1.56 | 3.49 / 3.22 | 0 of 4 | 0 of 103 |
+| Voxtral Realtime 4B | 4 | 10 | 5,207 to 5,259 | 5,611 | 6,042 (15) | 3.00 / 3.26 | 6.18 / 6.04 | 0 of 12 | 0 of 246 |
+| Voxtral Realtime 4B | 8 | 8 | 5,743 to 5,920 | 6,617 | 6,935 (12) | 4.83 / 4.74 | 5.42 / 5.24 | 2 of 16 | 5 of 399 |
+
+- **Memory:** with the switch, every model stays within the app's need (catalogue figure plus 0.6 GB)
+  at every batch size. The highest peak is 6,945 MiB (Voxtral Mini 3B, batch 8), against a need of
+  7,660. The large steps are gone. Memory held between calls still grew a little in most runs, from
+  the first call to the last: 400 to 480 MiB for Granite, about 330 MiB for Canary 1B v2 and for Cohere
+  Transcribe at batch 1 and 4, 180 to 330 MiB for Canary 180M Flash, about 190 MiB for Parakeet Ultra
+  at batch 4 and 8 (at call 24 and 9), and 280 MiB or less for the others, some not at all. Shared
+  memory stayed at 116 MiB at most: nothing spilled.
+- Several peaks with the switch are well below the catalogue, which for these models includes the
+  steps: Cohere Transcribe 2,888 to 3,210 MiB against 3,988 to 4,410, Canary-Qwen 2.5B 3,852 to 5,084
+  against 5,500 to 6,502.
+- **Speed:** the same calls took 63.1 s with the switch and 60.0 s without, 5% longer. Per model and
+  batch it ranged from 9% faster to 19% slower, except Cohere Transcribe at batch 8: 41% slower over
+  its two comparable calls (3.05 s against 2.17), and 9% slower when the median of all its later calls
+  with the switch (1.19 s) is set against those two (1.08 s). Each case rests on 1 to 7 calls.
+- **First call:** in eight cases the first call with the switch was 0.16 to 0.75 s slower, seven of
+  them at batch 1 or 4: Canary 180M Flash, Qwen3-ASR 0.6B, Granite, Canary-Qwen 2.5B and Voxtral
+  Realtime 4B at batch 1, Parakeet Unified and Qwen3-ASR 0.6B at batch 4, and Cohere Transcribe at
+  batch 8 (Granite: 1.28 s against 0.54). The four cases run with the switch in the first test earlier that
+  day (Parakeet Ultra and Cohere Transcribe at batch 1, Canary 1B v2 at batch 4 and 8) had no slower
+  first call, and the second fresh worker at batch 8 always started within 0.11 s of the first. So the
+  extra time comes once per model on a machine, not at every worker start: most likely the driver
+  building the shaders and keeping them in its shader cache. It would come again after a driver update
+  or a cleared cache.
+- **Text:** 32 of 504 pieces came out different, 73 of 13,918 words. Most are punctuation, fillers and
+  contractions ("think" or "think,", "gonna" or "going to", "Uh huh." or "Hmm."). A few are other
+  words (without the switch, then with it): "shit." and "shirt.", "blood" and "upload", "forget it."
+  and "think it's.", "I think it." and "every" (Cohere Transcribe), and one- or two-word pieces such as
+  "Uh huh." or "like and a" written by one run and left empty by the other. Qwen3-ASR 0.6B differs most
+  (12 of 48 pieces, 32 words). Both Parakeet models gave the same text at every batch size, and both
+  Voxtral models at batch 1 and 4.
+- The two workers with the switch at batch 8 gave the same text, word for word, for all 11 models (16
+  pieces each), so the differences come from the switch (other arithmetic on the card), not from a run
+  differing from itself. Whether runs without the switch repeat exactly wasn't checked. Which text is
+  closer to what was said isn't known: these tracks have no reference transcript.
+
+**Where a one-line change would set it** (no change made):
+- `engine_worker.py`, in `TranscribeCpp.__init__`, before `import transcribe_cpp`:
+  `os.environ.setdefault("GGML_VK_DISABLE_COOPMAT2", "1")`. The Vulkan device is set up after that
+  line (`tc.backends()`), so the setting is in place in time. Only the transcribe.cpp worker runs this
+  class, so Phonon's worker doesn't get it, and `setdefault` keeps a value set outside the app. The
+  app's runs and the Benchmark both start their workers through `engines.EngineModel.load`, so both
+  get it.
+- Or the `env=` of the worker's start in `engines.EngineModel.load` (`engines.py`, line 183). That
+  reaches every worker, the Phonon one too, which runs on the processor (`FERMION_DEVICE=cpu`).
+- Other graphics cards: the switch turns off only ggml's use of `VK_NV_cooperative_matrix2`, an NVIDIA
+  driver extension. On a card or driver without it, nothing changes. Whisper and the word-timing model
+  run on CUDA in the server, not in this worker, so they aren't affected either way.
+
+**The change: the card engine's worker turns cooperative matrix 2 off** (2026-12-09).
+`engine_worker.TranscribeCpp.__init__` sets `GGML_VK_DISABLE_COOPMAT2=1` with `os.environ.setdefault`
+before `import transcribe_cpp`, so it is in place before the Vulkan device is set up. Only the
+transcribe.cpp worker runs this; Phonon's worker doesn't get it.
+- **Turning it back on:** ggml turns the feature off for any value of the variable, 0 too. On the card,
+  Canary 1B v2 at batch 8 with `GGML_VK_DISABLE_COOPMAT2=0` set stayed at about 1,750 MiB, like the
+  switch at 1, while the worker as `main` had it went to 3,285 MiB at call 4. So the worker removes a 0
+  set outside before the engine starts, which turns the feature back on. On the card, the same run with
+  0 set then went to 3,571 MiB at call 4. Any other value set outside is kept. The README says
+  how to set it (**Graphics memory** under Speech models beside Whisper).
+- Tests (`tests/test_coopmat2_switch.py`, 4, no card; stand-in `transcribe_cpp` and `fermion`
+  modules): the variable is 1 when the card engine looks up the device, a 0 set outside is removed, any
+  other value is kept, and Phonon's worker leaves it unset. The first fails without the change. Whole
+  suite: 951 tests, exit code 0.
+
+**Accuracy with and without the switch** (2026-12-09, a third card run of about 15 minutes, Ingest
+off the card, the PC not kept quiet, so no timing claims). Each model ran twice, each time in a fresh
+worker at batch 8: once as changed (the switch set), once with the variable removed before the engine
+loaded (as `main` had it; its memory peaks, such as 5,796 against 2,205 MiB for Canary 1B v2, confirm
+the feature was on). Each model ran only on the languages the app lists for it:
+- The public test sets with reference transcripts: English parliament speech, a meeting and read
+  sentences (three sets, 258 pieces, about 29 minutes); Spanish, French and German parliament speech
+  (177 pieces, about 29 minutes); Italian read sentences (24 pieces, about 5 minutes); and two
+  European Portuguese sets, parliament speech and interviews (206 pieces, about 19 minutes). Their
+  pieces are 30 s or less and were sent as they are, eight at a time, with the set's language.
+- Three European Portuguese talks with human-made subtitles (40 minutes in all), cut into the app's
+  pieces by its own voice detection (104 pieces), for Parakeet Ultra, Canary 1B v2, Cohere
+  Transcribe and both Qwen3-ASR models. A talk is scored as a whole: all its pieces' text against the
+  whole reference.
+- Scoring: the language round's normaliser, the same for both runs (lower case, punctuation removed,
+  hesitation sounds such as "uh" and "um" removed). It doesn't write numbers out, so the table also
+  gives the word error rate over the short pieces where neither the reference nor either run wrote a
+  digit, which takes number writing out of the comparison.
+- Not run: Voxtral Mini 3B and Voxtral Realtime 4B. The run stops before a model once 760 s of card
+  time are used, and the nine models before them took 858 s.
+
+| Model | Sets | Words | Error rate with the switch | Without | No-digit pieces, with | Without | Pieces with other text | Short pieces with fewer / more errors with the switch | Verdict |
+|---|---|---|---|---|---|---|---|---|---|
+| Parakeet Unified English 0.6B | English | 4,578 | 6.23% | 6.23% | 6.02% | 6.02% | 1 of 258 | 0 / 0 | the same |
+| Canary 180M Flash | English, Spanish, French, German | 8,915 | 10.36% | 10.24% | 9.97% | 9.83% | 3 of 435 | 1 / 2 | the same but for one empty piece |
+| Parakeet Ultra | all six | 17,647 | 11.19% | 11.17% | 12.34% | 12.34% | 8 of 769 | 1 / 1 | the same |
+| Canary-Qwen 2.5B | English | 4,578 | 6.36% | 6.25% | 6.11% | 5.99% | 10 of 258 | 3 / 6 | slightly worse |
+| Canary 1B v2 | all six | 17,647 | 12.46% | 12.44% | 13.62% | 13.59% | 14 of 769 | 1 / 4 | the same |
+| Qwen3-ASR 0.6B | all six | 17,647 | 16.94% | 16.85% | 16.68% | 16.61% | 72 of 769 | 13 / 18 | slightly worse |
+| Qwen3-ASR 1.7B | all six | 17,647 | 13.20% | 13.08% | 13.79% | 13.66% | 51 of 769 | 9 / 16 | slightly worse |
+| Cohere Transcribe | all six | 17,647 | 10.29% | 10.29% | 11.15% | 11.14% | 10 of 769 | 2 / 2 | the same |
+| Granite Speech 4.1 2B | English, Spanish, French, German | 8,915 | 6.71% | 6.76% | 6.37% | 6.41% | 16 of 435 | 6 / 8 | the same, slightly better in French |
+
+"All six" is English, Spanish, French, German, Italian and Portuguese, the talks included.
+
+**What it means.**
+- Per model the switch moves the error rate by 0.12 points at most, either way (Granite 0.05 better,
+  Qwen3-ASR 1.7B 0.12 worse), and the no-digit figures move the same way. Over all nine models it adds
+  54 errors in 115,221 words (0.05 points).
+- Where a short piece's text changes, the switch's text has more errors a little more often: 57
+  pieces against 36, most of them from the two Qwen3-ASR models (34 against 22). For any one set the
+  largest change is 0.93 points (Granite, French, better with the switch); the others stay within
+  0.65 points.
+- Most changed words are small (without the switch, then with it): "They are" and "They're",
+  "lançámos" and "lançamos", "characterization" and "characterisation", "can" and "could", "Sacks"
+  and "Sachs". A few pieces change more, either way:
+  - Worse with the switch: Canary 180M Flash left a meeting piece empty ("You know, it's not, it's not
+    the end of the world."); Qwen3-ASR 0.6B wrote "polítec" followed by an end-of-text token and an
+    English sentence about human rights into a Portuguese parliament piece; Granite wrote "No es una
+    pregunta" in place of "La propuesta" in a Spanish piece.
+  - Better with the switch: in two French parliament pieces Granite wrote words the speaker didn't
+    say either way, and the switch's text had 8 and 4 fewer errors; Qwen3-ASR 1.7B wrote
+    "arrendamento" where it had "alugamento".
+- So the switch leaves accuracy the same for six of the nine models, and slightly worse for both
+  Qwen3-ASR models and Canary-Qwen 2.5B, by about a tenth of a point.
+- Not a timed measurement, since the PC wasn't kept quiet: each model's whole run with the switch,
+  load and first call included, took 8 to 26% longer than without (458 s against 399 s over the nine
+  models, 15%). The second card run, with the PC quiet, measured 5% on the same calls with mixed pieces;
+  these runs sent mostly full groups of long pieces.
+
+**Still not checked:**
+- Accuracy with the switch for Voxtral Mini 3B and Voxtral Realtime 4B (left out by the card-time
+  limit), and at batch 1 and 4 (the accuracy run used batch 8).
+- Speed with the switch over a whole run on a quiet PC, with long pieces: the accuracy runs took 8 to
+  26% longer with it, the second run's same calls 5%.
+- More than 25 calls with the switch: held memory still grew by up to 480 MiB, in one run at call 24.
+- Other NVIDIA cards and drivers. AMD and Intel cards don't have cooperative matrix 2, so the switch
+  changes nothing there, but no run was made on one.
+- A run in the app with the server's voice detection and the word-timing model on the card beside the
+  worker.
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.
