@@ -7936,6 +7936,8 @@ second and third. "All 11" adds up the averages.
 - The per-call figures rest on 1 or 2 full calls per run, 2 to 4 per model and kind.
 - Other NVIDIA cards and drivers.
 
+## Cooperative matrix 2 switch: accuracy for the Voxtral models and at batch 1 and 4 (2026-12-10) - in progress
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.
