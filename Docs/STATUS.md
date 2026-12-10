@@ -8003,6 +8003,16 @@ words.
   batch 8).
 - Other NVIDIA cards and drivers.
 
+## Busy-card warning: "can", not "will" (2026-12-10)
+
+The warning now reads "another program is using so much of the graphics card that this run and that
+program can both be much slower while that program is working" (it said "will both be much slower").
+Ingest's check that day, with LM Studio's model loaded but idle (other programs at 7.9 and 7.7 of
+12.9 GB), ran two short English clips no slower than on a free card. Both runs still carried
+`gpu_warning` and `gpu_released_at_end: true`, and the texts were right. The slowdown measured on
+2026-12-08 came with LM Studio working. Changed: `BUSY_CARD_WARNING` in `app/transcribe.py`, the
+`get_progress` description in `actions.py` (CLI and MCP) and the README. Tests: 951, exit code 0.
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.

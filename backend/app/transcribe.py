@@ -114,9 +114,10 @@ def _card_total_gb() -> Optional[float]:
 # Studio on a 12 GB card (2026-12-08): a run then drops to batch 1, both programs are several times
 # slower while it runs (LM Studio at about a third of its speed, or nearly stalled; WhisperMerger 6 to
 # 9 times slower), and with LM Studio's large default context it stays at a third of its speed until
-# WhisperMerger lets go of the card.
+# WhisperMerger lets go of the card. With LM Studio's model loaded but idle (2026-12-10), two short
+# English clips ran no slower than on a free card, so the warning says "can", not "will".
 BUSY_CARD_WARNING = ("another program is using so much of the graphics card that this run and that "
-                     "program will both be much slower")
+                     "program can both be much slower while that program is working")
 # What other programs hold that counts as the desktop's, never as another program squeezing the run:
 # 0.3 to 1.07 GB on a quiet PC in the card checks of 2026-12-08.
 OTHERS_ALLOWANCE_GB = 1.0
