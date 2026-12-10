@@ -304,9 +304,10 @@ program held the card, comes back as that text from the cache until **Clear cach
 
 **Another program holding the card.** When other programs hold so much of the graphics card that a
 run gets half its batch size or less, the run warns: "another program is using so much of the
-graphics card that this run and that program will both be much slower (other programs hold 7.7 of
-12.9 GB)". Measured with LM Studio holding a model on a 12 GB card, the run then dropped to batch 1
-and both programs were several times slower while it ran. Other programs' memory is the card's used
+graphics card that this run and that program can both be much slower while that program is working
+(other programs hold 7.7 of 12.9 GB)". Measured with LM Studio holding a model on a 12 GB card, the
+run then dropped to batch 1 and both programs were several times slower while it ran. With the model
+loaded but idle, two short English clips ran no slower than on a free card. Other programs' memory is the card's used
 memory less WhisperMerger's own. The first 1 GB of it counts as the desktop's and never warns. The
 warning shows under the progress of **Transcribe & Merge**, **Batch** and **Label Track**, in the
 warning colour, and in `get-progress`, `get-batch`, `transcribe --wait`, `run-batch --wait` and `status` (see the CLI

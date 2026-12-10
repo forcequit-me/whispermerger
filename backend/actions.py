@@ -615,7 +615,7 @@ def get_progress(job_id: str) -> dict:
     A canceled job that had finished some of its tracks says how many, e.g. "canceled · 1 of 2
     tracks transcribed, kept for a retry": nothing is written, but running it again reuses them.
     When another program holds so much of the graphics card that the run gets half its batch size or
-    less, "gpu_warning" says so: both will be much slower. A run that had it and ended (done, canceled
+    less, "gpu_warning" says so: both can be much slower while the other program is working. A run that had it and ended (done, canceled
     or failed) with no other run in progress unloads its models, as release_gpu does, and then has
     "gpu_released_at_end": true (not when a pause had unloaded them already). Neither appears on a
     card with room."""
