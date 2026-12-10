@@ -7936,7 +7936,72 @@ second and third. "All 11" adds up the averages.
 - The per-call figures rest on 1 or 2 full calls per run, 2 to 4 per model and kind.
 - Other NVIDIA cards and drivers.
 
-## Cooperative matrix 2 switch: accuracy for the Voxtral models and at batch 1 and 4 (2026-12-10) - in progress
+## Cooperative matrix 2 switch: accuracy for the Voxtral models and at batch 1 and 4 (2026-12-10)
+
+A measurement only; no code changed. It fills two gaps the accuracy run of 2026-12-09 (in "Engine
+models after many calls" above) left open. The switch (`GGML_VK_DISABLE_COOPMAT2=1`, the worker's
+default) leaves accuracy the same for Voxtral Mini 3B and Voxtral Realtime 4B at batch 8. At batch 1
+and 4, Qwen3-ASR 0.6B, Qwen3-ASR 1.7B and Canary-Qwen 2.5B come out the same or very slightly better
+with it, on one English set. Over all eight comparisons the switch's text has 12 fewer errors in 18,326
+words.
+
+**How it was measured** (card run of 408 s, Ingest off the card, LM Studio closed, the card at about
+1,080 MiB before; not timed, so no speed claims). The method is the same as on 12-09:
+- Each run started a fresh engine worker (`app.engine_worker`, the app's own) and sent fixed groups of
+  pieces at a fixed batch size. "With" runs had the variable unset, so the worker set it to 1. "Without"
+  runs had it at 0, which the worker removes, so the feature was on as `main` had it before 12-09.
+- The feature's state was confirmed two ways. ggml's start-up line in each worker's log said
+  `matrix cores: NV_coopmat2` in every "without" run and `KHR_coopmat` in every "with" run. The memory
+  peaks were higher without the switch in every pair: for example 4,406 against 3,285 MiB for Qwen3-ASR
+  1.7B at batch 4.
+- Pieces were sent as they are (30 s or less) with their set's language, and a group never mixed sets.
+  Both sides of each comparison got the same pieces.
+- The Voxtral models (batch 8): the first 24 pieces of each of nine public test sets with reference
+  transcripts (216 pieces, 4,681 words). The sets are English parliament speech, a meeting and read
+  sentences; Spanish, French and German parliament speech; Italian read sentences; and two European
+  Portuguese sets, parliament speech and interviews. Both models list all six languages.
+- Batch 1 and 4: the English parliament set, all 66 pieces (1,494 words). It is a language all three
+  models list, and the only one Canary-Qwen 2.5B lists.
+- Scoring: the language round's normaliser, as on 12-09. The no-digit figures leave out the pieces where
+  the reference or either run wrote a digit.
+
+| Model | Batch | Pieces | Words | Error rate with the switch | Without | No-digit pieces, with | Without | Pieces with other text | Pieces with fewer / more errors with the switch | Verdict |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Voxtral Mini 3B | 8 | 216 | 4,681 | 10.51% | 10.60% | 10.90% | 11.02% | 14 | 2 / 2 | the same |
+| Voxtral Realtime 4B | 8 | 216 | 4,681 | 10.98% | 10.98% | 11.15% | 11.18% | 8 | 2 / 3 | the same |
+| Qwen3-ASR 0.6B | 4 | 66 | 1,494 | 5.15% | 5.22% | 5.20% | 5.27% | 2 | 1 / 0 | the same (one error fewer) |
+| Qwen3-ASR 0.6B | 1 | 66 | 1,494 | 5.15% | 5.22% | 5.20% | 5.27% | 3 | 1 / 0 | the same (one error fewer) |
+| Qwen3-ASR 1.7B | 4 | 66 | 1,494 | 4.89% | 4.95% | 4.99% | 5.07% | 2 | 1 / 0 | the same (one error fewer) |
+| Qwen3-ASR 1.7B | 1 | 66 | 1,494 | 4.82% | 4.89% | 4.92% | 4.99% | 1 | 1 / 0 | the same (one error fewer) |
+| Canary-Qwen 2.5B | 4 | 66 | 1,494 | 4.75% | 4.75% | 4.42% | 4.42% | 3 | 0 / 0 | the same |
+| Canary-Qwen 2.5B | 1 | 66 | 1,494 | 4.62% | 4.89% | 4.28% | 4.56% | 3 | 2 / 0 | slightly better with the switch |
+
+**What it means.**
+- Voxtral: the switch changes the text of 14 of 216 pieces for Voxtral Mini 3B and 8 for Voxtral
+  Realtime 4B. The changes go both ways, and the totals are 492 against 496 errors and 514 against 514.
+  Most changes are commas, capitals or one word. The largest single change was in a meeting piece, where
+  Voxtral Mini 3B wrote "Look at all this stuff" with the switch and "Let me do this stuff" without it
+  (3 errors fewer with the switch). In two Portuguese parliament pieces, Voxtral Mini 3B wrote the
+  opening words in one run and left them out in the other. One piece came out 4 errors worse with the
+  switch, the other 6 better. Per set, the largest move is 0.99 points (Voxtral Realtime 4B, Portuguese
+  interviews, worse with the switch), then 0.88 points (Voxtral Mini 3B, the meeting, better with it).
+- Batch 1 and 4: at most 3 of 66 pieces change. In each case the switch's text has the same number of
+  errors or fewer, by 0 to 4 errors per comparison. The changes are a comma, "Do not" against "Don't", a
+  name's spelling, or a dropped "in 2008" (without the switch).
+- On 12-09 at batch 8 these three models came out about a tenth of a point worse with the switch,
+  across all their languages. Here, on this one English set at batch 1 and 4, they don't. This set
+  alone can't tell whether that comes from the batch size or from the set: the differences on both
+  days are a handful of errors.
+- So for all 11 card models the switch either leaves accuracy the same or moves it by about a tenth of
+  a point either way. No model, batch size or set showed a larger move.
+
+**Still not checked:**
+- Batch 1 and 4 on the other languages and sets: the card budget allowed one set (66 pieces).
+- The Voxtral models on the rest of the sets (216 of the 769 pieces the 12-09 run used), at batch 1 and
+  4, and on the three Portuguese talks.
+- Whether runs without the switch repeat their text exactly (12-09 showed that runs with it do, at
+  batch 8).
+- Other NVIDIA cards and drivers.
 
 ## Not started / deferred
 
