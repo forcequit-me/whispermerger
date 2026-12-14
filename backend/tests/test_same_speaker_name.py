@@ -12,12 +12,21 @@ import pytest
 
 import actions
 import cli
+from app import routes
+from app.batch import Status
+from app.jobs import JobStatus
 from app.speaker_names import same_name_refusal
-from tests.test_actions import _mcp, api  # noqa: F401  (api is a fixture)
-from tests.test_api import _add, client  # noqa: F401  (client is a fixture)
+from tests.test_actions import _mcp, _until, api  # noqa: F401  (api is a fixture)
+from tests.test_api import _add, _stub_transcribe, client  # noqa: F401  (client is a fixture)
 
 APP_JS = Path(__file__).resolve().parents[2] / "frontend" / "app.js"
 HOST = 'Two ticked tracks in "a.mov" are both named "Host": give each track its own speaker name.'
+
+
+@pytest.fixture(autouse=True)
+def _stubbed(monkeypatch):
+    """The runs that are allowed start: they transcribe with a stand-in, never the speech library."""
+    monkeypatch.setattr(routes.api, "transcribe_track", _stub_transcribe)
 
 
 # --- the rule -----------------------------------------------------------------------------------------
@@ -69,7 +78,10 @@ def test_transcribe_allows_an_unticked_duplicate_and_the_same_name_across_joined
     r = client.post("/api/transcribe", json={"sources": [_sel(item, ["Host", "Host"], ticked=(True, False))]})
     assert r.status_code == 200
     joined = [_sel(item, ["Host", "Guest"]), _sel(item, ["Guest", "Host"], sequence=1)]   # names on other tracks
-    assert client.post("/api/transcribe", json={"sources": joined}).status_code == 200
+    r2 = client.post("/api/transcribe", json={"sources": joined})
+    assert r2.status_code == 200
+    jobs = [client.app.state.jobs.get(x.json()["job_id"]) for x in (r, r2)]
+    _until(lambda: all(j.status is JobStatus.DONE for j in jobs))
 
 
 def test_batch_checks_every_project_before_it_starts(client, two_stream_file, tmp_path):
@@ -84,7 +96,10 @@ def test_batch_checks_every_project_before_it_starts(client, two_stream_file, tm
         "give each track its own speaker name.")
     assert not client.app.state.batches.all()                     # nothing started, not even project 1
     body["projects"][1]["sources"][1] = _sel(item, ["Guest", "Host"], sequence=1)
-    assert client.post("/api/batch", json=body).status_code == 200
+    r = client.post("/api/batch", json=body)
+    assert r.status_code == 200
+    b = client.app.state.batches.get(r.json()["batch_id"])
+    _until(lambda: b.status is Status.DONE)
 
 
 # --- the CLI and MCP ----------------------------------------------------------------------------------
