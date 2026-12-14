@@ -103,6 +103,10 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _human(x, pad: str = "") -> None:
+    if isinstance(x, dict) and isinstance(x.get("previews"), list):   # export --preview: each sample as written
+        for k, p in enumerate(x["previews"]):
+            print(("\n" if k else "") + f"{p['format'].upper()}: {p['from']}\n{p['sample']}")
+        return
     if isinstance(x, dict) and "lines" in x and isinstance(x["lines"], list):   # a transcript
         for ln in x["lines"]:
             flags = f"  ({', '.join(ln['flags'])})" if ln.get("flags") else ""
