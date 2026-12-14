@@ -1,6 +1,9 @@
 """step_end (#44): with each progress figure the server says where the step under way ends, so the
 page can glide the bar up to it between figures. Real ffmpeg files + a stub transcribe (no GPU)."""
 
+import sys
+from pathlib import Path
+
 from fastapi.testclient import TestClient
 
 from app.batch import BatchRegistry, ProjectInput, run_batch
@@ -88,3 +91,23 @@ def test_batch_rows_say_where_their_step_ends(two_stream_file, tmp_path):
     ]
     out = _batch_out(batch)
     assert out.step_end == out.progress == 1.0       # done
+
+
+def test_get_progress_and_get_batch_give_step_end_percent_while_running(monkeypatch):
+    """The CLI and MCP: "step_end_percent" beside "percent" while running; nothing once ended."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    import actions
+    job = {"status": "running", "progress": 0.2, "step_end": 0.45, "message": "m", "elapsed": 1.0,
+           "error": None, "paused": False}
+    row = {"name": "a.mkv", "status": "running", "progress": 0.3, "step_end": 0.4, "message": "m"}
+    batch = {"status": "running", "progress": 0.3, "step_end": 0.4, "paused": False,
+             "projects": [{**row, "sources": 1, "files": []}]}
+    answers = {"/api/progress/j": job, "/api/batch/b": batch}
+    monkeypatch.setattr(actions, "_api", lambda method, path, *a, **kw: answers[path])
+    p = actions.get_progress("j")
+    assert (p["percent"], p["step_end_percent"]) == (20, 45)
+    b = actions.get_batch("b")
+    assert (b["percent"], b["step_end_percent"]) == (30, 40)
+    assert b["items"][0]["step_end_percent"] == 40
+    job.update(status="done", progress=1.0, step_end=1.0)
+    assert "step_end_percent" not in actions.get_progress("j")

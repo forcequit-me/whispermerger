@@ -602,6 +602,13 @@ def transcribe(paths: list[str], names: Optional[list[str]] = None, tracks: Opti
     return result
 
 
+def _step_end(p: dict) -> dict:
+    """A running run's or row's "step_end_percent" (see get_progress); nothing once it has ended."""
+    if p["status"] != "running":
+        return {}
+    return {"step_end_percent": round(max(p.get("step_end", 0.0), p["progress"]) * 100)}
+
+
 def get_progress(job_id: str) -> dict:
     """Progress of a transcription job: status (queued, running, done, error, canceled), percent and
     stage. Poll every few seconds until status is done, then call get_transcript. One transcription
@@ -618,10 +625,12 @@ def get_progress(job_id: str) -> dict:
     less, "gpu_warning" says so: both can be much slower while the other program is working. A run that had it and ended (done, canceled
     or failed) with no other run in progress unloads its models, as release_gpu does, and then has
     "gpu_released_at_end": true (not when a pause had unloaded them already). Neither appears on a
-    card with room."""
+    card with room. While it runs, "step_end_percent" is where the step under way ends (a track's
+    transcription, its word timing, the merge; the same as "percent" while it waits for another run
+    or a download): the percent can reach it before the next step starts, never pass it."""
     p = _api("GET", f"/api/progress/{job_id}")
     out = {"status": p["status"], "percent": round(p["progress"] * 100), "message": p["message"],
-           "elapsed": round(p["elapsed"], 1), "error": p["error"]}
+           "elapsed": round(p["elapsed"], 1), "error": p["error"], **_step_end(p)}
     if p.get("language"):
         out["language"] = p["language"]
     out.update(_card(p))
@@ -1144,14 +1153,15 @@ def get_batch(batch_id: str) -> dict:
     was canceled and hasn't stopped yet: the track in progress stops at its next chunk, or at the end
     of its word timing, and an audio extraction at once (an item not started yet reads "canceled" at once).
     "gpu_warning" and "gpu_released_at_end" are the batch's, as in get_progress; the models are unloaded
-    when the whole batch ends, never between its files."""
+    when the whole batch ends, never between its files. While the batch or an item runs, its
+    "step_end_percent" is where the step under way ends, as in get_progress."""
     b = _api("GET", f"/api/batch/{batch_id}")
     files, total, done, failed, canceled = [], 0, 0, 0, 0
     for n, p in enumerate(b["projects"], 1):
         rows = [{"project": n, "file": m, **f} for m, f in enumerate(p.get("files") or [], 1)] or [{"project": n, **p}]
         files += [{**{k: f[k] for k in ("project", "file") if k in f},
                    "name": f["name"], "status": f["status"], "percent": round(f["progress"] * 100),
-                   "message": f["message"], "output_dir": f.get("output_dir"), "error": f.get("error"),
+                   **_step_end(f), "message": f["message"], "output_dir": f.get("output_dir"), "error": f.get("error"),
                    **({"canceling": True} if f.get("canceling") else {})}
                   for f in rows]
         each = 1 if p.get("files") else p["sources"]      # source files behind each of its rows
@@ -1159,7 +1169,8 @@ def get_batch(batch_id: str) -> dict:
         done += each * sum(f["status"] == "done" for f in rows)
         failed += each * sum(f["status"] == "error" for f in rows)
         canceled += each * sum(f["status"] == "canceled" for f in rows)
-    out = {"batch_id": batch_id, "status": b["status"], "percent": round(b["progress"] * 100), "files": total,
+    out = {"batch_id": batch_id, "status": b["status"], "percent": round(b["progress"] * 100),
+           **_step_end(b), "files": total,
            "done": done, "failed": failed, "canceled": canceled, "items": files, **_card(b)}
     if b["paused"]:
         out["paused"] = _paused(b, "the track being transcribed")
