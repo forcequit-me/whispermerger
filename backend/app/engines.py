@@ -154,6 +154,7 @@ class EngineModel:
         self.card_warning: Optional[str] = None   # other programs squeezed the batch (transcribe.busy_card_warning)
         self._stderr: collections.deque = collections.deque(maxlen=20)
         self._lock = threading.Lock()      # one command at a time
+        self.run_id: Optional[str] = None  # the run that last loaded or used it: the spill watch's entries name it
 
     @property
     def alive(self) -> bool:
@@ -169,6 +170,7 @@ class EngineModel:
         Raises EngineMemoryError (nothing started) when even the smallest batch doesn't fit, and
         EngineError when the model isn't downloaded or doesn't load."""
         self._reserve_gb = reserve_gb
+        self.run_id = serverlog.current_run()
         file = self.file or model_file(self.key)
         if self.on_gpu:
             self.free_gb = _card_free_gb()
@@ -304,6 +306,7 @@ class EngineModel:
         pieces short: [{"piece", "error"}], their text kept as far as it got (a repetition or length
         stop)."""
         import numpy as np
+        self.run_id = serverlog.current_run()
         lang = None if self.meta["english_only"] or self.meta["engine"] == "phonon" else language
         batch = max(1, batch or self.batch)
         segments, errors, reported = [], [], None
@@ -342,7 +345,7 @@ class EngineModel:
             if (m.get("shared_mib") or 0) > SPILL_LIMIT_MIB and self.alive:
                 self._spill = m["shared_mib"]
                 serverlog.log("engine", f"{self.key} spilled {m['shared_mib']} MiB into system memory; ending it",
-                              "warning", console="out")
+                              "warning", job=self.run_id, console="out")   # this thread runs for no run
                 self._kill()
                 time.sleep(SETTLE_S)
                 self._free_after_spill = _card_free_gb()
