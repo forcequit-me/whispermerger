@@ -28,7 +28,7 @@ from typing import Callable, Optional
 
 BACKEND = Path(__file__).resolve().parent
 sys.path.insert(0, str(BACKEND))
-from app import fillers, modelstore  # noqa: E402  (settings and the filler word rules; stdlib only)
+from app import fillers, modelstore, serverlog  # noqa: E402  (settings, the filler word rules, the log; stdlib only)
 from app.speaker_names import same_name_refusal  # noqa: E402  (stdlib only)
 
 PORT = int(os.environ.get("WHISPERMERGER_PORT", "8756"))
@@ -531,6 +531,56 @@ def _shown(merged: dict, drop_empty: bool = False) -> dict:
 
 def _fmt_time(s: float) -> str:
     return f"{int(s // 3600):02d}:{int(s % 3600 // 60):02d}:{s % 60:05.2f}"
+
+
+# --- the log of the commands that came in -------------------------------------------------
+
+LEFT_OUT = {"text"}        # arguments the log never gets: transcript text (edit_lines; the Benchmark's words)
+
+
+def call(fn: Callable, kwargs: dict, client: str = "script"):
+    """Run action `fn` with `kwargs`, then add it to the server log as a request from `client` (cli.py
+    says "cli", mcp_server.py "mcp"): the action, the arguments
+    given (those that differ from the defaults, transcript text left out), its result (ok, refused,
+    error, interrupted), how long it took and the run it started or named. The log never starts the
+    server and never fails the action: when the server isn't running, the entry is left out.
+    get_log is never logged (reading the log doesn't write to it); status, get_progress and get_batch
+    are logged as debug, since a caller that waits asks them over and over."""
+    began = time.monotonic()
+    outcome, error, result = "ok", None, None
+    try:
+        result = fn(**kwargs)
+        return result
+    except ActionError as e:
+        outcome, error = "refused", str(e)
+        raise
+    except KeyboardInterrupt:
+        outcome = "interrupted"
+        raise
+    except Exception as e:
+        outcome, error = "error", f"{type(e).__name__}: {e}"
+        raise
+    finally:
+        if fn is not get_log:
+            _log_call(fn, kwargs, client, outcome, error, time.monotonic() - began, result)
+
+
+def _log_call(fn: Callable, kwargs: dict, client: str, outcome: str, error: Optional[str], seconds: float,
+              result) -> None:
+    params = inspect.signature(fn).parameters
+    args = {k: "(left out)" if k in LEFT_OUT else v for k, v in kwargs.items()
+            if k in params and v != params[k].default}
+    job = result.get("job_id") or result.get("batch_id") if isinstance(result, dict) else None
+    for k in ("run_id", "job_id", "batch_id"):
+        job = job or kwargs.get(k)
+    body = {"client": client, "action": fn.__name__, "args": args, "outcome": outcome, "error": error,
+            "seconds": round(seconds, 2), "job": job if isinstance(job, str) else None,
+            "debug": fn in (status, get_progress, get_batch)}
+    try:
+        if _listening():
+            _request("POST", "/api/log/client", json.loads(json.dumps(body, default=str)), timeout=5)
+    except Exception:                       # the log is never why a command fails
+        pass
 
 
 # --- the actions ---------------------------------------------------------------------------
@@ -1576,6 +1626,34 @@ def release_gpu() -> dict:
     return _request("POST", "/api/gpu/release", timeout=60)
 
 
+def get_log(level: Optional[str] = None, search: Optional[str] = None, job: Optional[str] = None,
+            since: Optional[str] = None, limit: int = 200) -> dict:
+    """Read the server log: what the server did, for working out why a run failed, stalled or was
+    slow. Errors with their full traceback, each run's steps and timings (audio extraction, each
+    track's transcription and word timing, the merge, model loads, busy-card warnings, saved results
+    reused) and the commands that came in from the CLI and MCP. Never transcript text: no words,
+    lines or speaker text from a transcript (file paths are in it). Reads the log files directly, so
+    it works while the server isn't running, after a crash too, and never starts it. The files keep
+    the last 7 days, or 50 MB in all, whichever is less.
+
+    level: the lowest level to include: debug, info, warning or error (default: all).
+    search: only entries with this text in their message, source, traceback or details (any case).
+    job: only the entries of this run (a job id or a batch id, or the start of one).
+    since: only entries from this time on (ISO 8601 such as 2026-12-14 or 2026-12-14T09:30, local time).
+    limit: the most entries to return, the newest (up to 5000).
+
+    Returns folder (where the log files are), files (each file's name and size in bytes), entries
+    (oldest first; each has id, time, level, source, job, message, and traceback and details when
+    it has them) and more (true when older entries also match)."""
+    folder = serverlog.log_dir()
+    try:
+        out = serverlog.read(level=level, search=search, job=job, since=since, limit=limit, folder=folder)
+    except ValueError as e:
+        raise ActionError(str(e)) from None
+    out["files"] = [{"name": f.name, "bytes": f.stat().st_size} for f in serverlog.files(folder)]
+    return out
+
+
 def shutdown() -> dict:
     """Stop the WhisperMerger server (unloads the models from the GPU). Running jobs are lost and
     model downloads stop (status says busy while either is in progress).
@@ -1587,7 +1665,7 @@ def shutdown() -> dict:
 
 
 # The one list. Destructive ones are marked for MCP clients.
-ACTIONS = [add_files, transcribe, get_progress, answer, cancel, pause, resume, get_transcript, edit_lines,
+ACTIONS = [get_log, add_files, transcribe, get_progress, answer, cancel, pause, resume, get_transcript, edit_lines,
            export, run_batch, get_batch, retry_batch, list_models, download_model, cancel_download,
            remove_model, use_model, run_benchmark, get_benchmark, list_benchmarks, remove_benchmark,
            set_benchmark_recording, get_benchmark_recording, clear_benchmark_recording, set_my_languages,

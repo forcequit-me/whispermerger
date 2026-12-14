@@ -100,6 +100,8 @@ os.environ.setdefault("WM_UPLOAD_DIR", str(TEST_TMP / "uploads"))
 # ...and the app's working folder (runs' extracted audio, the Benchmark's tests): never the app's own,
 # whatever the "Working folder" setting says. A test of that setting removes this in the test.
 os.environ.setdefault("WM_WORK_DIR", str(TEST_TMP / "app-tmp"))
+# ...and the server log's files (app.serverlog): never the app's own log folder.
+os.environ.setdefault("WM_LOG_DIR", str(TEST_TMP / "logs"))
 # ...and clears the app's left-over folders in the temp folder: tests (and servers they start) get a
 # temp folder of their own, so a test run never touches the folders of the servers on this machine.
 # Python looks at TMPDIR first (Git Bash sets it), then TEMP, then TMP.

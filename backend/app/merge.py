@@ -22,11 +22,13 @@ masquerades as simultaneous speech and must not be mistaken for it.
 from __future__ import annotations
 
 import difflib
+import time
 from bisect import bisect_left
 from dataclasses import dataclass
 from enum import Enum
 from typing import Callable, Optional, Sequence
 
+from . import serverlog
 from .models import InputSource, MergedOutput, Segment, TrackLanguage, Word
 
 # Optional hook: given (track index into `outputs`, start, end) return the RMS loudness of that
@@ -314,6 +316,7 @@ def merge(
                declares the other's and not the reverse, the other (the source) is preferred and
                rms_fn isn't consulted; declared both ways, or not at all, loudness decides as usual.
     """
+    started = time.perf_counter()
     if len(outputs) != len(labels):
         raise ValueError("outputs and labels must be the same length")
     opts = options or MergeOptions()
@@ -372,6 +375,8 @@ def merge(
             return sound_fn(i, t - offs[i], side)
         add_safe_cuts(segments, safe_fn, in_sound if sound_fn is not None else None)
 
+    serverlog.log("merge", f"{len(outputs)} track(s) into {len(segments)} line(s) in "
+                           f"{time.perf_counter() - started:.2f} s")
     return MergedOutput(
         version="1.0",
         sources=list(sources) if sources is not None else [],

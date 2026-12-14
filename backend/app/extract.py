@@ -8,15 +8,16 @@ context manager that cleans up automatically.
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import subprocess
-import sys
 import tempfile
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable, Iterator, Optional
 
-from . import NO_WINDOW
+from . import NO_WINDOW, serverlog
 from .leftovers import tie, working_dir
 
 
@@ -101,8 +102,8 @@ def _ffmpeg(args: list[str], src: str | Path, outputs: list[Path],
         raise ExtractionStopped()
     if proc.returncode:
         out = err.decode("utf-8", "replace") if isinstance(err, bytes) else (err or "")
-        print(f"[ffmpeg] failed on {src} (exit {proc.returncode}): {subprocess.list2cmdline(map(str, args))}\n"
-              f"{out.strip()}", file=sys.stderr, flush=True)
+        serverlog.log("ffmpeg", f"failed on {src} (exit {proc.returncode}): {subprocess.list2cmdline(map(str, args))}\n"
+                                f"{out.strip()}", "error", console="err")
         raise RuntimeError(unreadable(Path(src).name))
 
 
@@ -140,6 +141,7 @@ def extract_tracks(src: str | Path, track_indices: list[int], dest_dir: str | Pa
     none of the tracks is left on disk (see _ffmpeg)."""
     dest_dir = Path(dest_dir)
     dest_dir.mkdir(parents=True, exist_ok=True)
+    started = time.perf_counter()
     args = ["ffmpeg", "-y", "-i", str(src)]
     outs: dict[int, Path] = {}
     for ti in track_indices:
@@ -147,6 +149,7 @@ def extract_tracks(src: str | Path, track_indices: list[int], dest_dir: str | Pa
         args += ["-map", f"0:a:{ti}", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(dest)]
         outs[ti] = dest
     _ffmpeg(args, src, list(outs.values()), stop)
+    serverlog.log("extract", f"{src}: {len(outs)} track(s) extracted in {time.perf_counter() - started:.2f} s")
     return outs
 
 
@@ -167,12 +170,12 @@ def extract_ahead(items: list, extract_one: Callable, *,
         return
     is_cancelled = is_cancelled or (lambda: False)
     with ThreadPoolExecutor(max_workers=1) as pool:
-        fut = pool.submit(extract_one, items[0])
+        fut = pool.submit(contextvars.copy_context().run, extract_one, items[0])
         for i, item in enumerate(items):
             if on_wait:
                 on_wait(item)
             result = fut.result()                       # block until this item is extracted
-            fut = (pool.submit(extract_one, items[i + 1])
+            fut = (pool.submit(contextvars.copy_context().run, extract_one, items[i + 1])
                    if i + 1 < len(items) and not is_cancelled() else None)
             yield item, result
 

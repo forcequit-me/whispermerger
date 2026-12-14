@@ -26,6 +26,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import actions  # noqa: E402
+from app import serverlog  # noqa: E402
 
 ALIASES = {"list-models": ["models"], "get-transcript": ["transcript"], "get-progress": ["progress"]}
 
@@ -103,6 +104,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _human(x, pad: str = "") -> None:
+    if isinstance(x, dict) and isinstance(x.get("entries"), list) and "folder" in x:   # get-log: as the Log view copies it
+        print(f"log files in {x['folder']}" + ("; older entries match too (raise --limit)" if x.get("more") else ""))
+        for e in x["entries"]:
+            print(serverlog.as_text(e))
+        return
     if isinstance(x, dict) and isinstance(x.get("previews"), list):   # export --preview: each sample as written
         for k, p in enumerate(x["previews"]):
             print(("\n" if k else "") + f"{p['format'].upper()}: {p['from']}\n{p['sample']}")
@@ -169,7 +175,7 @@ def main(argv=None) -> int:
     actions.progress_out = lambda m: print(m, file=sys.stderr, flush=True)
     actions.started = None
     try:
-        result = fn(**args)
+        result = actions.call(fn, args, "cli")
     except actions.ActionError as e:
         print(f"error: {e}", file=sys.stderr)
         return 1

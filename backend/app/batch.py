@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import re
 import threading
-import traceback
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -18,7 +17,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Callable, Optional
 
-from . import modelstore
+from . import modelstore, serverlog
 from .export import ExportOptions, export_all, export_times, without_fillers
 from .merge import MergeOptions
 from .models import MergedOutput
@@ -512,9 +511,8 @@ def _process_project(
                 extract_s = fs.extract_seconds
                 transcribe_s = fs.elapsed                       # elapsed is the GPU clock now
                 bound = "READ-bound" if extract_s > transcribe_s else "GPU-bound"
-                print(f"[timing] {fs.name}: read + extracted in {fmt_duration(extract_s)} (pre-GPU) "
-                      f"· transcribed {fmt_duration(transcribe_s)} on GPU · {bound}",
-                      flush=True)
+                serverlog.log("timing", f"{src.path}: read + extracted in {fmt_duration(extract_s)} (pre-GPU) "
+                                        f"· transcribed {fmt_duration(transcribe_s)} on GPU · {bound}", console="out")
                 _recalc_project(ps)
 
             def on_error(i: int, src: PreparedSource, exc: Exception) -> None:
@@ -523,6 +521,7 @@ def _process_project(
                 fs.error = str(exc)
                 fs.finished_at = time.time()
                 fs.message = "error"
+                serverlog.log("run", f"{src.path} failed: {exc}", "error", exc=exc)
                 _settle(fs)
                 _recalc_project(ps)
 
@@ -581,7 +580,7 @@ def _process_project(
         _mark_canceled(ps)
         raise
     except Exception as exc:  # record + let the queue continue to the next project
-        traceback.print_exc()
+        serverlog.log("run", f"project {project.name!r} failed: {exc}", "error", exc=exc, console="err")
         ps.finished_at = time.time()
         ps.error = str(exc)
         ps.status = Status.ERROR
@@ -914,7 +913,7 @@ class BatchRegistry:
                 batch.paused = False                 # a new run: a pause the canceled run had doesn't hold it
                 start = True
         if start:
-            self.run(batch, lambda: None)            # worker drains rerun_pending
+            self.run(batch, lambda: None, what=f"batch file {findex + 1} of project {pindex + 1} run again")   # worker drains rerun_pending
         return True
 
     @staticmethod
@@ -958,17 +957,25 @@ class BatchRegistry:
                       output_folder=spec.output_folder, options=spec.options,
                       is_cancelled=lambda: _gate(batch), batch=batch)
 
-    def run(self, batch: BatchStatus, work: Callable[[], None]) -> None:
+    def run(self, batch: BatchStatus, work: Callable[[], None], what: str = "batch") -> None:
         """Run `work` on a background thread, then keep draining any re-runs requested while it
-        ran (so a single worker, single GPU, processes everything in sequence)."""
+        ran (so a single worker, single GPU, processes everything in sequence). `what`: the run as the
+        server log names it when it starts; every entry written while it runs carries the batch's id."""
         def end() -> None:
             if batch.on_end:
                 try:
                     batch.on_end(batch)
-                except Exception:
-                    traceback.print_exc()
+                except Exception as exc:
+                    serverlog.log("run", f"freeing the card after the batch failed: {exc}", "error", exc=exc, console="err")
 
         def _target() -> None:
+            with serverlog.run(batch.id):
+                serverlog.log("run", f"{what} started")
+                _work()
+                serverlog.log("run", f"batch {batch.status.value} in {fmt_duration(batch.elapsed)}: "
+                                     + "; ".join(f"{p.name!r} {p.status.value}" for p in batch.projects))
+
+        def _work() -> None:
             # The batch clock is this run's (a retry or restart is a new run): not the earlier
             # run's end, nor its paused time. So is what it found on the card.
             batch.started_at = time.time()
@@ -1030,5 +1037,5 @@ class BatchRegistry:
                 batch.paused = False                 # a new run: a pause the canceled run had doesn't hold it
                 start = True
         if start:
-            self.run(batch, lambda: None)            # worker drains rerun_pending
+            self.run(batch, lambda: None, what="batch retry of project(s) " + ", ".join(str(i + 1) for i in indices))   # worker drains rerun_pending
         return True

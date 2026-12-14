@@ -41,7 +41,7 @@ MAX_ENTRIES = 5000                      # the most one read returns
 _run: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar("wm_run", default=None)
 _lock = threading.Lock()
 _dir: Optional[Path] = None             # set by start(); None: console only
-_file = None                            # the open file entries are added to
+_file: Optional[Path] = None            # the file entries are added to (opened for each, so it is never held open)
 _file_size = 0
 
 
@@ -75,9 +75,12 @@ def current_run() -> Optional[str]:
 
 
 def log(source: str, message: str, level: str = "info", *, job: Optional[str] = None,
-        exc: "BaseException | bool | None" = None, details: Optional[dict] = None, console: bool = True) -> None:
+        exc: "BaseException | bool | None" = None, details: Optional[dict] = None,
+        console: Optional[str] = None) -> None:
     """Add an entry. `job` None: the run this code runs for, if any (run()). `exc`: an error whose
-    traceback goes with it (True: the one being handled). Debug entries go to the file only."""
+    traceback goes with it (True: the one being handled). `console` "out" or "err": also print it
+    there as "[source] message" (the server console had these lines before the log files), with the
+    traceback on stderr."""
     if exc is True:
         exc = sys.exc_info()[1]
     tb = "".join(traceback.format_exception(exc)).rstrip() if isinstance(exc, BaseException) else None
@@ -87,9 +90,9 @@ def log(source: str, message: str, level: str = "info", *, job: Optional[str] = 
         entry["traceback"] = tb
     if details:
         entry["details"] = details
-    if console and level != "debug":
+    if console:
         try:
-            print(f"[{source}] {message}", flush=True)
+            print(f"[{source}] {message}", file=sys.stderr if console == "err" else sys.stdout, flush=True)
             if tb:
                 print(tb, file=sys.stderr, flush=True)
         except (OSError, ValueError, AttributeError):       # no console (pythonw), or it was closed
@@ -105,14 +108,11 @@ def _write(entry: dict) -> None:
     with _lock:
         try:
             if _file is None or _file_size + len(line) > FILE_BYTES:
-                if _file is not None:
-                    _file.close()
                 _dir.mkdir(parents=True, exist_ok=True)
                 stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S-%f")[:-3]
-                _file = open(_dir / f"server-{stamp}.jsonl", "ab")
-                _file_size = 0
-            _file.write(line)
-            _file.flush()                 # on disk at once: the log is for when the server dies
+                _file, _file_size = _dir / f"server-{stamp}.jsonl", 0
+            with open(_file, "ab") as f:  # on disk at once: the log is for when the server dies
+                f.write(line)
             _file_size += len(line)
         except OSError:                   # a full or missing drive never stops the server
             pass
@@ -155,7 +155,7 @@ class _Handler(logging.Handler):
             level = ("debug" if record.levelno < logging.INFO else "info" if record.levelno < logging.WARNING
                      else "warning" if record.levelno < logging.ERROR else "error")
             exc = record.exc_info[1] if record.exc_info else None
-            log("http", record.getMessage(), level, exc=exc, console=False)
+            log("http", record.getMessage(), level, exc=exc)
         except Exception:
             pass
 
@@ -169,8 +169,6 @@ def start(folder: Optional[Path] = None) -> None:
     global _dir, _file, _handler
     folder = folder or log_dir()
     with _lock:
-        if _file is not None:
-            _file.close()
         _file, _dir = None, folder
     removed = cleanup(folder)
     if _handler is None:
@@ -180,19 +178,16 @@ def start(folder: Optional[Path] = None) -> None:
 
         def thread_failed(args):
             log("server", f"a thread stopped on an error: {args.exc_type.__name__}: {args.exc_value}",
-                "error", exc=args.exc_value, console=False)
+                "error", exc=args.exc_value)
             before(args)
         threading.excepthook = thread_failed
-    log("startup", f"server log in {folder}" + (f"; removed {len(removed)} old log file(s)" if removed else ""),
-        console=False)
+    log("startup", f"server log in {folder}" + (f"; removed {len(removed)} old log file(s)" if removed else ""))
 
 
 def stop() -> None:
     """Stop writing files (tests): entries go to the console only."""
     global _dir, _file
     with _lock:
-        if _file is not None:
-            _file.close()
         _file, _dir = None, None
 
 
@@ -318,6 +313,16 @@ def read(*, level: Optional[str] = None, search: Optional[str] = None, job: Opti
             break
     out.reverse()
     return {"entries": out, "more": more, "folder": str(folder)}
+
+
+def runs(limit: int = 100, folder: Optional[Path] = None) -> list[dict]:
+    """The latest runs that started, newest first: {"job", "time", "message"} of each start entry."""
+    out, seen = [], set()
+    for e in reversed(read(search=" started", limit=MAX_ENTRIES, folder=folder)["entries"]):
+        if e["source"] == "run" and e.get("job") and e["message"].endswith(" started") and e["job"] not in seen:
+            seen.add(e["job"])
+            out.append({"job": e["job"], "time": e["time"], "message": e["message"]})
+    return out[:limit]
 
 
 def as_text(e: dict) -> str:

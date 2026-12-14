@@ -32,7 +32,7 @@ import time
 from pathlib import Path
 from typing import Callable, Optional
 
-from . import NO_WINDOW, modelstore
+from . import NO_WINDOW, modelstore, serverlog
 from .engine_worker import process_gpu_mib
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
@@ -179,7 +179,8 @@ class EngineModel:
                                                   lambda free: fit_batch(self.key, free, reserve_gb),
                                                   others_gb=self.others_gb)
             if self.card_warning:
-                print(f"[engine] {self.key}: batch size {self.batch}: {self.card_warning}", flush=True)
+                serverlog.log("engine", f"{self.key}: batch size {self.batch}: {self.card_warning}", "warning",
+                              console="out")
         self.proc = subprocess.Popen(
             [sys.executable, "-m", "app.engine_worker", self.engine], cwd=str(BACKEND_DIR),
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=NO_WINDOW,
@@ -340,8 +341,8 @@ class EngineModel:
                     self.peak[k] = max(self.peak[k], m[k])
             if (m.get("shared_mib") or 0) > SPILL_LIMIT_MIB and self.alive:
                 self._spill = m["shared_mib"]
-                print(f"[engine] {self.key} spilled {m['shared_mib']} MiB into system memory; ending it",
-                      flush=True)
+                serverlog.log("engine", f"{self.key} spilled {m['shared_mib']} MiB into system memory; ending it",
+                              "warning", console="out")
                 self._kill()
                 time.sleep(SETTLE_S)
                 self._free_after_spill = _card_free_gb()
@@ -415,8 +416,11 @@ def load_model(key: str, file: Optional[str] = None, engine: Optional[str] = Non
             _current = None
         # Known from the start, so status counts the worker's memory while the model loads (seconds)
         model = _current = EngineModel(key, file, engine)
+        began = time.perf_counter()
         try:
-            return model.load(reserve_gb, started)
+            model.load(reserve_gb, started)
+            serverlog.log("engine", f"loaded {key} in {time.perf_counter() - began:.1f} s (batch size {model.batch})")
+            return model
         except BaseException:
             _current = None
             raise
