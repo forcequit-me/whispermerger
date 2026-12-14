@@ -8051,6 +8051,21 @@ clip it hasn't transcribed yet, or **Clear cache** first: a track from the cache
 5. On a free card run a clip, load LM Studio's model, then run a Batch of two files: one "loading
    again" line, at the first file only.
 
+Review fixes (same day):
+- The check now runs the fit on both readings, the one the model was fitted with and the card now,
+  and compares the two. Before, a Whisper model compared its stored batch, which came from a reading
+  taken a moment earlier while the model was built: two readings on either side of a step made the
+  next run load again with nothing changed.
+- A Whisper model now loads again only when its batch would come out two or more smaller, or when the
+  warning would appear or clear. One step (0.37 GB) is within the fit's own headroom: it counts 0.37 GB
+  a batch item where ~0.32 was measured (0.7 GB over at 14), and 15 ran on a free 12 GB card with 2 GB
+  to spare (2026-12-05). A model beside Whisper still loads again at one step down (8 to 4 halves it,
+  and its margin covers measured variation, not a spare step).
+- When Windows can't report the engine worker's memory, the check counts that as no change
+  (`gpu_memory_mb(exact=True)`); before, the worker's memory counted as another program's.
+- 4 new tests in `tests/test_card_recheck.py` (two readings across a step, the threshold, the warning
+  appearing or clearing within one step, the unreadable worker); the one-step test now expects no load.
+
 ## Two ticked tracks of one file with the same speaker name are refused (2026-12-14, #43)
 
 After the merge every line keeps only its speaker's name, so two tracks of one file with the same name
@@ -8066,7 +8081,7 @@ rule and its message live in `app/speaker_names.py`: `Two ticked tracks in "a.mo
 - Server: `/api/transcribe` and `/api/batch` refuse with 400 and the same message; a batch with a
   clash in any project starts nothing.
 - CLI and MCP: `transcribe` and `run_batch` refuse with the message as it is (no status code), before
-  anything is sent to the server; the `names` descriptions say so.
+  a run is started; the `names` descriptions say so.
 - A line's own-track play map (`trackOf` in app.js) is built from ticked tracks only, so an unticked
   track with a ticked track's name no longer takes over its microphone.
 - The same name on different track numbers across joined files doesn't break that map: a result of
