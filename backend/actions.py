@@ -1029,7 +1029,7 @@ def export(source: str, out: Optional[str] = None, formats: list[str] = ["srt"],
            show_speakers: bool = True, name_on_change: bool = False, txt_timestamps: bool = True,
            min_duration: float = 1.0, edited_timing: str = "align", safe_cut: bool = False,
            project: Optional[int] = None, file: Optional[int] = None, frame_rate: float = FRAME_RATE,
-           timeline_start: Optional[str] = None, raw: bool = False) -> dict:
+           timeline_start: Optional[str] = None, raw: bool = False, preview: bool = False) -> dict:
     """Write a transcript (a job id, a batch id with project or file, or a transcript file: a
     WhisperMerger .json, or an .srt, .txt or .csv; a .txt may also be a DaVinci Resolve
     transcript) to files in WhisperMerger's formats. It never writes over the file it is reading.
@@ -1050,10 +1050,17 @@ def export(source: str, out: Optional[str] = None, formats: list[str] = ["srt"],
     safe_cut: write each line's safe cut times (safe_start and safe_end, see get_transcript) in place of its start and end, in every format, for cutting video; off (the default) writes the tight times, for subtitles. pad is added on top, and the SRT min_duration still applies. Lines without safe cut times keep their own; the result's "note" then says how many.
     With "Remove filler words" on, every format is written without the filler words (as get_transcript
     shows the lines), JSON's word timings included, and a line that held only filler words is left out.
-    raw: write the stored text, filler words included, whatever the setting."""
+    raw: write the stored text, filler words included, whatever the setting.
+    preview: write nothing; return, for each format, a few lines of the file as it would be written with these settings ("sample") and where they are from ("from": time and line numbers in the file). With two or more speakers, the lines are the first stretch where the speaker changes, twice if any stretch has that. A JSON sample stops after 60 lines of text."""
     merged, name = _merged(source, project, file, frame_rate, timeline_start)
     opts = _export_options(max_chars, max_lines, pad, subtitle_limits, show_speakers, name_on_change,
                            txt_timestamps, min_duration, edited_timing, safe_cut)
+    if preview:
+        bad = [f for f in formats if f not in FORMATS]
+        if bad:
+            raise ActionError(f"unknown format {', '.join(bad)} (use {', '.join(FORMATS)})")
+        return _api("POST", "/api/export-preview", {"merged": merged, "options": opts, "formats": formats,
+                                                    **({"raw": True} if raw else {})})
     src, name = Path(source).expanduser(), filename or name
     if out is None:
         out = str(src.parent) if src.is_file() else os.getcwd()

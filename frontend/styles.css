@@ -209,13 +209,41 @@ button.ghost[aria-pressed="true"] { color: var(--text); border-color: var(--acce
 
 /* Export summary (Transcribe & Merge, Edit Transcript) */
 dialog.export-summary { background: var(--panel); color: var(--text); border: 1px solid var(--line);
-  border-radius: 10px; padding: 18px 20px; width: min(480px, calc(100vw - 32px)); }
+  border-radius: 10px; padding: 18px 20px; width: min(1120px, calc(100vw - 32px)); max-height: calc(100vh - 32px); }
+dialog.export-summary[open] { display: flex; flex-direction: column; }
 dialog.export-summary::backdrop { background: rgba(0, 0, 0, .55); }
 dialog.export-summary h2 { margin: 0 0 12px; font-size: 13px; text-transform: uppercase; letter-spacing: .6px;
   color: var(--muted); font-weight: 600; }
-dialog.export-summary dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; margin: 0 0 16px; font-size: 13px; }
-dialog.export-summary dt { color: var(--muted); }
-dialog.export-summary dd { margin: 0; overflow-wrap: anywhere; }   /* a long folder path wraps */
+/* Export pop-up: the settings on the left, the preview on the right; each scrolls on its own, and the
+   pop-up keeps one height as the preview changes (fits a 768px-high window). */
+.export-body { display: grid; grid-template-columns: minmax(0, 470px) minmax(0, 1fr); gap: 20px;
+  height: min(540px, calc(100vh - 170px)); min-height: 0; margin-bottom: 12px; }
+dialog.export-summary dl { display: grid; grid-template-columns: max-content 1fr; gap: 8px 14px; margin: 0;
+  font-size: 13px; align-content: start; overflow-y: auto; padding-right: 4px; }
+dialog.export-summary dt { color: var(--muted); padding-top: 4px; }
+dialog.export-summary dd { margin: 0; overflow-wrap: anywhere; min-width: 0; }   /* a long folder path wraps */
+dialog.export-summary dd .row { gap: 4px 12px; }
+dialog.export-summary dd label.opt { margin-right: 0; color: var(--text); }
+dialog.export-summary dd .muted { font-size: 12px; }
+dialog.export-summary input, dialog.export-summary select { padding: 3px 7px; }
+dialog.export-summary input.num { width: 64px; font-family: var(--mono); }
+dialog.export-summary .folder-set { flex-wrap: nowrap; width: 100%; }
+dialog.export-summary .folder-set input { flex: 1 1 auto; min-width: 0; }
+dialog.export-summary .folder-set button { white-space: nowrap; }
+dialog.export-summary .num-readout { font-family: var(--mono); display: inline-block; padding-top: 4px; }
+dialog.export-summary > .warn { margin: 0 0 12px; }
+.export-preview { display: flex; flex-direction: column; min-height: 0; min-width: 0; transition: opacity .15s; }
+.export-preview.waiting .export-sample { opacity: .6; }
+.sample-tabs { display: flex; gap: 4px; margin-bottom: 8px; }
+.sample-tabs button { padding: 3px 10px; font-size: 12px; color: var(--muted); background: transparent; border-color: transparent; }
+.sample-tabs button[aria-selected="true"] { color: var(--text); background: var(--panel-2); border-color: var(--line); }
+.sample-from { font-size: 12px; color: var(--muted); min-height: 18px; margin-bottom: 6px; }
+.export-sample { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 10px 12px; background: var(--bg);
+  border: 1px solid var(--line); border-radius: 8px; font-family: var(--mono); font-size: 12px; line-height: 1.5;
+  white-space: pre; transition: opacity .15s; }
+@media (max-width: 860px) {
+  .export-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
+}
 /* The in-page confirm box (Clear cache, Shutdown, Remove speaker, …), in the Export summary's style. */
 dialog.confirm-box { width: min(420px, calc(100vw - 32px)); }
 dialog.confirm-box .confirm-text { margin: 0 0 16px; white-space: pre-line; }

@@ -123,7 +123,7 @@ The fixed **conflict palette** — these are semantic, not decorative, and map 1
 - **Conflict Amber** (#d9a441): genuine speaker overlap, and "needs your attention": the question
   box a run shows before a large download nobody chose, and the warning line shown before an action
   goes ahead (a long speaker name before Run batch or Export, lines with no timing in the Export
-  summary).
+  pop-up).
 - **Conflict Red** (#e0625e): suspected mic bleed, and all error/destructive states.
 - **Status Green** (#57b894): edited / preferred / done. On the Models tab a downloaded model's name
   is green in place of a "Downloaded" word; its hover text and a hidden "(downloaded)" for screen
@@ -184,7 +184,7 @@ a branded display face. The pairing is "OS-native chrome, instrument-grade reado
   — hierarchy comes from weight and color, the title does not scream.
 - **Body** (400, 14px, 1.5): all editable content, transcript text, controls.
 - **Label** (600, 13px, uppercase, 0.6px tracking, muted): panel section headers ("PROGRESS",
-  "MERGE OPTIONS"), and the Export summary's "EXPORT" heading. Also a 12px muted variant for field
+  "MERGE OPTIONS"), and the Export pop-up's "EXPORT" heading. Also a 12px muted variant for field
   captions.
 - **Help line** (400, 11px, muted, one line): a short line of help under a field's box. Used only
   for the merge thresholds (Transcribe & Merge and Batch) and the Export limits (Chars/line, Max
@@ -286,7 +286,7 @@ is wrong.
 - **Use:** every "are you sure?" question (Clear cache, Shutdown, Remove speaker, Detect again,
   Download all, a Label Track file change that would drop speaker labels). Never the browser's own
   `alert`, `confirm` or `prompt`, which look foreign in a packaged window.
-- **Style:** the Export summary's: a modal on the panel surface (#1c1f26), 1px hairline, 10px corners,
+- **Style:** a modal on the panel surface (#1c1f26), 1px hairline, 10px corners,
   18px/20px padding, about 420px wide, over a dimmed page. One sentence of body text that says what
   will happen, then Cancel (ghost) and the action, right-aligned. The action is the blue primary,
   or the **Danger** button when it deletes or throws work away.
@@ -294,6 +294,16 @@ is wrong.
   the button that opened it.
 - **Asking for a name** (Label Track's "+ Add speaker") is not a box: the button turns into an input
   and Add / Cancel buttons in its place. Enter adds, Escape closes.
+
+### Export Pop-up
+- **Layout:** the confirm box's style, up to 1120px wide and one fixed height that fits a 1366x768
+  window. The settings sit on the left in a label / control grid (labels muted), each row's note in
+  12px muted text; the preview takes the rest of the width on the right. Each side scrolls on its own.
+- **Preview:** one small tab per ticked format (muted text, the open one on the raised surface with a
+  hairline, as the header tabs), a muted 12px "From 1:10 (lines 8-13)" line, then the sample in mono
+  12px on the base surface, in a hairline box with 8px corners. While a new sample is on its way the
+  old one stays, dimmed, so it never flickers.
+- **Keyboard:** opens with Export focused; Escape is Back.
 
 ### Error Sentences
 - **The rule:** every refusal or failure is one full sentence, "Couldn't <do what>: <reason>.", with

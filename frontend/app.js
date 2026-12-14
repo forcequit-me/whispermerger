@@ -1615,28 +1615,25 @@ function buildExportPanel(container, merged) {
     done.replaceChildren(el("span", { className: "ok", textContent: `Saved to ${r.folder} as ${as}` }), open);
   };
   if (container._exported?.merged === merged) showDone(container._exported);
-  btn.onclick = async () => {
+  // "Show the Export pop-up again", while "Don't show again" is in force.
+  const again = el("button", { className: "ghost", textContent: "Show the Export pop-up again",
+    title: "Export then shows its pop-up, with the preview and these settings, again" });
+  const syncAgain = () => { again.hidden = !exportPopupSkipped(); };
+  again.onclick = () => { try { localStorage.removeItem(SKIP_EXPORT_POPUP); } catch {} syncAgain(); };
+  syncAgain();
+  // Writes the files with the settings in this panel (the pop-up changes them here).
+  const write = async () => {
+    syncAgain();
     fail.textContent = "";
     const options = exportOptions();
     const fmts = formats();
     if (!fmts.length) { fail.textContent = failText("export", "no format is ticked"); return; }
     // Drop toggled-off speakers (all formats) — the backend just renders what we send.
-    const segs = merged.segments.filter((s) => !container._disabled.has(s.speaker));
+    const { segs } = exportState(container, merged);
     if (!segs.length) { fail.textContent = failText("export", "every speaker is toggled off, so there is nothing to export"); return; }
-    const hidden = distinctSpeakers(merged).filter((s) => container._disabled.has(s));
-    // With "Remove filler words" on, the server leaves out a line that held only filler words: the
-    // summary counts the lines that are written.
-    const fillerOnly = (s) => FILLERS.on && !!(s.text || "").trim() &&
-      !cleanText(s.text, lineFillerWords(merged, s, FILLERS.words, FILLERS.mine)).trim();
-    const written = segs.filter((s) => !fillerOnly(s));
-    const changed = written.filter((s) => changedByHand.has(s) || (s.flags || []).includes("edited")).length;
-    const untimed = written.filter((s) => (s.flags || []).includes("no_timing")).length;
-    const safe = written.filter((s) => s.safe_start != null && s.safe_end != null).length;
-    const dir = folder.value.trim();
-    if (!(await confirmExport({ fmts, options, hidden, changed, untimed, safe, lines: written.length,
-      fillerOnly: segs.length - written.length, folder: dir }))) return;
     done.replaceChildren();
     container._exported = null;
+    const dir = folder.value.trim();
     const out = { ...merged, segments: segs }, base = filename.value || "transcript";
     try {
       if (!dir) { await downloadExport(out, fmts.join(","), base, options); showDone({}); return; }
@@ -1644,6 +1641,29 @@ function buildExportPanel(container, merged) {
       SAVED.export_folder = r.folder; saveSettings();
       showDone(r);
     } catch (e) { fail.textContent = failText("export", e.message); }
+  };
+  // The pop-up reads and changes these same fields, through the panel drawn last: including a speaker
+  // again or the filler-word switch draws the editor, and so this panel, again while it is open.
+  const fields = { apply_limits: applyLimits, chars_per_line: cpl, max_lines: maxLines, min_duration: minDur,
+    pad_seconds: pad, show_speakers: showSpk, label_on_change: onChange, txt_timestamps: txtTimes,
+    safe_cut: safeCut, edited_timing: editedTiming, folder };
+  container._exportCtl = {
+    get: () => ({ formats: formats(), options: exportOptions(), folder: folder.value.trim() }),
+    // Set a field as if it were changed here: the panel's own handlers run, and it is saved as here.
+    set: (name, value) => {
+      const n = name === "formats" ? fmtBoxes[0] : fields[name];
+      if (name === "formats") fmtBoxes.forEach((c) => { c.checked = value.includes(c.value); });
+      else n[n.type === "checkbox" ? "checked" : "value"] = value;
+      n.dispatchEvent(new Event("input", { bubbles: true }));
+      n.dispatchEvent(new Event("change", { bubbles: true }));
+    },
+    write: () => write(),
+  };
+  btn.onclick = async () => {
+    fail.textContent = "";
+    if (!formats().length) { fail.textContent = failText("export", "no format is ticked"); return; }
+    if (!exportState(container, merged).segs.length) { fail.textContent = failText("export", "every speaker is toggled off, so there is nothing to export"); return; }
+    if (await confirmExport(container, merged)) container._exportCtl.write();
   };
 
   const field = (label, node, help) => el("label", { className: "field" }, el("span", { textContent: label }), node,
@@ -1662,7 +1682,7 @@ function buildExportPanel(container, merged) {
     el("label", { className: "opt" }, onChange, "Name only on speaker change"),
     el("label", { className: "opt" }, txtTimes, "Timestamps in TXT"),
     el("label", { className: "opt", title: SAFE_CUT_TITLE }, safeCut, "Safe cut times"),
-    el("div", { className: "spacer" }), btn, fail, done, warn);
+    el("div", { className: "spacer" }), again, btn, fail, done, warn);
   panel.addEventListener("change", () => {
     (SAVED.export ||= {})[tabId] = changedExport({ formats: formats(), ...exportOptions() });
     saveSettings();
@@ -1670,53 +1690,222 @@ function buildExportPanel(container, merged) {
   return panel;
 }
 
-// What will shape the export, shown before writing it. "Don't show again" is remembered in this
-// browser only.
-function confirmExport({ fmts, options: o, hidden, changed, untimed, safe, lines, fillerOnly, folder }) {
+// "Don't show again" in the Export pop-up, remembered in this browser only; each Export panel then
+// offers "Show the Export pop-up again".
+const SKIP_EXPORT_POPUP = "wm-skip-export-summary";
+const exportPopupSkipped = () => { try { return localStorage.getItem(SKIP_EXPORT_POPUP) === "1"; } catch { return false; } };
+
+// What Export writes from this editor now: the included lines (`segs`), and what the pop-up says about them.
+function exportState(container, merged) {
+  const segs = merged.segments.filter((s) => !container._disabled.has(s.speaker));
+  const hidden = distinctSpeakers(merged).filter((s) => container._disabled.has(s));
+  // With "Remove filler words" on, the server leaves out a line that held only filler words: the
+  // pop-up counts the lines that are written.
+  const fillerOnly = (s) => FILLERS.on && !!(s.text || "").trim() &&
+    !cleanText(s.text, lineFillerWords(merged, s, FILLERS.words, FILLERS.mine)).trim();
+  const written = segs.filter((s) => !fillerOnly(s));
+  return { segs, hidden, lines: written.length, fillerOnly: segs.length - written.length,
+    changed: written.filter((s) => changedByHand.has(s) || (s.flags || []).includes("edited")).length,
+    untimed: written.filter((s) => (s.flags || []).includes("no_timing")).length,
+    safe: written.filter((s) => s.safe_start != null && s.safe_end != null).length };
+}
+
+// The Export pop-up: what will shape the export, each setting changeable here (they are the Export
+// panel's own, so a change here is a change there), and a preview of the files as the server writes
+// them. Resolves true to export. With "Don't show again", Export writes at once, unless lines have
+// no timing.
+function confirmExport(container, merged) {
+  const ctl = () => container._exportCtl;
+  const state = () => ({ ...ctl().get(), ...exportState(container, merged) });
   // Lines loaded without timing would be written at 00:00:00 in any format that carries times.
-  const timedFmts = fmts.filter((f) => f !== "txt" || o.txt_timestamps).map((f) => f.toUpperCase());
-  const noTiming = untimed && timedFmts.length
-    ? `${untimed.toLocaleString()} line${untimed > 1 ? "s have" : " has"} no timing and will be written at 00:00:00 in ${timedFmts.join(", ")}. ` +
-      "Set Start and End on those lines first, or export TXT with Timestamps in TXT off."
-    : "";
+  const noTimingText = ({ formats, options: o, untimed }) => {
+    const timed = formats.filter((f) => f !== "txt" || o.txt_timestamps).map((f) => f.toUpperCase());
+    return untimed && timed.length
+      ? `${untimed.toLocaleString()} line${untimed > 1 ? "s have" : " has"} no timing and will be written at 00:00:00 in ${timed.join(", ")}. ` +
+        "Set Start and End on those lines first, or export TXT with Timestamps in TXT off."
+      : "";
+  };
   // "Don't show again" doesn't hide that warning.
-  try { if (!noTiming && localStorage.getItem("wm-skip-export-summary") === "1") return Promise.resolve(true); } catch {}
-  const srt = fmts.includes("srt");
+  if (!noTimingText(state()) && exportPopupSkipped()) return Promise.resolve(true);
+
+  let s = state();
+  const set = (name, value) => { ctl().set(name, value); refresh(); };
+  const box = (name, label, title) => {
+    const c = el("input", { type: "checkbox", checked: s.options[name] });
+    c.onchange = () => set(name, c.checked);
+    return el("label", { className: "opt", title: title || "" }, c, label);
+  };
+  const num = (name, label, step, help) => {
+    const n = el("input", { type: "number", value: s.options[name], step, min: 0, className: "num", title: help });
+    n.oninput = () => set(name, n.value);
+    return el("label", { className: "opt", title: help }, label, n);
+  };
+  const muted = () => el("span", { className: "muted" });
+
+  const fmtBoxes = ["srt", "txt", "csv", "json"].map((f) => {
+    const c = el("input", { type: "checkbox", value: f, checked: s.formats.includes(f) });
+    c.onchange = () => set("formats", fmtBoxes.filter((b) => b.checked).map((b) => b.value));
+    return c;
+  });
+  const fmtNote = muted();
+  const folder = el("input", { value: s.folder, placeholder: "empty: the browser's download folder",
+    title: "The folder Export writes into. Empty: the browser downloads the files instead." });
+  folder.oninput = () => set("folder", folder.value);
+  const choose = el("button", { className: "ghost", type: "button", textContent: "Choose folder…" });
+  choose.onclick = async () => {
+    const path = await pickFolder(choose);
+    if (path) { folder.value = path; set("folder", path); }
+  };
+  const limits = box("apply_limits", "On");
+  const limitNums = [num("chars_per_line", "Chars/line", 1, HELP.cpl), num("max_lines", "Max lines", 1, HELP.maxLines),
+    num("min_duration", "Min (s)", 0.5, HELP.minDur)];
+  const limitsNote = muted();
+  const safeNote = muted();
+  const edited = el("select", { title: "SRT timing for lines whose text you edited" });
+  EDITED_TIMING.forEach(([v, t]) => edited.append(el("option", { value: v, textContent: t })));
+  edited.value = s.options.edited_timing;
+  edited.onchange = () => set("edited_timing", edited.value);
+  const editedNote = muted();
+  const txtNote = muted();
+  const speakers = el("div", { className: "row spk-bar" });
+  const drawSpeakers = () => speakers.replaceChildren(...distinctSpeakers(merged).map((spk) => {
+    const off = container._disabled.has(spk);
+    const chip = el("button", { className: "spk-toggle" + (off ? " off" : ""), type: "button",
+      title: off ? "Left out of the export: click to include" : "Click to leave out of the export" },
+      el("span", { className: "spk-dot" }), el("span", { textContent: spk }));
+    // As the editor's Include bar: it is the same choice, so the editor is drawn again.
+    chip.onclick = () => { off ? container._disabled.delete(spk) : container._disabled.add(spk); renderEditor(container, merged); refresh(); };
+    return chip;
+  }));
+  const fillerBox = el("input", { type: "checkbox", checked: !!FILLERS.on,
+    title: "The app's \"Remove filler words\" setting (Settings), for every editor and export" });
+  const fillerErr = el("span", { className: "err" });
+  fillerBox.onchange = async () => {
+    fillerBox.disabled = true;
+    await setRemoveFillers(fillerBox.checked, fillerErr);
+    fillerBox.checked = !!FILLERS.on;
+    fillerBox.disabled = false;
+    refresh();
+  };
+  const fillerNote = muted();
+  const linesVal = el("span", { className: "num-readout" }), changedVal = el("span", { className: "num-readout" });
+  const warn = el("div", { className: "warn" });
+
   const rows = [
-    ["Formats", fmts.map((f) => f.toUpperCase()).join(", ") + (fmts.length > 1 && !folder ? " (one zip)" : "")],
-    ["Save to", folder || "the browser's download folder"],
-    ["Lines", lines.toLocaleString()],
-    ["Subtitle limits", !srt ? "SRT only (not exported)" : o.apply_limits
-      ? `on · ${o.chars_per_line} chars/line · ${o.max_lines} lines max · ${o.min_duration} s min` : "off"],
-    ["Line times", !o.safe_cut ? "tight (as transcribed)" : safe === lines ? "safe cut times"
-      : `safe cut times on ${safe.toLocaleString()} of ${lines.toLocaleString()} lines; the rest have none and keep their own`],
-    ["Padding", o.pad_seconds ? `${o.pad_seconds} s added to each line's start and end` : "none"],
-    ["Edited lines (SRT)", !srt ? "SRT only (not exported)" : EDITED_TIMING.find(([v]) => v === o.edited_timing)[1]],
-    ["Speaker names", !o.show_speakers ? "off" : srt && o.label_on_change ? "on, in SRT only when the speaker changes" : "on every line"],
-    ["Timestamps in TXT", !fmts.includes("txt") ? "TXT only (not exported)" : o.txt_timestamps ? "on" : "off"],
-    ["Hidden speakers", hidden.length ? `${hidden.join(", ")} (left out)` : "none"],
-    ["Filler words", !FILLERS.on ? "kept" : !fillerOnly ? "left out"
-      : `left out, with ${fillerOnly.toLocaleString()} line${fillerOnly > 1 ? "s" : ""} that held nothing else`],
-    ["Lines edited, added or retimed", changed.toLocaleString()],
+    ["Formats", el("div", { className: "row" }, ...fmtBoxes.map((c) => el("label", { className: "opt" }, c, c.value.toUpperCase())), fmtNote)],
+    ["Save to", el("div", { className: "row folder-set" }, folder, choose)],
+    ["Lines", linesVal],
+    ["Subtitle limits", el("div", { className: "row" }, limits, ...limitNums, limitsNote)],
+    ["Line times", el("div", { className: "row" }, box("safe_cut", "Safe cut times", SAFE_CUT_TITLE), safeNote)],
+    ["Padding", el("div", { className: "row" }, num("pad_seconds", "Seconds", 0.1, HELP.pad))],
+    ["Edited lines (SRT)", el("div", { className: "row" }, edited, editedNote)],
+    ["Speaker names", el("div", { className: "row" }, box("show_speakers", "Show"),
+      box("label_on_change", "In SRT only when the speaker changes"))],
+    ["Timestamps in TXT", el("div", { className: "row" }, box("txt_timestamps", "On"), txtNote)],
+    ["Hidden speakers", el("div", { className: "row" }, speakers, el("span", { className: "muted", textContent: "click a name to leave it out" }))],
+    ["Filler words", el("div", { className: "row" }, el("label", { className: "opt" }, fillerBox, "Leave out"), fillerNote, fillerErr)],
+    ["Lines edited, added or retimed", changedVal],
   ];
+
+  // The preview: a tab per ticked format, in the boxes' order; what the server would write.
+  const tabs = el("div", { className: "sample-tabs", role: "tablist" });
+  const from = el("div", { className: "sample-from" });
+  const sample = el("pre", { className: "export-sample", tabIndex: 0 });
+  const pane = el("div", { className: "export-preview" }, tabs, from, sample);
+  let previews = {}, shown = null, seq = 0, timer = 0;
+  const drawSample = () => {
+    const p = previews[shown];
+    if (!p) return;
+    from.textContent = p.from;
+    sample.textContent = p.sample;
+    sample.scrollTop = 0;
+  };
+  const drawTabs = () => {
+    if (!s.formats.includes(shown)) shown = s.formats[0] || null;
+    tabs.replaceChildren(...s.formats.map((f) => {
+      const t = el("button", { className: "ghost", type: "button", role: "tab", textContent: f.toUpperCase() });
+      t.setAttribute("aria-selected", String(f === shown));
+      t.onclick = () => { shown = f; drawTabs(); drawSample(); };
+      return t;
+    }));
+  };
+  // Asked at once on opening, then a moment after the last change; a reply to an older request is
+  // dropped. The sample shown stays until the new one comes (dimmed meanwhile), so it doesn't flicker.
+  const ask = () => {
+    clearTimeout(timer);
+    const mine = ++seq;
+    if (!s.formats.length || !s.segs.length) {
+      previews = {}; from.textContent = ""; pane.classList.remove("waiting");
+      sample.textContent = !s.formats.length ? "Tick a format to see its preview." : "Every speaker is left out, so there is nothing to export.";
+      return;
+    }
+    pane.classList.add("waiting");
+    timer = setTimeout(async () => {
+      let text;
+      try {
+        const res = await fetch("/api/export-preview", { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ merged: { ...merged, segments: s.segs }, options: s.options, formats: s.formats }) });
+        if (mine !== seq) return;
+        if (res.ok) {
+          const got = (await res.json()).previews;
+          if (mine !== seq) return;
+          previews = Object.fromEntries(got.map((p) => [p.format, p]));
+        }
+        else text = failText("show the preview", await errorText(res));
+      } catch { text = failText("show the preview", "the server didn't answer"); }
+      if (mine !== seq) return;
+      pane.classList.remove("waiting");
+      if (text) { from.textContent = ""; sample.textContent = ""; sample.append(el("span", { className: "err", textContent: text })); }
+      else drawSample();
+    }, seq === 1 ? 0 : 250);
+  };
+
+  const exportBtn = el("button", { className: "primary", value: "export", textContent: "Export" });
+  function refresh() {
+    s = state();
+    const o = s.options, srt = s.formats.includes("srt");
+    fmtNote.textContent = s.formats.length > 1 && !s.folder ? "(one zip)" : "";
+    limitNums.forEach((l) => { l.querySelector("input").disabled = !o.apply_limits; });
+    limitsNote.textContent = srt ? "" : "SRT only (not ticked)";
+    safeNote.textContent = !o.safe_cut || s.safe === s.lines ? ""
+      : `on ${s.safe.toLocaleString()} of ${s.lines.toLocaleString()} lines; the rest have none and keep their own`;
+    editedNote.textContent = srt ? "" : "SRT only (not ticked)";
+    txtNote.textContent = s.formats.includes("txt") ? "" : "TXT only (not ticked)";
+    fillerNote.textContent = FILLERS.on && s.fillerOnly
+      ? `with ${s.fillerOnly.toLocaleString()} line${s.fillerOnly > 1 ? "s" : ""} that held nothing else` : "";
+    linesVal.textContent = s.lines.toLocaleString();
+    changedVal.textContent = s.changed.toLocaleString();
+    drawSpeakers();
+    const noTiming = noTimingText(s);
+    warn.textContent = noTiming;
+    warn.hidden = !noTiming;
+    exportBtn.disabled = !s.formats.length || !s.segs.length;
+    drawTabs();
+    ask();
+  }
+
   const skip = el("input", { type: "checkbox" });
   const dlg = el("dialog", { className: "export-summary" },
     el("h2", { textContent: "Export" }),
-    el("dl", {}, ...rows.flatMap(([k, v]) => [el("dt", { textContent: k }), el("dd", { textContent: v })])),
-    noTiming && el("div", { className: "warn", style: "margin:0 0 16px", textContent: noTiming }),
+    el("div", { className: "export-body" },
+      el("dl", {}, ...rows.flatMap(([k, v]) => [el("dt", { textContent: k }), el("dd", {}, v)])), pane),
+    warn,
     el("form", { method: "dialog", className: "row" },
       el("label", { className: "opt" }, skip, "Don't show again"), el("div", { className: "spacer" }),
-      el("button", { className: "ghost", value: "back", textContent: "Back" }),
-      el("button", { className: "primary", value: "export", textContent: "Export" })));
+      el("button", { className: "ghost", value: "back", textContent: "Back" }), exportBtn));
   document.body.append(dlg);
+  refresh();
   return new Promise((resolve) => {
     dlg.onclose = () => {
+      clearTimeout(timer);
+      seq++;
       const go = dlg.returnValue === "export";
-      if (go && skip.checked) { try { localStorage.setItem("wm-skip-export-summary", "1"); } catch {} }
+      if (go && skip.checked) { try { localStorage.setItem(SKIP_EXPORT_POPUP, "1"); } catch {} }
       dlg.remove();
       resolve(go);
     };
     dlg.showModal();
+    exportBtn.focus();
   });
 }
 
@@ -3982,11 +4171,13 @@ $("#fillers-reset").onclick = () => saveFillerWords($("#fillers-lang").value, nu
 $("#fillers-lang").onchange = () => { $("#fillers-err").textContent = ""; renderFillers(); };
 // A change made from the command line or MCP shows when the window is next focused.
 window.addEventListener("focus", refreshFillers);
-$("#remove-fillers").onchange = async (e) => {
-  await saveSetting("/api/settings/remove-fillers", e.target.checked, $("#fillers-on-err"));
+// "Remove filler words" on or off (this switch, and the Export pop-up's): saved, then the editors drawn again.
+async function setRemoveFillers(on, err) {
+  await saveSetting("/api/settings/remove-fillers", on, err);
   await refreshFillers();
-  e.target.checked = !!FILLERS.on;   // a refused save: the switch shows the setting in force
-};
+  $("#remove-fillers").checked = !!FILLERS.on;   // a refused save: the switch shows the setting in force
+}
+$("#remove-fillers").onchange = (e) => setRemoveFillers(e.target.checked, $("#fillers-on-err"));
 refreshFillers();
 
 $("#auto-portuguese").onchange = async (e) => {

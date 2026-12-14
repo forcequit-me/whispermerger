@@ -10,6 +10,7 @@ from __future__ import annotations
 import csv
 import difflib
 import io
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -179,6 +180,50 @@ def to_csv(merged: MergedOutput) -> str:
     for seg in merged.segments:
         w.writerow([seg.start, seg.end, seg.speaker, seg.text, "|".join(seg.flags)])
     return buf.getvalue()
+
+
+# --- preview: a short stretch of the file as it is written ------------------------------
+
+PREVIEW_LINES = 6         # transcript lines in a preview
+PREVIEW_JSON_LINES = 60   # a JSON preview stops after this many lines of text (word timings run long)
+
+
+def preview_stretch(segments: list[Segment], n: int = PREVIEW_LINES) -> tuple[int, int]:
+    """The lines a preview shows, as (first, end) indices into `segments` (the lines as written).
+    With two or more speakers: the first `n` lines in a row, starting on the line before a speaker
+    change, where the speaker changes at least twice, else the first such where it changes once;
+    otherwise the first `n` lines."""
+    n = min(n, len(segments))
+    spk = [s.speaker for s in segments]
+    starts = [min(c - 1, len(spk) - n) for c in range(1, len(spk)) if spk[c] != spk[c - 1]]
+    for need in (2, 1):
+        for i in starts:
+            if sum(a != b for a, b in zip(spk[i:i + n], spk[i + 1:i + n])) >= need:
+                return i, i + n
+    return 0, n
+
+
+def _line_at(text: str, part: str, fmt: str) -> int:
+    """Where the lines after `part` begin in `text`: `part` is the same file written from only the
+    transcript's first lines, so the two agree up to where it stops. The separator there is skipped:
+    a newline, and in JSON the comma before it."""
+    k = len(os.path.commonprefix([text, part]))
+    if fmt == "json" and text.startswith(",", k):
+        k += 1
+    return k + 1 if k and text.startswith("\n", k) else k
+
+
+def excerpt(text: str, before: str, through: str, fmt: str) -> tuple[str, bool]:
+    """The part of the written file `text` that holds a stretch of lines, cut from `text` itself:
+    `before` is the file written from only the lines before the stretch, `through` from those up to
+    its end. JSON stops after PREVIEW_JSON_LINES lines. Returns the part and whether it was cut short."""
+    part = text[_line_at(text, before, fmt):_line_at(text, through, fmt)].rstrip("\r\n")
+    if fmt == "json":
+        part = part.removesuffix(",")
+        lines = part.split("\n")
+        if len(lines) > PREVIEW_JSON_LINES:
+            return "\n".join(lines[:PREVIEW_JSON_LINES]), True
+    return part, False
 
 
 def export_all(merged: MergedOutput, out_dir: Path, basename: str,
