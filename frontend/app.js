@@ -2074,8 +2074,9 @@ function pollJob(jobId, runBtn) {
     const msg = (p.paused && !p.gpu_freed) ? "Pausing… (finishing the current track)"
       : labelPercents(capFirst(p.message || p.status));
     const ended = p.status === "done" || p.status === "canceled" || p.status === "error";
+    // A run waiting for the user's answer holds its bar.
     setProgress(p.progress, `${msg}${p.elapsed ? " · " + fmtElapsed(p.elapsed) : ""}`, false,
-      ended ? "ended" : p.paused && p.gpu_freed ? "paused" : "run");
+      ended ? "ended" : p.paused && p.gpu_freed ? "paused" : "run", p.question ? p.progress : p.step_end);
     showQuestion($("#progress-msg"), p.question, `/api/answer/${jobId}`);
     showGpuNote($("#progress-gpu"), p);
     if (p.status === "done") {
@@ -2228,16 +2229,17 @@ const reducedMotion = window.matchMedia ? window.matchMedia("(prefers-reduced-mo
 
 // A real figure for bar `key`; returns the figure to show now. look: "run" glides; "hold" (paused,
 // waiting for an answer, canceled, failed) stays where it is, moving only up to a higher real figure;
-// "done" shows 100% at once. draw(frac) draws the bar and its percentage. With reduced motion on, the
-// bar shows the real figures only, as before.
+// "done" (or a real figure of 100%) shows 100% at once. draw(frac, done) draws the bar and its
+// percentage. With reduced motion on, the bar shows the real figures only, as before.
 function glideBar(key, real, stepEnd, look, draw) {
   real = Math.max(0, Math.min(1, real || 0));
   const now = performance.now() / 1000;
   let g = glides.get(key);
-  if (look === "done" || reducedMotion.matches) {
+  if (look === "done" || real >= 1 || reducedMotion.matches) {
     glides.delete(key);
-    const f = look === "done" ? 1 : real;
-    draw(f, look === "done");
+    const done = look === "done" || real >= 1;
+    const f = done ? 1 : real;
+    draw(f, done);
     return f;
   }
   if (!g || real < g.seen.at(-1)[1] - 1e-6) {               // new, or the server's figure went back (a restart)
@@ -2254,6 +2256,7 @@ function glideBar(key, real, stepEnd, look, draw) {
   }
   g.draw = draw;
   g.moving = look === "run";
+  g.idle = false;
   draw(g.shown, false);
   if (g.moving && !glideFrame) glideFrame = requestAnimationFrame(glideTick);
   return g.shown;
@@ -2265,11 +2268,13 @@ function glideTick() {
   const now = performance.now() / 1000;
   let any = false;
   for (const g of glides.values()) {
-    if (!g.moving) continue;
+    if (!g.moving || g.idle) continue;
     any = true;
     const f = glideFigure(now, g.at, g.shown, g.seen, g.stepEnd);
     g.at = now;
     if (f - g.shown > 1e-5) { g.shown = f; g.draw(f, false); }
+    // at the step's end (or, with no step end, at the real figure): nothing to do until the next figure
+    g.idle = g.shown >= Math.max(g.stepEnd ?? 0, g.seen.at(-1)[1]) - 1e-9;
   }
   if (any) glideFrame = requestAnimationFrame(glideTick);
 }
@@ -2284,12 +2289,12 @@ window.drawBar = drawBar;
 // failed: the run failed or was refused, so the sentence shows in the error red. frac null leaves
 // the bar as it is. look: "run" lights the stage the message names; "paused" keeps the stage
 // reached lit with a hollow dot; "ended" (canceled, failed, lost) only marks the stage reached and
-// lights none; "done" marks every stage done.
-function setProgress(frac, msg, failed = false, look = "run") {
+// lights none; "done" marks every stage done. stepEnd: where the run's step ends (the server's
+// step_end); with it, a running bar glides between figures (see glideBar).
+function setProgress(frac, msg, failed = false, look = "run", stepEnd = null) {
   if (frac != null) {
-    const pct = Math.round((frac || 0) * 100);
-    $("#progress-bar").style.width = `${pct}%`;
-    $("#progress-pct").textContent = `${pct}%`;
+    glideBar("run", frac, stepEnd, look === "run" ? "run" : look === "done" ? "done" : "hold",
+      (f, done) => drawBar($("#progress-bar"), $("#progress-pct"), f, done));
   }
   $("#progress-msg").textContent = msg || "";
   $("#progress-msg").classList.toggle("err", failed);
@@ -3110,6 +3115,13 @@ const BATCH_STATE = {
 // While a paused batch has released the GPU, what was running reads "Paused" (in the neutral chip);
 // from Pause until then (the current track finishing), "Pausing…". Either way it keeps its percentage.
 let batchParked = false, batchPausing = false;
+// No Batch bar glides while the batch is paused, waiting for an answer, or has ended.
+let batchHolding = false;
+// A Batch row's (or the whole batch's) bar: it glides while the row runs (see glideBar).
+const rowGlide = (key, r, draw) => {
+  const live = r.status === "running" && !r.canceling && !batchHolding;
+  return glideBar(key, r.progress, live ? r.step_end : null, live ? "run" : "hold", draw);
+};
 // With one project, its own bar and the counts line only repeat the overall bar and its chip.
 let batchSingle = false;
 const batchMeta = (status) => (batchParked || batchPausing) && status === "running"
@@ -3127,15 +3139,12 @@ const projectMeta = (p) => p.canceling ? CANCELING : partlyDone(p)
 const fileMeta = (f) => f.canceling ? CANCELING : batchMeta(f.status);
 
 function renderBatchStatus(b, id, btn) {
-  // Overall bar: weighted by each project's audio length × tracks, so a long project moves it more.
-  const pct = Math.round((b.progress || 0) * 100);
-  $("#batch-bar").style.width = pct + "%";
-  $("#batch-pct").textContent = pct + "%";
   showGpuNote($("#batch-gpu"), b);
 
   const ended = b.status === "done" || b.status === "canceled";
   batchParked = !!(b.paused && b.gpu_freed && !ended);
   batchPausing = !!(b.paused && !b.gpu_freed && !ended);
+  batchHolding = ended || batchParked || !!b.question;
   const counts = { queued: 0, running: 0, paused: 0, done: 0, partly: 0, error: 0, canceled: 0 };
   b.projects.forEach((p) => {
     const k = batchParked && p.status === "running" ? "paused" : partlyDone(p) ? "partly" : p.status;
@@ -3160,7 +3169,15 @@ function renderBatchStatus(b, id, btn) {
     ? (b.gpu_freed ? "  ·  Paused · GPU released" : "  ·  Pausing… (finishing the current track)")
     : "";
   const summaryText = `${counts.done} of ${total} projects complete${pauseText}`;
-  const overallText = ` · overall ${pct}%${audioText} · ${fmtElapsed(b.elapsed)} elapsed`;
+  // Overall bar: weighted by each project's audio length × tracks, so a long project moves it more.
+  // It glides between polls, and its figure in the summary line with it.
+  const overallOf = (pct) => ` · overall ${pct}%${audioText} · ${fmtElapsed(b.elapsed)} elapsed`;
+  const shown = rowGlide(`batch:${b.id}`, b, (f, done) => {
+    drawBar($("#batch-bar"), $("#batch-pct"), f, done);
+    const line = $("#batch-status .batch-summary > .muted");
+    if (line) line.textContent = overallOf(glidePct(f, done));
+  });
+  const overallText = overallOf(glidePct(shown, shown >= 1));
   const parts = [];
   for (const [k, label] of [["running", "running"], ["paused", "paused"], ["queued", "queued"], ["done", "done"],
                             ["partly", "partly done"], ["error", "failed"], ["canceled", "canceled"]]) {
@@ -3368,6 +3385,13 @@ function projectDetail(p, meta, pct) {
 }
 
 // One project row: name + status chip + (cancel | restart), its own progress bar + detail.
+// A project row's bar and the figure in its heading, gliding (see glideBar); the figure to show.
+const glideItem = (card, p, id, i) => rowGlide(`batch:${id}:${i}`, p, (f, done) => {
+  drawBar(card.querySelector(":scope > .bi-bar > div"), null, f, done);
+  const fig = card.querySelector(".bi-pct");
+  if (fig) fig.textContent = rowPct(p, glidePct(f, done));
+});
+
 function buildBatchItem(p, i, id, btn, ended) {
   const meta = projectMeta(p);
   const pct = Math.round((p.progress || 0) * 100);
@@ -3376,8 +3400,9 @@ function buildBatchItem(p, i, id, btn, ended) {
   card.append(projectHead(p, i, id, btn, ended, meta));
   // Per-item bar — only once there's something to show (skip idle queued rows).
   if (!batchSingle && (p.status === "running" || (pct > 0 && pct < 100))) {
-    card.append(el("div", { className: "bar bi-bar" }, el("div", { style: `width:${pct}%` })));
+    card.append(el("div", { className: "bar bi-bar" }, el("div", {})));
   }
+  glideItem(card, p, id, i);
   card.append(projectDetail(p, meta, pct));
   // Per-file projects: a row per source file, each with its own status + cancel/restart.
   if (p.files && p.files.length) {
@@ -3402,7 +3427,6 @@ function updateBatchItem(card, p, i, id, btn, ended) {
   const chip = head.querySelector(".chip-status");
   chip.className = `chip-status ${meta.cls}`;
   chip.textContent = meta.label;
-  head.querySelector(".bi-pct").textContent = rowPct(p, pct);
   head.querySelector(".bi-elapsed").textContent = fmtElapsed(p.elapsed);
   const folder = head.querySelector(".bi-folder");
   if (wroteFiles(p) && !folder) head.insertBefore(openFolderBtn(id, i), head.querySelector(".bi-open, .bi-act"));
@@ -3422,10 +3446,11 @@ function updateBatchItem(card, p, i, id, btn, ended) {
   card.querySelectorAll(":scope > .bi-bar, :scope > .bi-msg").forEach((c) => c.remove());
   const frag = document.createDocumentFragment();
   if (!batchSingle && (p.status === "running" || (pct > 0 && pct < 100))) {
-    frag.append(el("div", { className: "bar bi-bar" }, el("div", { style: `width:${pct}%` })));
+    frag.append(el("div", { className: "bar bi-bar" }, el("div", {})));
   }
   frag.append(projectDetail(p, meta, pct));
   head.after(frag);
+  glideItem(card, p, id, i);
 
   if (files && p.files) {
     p.files.forEach((f, fi) =>
@@ -3508,10 +3533,18 @@ function buildBatchFile(f, pidx, fidx, id, btn, ended) {
   const tl = fileTiming(f);
   if (tl) row.append(el("div", { className: "bf-timing muted", textContent: tl }));
   if (f.status === "running" || (pct > 0 && pct < 100)) {
-    row.append(el("div", { className: "bar bf-bar" }, el("div", { style: `width:${pct}%` })));
+    row.append(el("div", { className: "bar bf-bar" }, el("div", {})));
   }
+  glideFile(row, f, id, pidx, fidx);
   return row;
 }
+
+// A file row's bar and the figure in its heading, gliding (see glideBar).
+const glideFile = (row, f, id, pidx, fidx) => rowGlide(`batch:${id}:${pidx}:${fidx}`, f, (frac, done) => {
+  drawBar(row.querySelector(".bf-bar > div"), null, frac, done);
+  const fig = row.querySelector(".bf-pct");
+  if (fig) fig.textContent = rowPct(f, glidePct(frac, done));
+});
 
 // Update a file row in place — mutate fields only, never replace the row node, so the list's scroll
 // position and momentum survive every poll.
@@ -3525,7 +3558,6 @@ function updateBatchFile(row, f, pidx, fidx, id, btn, ended) {
   const chip = head.querySelector(".chip-status");
   chip.className = `chip-status ${meta.cls}`;
   chip.textContent = meta.label;
-  head.querySelector(".bf-pct").textContent = rowPct(f, pct);
 
   const detail = fileDetailText(f, meta, pct);
   const msg = head.querySelector(".bf-msg");
@@ -3559,10 +3591,10 @@ function updateBatchFile(row, f, pidx, fidx, id, btn, ended) {
   let bar = row.querySelector(".bf-bar");
   if (f.status === "running" || (pct > 0 && pct < 100)) {
     if (!bar) { bar = el("div", { className: "bar bf-bar" }, el("div", {})); row.append(bar); }
-    bar.firstChild.style.width = pct + "%";
   } else if (bar) {
     bar.remove();
   }
+  glideFile(row, f, id, pidx, fidx);
 }
 
 // =======================================================================================
@@ -4209,12 +4241,11 @@ async function followBench(job_id) {
   const run = $("#bench-run"), cancel = $("#bench-cancel"), pause = $("#bench-pause"), status = $("#bench-status");
   const line = $("#bench-progress"), fail = benchFail;
   // The bar and percent under the buttons, as on Transcribe & Merge; the clock is in the status line.
-  const setBar = (frac) => {
-    const pct = Math.round((frac || 0) * 100);
-    $("#bench-bar").style.width = `${pct}%`;
-    $("#bench-pct").textContent = `${pct}%`;
-    $("#models-bench-state").textContent = `· ${pct}%`;   // seen on the tab from the other sub-tabs too
-  };
+  // stepEnd: where the run's step ends while it runs, so the bar glides (see glideBar); null holds it.
+  const setBar = (frac, stepEnd = null) => glideBar("bench", frac, stepEnd, stepEnd == null ? "hold" : "run", (f, done) => {
+    drawBar($("#bench-bar"), $("#bench-pct"), f, done);
+    $("#models-bench-state").textContent = `· ${glidePct(f, done)}%`;   // seen on the tab from the other sub-tabs too
+  });
   run.disabled = true; cancel.style.display = ""; cancel.disabled = false;
   setBar(0); line.classList.add("show");
   showError(cancel, "");
@@ -4277,7 +4308,7 @@ async function followBench(job_id) {
       const at = asked;
       p = await ask(`/api/progress/${job_id}`);
       if (!p) return;
-      setBar(p.progress);
+      setBar(p.progress, p.status === "running" && !(p.paused && p.gpu_freed) && !p.question ? p.step_end : null);
       if (at === asked) syncPause(p);
       const now = p.paused && !p.gpu_freed ? "Pausing… (finishing the current model)" : capFirst(p.message || p.status);
       status.textContent = now + (p.elapsed ? " · " + fmtElapsed(p.elapsed) : "");
