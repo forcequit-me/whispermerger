@@ -8051,6 +8051,39 @@ clip it hasn't transcribed yet, or **Clear cache** first: a track from the cache
 5. On a free card run a clip, load LM Studio's model, then run a Batch of two files: one "loading
    again" line, at the first file only.
 
+## Two ticked tracks of one file with the same speaker name are refused (2026-12-14, #43)
+
+After the merge every line keeps only its speaker's name, so two tracks of one file with the same name
+couldn't be told apart (Remove speaker, Include, renaming, a line's own-track play, safe cut times).
+Such a run is now refused before it starts: two or more ticked tracks of one file whose names match
+with the spaces around them left out, upper and lower case alike. Unticked tracks don't count, and the
+same name in different files joined into one transcript stays allowed (one person across files). The
+rule and its message live in `app/speaker_names.py`: `Two ticked tracks in "a.mov" are both named
+"Host": give each track its own speaker name.`, with `In project "X", two ...` for Batch.
+- Page: Transcribe & Merge and Batch mark the clashing name boxes in the error colour while names are
+  typed and tracks ticked, with the message under the file's tracks; **Transcribe & Merge** and **Run
+  batch** refuse with it (Batch checks every file of every project first).
+- Server: `/api/transcribe` and `/api/batch` refuse with 400 and the same message; a batch with a
+  clash in any project starts nothing.
+- CLI and MCP: `transcribe` and `run_batch` refuse with the message as it is (no status code), before
+  anything is sent to the server; the `names` descriptions say so.
+- A line's own-track play map (`trackOf` in app.js) is built from ticked tracks only, so an unticked
+  track with a ticked track's name no longer takes over its microphone.
+- The same name on different track numbers across joined files doesn't break that map: a result of
+  several files has no per-line audio at all (Transcribe & Merge previews one file only; a batch
+  project gives its source only when it has one file).
+
+Checked: 17 new tests in `tests/test_same_speaker_name.py` (case and space variants, unticked
+duplicates, the same name across joined files, the Batch refusal naming the project with nothing
+started, the CLI and MCP messages, and the page's copy of the rule run in Node against the server's).
+In the browser (Opera, muted, port 8811): both pages mark both boxes and show the message, unticking
+clears it, and both run buttons refuse with the message. During that check one Batch start slipped
+through before the name was typed (the browser tool missed the box): it loaded Whisper large-v3 on the
+card for a few seconds on a 2-second test tone, was canceled, and the models were released at once
+(`release-gpu`: back to 312 MB); the rest of the check ran with the batch start blocked in the browser.
+
+Not checked: Label Track (names there are one per speaker already, so the rule doesn't apply).
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.
