@@ -1,10 +1,10 @@
 """The server log (#41): what the server did, in files on disk, so it can still be read after a crash
 or a restart. The Log view in the page, GET /api/log and the get_log action read it.
 
-One JSON object per line, in files named by the time they were started (server-<date>_<time>.jsonl,
-in backend/tmp/logs; WM_LOG_DIR moves them, for tests). A file holds up to FILE_BYTES; then a new
-one starts. When the server starts, files older than KEEP_DAYS go, then the oldest until all of them
-hold at most KEEP_BYTES.
+One JSON object per line, in files named by the time they were started, in UTC (server-<date>_<time>Z.jsonl,
+in backend/tmp/logs; WM_LOG_DIR moves them, for tests). Each server start begins a new file, and so
+does a file that reached FILE_BYTES. When the server starts, and each time a full file makes way for
+a new one, files older than KEEP_DAYS go, then the oldest until all of them hold at most KEEP_BYTES.
 
 An entry: "time" (ISO 8601, local time with its offset), "level" (debug, info, warning, error),
 "source" (which part of the server wrote it: run, extract, gpu, merge, cli, mcp, http...), "job"
@@ -30,7 +30,7 @@ import sys
 import threading
 import time
 import traceback
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterator, Optional
 
@@ -170,8 +170,9 @@ def _write(entry: dict) -> None:
         try:
             if _file is None or _file_size + len(line) > FILE_BYTES:
                 _dir.mkdir(parents=True, exist_ok=True)
-                stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S-%f")[:-3]
-                _file, _file_size = _dir / f"server-{stamp}.jsonl", 0
+                # UTC, so the names sort in the order the files were started even across a clock change
+                stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d_%H-%M-%S-%f")[:-3]
+                _file, _file_size = _dir / f"server-{stamp}Z.jsonl", 0
             with open(_file, "ab") as f:  # on disk at once: the log is for when the server dies
                 f.write(line)
             _file_size += len(line)
