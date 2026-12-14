@@ -204,7 +204,7 @@ class JobRegistry:
                 try:
                     on_end(job)
                 except Exception as exc:
-                    serverlog.log("run", f"freeing the card after the run failed: {exc}", "error", exc=exc, console="err")
+                    serverlog.log("run", f"freeing the card after the run failed: {serverlog.error_text(exc)}", "error", exc=exc, console="err")
             job.status = status
 
         def _target() -> None:
@@ -239,7 +239,7 @@ class JobRegistry:
                 serverlog.log("run", f"{what}: {job.message} after {fmt_duration(job.elapsed)}")
             except Exception as exc:  # surface failure via the job, not a crashed thread
                 # the job keeps the message; the log the whole story
-                serverlog.log("run", f"{what} failed after {fmt_duration(time.time() - job.started_at)}: {exc}",
+                serverlog.log("run", f"{what} failed after {fmt_duration(time.time() - job.started_at)}: {serverlog.error_text(exc)}",
                               "error", exc=exc, console="err")
                 job.finished_at = time.time()
                 job.error = str(exc)

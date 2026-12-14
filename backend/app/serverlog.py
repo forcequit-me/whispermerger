@@ -11,7 +11,8 @@ An entry: "time" (ISO 8601, local time with its offset), "level" (debug, info, w
 (the id of the run it belongs to, or null), "message", and when there is one "traceback" (an error's
 full traceback) and "details" (an object, e.g. a command's arguments).
 
-NEVER transcript text: no words, lines or speaker text from a transcript. File paths are fine. Every
+NEVER transcript text: no words, lines or speaker text from a transcript. File paths are fine. An
+error's message goes in as error_text makes it, never with the data it was given. Every
 entry also goes to the console as before ("[source] message"), which ensure_server keeps in
 backend/tmp/server.log; files are only written once start() has run (the server does that), so a
 script that imports the app's modules only prints.
@@ -24,6 +25,7 @@ import contextvars
 import json
 import logging
 import os
+import re
 import sys
 import threading
 import time
@@ -74,6 +76,65 @@ def current_run() -> Optional[str]:
     return _run.get()
 
 
+# --- error messages without the data they were given --------------------------------------
+
+# a quoted value: its quote not part of a word (the "'" in "couldn't" opens none)
+_QUOTED = re.compile(r"""(?<!\w)(?:'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*")(?!\w)""")
+_PATH = re.compile(r"""^.(?:[A-Za-z]:[\\/]|[\\/])""")
+
+
+def without_input(errors: list) -> str:
+    """Validation errors (FastAPI's 422 detail, pydantic's errors()) as "where: what" for each one,
+    never the value they were given: their "input" holds the posted data, a transcript's words too."""
+    out = []
+    for e in errors:
+        if isinstance(e, dict):
+            where = ".".join(str(x) for x in e.get("loc") or () if x != "body")
+            out.append(f"{where}: {e.get('msg')}" if where else str(e.get("msg")))
+        else:
+            out.append("(an error)")
+    return "; ".join(out)
+
+
+def error_text(exc: BaseException) -> str:
+    """An error's message as the log keeps it, without the data the failing code was given: a
+    validation error keeps where each problem is and what it is (without_input); an OSError keeps
+    its own message (a file path is fine); any other message has its quoted values replaced by '…',
+    file paths and operators such as '<' excepted (a message such as "could not convert string to
+    float: '...'" quotes what it was given)."""
+    errors = getattr(exc, "errors", None)
+    if callable(errors) and type(exc).__name__ in ("ValidationError", "RequestValidationError"):
+        try:
+            return f"{len(exc.errors())} validation error(s): {without_input(exc.errors())}"
+        except Exception:
+            pass
+    if isinstance(exc, OSError):
+        return str(exc)
+    return _QUOTED.sub(lambda m: m[0] if _PATH.match(m[0]) or not re.search(r"\w", m[0]) else "'…'", str(exc))
+
+
+def _traceback(exc: BaseException) -> str:
+    """The traceback Python would print for `exc` (its causes first), each error's own line made by
+    error_text."""
+    chain: list[BaseException] = []
+    while exc is not None and all(exc is not c for c in chain):
+        chain.append(exc)
+        exc = exc.__cause__ if exc.__cause__ is not None else None if exc.__suppress_context__ else exc.__context__
+    out = []
+    for e in reversed(chain):
+        if out:                                   # how it follows the one above
+            out.append("\nThe above exception was the direct cause of the following exception:\n\n"
+                       if e.__cause__ is not None else
+                       "\nDuring handling of the above exception, another exception occurred:\n\n")
+        if e.__traceback__ is not None:
+            out.append("Traceback (most recent call last):\n" + "".join(traceback.format_tb(e.__traceback__)))
+        kind = type(e)
+        name = kind.__qualname__ if kind.__module__ in ("builtins", "__main__") else f"{kind.__module__}.{kind.__qualname__}"
+        text = error_text(e)
+        out.append(f"{name}: {text}\n" if text else f"{name}\n")
+    return "".join(out).rstrip()
+
+
 def log(source: str, message: str, level: str = "info", *, job: Optional[str] = None,
         exc: "BaseException | bool | None" = None, details: Optional[dict] = None,
         console: Optional[str] = None) -> None:
@@ -83,7 +144,7 @@ def log(source: str, message: str, level: str = "info", *, job: Optional[str] = 
     traceback on stderr."""
     if exc is True:
         exc = sys.exc_info()[1]
-    tb = "".join(traceback.format_exception(exc)).rstrip() if isinstance(exc, BaseException) else None
+    tb = _traceback(exc) if isinstance(exc, BaseException) else None
     entry = {"time": datetime.now().astimezone().isoformat(timespec="milliseconds"), "level": level,
              "source": source, "job": job or _run.get(), "message": message}
     if tb:

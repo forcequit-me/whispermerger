@@ -1648,7 +1648,7 @@ def start_benchmark(request: Request, body: BenchmarkIn | None = None) -> JobCre
                 try:
                     benchmark.keep(_bench_answer(job, run, status, error, sort=False))
                 except OSError as exc:
-                    serverlog.log("benchmark", f"couldn't keep run {job.id} in the history: {exc}", "warning",
+                    serverlog.log("benchmark", f"couldn't keep run {job.id} in the history: {serverlog.error_text(exc)}", "warning",
                                   exc=exc, console="out")
 
     state.jobs.run(job, work, on_pause=unload_models, what="Benchmark")

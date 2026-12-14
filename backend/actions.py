@@ -47,7 +47,9 @@ started: Optional[str] = None
 
 
 class ActionError(Exception):
-    """A request the server refused, with its reason."""
+    """A request the server refused, with its reason. `logged`: the reason as the server log gets it,
+    when that differs (a 422 repeats what was sent: a transcript's lines too)."""
+    logged: Optional[str] = None
 
 
 # --- talking to the server ---------------------------------------------------------------
@@ -60,13 +62,23 @@ def _request(method: str, path: str, body=None, timeout: float = 120, raw: bool 
         with urllib.request.urlopen(req, timeout=timeout) as r:
             payload = r.read()
     except urllib.error.HTTPError as e:
-        detail = e.read().decode("utf-8", "replace")
-        try:
-            detail = json.loads(detail).get("detail", detail)
-        except ValueError:
-            pass
-        raise ActionError(f"{e.code}: {detail}") from None
+        raise _refused(e.code, e.read().decode("utf-8", "replace")) from None
     return payload if raw else json.loads(payload or b"null")
+
+
+def _refused(code: int, text: str) -> ActionError:
+    """The ActionError for the server's answer `text` with status `code`. A 422 (a request that
+    didn't fit the server's form) lists each problem with the value that was sent; the log's copy of
+    the error keeps where each problem is and what it is, without the value."""
+    detail = text
+    try:
+        detail = json.loads(detail).get("detail", detail)
+    except ValueError:
+        pass
+    err = ActionError(f"{code}: {detail}")
+    if isinstance(detail, list):
+        err.logged = f"{code}: {serverlog.without_input(detail)}"
+    return err
 
 
 def _listening() -> bool:
@@ -542,8 +554,9 @@ def call(fn: Callable, kwargs: dict, client: str = "script"):
     """Run action `fn` with `kwargs`, then add it to the server log as a request from `client` (cli.py
     says "cli", mcp_server.py "mcp"): the action, the arguments
     given (those that differ from the defaults, transcript text left out), its result (ok, refused,
-    error, interrupted), how long it took and the run it started or named. The log never starts the
-    server and never fails the action: when the server isn't running, the entry is left out.
+    error, interrupted; an error's message without the data it was given), how long it took and the
+    run it started or named. The log never starts the server and never fails the action: when the
+    server isn't running, the entry is left out.
     get_log is never logged (reading the log doesn't write to it); status, get_progress and get_batch
     are logged as debug, since a caller that waits asks them over and over."""
     began = time.monotonic()
@@ -552,13 +565,13 @@ def call(fn: Callable, kwargs: dict, client: str = "script"):
         result = fn(**kwargs)
         return result
     except ActionError as e:
-        outcome, error = "refused", str(e)
+        outcome, error = "refused", e.logged or str(e)
         raise
     except KeyboardInterrupt:
         outcome = "interrupted"
         raise
     except Exception as e:
-        outcome, error = "error", f"{type(e).__name__}: {e}"
+        outcome, error = "error", f"{type(e).__name__}: {serverlog.error_text(e)}"
         raise
     finally:
         if fn is not get_log:

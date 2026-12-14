@@ -242,7 +242,7 @@ def run_app(folder, tmp_path, monkeypatch):
     def request(method, path, body=None, timeout=120, raw=False):
         r = client.request(method, path, json=body)
         if r.status_code >= 400:
-            raise actions.ActionError(f"{r.status_code}: {r.json().get('detail')}")
+            raise actions._refused(r.status_code, r.text)
         return r.content if raw else r.json()
 
     monkeypatch.setattr(actions, "_request", request)
@@ -353,3 +353,78 @@ def test_get_log_through_the_cli_and_mcp(folder, monkeypatch, capsys):
     assert {"level", "search", "job", "since", "limit"} <= set(tools["get_log"].input_schema["properties"])
     out = asyncio.run(mcp_server.server.call_tool("get_log", {"level": "warning", "job": "job-222"}))
     assert "gamma three" in str(out) and "delta four" not in str(out)
+
+
+# --- review fixes ----------------------------------------------------------------------------
+
+LEAK = ["pomegranatexylo", "thundermuffin", "glockenwhistle", "saxifragebloom"]   # in damaged transcripts
+
+
+def _damaged(tmp_path) -> list:
+    """Transcript files (.json) with one damaged line each, the LEAK words in every line."""
+    def line(start, *words):
+        return {"speaker": "Host", "start": start, "end": start + 1.0, "text": " ".join(words),
+                "words": [{"word": w, "start": start, "end": start + 0.5} for w in words]}
+    good = [line(0.0, LEAK[0], LEAK[1]), line(2.0, LEAK[2], LEAK[3])]
+    no_end = [dict(good[0]), dict(good[1])]
+    del no_end[1]["end"]
+    bad_word = [dict(good[0]), dict(good[1], words=[{"word": LEAK[3], "start": f"{LEAK[2]} at two"}])]
+    bad_start = [dict(good[0]), dict(good[1], start=f"{LEAK[1]} {LEAK[0]}")]
+    out = []
+    for name, segs in [("no_end", no_end), ("bad_word", bad_word), ("bad_start", bad_start)]:
+        f = tmp_path / f"{name}.json"
+        f.write_text(json.dumps({"segments": segs}), "utf-8")
+        out.append(f)
+    return out
+
+
+def test_a_damaged_transcript_never_puts_its_words_in_the_log(run_app, folder, tmp_path, capsys):
+    import mcp_server
+    out = tmp_path / "out"
+    said = []
+    for f in _damaged(tmp_path):
+        for argv in (["export", str(f), "--preview", "--formats", "srt,json"],
+                     ["export", str(f), "--out", str(out), "--formats", "srt"],
+                     ["edit-lines", str(f), "--line", "0", "--speaker", "Guest", "--out", str(out / "e.json")]):
+            cli.main(argv)
+            said.append(capsys.readouterr().err)
+        for tool, args in (("export", {"source": str(f), "preview": True}),
+                           ("export", {"source": str(f), "out": str(out)}),
+                           ("edit_lines", {"source": str(f), "line": 1, "start": 0.5, "out": str(out / "m.json")})):
+            try:
+                asyncio.run(mcp_server.server.call_tool(tool, args))
+            except Exception as e:
+                said.append(str(e))
+    assert any(LEAK[2] in s or LEAK[3] in s for s in said)      # the errors shown repeat the words...
+    calls = [e for e in _all(folder) if e["source"] in ("cli", "mcp")]
+    assert len(calls) == 18 and any(e["details"]["outcome"] != "ok" for e in calls)
+    assert any("422: merged.segments.1.end: Field required" in e["message"] for e in calls)   # ...the log: where and what
+    raw = b"".join(f.read_bytes() for f in serverlog.files(folder)).decode("utf-8").lower()
+    for word in LEAK:
+        assert word not in raw                                 # ...and never the words
+
+
+def test_errors_and_tracebacks_in_the_log_never_hold_the_data_they_were_given(folder):
+    from app.models import MergedOutput
+    try:
+        MergedOutput.model_validate({"segments": [{"text": LEAK[0], "start": 0}]})
+    except Exception as e:
+        assert LEAK[0] in str(e)                               # pydantic repeats the input
+        serverlog.log("http", "Exception in ASGI application", "error", exc=e)
+    try:
+        try:
+            float(LEAK[2])
+        except ValueError as e:
+            raise RuntimeError(f"couldn't read 'C:\\\\x\\\\talk.json': {e}") from e
+    except RuntimeError as e:
+        serverlog.log("run", f"failed: {serverlog.error_text(e)}", "error", exc=e)
+    raw = b"".join(f.read_bytes() for f in serverlog.files(folder)).decode("utf-8").lower()
+    for word in LEAK:
+        assert word not in raw
+    http, run = _all(folder)[-2:]
+    assert "segments.0.end: Field required" in http["traceback"] and "ValidationError: 2 validation error(s)" in http["traceback"]
+    assert run["message"] == "failed: couldn't read 'C:\\\\x\\\\talk.json': could not convert string to float: '…'"
+    tb = run["traceback"]                                      # the chain, as Python prints it
+    assert tb.index("ValueError: could not convert") < tb.index("direct cause") < tb.index("RuntimeError: couldn't read")
+    assert serverlog.error_text(TypeError("'<' not supported")) == "'<' not supported"
+    assert serverlog.error_text(FileNotFoundError(2, "No such file", "C:/x/a b.json")).endswith("'C:/x/a b.json'")

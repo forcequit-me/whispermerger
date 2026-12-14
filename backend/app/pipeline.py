@@ -209,7 +209,7 @@ def run_merge_pipeline(
         except Exception as exc:                 # a cancel ends the run; a failure is left to the usual pass
             if cancel_pending and cancel_pending():
                 raise
-            serverlog.log("first pass", f"{p.input.filename}: {exc}; its usual pass runs that track instead",
+            serverlog.log("first pass", f"{p.input.filename}: {serverlog.error_text(exc)}; its usual pass runs that track instead",
                           "warning", exc=exc, console="out")
             return False
         finally:
@@ -338,7 +338,7 @@ def run_per_file_pipeline(
                 return False
             if cancelled():
                 raise
-            serverlog.log("first pass", f"{p.input.filename}: {exc}; its usual pass runs that track instead",
+            serverlog.log("first pass", f"{p.input.filename}: {serverlog.error_text(exc)}; its usual pass runs that track instead",
                           "warning", exc=exc, console="out")
             return False
         return True

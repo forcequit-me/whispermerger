@@ -521,7 +521,7 @@ def _process_project(
                 fs.error = str(exc)
                 fs.finished_at = time.time()
                 fs.message = "error"
-                serverlog.log("run", f"{src.path} failed: {exc}", "error", exc=exc)
+                serverlog.log("run", f"{src.path} failed: {serverlog.error_text(exc)}", "error", exc=exc)
                 _settle(fs)
                 _recalc_project(ps)
 
@@ -580,7 +580,7 @@ def _process_project(
         _mark_canceled(ps)
         raise
     except Exception as exc:  # record + let the queue continue to the next project
-        serverlog.log("run", f"project {project.name!r} failed: {exc}", "error", exc=exc, console="err")
+        serverlog.log("run", f"project {project.name!r} failed: {serverlog.error_text(exc)}", "error", exc=exc, console="err")
         ps.finished_at = time.time()
         ps.error = str(exc)
         ps.status = Status.ERROR
@@ -966,7 +966,7 @@ class BatchRegistry:
                 try:
                     batch.on_end(batch)
                 except Exception as exc:
-                    serverlog.log("run", f"freeing the card after the batch failed: {exc}", "error", exc=exc, console="err")
+                    serverlog.log("run", f"freeing the card after the batch failed: {serverlog.error_text(exc)}", "error", exc=exc, console="err")
 
         def _target() -> None:
             with serverlog.run(batch.id):
