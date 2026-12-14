@@ -12,6 +12,7 @@ when the process ends (atexit), after pytest has closed those files."""
 import atexit
 import os
 import shutil
+import socket
 import stat
 import sys
 import tempfile
@@ -102,6 +103,12 @@ os.environ.setdefault("WM_UPLOAD_DIR", str(TEST_TMP / "uploads"))
 os.environ.setdefault("WM_WORK_DIR", str(TEST_TMP / "app-tmp"))
 # ...and the server log's files (app.serverlog): never the app's own log folder.
 os.environ.setdefault("WM_LOG_DIR", str(TEST_TMP / "logs"))
+# ...and the port the CLI and MCP server talk to (actions.PORT): a free one, never the app's (8756 by
+# default). Each command a test runs ends by sending its log entry there, and a running app would
+# keep it in its own log.
+with socket.socket() as _s:
+    _s.bind(("127.0.0.1", 0))
+    os.environ["WHISPERMERGER_PORT"] = str(_s.getsockname()[1])
 # ...and clears the app's left-over folders in the temp folder: tests (and servers they start) get a
 # temp folder of their own, so a test run never touches the folders of the servers on this machine.
 # Python looks at TMPDIR first (Git Bash sets it), then TEMP, then TMP.
