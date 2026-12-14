@@ -650,12 +650,13 @@ function setStatus(msg, failed = false) {
 
 // failed: the run failed or was refused, so the sentence shows in the error red.
 // frac null leaves the bar as it is. stepEnd: where the run's step ends while it runs, so the bar
-// glides between figures (app.js glideBar); null holds it where it is.
-function setLabelBar(frac, msg, failed = false, stepEnd = null) {
+// glides between figures (app.js glideBar); null holds it where it is. ended: the run was canceled,
+// failed or lost: the bar shows the server's figure (with frac null it stops where it is).
+function setLabelBar(frac, msg, failed = false, stepEnd = null, ended = false) {
   if (frac != null) {
-    window.glideBar("label", frac, stepEnd, stepEnd == null ? "hold" : "run",
+    window.glideBar("label", frac, stepEnd, ended ? "end" : stepEnd == null ? "hold" : "run",
       (f, done) => window.drawBar($("#label-bar"), $("#label-pct"), f, done));
-  }
+  } else if (ended) window.glideStop("label");
   $("#label-progress-msg").textContent = msg || "";
   $("#label-progress-msg").classList.toggle("err", failed);
 }
@@ -774,7 +775,7 @@ function poll(jobId, btn, speakerCount) {
     try {
       const r = await window.fetchTO(`/api/progress/${jobId}`);
       if (r.status >= 400 && r.status < 500) {         // refused for good (the run is gone after a server restart)
-        setLabelBar(null, "The server no longer knows this run, probably because it restarted. Press Transcribe labeled regions to run it again.", true);
+        setLabelBar(null, "The server no longer knows this run, probably because it restarted. Press Transcribe labeled regions to run it again.", true, null, true);
         finish(); return;
       }
       if (!r.ok) throw new Error(await window.errorText(r));
@@ -818,8 +819,8 @@ function poll(jobId, btn, speakerCount) {
       finish();
       return;
     }
-    if (p.status === "canceled") { setLabelBar(p.progress, window.capFirst(p.message || "canceled")); finish(); return; }
-    if (p.status === "error") { setLabelBar(p.progress, window.failText("finish the run", p.error), true); finish(); return; }
+    if (p.status === "canceled") { setLabelBar(p.progress, window.capFirst(p.message || "canceled"), false, null, true); finish(); return; }
+    if (p.status === "error") { setLabelBar(p.progress, window.failText("finish the run", p.error), true, null, true); finish(); return; }
     setTimeout(tick, 600);
   };
   tick();

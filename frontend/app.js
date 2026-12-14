@@ -2184,35 +2184,53 @@ let stageReached = -1;
 // Gliding progress bars (#44). The server sends a real figure about every half second, and with it
 // `step_end`: where the step it is in ends (a track's transcription, its word timing, the merge).
 // Between real figures the bar moves on at the rate it measured from the last few rises in this
-// step; with no rate yet (the step has just begun, or it has no progress of its own) it creeps
-// toward the step's end, closing a small share of the gap each second, so it never gets there on
-// its own. It never moves back and never passes the step's end; a real figure ahead of it is caught
-// up within about a second, and one behind it is waited for.
+// step. With no rate yet (the step has just begun, or it has no progress of its own) it creeps
+// toward the step's end: it starts at the speed of the step before and slows as it gets closer, so
+// it never gets there on its own. In the run's first step (the extraction and model loading) there
+// is no earlier speed, and it creeps slowly. It never moves back and never passes the step's end; a
+// real figure ahead of it is caught up within about a second, and one behind it is waited for.
 const GLIDE = {
   catchUp: 0.25,     // seconds: how quickly the bar reaches a real figure (or the predicted one) ahead of it
-  creep: 240,        // seconds: with no rate, the gap to the step's end shrinks by 1/240 of itself each second
+  creep: 240,        // seconds: with no earlier speed, the gap to the step's end shrinks by 1/240 of itself each second
+  creepMin: 2,       // seconds: the fastest creep, after a very quick step
   rises: 5,          // the rate comes from the last this-many rises of the step
 };
+// The rate (figure a second) from a step's last rises, leaving out its first rise; 0 with fewer than two.
+function riseRate(seen) {
+  const rises = seen.slice(1).slice(-GLIDE.rises);
+  if (rises.length < 2 || !(rises.at(-1)[0] > rises[0][0])) return 0;
+  return (rises.at(-1)[1] - rises[0][1]) / (rises.at(-1)[0] - rises[0][0]);
+}
+// How fast a step that has just ended went, for the creep of the next one: its measured rate, or
+// with fewer than two rises its average over the whole step (figure gained / time taken). `real`:
+// the server's figure as the next step begins.
+function stepSpeed(seen, now, real) {
+  const rate = riseRate(seen);
+  if (rate > 0) return rate;
+  const [t0, f0] = seen[0];
+  return now > t0 ? Math.max(0, real - f0) / (now - t0) : 0;
+}
 // The figure a gliding bar shows at `now` (seconds), from the figure `shown` it showed at `then`.
 // `seen`: the step's real figures, [time, figure], the first where the step began and each later one
 // where the figure rose. The first rise is left out of the rate: the time before it holds the model
 // loading, so it is much slower than the rest. `stepEnd`: where the step ends (null: not known, so
-// the bar goes no further than the real figure).
-function glideFigure(now, then, shown, seen, stepEnd) {
+// the bar goes no further than the real figure). `carry`: the speed of the step before (0: none);
+// `stepStart`: the figure this step began at. With a carried speed the creep starts at that speed.
+function glideFigure(now, then, shown, seen, stepEnd, carry = 0, stepStart = 0) {
   const real = seen.length ? seen[seen.length - 1][1] : shown;
   const end = Math.max(stepEnd ?? real, real);
   const ease = (from, to, tau) => from + (to - from) * (1 - Math.exp(-Math.max(0, now - then) / tau));
   const catchUp = (from, to) => (to - from < 1e-4 ? to : ease(from, to, GLIDE.catchUp));
-  const rises = seen.slice(1).slice(-GLIDE.rises);
+  const rate = riseRate(seen);
   let next;
-  if (rises.length >= 2 && rises.at(-1)[0] > rises[0][0]) {
-    const [t0, f0] = rises[0], [t1, f1] = rises.at(-1);
-    const goal = Math.max(real, Math.min(end, f1 + (f1 - f0) / (t1 - t0) * (now - t1)));
+  if (rate > 0) {
+    const [t1, f1] = seen.at(-1);
+    const goal = Math.max(real, Math.min(end, f1 + rate * (now - t1)));
     next = shown < goal ? catchUp(shown, goal) : shown;
-  } else if (shown < real) {
-    next = catchUp(shown, real);
   } else {
-    next = ease(shown, end, GLIDE.creep);
+    // catching up to a real figure ahead, or creeping on, whichever is faster
+    const creep = ease(shown, end, carry > 0 ? Math.max(GLIDE.creepMin, (end - stepStart) / carry) : GLIDE.creep);
+    next = shown < real ? Math.max(catchUp(shown, real), creep) : creep;
   }
   return Math.max(shown, Math.min(next, end));
 }
@@ -2228,14 +2246,15 @@ let glideFrame = 0;
 const reducedMotion = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : { matches: false };
 
 // A real figure for bar `key`; returns the figure to show now. look: "run" glides; "hold" (paused,
-// waiting for an answer, canceled, failed) stays where it is, moving only up to a higher real figure;
-// "done" (or a real figure of 100%) shows 100% at once. draw(frac, done) draws the bar and its
-// percentage. With reduced motion on, the bar shows the real figures only, as before.
+// waiting for an answer) stays where it is, moving only up to a higher real figure; "end" (canceled,
+// failed) shows the real figure and stops following the bar; "done" (or a real figure of 100%) shows
+// 100% at once. draw(frac, done) draws the bar and its percentage. With reduced motion on, the bar
+// shows the real figures only, as before.
 function glideBar(key, real, stepEnd, look, draw) {
   real = Math.max(0, Math.min(1, real || 0));
   const now = performance.now() / 1000;
   let g = glides.get(key);
-  if (look === "done" || real >= 1 || reducedMotion.matches) {
+  if (look === "done" || look === "end" || real >= 1 || reducedMotion.matches) {
     glides.delete(key);
     const done = look === "done" || real >= 1;
     const f = done ? 1 : real;
@@ -2243,25 +2262,38 @@ function glideBar(key, real, stepEnd, look, draw) {
     return f;
   }
   if (!g || real < g.seen.at(-1)[1] - 1e-6) {               // new, or the server's figure went back (a restart)
-    g = { shown: real, at: now, seen: [[now, real]], stepEnd };
+    g = { shown: real, at: now, seen: [[now, real]], stepEnd, stepStart: real, carry: 0 };
     glides.set(key, g);
   } else {
-    if (g.moving) g.shown = glideFigure(now, g.at, g.shown, g.seen, g.stepEnd);   // where the bar is now
+    if (g.moving) g.shown = glideFigure(now, g.at, g.shown, g.seen, g.stepEnd, g.carry, g.stepStart);   // where the bar is now
     g.at = now;
-    // A new step, or the end of a hold (a pause): the rate is measured afresh.
-    if (stepEnd !== g.stepEnd || look !== "run" || !g.moving) g.seen = [[now, real]];
-    else if (real > g.seen.at(-1)[1]) g.seen.push([now, real]);
+    // The same step: a step end recomputed from weighted figures can differ in its last digits.
+    const sameStep = stepEnd == null || g.stepEnd == null ? stepEnd == g.stepEnd : Math.abs(stepEnd - g.stepEnd) < 1e-6;
+    // A new step, or the end of a hold (a pause): the rate is measured afresh. A step that ran into
+    // the next hands its speed on, so the next one's creep starts at that speed.
+    if (!sameStep || look !== "run" || !g.moving) {
+      if (!sameStep && look === "run" && g.moving) g.carry = stepSpeed(g.seen, now, real) || g.carry;
+      g.seen = [[now, real]];
+      g.stepStart = real;
+    } else if (real > g.seen.at(-1)[1]) g.seen.push([now, real]);
     g.stepEnd = stepEnd;
     if (look !== "run") g.shown = Math.max(g.shown, real);
   }
   g.draw = draw;
   g.moving = look === "run";
   g.idle = false;
+  g.drawn = g.shown;
   draw(g.shown, false);
   if (g.moving && !glideFrame) glideFrame = requestAnimationFrame(glideTick);
   return g.shown;
 }
 window.glideBar = glideBar;
+// The page no longer follows bar `key` (the server lost its run): it stays where it is and stops moving.
+// With `all`, every bar whose name starts with `key` too.
+function glideStop(key, all = false) {
+  for (const k of [...glides.keys()]) if (k === key || (all && k.startsWith(key))) glides.delete(k);
+}
+window.glideStop = glideStop;
 
 function glideTick() {
   glideFrame = 0;
@@ -2270,9 +2302,11 @@ function glideTick() {
   for (const g of glides.values()) {
     if (!g.moving || g.idle) continue;
     any = true;
-    const f = glideFigure(now, g.at, g.shown, g.seen, g.stepEnd);
+    // Every frame's move is kept, however small (at a slow creep it is a tiny share of the gap), and
+    // the bar is redrawn once they add up to something visible.
+    g.shown = glideFigure(now, g.at, g.shown, g.seen, g.stepEnd, g.carry, g.stepStart);
     g.at = now;
-    if (f - g.shown > 1e-5) { g.shown = f; g.draw(f, false); }
+    if (g.shown - g.drawn > 1e-5) { g.drawn = g.shown; g.draw(g.shown, false); }
     // at the step's end (or, with no step end, at the real figure): nothing to do until the next figure
     g.idle = g.shown >= Math.max(g.stepEnd ?? 0, g.seen.at(-1)[1]) - 1e-9;
   }
@@ -2289,13 +2323,14 @@ window.drawBar = drawBar;
 // failed: the run failed or was refused, so the sentence shows in the error red. frac null leaves
 // the bar as it is. look: "run" lights the stage the message names; "paused" keeps the stage
 // reached lit with a hollow dot; "ended" (canceled, failed, lost) only marks the stage reached and
-// lights none; "done" marks every stage done. stepEnd: where the run's step ends (the server's
-// step_end); with it, a running bar glides between figures (see glideBar).
+// lights none, and the bar shows the server's figure (with frac null it stops where it is); "done"
+// marks every stage done. stepEnd: where the run's step ends (the server's step_end); with it, a
+// running bar glides between figures (see glideBar).
 function setProgress(frac, msg, failed = false, look = "run", stepEnd = null) {
   if (frac != null) {
-    glideBar("run", frac, stepEnd, look === "run" ? "run" : look === "done" ? "done" : "hold",
+    glideBar("run", frac, stepEnd, look === "run" ? "run" : look === "done" ? "done" : look === "ended" ? "end" : "hold",
       (f, done) => drawBar($("#progress-bar"), $("#progress-pct"), f, done));
-  }
+  } else if (look === "ended") glideStop("run");
   $("#progress-msg").textContent = msg || "";
   $("#progress-msg").classList.toggle("err", failed);
 
@@ -3026,6 +3061,7 @@ function pollBatch(id, btn, reveal = false) {
   const runErr = $("#batch-run-err");                  // refusals of these buttons, and a lost batch
   runErr.textContent = "";
   $("#batch-status-panel").classList.remove("stale");
+  glideStop("batch:", true);                           // an earlier batch's bars
   foldBatchSetup(true);
   cancelBtn.style.display = ""; cancelBtn.disabled = false; cancelBtn.textContent = "Cancel batch";
   retryBtn.style.display = "none";
@@ -3062,6 +3098,7 @@ function pollBatch(id, btn, reveal = false) {
       if (r.status >= 400 && r.status < 500) {         // refused for good (e.g. "unknown batch" after a server restart)
         runErr.textContent = "The server no longer knows this batch, probably because it restarted. Press Run batch to run it again.";
         $("#batch-status-panel").classList.add("stale");   // its last progress, greyed: nothing there is live now
+        glideStop("batch:", true);                     // and its bars stop where they are
         finish(); return;
       }
       if (!r.ok) throw new Error(await errorText(r));
@@ -3117,10 +3154,12 @@ const BATCH_STATE = {
 let batchParked = false, batchPausing = false;
 // No Batch bar glides while the batch is paused, waiting for an answer, or has ended.
 let batchHolding = false;
-// A Batch row's (or the whole batch's) bar: it glides while the row runs (see glideBar).
+// A Batch row's (or the whole batch's) bar: it glides while the row runs (see glideBar). A row that
+// has ended (done, canceled, failed) shows the server's figure.
 const rowGlide = (key, r, draw) => {
   const live = r.status === "running" && !r.canceling && !batchHolding;
-  return glideBar(key, r.progress, live ? r.step_end : null, live ? "run" : "hold", draw);
+  const look = live ? "run" : r.status === "running" || r.status === "queued" ? "hold" : "end";
+  return glideBar(key, r.progress, live ? r.step_end : null, look, draw);
 };
 // With one project, its own bar and the counts line only repeat the overall bar and its chip.
 let batchSingle = false;
@@ -3145,7 +3184,14 @@ function renderBatchStatus(b, id, btn) {
   batchParked = !!(b.paused && b.gpu_freed && !ended);
   batchPausing = !!(b.paused && !b.gpu_freed && !ended);
   batchHolding = ended || batchParked || !!b.question;
-  const counts = { queued: 0, running: 0, paused: 0, done: 0, partly: 0, error: 0, canceled: 0 };
+  // Rows the batch no longer has (removed ones) leave the glide list.
+  const rows = new Set([`batch:${b.id}`]);
+  b.projects.forEach((p, i) => {
+    rows.add(`batch:${id}:${i}`);
+    (p.files || []).forEach((_, j) => rows.add(`batch:${id}:${i}:${j}`));
+  });
+  for (const k of [...glides.keys()]) if (k.startsWith("batch:") && !rows.has(k)) glides.delete(k);
+  const counts ={ queued: 0, running: 0, paused: 0, done: 0, partly: 0, error: 0, canceled: 0 };
   b.projects.forEach((p) => {
     const k = batchParked && p.status === "running" ? "paused" : partlyDone(p) ? "partly" : p.status;
     counts[k] = (counts[k] || 0) + 1;
@@ -4242,7 +4288,8 @@ async function followBench(job_id) {
   const line = $("#bench-progress"), fail = benchFail;
   // The bar and percent under the buttons, as on Transcribe & Merge; the clock is in the status line.
   // stepEnd: where the run's step ends while it runs, so the bar glides (see glideBar); null holds it.
-  const setBar = (frac, stepEnd = null) => glideBar("bench", frac, stepEnd, stepEnd == null ? "hold" : "run", (f, done) => {
+  // end: the run was canceled or failed, so the bar shows the server's figure.
+  const setBar = (frac, stepEnd = null, end = false) => glideBar("bench", frac, stepEnd, end ? "end" : stepEnd == null ? "hold" : "run", (f, done) => {
     drawBar($("#bench-bar"), $("#bench-pct"), f, done);
     $("#models-bench-state").textContent = `· ${glidePct(f, done)}%`;   // seen on the tab from the other sub-tabs too
   });
@@ -4313,6 +4360,7 @@ async function followBench(job_id) {
       const now = p.paused && !p.gpu_freed ? "Pausing… (finishing the current model)" : capFirst(p.message || p.status);
       status.textContent = now + (p.elapsed ? " · " + fmtElapsed(p.elapsed) : "");
     } while (p.status === "queued" || p.status === "running");
+    if (p.status !== "done") setBar(p.progress, null, true);
     cancel.style.display = pause.style.display = "none";
     // A canceled or failed run still shows the models it timed before it stopped.
     const out = await ask(`/api/benchmark/${job_id}`);
@@ -4330,6 +4378,7 @@ async function followBench(job_id) {
     showBenchRun(out, false);
   } finally {
     run.disabled = false; cancel.style.display = pause.style.display = "none";
+    glideStop("bench");                                // e.g. the server lost the run: the bar stops, the tab's figure stays cleared
     $("#models-bench-state").textContent = "";
     loadBenchRec();                                    // a recording that vanished meanwhile says so
     refreshBenchHistory();

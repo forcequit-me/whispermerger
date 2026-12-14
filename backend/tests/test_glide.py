@@ -93,3 +93,91 @@ def test_with_no_step_end_it_goes_no_further_than_the_real_figure():
 
 def test_the_percentage_never_reads_100_before_the_run_is_done():
     assert _pct([[0.996, False], [1.0, False], [1.0, True], [0.456, False], [0, False]]) == [99, 99, 100, 46, 0]
+
+
+def _bar(events: list, fps: float, until: float) -> list:
+    """The page's own glideBar and its animation frame loop, in Node with a fake clock. events:
+    [time, real, step_end, look], each handed to glideBar as a poll; frames at `fps` up to `until`.
+    Returns [time, drawn figure] for every frame."""
+    src = APP_JS.read_text("utf-8")
+    code = src[src.index("const GLIDE = {"):src.index("// Draw a bar's fill")]
+    script = ("(() => {\n"
+              "let T = 0, pending = null;\n"
+              "const performance = { now: () => T * 1000 };\n"
+              "const requestAnimationFrame = (fn) => { pending = fn; return 1; };\n"
+              "const window = {};\n" + code + "\n" +
+              f"const [EVENTS, FPS, UNTIL] = {json.dumps([events, fps, until])};\n"
+              "let drawn = null, ei = 0; const out = [];\n"
+              "const draw = (f) => { drawn = f; };\n"
+              "for (let i = 0; (T = i / FPS) <= UNTIL + 1e-9; i++) {\n"
+              "  while (ei < EVENTS.length && EVENTS[ei][0] <= T + 1e-9) {\n"
+              "    const [, real, end, look] = EVENTS[ei++]; glideBar('bar', real, end, look, draw); }\n"
+              "  if (pending) { const fn = pending; pending = null; fn(); }\n"
+              "  out.push([T, drawn]); }\n"
+              "process.stdout.write(JSON.stringify(out));\n"
+              "})();\n")
+    run = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8", check=True)
+    return json.loads(run.stdout)
+
+
+def _at(frames: list, t: float) -> float:
+    return min(frames, key=lambda f: abs(f[0] - t))[1]
+
+
+def _least_step(frames: list) -> float:
+    figs = [f for _, f in frames if f is not None]
+    return min(b - a for a, b in zip(figs, figs[1:]))
+
+
+# Track 1's transcription: from 0% to 45%, its figure rising 1% a second from 20 s (after the model
+# loaded), one poll a second; at 55 s it reaches 45% and word timing (45% to 50%) begins.
+TRANSCRIPTION = [[0, 0.0, 0.45, "run"]] + [[20 + k, 0.10 + 0.01 * k, 0.45, "run"] for k in range(35)]
+WORD_TIMING = [[55, 0.45, 0.5, "run"]]
+
+
+@pytest.mark.parametrize("fps", [60, 144])
+def test_the_slow_creep_adds_up_frame_by_frame_with_a_small_gap(fps):
+    # The first step (no earlier speed), 5% and 10% short of its end: the creep keeps moving at any
+    # frame rate, about 1/240 of the gap each second.
+    for gap in (0.05, 0.10):
+        frames = _bar([[0, 0.45, 0.45 + gap, "run"]], fps, 10)
+        moved = frames[-1][1] - 0.45
+        assert gap * 0.035 < moved < gap * 0.045
+        assert _least_step(frames) >= 0
+
+
+def test_the_first_step_creeps_slowly_while_the_model_loads():
+    frames = _bar([[0, 0.0, 0.45, "run"]] + [[k, 0.0, 0.45, "run"] for k in range(1, 20)], 60, 19.5)
+    # 19.5 s with no figure: about 8% of the way to the step's end, so it stays near the real figure
+    assert 0.025 < frames[-1][1] < 0.04
+
+
+def test_word_timing_creeps_at_the_speed_of_the_transcription_before_it():
+    frames = _bar(TRANSCRIPTION + WORD_TIMING, 60, 58)
+    assert abs(_at(frames, 55) - 0.45) < 0.003     # the last bit of the catch-up to 45%
+    # the transcription went 1% a second; word timing starts at about that speed, then slows
+    first = _at(frames, 56.5) - _at(frames, 55.5)
+    assert 0.007 < first < 0.0105
+    assert _at(frames, 58) - _at(frames, 57) < first
+
+
+def test_the_carried_creep_never_reaches_the_step_end_and_never_moves_back():
+    frames = _bar(TRANSCRIPTION + WORD_TIMING, 60, 55 + 120)
+    assert frames[-1][1] < 0.5
+    assert frames[-1][1] > 0.49
+    assert _least_step(frames) >= 0
+
+
+def test_a_step_end_that_differs_only_in_its_last_digits_keeps_the_measured_speed():
+    # a Batch's overall bar: the step end is recomputed from weighted figures on every poll
+    wobble = [0.5, 0.5 + 3e-16, 0.5 - 2e-7, 0.5 + 1e-16]
+    events = [[0, 0.0, 0.5, "run"]] + [[20 + k, 0.10 + 0.01 * k, wobble[k % 4], "run"] for k in range(6)]
+    frames = _bar(events, 60, 25.9)
+    # real 15% at 25 s, 1% a second: by 25.9 s the bar has glided on toward 15.9%
+    assert frames[-1][1] > 0.155
+
+
+def test_a_canceled_bar_shows_the_server_figure():
+    frames = _bar(TRANSCRIPTION[:8] + [[27.9, 0.16, 0.45, "end"]], 60, 28.5)
+    assert _at(frames, 27.8) > 0.165                 # glided ahead of the last real figure (16%)
+    assert frames[-1][1] == 0.16
