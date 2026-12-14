@@ -74,14 +74,60 @@ def test_whisper_own_memory_growing_is_not_another_program(whisper, monkeypatch)
     assert again is pipe and seen == [None] and whisper.loads == ["tiny"]
 
 
-def test_whisper_smaller_fit_loads_again_and_a_bigger_one_alone_does_not(whisper, monkeypatch):
+def test_whisper_two_steps_smaller_loads_again_and_one_step_or_bigger_does_not(whisper, monkeypatch):
     _card(monkeypatch, 4000)
     pipe, _ = _whisper_run()                                     # 14
     whisper.card["free"] = FREE + 0.4                            # would fit 15: not worth a load
     assert _whisper_run()[0] is pipe
-    whisper.card["free"] = FREE - 0.4                            # fits 13 only: would spill at 14
+    whisper.card["free"] = FREE - 0.4                            # 13: within the fit's own headroom
+    assert _whisper_run()[0] is pipe and whisper.loads == ["tiny"]
+    whisper.card["free"] = FREE - 0.8                            # 12: would spill at 14
     again, seen = _whisper_run()
-    assert again is not pipe and again.fit_batch == 13 and seen == [None]
+    assert again is not pipe and again.fit_batch == 12 and seen == [None]
+
+
+def test_whisper_fitted_across_a_step_between_two_readings_compares_like_with_like(whisper, monkeypatch):
+    """The batch comes from a reading taken while the model is built, the check's starting point from
+    one a moment later. Readings on either side of a step (15 then 14) and a one-step dip since: the
+    check compares 14 with 13 (no load), not 15 with 13."""
+    _card(monkeypatch, 4000)
+    step = 15 * t.GB_PER_BATCH_ITEM + t.VRAM_MARGIN_GB + t.ALIGN_MODEL_GB   # the least free for 15
+    readings = [step + 0.02, step + 0.02, step - 0.02]           # the two fits at load, then the check's
+    monkeypatch.setattr(t, "_card_free_gb", lambda: readings.pop(0) if readings else whisper.card["free"])
+    whisper.card["free"] = step - 0.02
+    pipe, _ = _whisper_run()
+    assert pipe.fit_batch == 15 and _whisper_run()[0] is pipe    # nothing changed
+    whisper.card["free"] = step - 0.02 - t.GB_PER_BATCH_ITEM     # 13
+    assert _whisper_run()[0] is pipe and whisper.loads == ["tiny"]
+
+
+def _moved(monkeypatch, fit_free, free_now, warning=None, slack=1):
+    """transcribe.card_moved on a 12 GB card where this server holds nothing and a batch item takes
+    1 GB: the batch is the free GB (16 at most), and other programs hold what isn't free."""
+    monkeypatch.setattr(t, "_card_total_gb", lambda: 12.0)
+    monkeypatch.setattr(t, "gpu_memory_mb", lambda exact=False: 0)
+    fit = lambda free: max(1, min(16, int(free)))
+    return t.card_moved("m", fit_free, 12.0 - fit_free, fit(fit_free), warning, fit,
+                        free_now=free_now, slack=slack)
+
+
+def test_threshold_one_step_down_stays_two_steps_load_again(monkeypatch):
+    assert not _moved(monkeypatch, 10.0, 9.0)                    # 10 to 9
+    assert _moved(monkeypatch, 10.0, 8.0)                        # 10 to 8
+    assert not _moved(monkeypatch, 10.0, 12.0)                   # bigger alone
+    assert _moved(monkeypatch, 10.0, 9.0, slack=0)               # a model beside Whisper: one step loads
+
+
+def test_threshold_warning_appearing_or_clearing_loads_again_within_one_step(monkeypatch):
+    """Other programs hold 6 GB of 12 at batch 6: 6 is more than half of the 11 they'd leave (no
+    warning); at 5 it is half or less (warning)."""
+    warning = f"{WARNING} (...)"
+    assert _moved(monkeypatch, 6.0, 5.0)                         # 6 to 5, the warning appears
+    fit = lambda free: max(1, min(16, int(free)))
+    assert t.busy_card_warning(6.0, 6, fit, others_gb=6.0) is None
+    assert t.busy_card_warning(5.0, 5, fit, others_gb=7.0) is not None
+    assert _moved(monkeypatch, 5.0, 6.0, warning=warning)        # 5 to 6, the warning clears
+    assert not _moved(monkeypatch, 5.0, 5.0, warning=warning)    # still warned, unchanged
 
 
 def test_whisper_checks_once_per_run_and_never_outside_one(whisper, monkeypatch):
@@ -186,3 +232,14 @@ def test_engine_that_no_longer_fits_is_refused_as_a_fresh_load_would_be(rig, car
     card["gb"] = 1.0
     with pytest.raises(engines.EngineMemoryError, match="needs about"):
         _engine_run(tmp_path)
+
+
+def test_engine_worker_memory_unreadable_keeps_the_worker(rig, card, tmp_path, monkeypatch):
+    """Windows can't report the worker's memory: its share isn't another program's, so no change."""
+    _engine_run(tmp_path)
+    model = engines.loaded()
+    monkeypatch.setattr(engine_worker, "process_gpu_mib", lambda pid: {"dedicated_mib": None, "shared_mib": None})
+    assert t.gpu_memory_mb(exact=True) is None and t.gpu_memory_mb() == 700
+    card["gb"] = 3.0                                             # would load again with the reading
+    _engine_run(tmp_path)
+    assert engines.loaded() is model and rig.events.count("start worker parakeet-ultra") == 1

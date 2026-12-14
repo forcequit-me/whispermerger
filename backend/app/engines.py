@@ -218,7 +218,8 @@ class EngineModel:
 
     def card_moved(self) -> bool:
         """Whether the card changed since the batch was fitted so that a fresh load would fit it
-        differently (transcribe.card_moved), with the word-timing room this fit kept."""
+        differently (transcribe.card_moved), with the word-timing room this fit kept. One step down
+        (8 to 4) loads again: a step halves the batch, and MARGIN_GB is already spoken for."""
         if not self.on_gpu:
             return False
         from .transcribe import card_moved

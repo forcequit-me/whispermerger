@@ -151,30 +151,34 @@ def busy_card_warning(free_gb: Optional[float], batch: int, fit: Callable[[float
 
 
 def card_moved(name: str, fit_free: Optional[float], fit_others: Optional[float], batch: int,
-               warning: Optional[str], fit: Callable[[float], int], free_now: Optional[float] = None) -> bool:
+               warning: Optional[str], fit: Callable[[float], int], free_now: Optional[float] = None,
+               slack: int = 0) -> bool:
     """Whether a model kept loaded from before should load again at this run's start (see
     card_warnings), because the card changed since its batch was fitted: the fit would now come out
-    smaller, or squeezed where it wasn't, or not squeezed where it was. The fit read `fit_free` GB
-    free while other programs held `fit_others` GB; what they took or let go of since moves the free
-    memory by as much. This server's own memory since then (CTranslate2 keeps the working memory of
-    the batches it ran; the word-timing model; the engine worker) counts as its own, as a fresh load
-    would count it. A bigger batch alone doesn't load the model again. `free_now`: the card's free
-    memory now (default: read it). False when the card can't be read now or couldn't be then: the
-    model stays, as before."""
+    smaller by more than `slack` batch items, or squeezed where it wasn't, or not squeezed where it
+    was. The fit read `fit_free` GB free while other programs held `fit_others` GB; what they took or
+    let go of since moves the free memory by as much, and `fit` is run on both, so the answer compares
+    one reading with the next (a batch fitted from a reading a moment earlier can sit a step away from
+    fit(fit_free)). This server's own memory since then (CTranslate2 keeps the working memory of the
+    batches it ran; the word-timing model; the engine worker) counts as its own, as a fresh load would
+    count it. A bigger batch alone doesn't load the model again. `free_now`: the card's free memory
+    now (default: read it). False when the card or this server's memory can't be read now or couldn't
+    be then: the model stays, as before."""
     if fit_free is None or fit_others is None:
         return False
     if free_now is None:
         free_now = _card_free_gb()
-    others = card_others_gb(free_now, gpu_memory_mb())
+    own = gpu_memory_mb(exact=True)
+    others = None if own is None else card_others_gb(free_now, own)
     if others is None:
         return False
     free = fit_free + fit_others - others
     try:
-        now = fit(free)
+        was, now = fit(fit_free), fit(free)
     except Exception:                  # a model beside Whisper that no longer fits: its load says so
-        now = 0
+        was, now = batch, 0
     squeezed = bool(now) and busy_card_warning(free, now, fit, others_gb=others) is not None
-    if now >= batch and squeezed == bool(warning):
+    if now >= was - slack and squeezed == bool(warning):
         return False
     print(f"[gpu] {name}: loading again at this run's start, other programs now hold {others:.1f} GB "
           f"({fit_others:.1f} GB when its batch size {batch} was fitted)", flush=True)
@@ -464,8 +468,11 @@ def _load_whisper(model_name: str, compute_type: str, device: str, word_timing: 
                                               others_gb=pipe.fit_others)
         if pipe.card_warning:
             print(f"[gpu] {model_name}: batch size {pipe.fit_batch}: {pipe.card_warning}", flush=True)
+    # A batch one item smaller than the fit is still safe: the fit counts 0.37 GB an item where ~0.32
+    # was measured (2026-11-09), 0.7 GB over at 14, and 15 ran on a free 12 GB card with 2 GB to spare
+    # (2026-12-05). So one step down keeps the model; a reload costs a few seconds.
     elif _first_use_this_run(pipe) and card_moved(model_name, pipe.fit_free, pipe.fit_others, pipe.fit_batch,
-                                                  pipe.card_warning, _whisper_fit(pipe)):
+                                                  pipe.card_warning, _whisper_fit(pipe), slack=1):
         _drop_whisper()
         return _load_whisper(model_name, compute_type, device, word_timing)
     elif word_timing and pipe.fit_batch > pipe.words_batch:
@@ -967,20 +974,22 @@ class _PdhItem(ctypes.Structure):
     _fields_ = [("name", ctypes.c_wchar_p), ("value", _PdhValue)]
 
 
-def gpu_memory_mb() -> Optional[int]:
+def gpu_memory_mb(exact: bool = False) -> Optional[int]:
     """GPU memory this server holds, in MB: everything this process has in the card's own memory
     (models, PyTorch's working memory, the CUDA context), as Task Manager shows it, plus the engine
     worker's while a model beside Whisper is loaded (app.engines). Read from Windows' "GPU Process
     Memory" counter, since nvidia-smi can't tell per process on a Windows display card (WDDM) and
-    PyTorch doesn't see the speech model's memory (CTranslate2). None where it can't be read. About
-    0.3 s the first time (Windows loads its counters), about 1 ms after."""
+    PyTorch doesn't see the speech model's memory (CTranslate2). None where it can't be read; with
+    `exact`, also None when the worker's part can't be read (otherwise it counts as 0). About 0.3 s
+    the first time (Windows loads its counters), about 1 ms after."""
     own = _own_gpu_mb()
     from . import engines
     worker = engines.loaded()
     if own is None or worker is None or not worker.pid:
         return own
     from .engine_worker import process_gpu_mib
-    return own + (process_gpu_mib(worker.pid).get("dedicated_mib") or 0)
+    mib = process_gpu_mib(worker.pid).get("dedicated_mib")
+    return None if exact and mib is None else own + (mib or 0)
 
 
 def _own_gpu_mb() -> Optional[int]:
