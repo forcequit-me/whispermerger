@@ -8013,6 +8013,51 @@ Ingest's check that day, with LM Studio's model loaded but idle (other programs 
 2026-12-08 came with LM Studio working. Changed: `BUSY_CARD_WARNING` in `app/transcribe.py`, the
 `get_progress` description in `actions.py` (CLI and MCP) and the README. Tests: 951, exit code 0.
 
+## Export preview, and the settings changeable in the Export pop-up (2026-12-14, #45)
+
+**What it does now.**
+- The Export pop-up (it was a summary) lets you change every setting it lists: formats, folder,
+  subtitle limits, safe cut times, padding, edited-line timing, speaker names, timestamps in TXT,
+  hidden speakers and filler words. They are the page's own settings: a change there sets the Export
+  panel's field and is saved as the panel saves it; hidden speakers are the editor's Include choice
+  (the editor is drawn again), and filler words the app's Remove filler words setting. The lines
+  count, the lines edited count and the no-timing warning stay as they were.
+- Beside the settings, a preview: one tab per ticked format, in the boxes' order, the first ticked
+  one open. It comes from `POST /api/export-preview`, which writes the whole file with the same code
+  as Export (`_render` in `routes/api.py`, now split into `_body`) and cuts the stretch out of that
+  text, so it can't differ from the file. Asked at once on opening, then 250 ms after the last
+  change; an older reply is dropped and the old sample stays, dimmed, until the new one comes.
+- The stretch (`export.preview_stretch`): six lines in a row of the lines as written (hidden
+  speakers left out, filler-only lines dropped, in start order). With two or more speakers, it
+  starts on the line before a speaker change: the first such six with two changes, else with one.
+  With one speaker, the start. Above the sample: "From 1:10 (lines 8-13)", numbered as the file
+  writes them. A JSON sample stops after 60 lines of text.
+- "Don't show again" works as before. There was no way to turn the pop-up back on, so each Export
+  panel now shows **Show the Export pop-up again** while it is skipped.
+- CLI and MCP: `export --preview` (`preview=true`) writes nothing and returns `previews`, one per
+  format, with `sample`, `from`, `first_line`, `last_line`, `lines`, `start` and `cut_short`. The
+  CLI prints each sample under "SRT: From ...".
+
+**Checked.**
+- 964 tests pass (13 new, exit code 0). `tests/test_export_preview.py`: for 7 sets of export options, each format's preview
+  is the part of the file `/api/export-to-folder` writes that holds those lines (TXT lines, CSV rows
+  and JSON segments read back from the file; SRT whole subtitles in the file's numbering with the
+  stretch's words); the same with Remove filler words on, with a speaker left out, and with `raw`;
+  the stretch with one speaker, one change, two changes, and two changes found later than the first
+  single change; one line, no lines, JSON cut short, refusals; and `export --preview` through the
+  actions, the CLI and MCP, writing nothing.
+- In Opera (headless, muted, 1366x768) against a server on a spare port: a 17-line two-speaker
+  transcript pasted into Edit Transcript; the pop-up fits the window (also with the no-timing
+  warning); ticking TXT and JSON adds tabs; typing a new Chars/line sends one preview request and the
+  SRT preview re-splits; Show speakers off, a speaker left out, and Remove filler words on each change
+  the preview and the line count; the panel behind and the saved settings follow; Export with a
+  folder writes a TXT whose lines 8-13 equal the preview; Don't show again then exports at once;
+  Show the Export pop-up again brings it back.
+
+**Not checked.** Transcribe & Merge and Label Track editors in the browser (they use the same panel
+code; only Edit Transcript was opened). A very long transcript's preview speed (each update sends
+the whole transcript and writes the file three times on the server). No graphics card was used.
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.

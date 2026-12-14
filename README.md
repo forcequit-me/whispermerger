@@ -185,12 +185,26 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   and take new files, else Export says why in red and writes nothing; a file of the same name
   already there is kept and the new one gets `_2`, `_3` (as a Batch project does). With Folder empty, the browser downloads the files instead (one
   format as a plain file, several as one zip) into its own download folder, which the page can't
-  see, and says so. Either way the files are the same, byte for byte. A summary (where to, formats,
-  subtitle limits, padding, edited-line timing, hidden speakers, and how many lines were edited,
-  added or retimed) shows before writing, with *Don't show again*. That count covers changed text, a
+  see, and says so. Either way the files are the same, byte for byte.
+  The **Export** pop-up shows before writing. It lists the formats, where the files go, the subtitle
+  limits, line times, padding, edited-line timing, speaker names, hidden speakers and filler words,
+  and each of them can be changed there. They are the page's own settings, so a change in the pop-up
+  is the same change made on the page: hidden speakers are the editor's *Include* choice, and filler
+  words are the app's **Remove filler words** setting. It also counts the lines that will be written
+  and the lines edited, added or retimed. Beside the settings, a **preview** shows a few lines of each
+  ticked format, one tab per format. The server writes the whole file with the current settings and
+  cuts the preview out of it, so the preview matches the file. It shows six transcript lines in a
+  row. With two or more speakers, they start on the line before a speaker change: the first such six
+  in which the speaker changes twice, or once if no six has two changes. With a single speaker, they
+  start at the top. Above the sample it says where the lines are from, such as *From 1:10 (lines 8-13)*, with the lines numbered as the
+  file writes them. A JSON sample stops after 60 lines of text. The preview updates a moment after a
+  setting changes. *Don't show again* skips the pop-up, and Export then writes at once;
+  **Show the Export pop-up again**, beside the Export button, brings it back. The count of lines
+  edited, added or retimed covers changed text, a
   typed Start or End, added lines and lines *Make room* moved, each line once; after a transcript is
-  saved and opened again, only changed text still marked *edited* is counted. It warns when
-  lines marked *no timing* are about to be written into a format that carries times. SRT splits lines on real
+  saved and opened again, only changed text still marked *edited* is counted. The pop-up warns when
+  lines marked *no timing* are about to be written into a format that carries times, and then shows
+  even after *Don't show again*. SRT splits lines on real
   word timestamps (toggleable subtitle limits). **Pad (s)** extends each segment's start/end by N
   seconds (render-time only — source stays clean) so cut points aren't abrupt in a video editor.
   **Safe cut times** writes each line's *safe cut* start and end in place of its own, in every format:
@@ -209,7 +223,7 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   carries both pairs (`start`/`end` and `safe_start`/`safe_end` in the JSON); where no silence lies
   within reach (sentences run together, people talking at once) the safe cut time is the line's own.
   A line whose start, end or speaker you change, an added line, and older or imported transcripts
-  have no safe cut times and export at their own times (the summary says how many). The editor shows
+  have no safe cut times and export at their own times (the Export pop-up says how many). The editor shows
   a line's safe cut times in the hover text of its Start and End. Where even the safe cut time still
   sits inside sound (no silence within 0.2 s, or a neighbouring line in the way), the line carries the
   flag `unsafe_cut_start` or `unsafe_cut_end` (in the JSON and CSV, `get-transcript` and MCP), and
@@ -696,6 +710,7 @@ whispermerger export <job id or transcript.json> --format srt --max-chars 42
 whispermerger export <job id or transcript.json> --format txt --no-txt-timestamps --no-show-speakers   :: the text alone
 whispermerger export <job id or transcript.json> --min-duration 1.5 --edited-timing whole   :: edited lines: align | even | whole
 whispermerger export <job id or transcript.json> --formats srt,csv --safe-cut   :: cut points in silence, for video editing
+whispermerger export <job id or transcript.json> --formats srt,txt --preview   :: writes nothing: a few lines of each, as written
 whispermerger transcript talk.srt                       :: an .srt, .txt or .csv opens too; so does export talk.srt --formats csv
 whispermerger transcript cut.txt --frame-rate 23.976 --timeline-start 00:58:30:00   :: a DaVinci Resolve .txt
 whispermerger transcribe ep1.mov --no-word-timing       :: about twice as fast, same words, no word-level times; run-batch takes it too
@@ -780,6 +795,12 @@ Export into a folder is, so they are the same bytes; unlike the page, `export` m
 `--out` folder and writes over a file of the same name. With no `--out` it writes beside the
 transcript file, or into the current folder for a job or batch id (the page starts beside the
 recording instead).
+
+`export --preview` (`preview` for MCP) writes nothing. For each format it returns the preview the
+Export pop-up shows, with the same settings: `sample`, a few lines of the file as it would be
+written, and `from`, where they are from (such as `From 1:10 (lines 8-13)`), plus `first_line`,
+`last_line`, `lines` (the lines the file would hold), `start` (the first line's time in seconds) and
+`cut_short` (a JSON sample stopped after 60 lines of text). The lines are chosen as in the pop-up.
 
 `edit-lines` edits a job's or a batch's transcript in place. Given a transcript file, it never
 writes over it: the edited copy goes to the `.json` file you name with `--out` (`out` for MCP),
