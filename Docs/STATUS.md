@@ -8015,7 +8015,41 @@ Ingest's check that day, with LM Studio's model loaded but idle (other programs 
 
 ## A loaded model re-checks the card at each run's start (2026-12-14)
 
-In progress.
+A speech model kept loaded between runs used to keep the batch size it was fitted to at load, even when
+another program took or freed graphics memory afterwards. Now the first time a run (a job: Transcribe &
+Merge, Label Track, the CLI's and MCP's `transcribe`; or a batch run, each retry included) uses a model
+loaded before it, the model's fit is checked against the card as it is now
+(`transcribe.card_moved`). The fit's free memory is moved by what other programs took or let go of since
+(their share is the card's used memory less WhisperMerger's own, the engine worker included), and the
+model's own fit is run on it with the word-timing room it kept. The model loads again when that fit
+comes out smaller, or when the busy-card warning would now appear or clear. A fit that would only come
+out bigger, WhisperMerger's own memory growing, or a card that can't be read keeps the model. A model
+beside Whisper that no longer fits at all stops the run with the usual "needs about X GB free".
+Whisper models (`_load_whisper`) and models beside Whisper (`_engine_text`) both do it; the Benchmark
+loads its models itself and doesn't. The check runs once per run (`card_warnings` now marks the run's
+start), never mid-run.
+
+Checked: 13 new tests in `tests/test_card_recheck.py` with the card's readings faked: both directions
+and "unchanged, no reload" for Whisper and for a model beside Whisper (stand-in worker), WhisperMerger's
+own memory growing, a fit that would grow by one, one check per run, none outside a run, an unreadable
+card, a model beside Whisper that no longer fits, and the run boundary through a job and a batch run. 9
+of them fail with the check switched off.
+
+Not checked: a real card (this job had none). Card session to run, with LM Studio or another program
+that can hold about 7 to 8 GB, watching the server log (`backend\tmp\server.log`). Each run needs a
+clip it hasn't transcribed yet, or **Clear cache** first: a track from the cache loads nothing.
+1. Room, then squeezed: on a free card run a short clip (`transcribe --wait`): no warning, and the
+   model stays loaded. Load a model in LM Studio. Run the clip again: the log says "loading again at
+   this run's start", the run warns, and the batch is small.
+2. Squeezed, then room: a warned run unloads its models when it ends unless another run is in
+   progress, so keep one waiting. With LM Studio's model loaded, start a run on a file of a few
+   minutes, then at once a second run on a short clip (it waits for its turn). Unload LM Studio's
+   model while the first run works. The second run's log says "loading again", it gives no warning,
+   and its batch is back to the full size (14 for large-v3 on a 12 GB card).
+3. Unchanged: on a free card run the clip twice: no "loading again" line on the second run.
+4. Steps 1 to 3 again with a model beside Whisper in use (for example Parakeet Ultra, `use-model`).
+5. On a free card run a clip, load LM Studio's model, then run a Batch of two files: one "loading
+   again" line, at the first file only.
 
 ## Not started / deferred
 
