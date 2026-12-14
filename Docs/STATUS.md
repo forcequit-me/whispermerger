@@ -8236,9 +8236,10 @@ run (they stop the bar; covered by reading the code only).
 ## Server log: files on disk, a Log tab, and get-log for the CLI and MCP (#41, 2026-12-14)
 
 The server now keeps a log in files on disk, so it can be read after a crash or a restart.
-- **Files** (`backend/app/serverlog.py`): `backend/tmp/logs/server-<date>_<time>.jsonl`, one JSON
-  object per line, a new file every 10 MB. When the server starts it deletes files older than 7 days,
-  then the oldest until the rest hold 50 MB or less. Each entry is written and flushed on its own, and
+- **Files** (`backend/app/serverlog.py`): `backend/tmp/logs/server-<date>_<time>Z.jsonl` (named in
+  UTC), one JSON object per line, a new file at each server start and every 10 MB. When the server
+  starts, and each time a new 10 MB file starts, it deletes files older than 7 days, then the oldest
+  until the rest hold 50 MB or less. Each entry is written and flushed on its own, and
   the file is never held open. An entry: `time` (ISO 8601 local time with offset, to the millisecond),
   `level` (debug, info, warning, error), `source` (the part that wrote it: run, extract, transcribe,
   align, merge, gpu, engine, cache, ffmpeg, startup, server, http, cli, mcp...), `job` (the run's job
@@ -8248,8 +8249,8 @@ The server now keeps a log in files on disk, so it can be read after a crash or 
   merge; model loads with their time, reloads, batch-size and busy-card warnings; saved results
   reused; uvicorn's own log and errors (with traceback); a thread that stops on an error; and every
   CLI command and MCP tool call (`actions.call`: action, arguments that differ from the defaults with
-  `text` left out, outcome, seconds, the run's id; status, get_progress and get_batch at debug level;
-  get_log never). The run's id reaches entries from the prefetch thread too. The lines the console had
+  `text` left out, outcome, seconds, the run's id; status, get_progress and get_batch at debug level
+  when they succeed; get_log never). The run's id reaches entries from the prefetch thread too. The lines the console had
   before (`[gpu] ...`, `[first pass] ...`) are now entries too, and still go to the console as before.
 - **Never transcript text:** no words, lines or speaker text. A test runs a transcription through the
   real routes, pipeline and `transcribe_track` with a stand-in model whose words are distinctive,
@@ -8257,7 +8258,9 @@ The server now keeps a log in files on disk, so it can be read after a crash or 
   none of the words is there.
 - **Reading:** `GET /api/log` (`level` = that level and above, `search`, `job` or its start, `since`,
   `limit` up to 5000, `before` / `after` an entry id) answers `{"entries": [...oldest first, each with
-  "id"], "more": bool, "folder": str}`; `GET /api/log/runs` lists the latest runs that started;
+  "id"], "more": bool, "folder": str, "scanned_to": id}`; `search` also matches the source, run id
+  and details (a command's arguments, file paths); `GET /api/log/runs` lists the latest 100 runs that
+  started;
   `GET /api/log/download` is every file as one text file. `get-log` / `get_log` takes the same filters
   (without before/after), reads the files itself (it works with the server down and never starts it)
   and adds `files` (name and size).
@@ -8288,6 +8291,34 @@ browser (the button was checked to show and hide; starting a batch from the page
 picker); a log past 50 MB in real use (the cleanup was tested with small limits). Library log lines
 other than uvicorn's, Python warnings, and a crash outside Python (a native library ending the
 process) still reach only the console and `backend/tmp/server.log`, not the log files.
+
+**Review fixes (2026-12-14):**
+- **Errors without their data:** a 422 repeats the request it refused, so `export` (with or without
+  `--preview`) on a damaged `.json` transcript put the damaged line's words in the log. The log's copy
+  of an error now keeps where each problem is and what it is (`422: merged.segments.1.end: Field
+  required`); other errors and tracebacks keep their messages with quoted values replaced by `'…'`
+  (file paths stay). A test runs three damaged transcripts (no `end`, a bad word timing, a text start)
+  through CLI and MCP `export`, `export --preview` and `edit_lines` and searches the log files: none
+  of the words is there, while the errors shown to the caller still have them.
+- **Tests never reach the app:** the early test plugin points `WHISPERMERGER_PORT` at a free port for
+  the whole run; a test fails if a command would reach 8756.
+- **The spill warning names its run:** the model keeps the run that last loaded it or ran on it.
+- **Following the log costs little:** `GET /api/log` also answers `scanned_to` (the newest entry
+  looked at, matching or not), and the page polls from there, not from the last entry it shows.
+- **Commands don't wait for the log:** none when the command found the server down, at most 0.3 s
+  otherwise; Ctrl+C during it ends the wait.
+- **File names in UTC**, and **cleanup also at each new 10 MB file**, with an entry saying how many
+  files went.
+- README, the search box's hint and `get_log`'s description say what search matches, that polls are
+  debug entries only when they succeed, and the rest above.
+
+**Checked after the fixes:** tests 1048, exit code 0, run on their own (main had not moved since
+b578d09, so the merge changed nothing). Nothing new in the system Temp folder from the suite, watched
+every 0.05 s during two full runs: no `cache` folder appeared. An empty `mat-debug-<pid>.log`
+appeared there during the second run from a process that had ended by the time it was checked; it
+was not seen in the first run, and nothing in the project or its packages names it.
+**Not checked:** the Log tab in the browser after the polling change (the endpoint is tested; the
+page change is three lines and passes a syntax check).
 
 ## Not started / deferred
 
