@@ -8113,6 +8113,10 @@ go in `.test-tmp` too; the folder is removed when the process ends, after pytest
 `pythonpath = .` in the same file lets plain `pytest` find the plugin as well as `python -m pytest`.
 `tests/test_no_system_temp.py` now lists its stand-in system temp folder from inside its own test
 session, where these files showed (it failed on the old setup).
+Proof: the system temp folder held no `tmp…` files before a full run, while it ran (the two
+capture files were in `.test-tmp\temp`) or after it, and `.test-tmp` was gone at the end.
+
+Full suite after the review fixes and the merge with main (#45): 999 passed, exit code 0.
 
 ## Export preview, and the settings changeable in the Export pop-up (2026-12-14, #45)
 
