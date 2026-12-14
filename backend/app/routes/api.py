@@ -27,7 +27,8 @@ from pydantic import BaseModel
 from .. import NO_WINDOW, benchmark, fillers, leftovers, modelstore
 from ..batch import STOPPING, ProjectInput, Status, _RunSpec, canceling, run_batch, source_counts, stopping
 from ..diarize import detect_speech, transcribe_regions
-from ..export import ExportOptions, export_times, to_csv, to_json, to_srt, to_txt, without_fillers
+from ..export import (ExportOptions, excerpt, export_times, preview_stretch, to_csv, to_json, to_srt, to_txt,
+                      without_fillers)
 from ..extract import (compute_peaks, concat_wavs, extract_clip, extract_sample, extract_track,
                        fine_peaks, peaks_window, stop_all as stop_extractions)
 from ..jobs import WAITING_ANSWER, JobCancelled, JobStatus, canceled_message
@@ -272,6 +273,11 @@ class ExportToFolderRequest(ExportRequest):
     folder: str
     formats: list[str] = ["srt"]
     replace: bool = False    # write over files of the same name (the CLI); else add _2, _3 as Batch does
+
+
+class ExportPreviewRequest(ExportRequest):
+    """The Export pop-up's preview, and the CLI / MCP `export --preview`: nothing is written."""
+    formats: list[str] = ["srt"]
 
 
 class BatchProjectIn(BaseModel):
@@ -916,9 +922,37 @@ def _render(merged: MergedOutput, fmt: str, opts: ExportOptions) -> tuple[str, s
     """One format -> (body, media type, extension)."""
     if fmt not in _FORMATS:
         raise HTTPException(400, f"unsupported format {fmt}")
-    fn, media_type, ext = _FORMATS[fmt]
-    merged = export_times(merged, opts)  # all formats carry the safe cut (if chosen) and padded timecodes
-    return (fn(merged, opts) if fmt in ("srt", "txt") else fn(merged)), media_type, ext
+    _, media_type, ext = _FORMATS[fmt]
+    # all formats carry the safe cut (if chosen) and padded timecodes
+    return _body(export_times(merged, opts), fmt, opts), media_type, ext
+
+
+def _body(timed: MergedOutput, fmt: str, opts: ExportOptions) -> str:
+    """The file's text, from lines already at their export times (export_times)."""
+    fn = _FORMATS[fmt][0]
+    return fn(timed, opts) if fmt in ("srt", "txt") else fn(timed)
+
+
+def _clock(seconds: float) -> str:
+    """12:34, or 1:02:03 from an hour on."""
+    s = int(max(seconds, 0))
+    return f"{s // 3600}:{s % 3600 // 60:02d}:{s % 60:02d}" if s >= 3600 else f"{s // 60}:{s % 60:02d}"
+
+
+def _preview(timed: MergedOutput, fmt: str, opts: ExportOptions, first: int, end: int) -> dict:
+    """The lines first..end-1 as the file of `fmt` writes them: cut out of the whole file, written by
+    the code that writes it, so the preview can't differ from the file."""
+    whole = _body(timed, fmt, opts)
+    if first == end:   # no lines to write
+        return {"format": fmt, "sample": whole, "start": None, "first_line": 0, "last_line": 0,
+                "lines": 0, "cut_short": False, "from": "No lines to write"}
+    upto = lambda k: _body(timed.model_copy(update={"segments": timed.segments[:k]}), fmt, opts)
+    sample, cut = excerpt(whole, upto(first), upto(end), fmt)
+    start = timed.segments[first].start
+    lines = f"line {first + 1}" if end - first == 1 else f"lines {first + 1}-{end}"
+    return {"format": fmt, "sample": sample, "start": start, "first_line": first + 1, "last_line": end,
+            "lines": len(timed.segments), "cut_short": cut,
+            "from": f"From {_clock(start)} ({lines}" + (", the first part of their JSON)" if cut else ")")}
 
 
 def _export(merged: MergedOutput, formats: str, filename: str, opts: ExportOptions) -> Response:
@@ -953,6 +987,22 @@ def export_inline(body: ExportRequest, format: str = "srt") -> Response:
     """Export a transcript posted from the editor (Transcribe & Merge or Edit Transcript).
     `format` may list several, comma-separated, for one zip."""
     return _export(without_fillers(body.merged, body.raw), format, body.filename, body.options.to_options())
+
+
+@router.post("/export-preview")
+def export_preview(body: ExportPreviewRequest) -> dict:
+    """A few lines of each format as Export would write them, with the same settings; writes nothing.
+    With two or more speakers, a stretch where the speaker changes (export.preview_stretch)."""
+    fmts = list(dict.fromkeys(body.formats))
+    if not fmts:
+        raise HTTPException(400, "choose at least one format")
+    bad = [f for f in fmts if f not in _FORMATS]
+    if bad:
+        raise HTTPException(400, f"unsupported format {', '.join(bad)}")
+    opts = body.options.to_options()
+    timed = export_times(without_fillers(body.merged, body.raw), opts)
+    first, end = preview_stretch(timed.segments)
+    return {"previews": [_preview(timed, f, opts, first, end) for f in fmts]}
 
 
 _BAD_NAME = re.compile(r'[<>:"/\\|?*\x00-\x1f]')   # what Windows refuses in a file name
