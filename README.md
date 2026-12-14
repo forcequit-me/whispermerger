@@ -317,10 +317,17 @@ Studio otherwise stayed at about a third of its speed until the card was freed. 
 once at its end, never between its files. It doesn't happen when another run is in progress, after a
 Benchmark (which doesn't warn, and unloads its models anyway), or on a card with room, where the models stay loaded
 for the next run as before. The page then adds "WhisperMerger unloaded its models when the run
-ended, to give the card back." The next run loads the models again by itself. A program that starts
-using the card after a model has loaded isn't seen until that model loads again, and a model left
-loaded by a warned run (another run was in progress) keeps its warning until it loads again, even
-after the other program has let go of the card. The warning shows when a track's model is fitted,
+ended, to give the card back." The next run loads the models again by itself. A model that stays loaded
+between runs checks the card again the first time each run uses it, the same way a fresh load does, and
+loads again when the answer has changed. If another program has let go of the card since the model
+loaded at a small batch with the warning, the model loads again at the larger batch that now fits, and
+the warning clears. If another program has taken memory since the model loaded, so that its batch
+would now be smaller or the run squeezed, the model loads again at the smaller batch and the run
+warns as a fresh load would. A model beside Whisper that no longer fits at all stops the run with
+"needs about X GB free", as a fresh load would. When the answer is the same, the model stays loaded.
+A batch that would only grow doesn't load the model again, and neither does WhisperMerger's own
+memory growing between runs. The check runs once per run, so a program that starts using the card
+during a run isn't seen until the next run (a batch is one run, and so is each retry of it). The warning shows when a track's model is fitted,
 not when you press Start. A track from the cache loads nothing, so a run that comes all from the
 cache neither warns nor frees the card. A run keeps its latest track's answer: a later track whose
 model found room clears the warning, and the models then stay loaded when the run ends.

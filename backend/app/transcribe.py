@@ -423,8 +423,8 @@ def _build_model(model_name: str, compute_type: str, device: str):
         wm.feature_extractor = FeatureExtractor(**wm.feat_kwargs)
     _loaded.append(pipe)
     # Measured once, right after loading: CTranslate2 keeps memory it has used, so free VRAM read
-    # later would shrink after every run. ponytail: an app grabbing VRAM mid-run isn't seen until the
-    # model reloads (next run after a Pause, a model switch or a restart).
+    # later would shrink after every run. An app grabbing VRAM mid-run isn't seen until the next
+    # run's start, which checks the fit against other programs' memory (card_moved), or a reload.
     # fit_batch keeps room for word timing; _load_whisper takes plain_batch for a run without it.
     pipe.fit_batch = pipe.words_batch = _fit_batch(BATCH_SIZE)
     pipe.plain_batch = max(pipe.words_batch, _fit_batch(BATCH_SIZE, word_timing=False))
