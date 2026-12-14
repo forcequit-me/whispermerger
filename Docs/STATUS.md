@@ -8013,6 +8013,43 @@ Ingest's check that day, with LM Studio's model loaded but idle (other programs 
 2026-12-08 came with LM Studio working. Changed: `BUSY_CARD_WARNING` in `app/transcribe.py`, the
 `get_progress` description in `actions.py` (CLI and MCP) and the README. Tests: 951, exit code 0.
 
+## Progress bars glide between the server's figures (#44, 2026-12-14)
+
+Every progress bar that waited for the next figure now moves between them: Transcribe & Merge,
+Batch (the overall bar, each project and each file), Label Track and Benchmark. Model download bars
+are unchanged (they already move by bytes).
+- The server says where the current step ends: `step_end` in `/api/progress/{id}` and in
+  `/api/batch/{id}` (the batch, each project, each file), a fraction like `progress`. Steps: the
+  extraction and model load (they start the first track's step), each track's transcription (to 90%
+  of its share), its word timing (the rest), the merge (99% to 100%); Label Track: each speaker;
+  Benchmark: each model (the preparation and warm-up start the first). While a run waits for another
+  run or a model download, `step_end` equals `progress`, so the bar holds. `get_progress` and
+  `get_batch` (CLI and MCP) give it as `step_end_percent` while the run or item is running; once it
+  has ended, their answers are as before.
+- The page (`glideFigure` / `glideBar` in `frontend/app.js`) measures the rate from the last 5 rises
+  of the step, leaving out the stretch before the first one (the model loading), and glides at that
+  rate. With no rate yet, or in a step with no progress of its own, it creeps toward the step's end,
+  closing 1/240 of the remaining gap each second. It never moves back, never passes the step's end,
+  catches up to a real figure ahead of it within about a second, and waits for one behind it. Paused,
+  waiting for an answer, canceled and failed bars hold; done shows 100% at once, and the percentage
+  never reads 100% before then. With reduced motion on, the bars show only the server's figures.
+
+**Checked:** tests 966, 15 of them new (`test_glide.py` runs the glide function in Node; `test_step_end.py`,
+and a test each in `test_diarize.py` and `test_benchmark.py`, check the server's step ends and the
+CLI/MCP field). In Opera, muted, against the app on its own port with a fake slow transcription (no
+card): bar widths sampled every 0.1 s on a two-track Transcribe & Merge run, a Batch with a
+per-file and a joined project, and a Benchmark. No bar ever moved back or passed its step end, and
+each moved between the server's figures (for example the Benchmark bar in 172 of 264 samples). The
+Batch's overall figure in the summary line followed the big figure. With reduced motion emulated, a
+bar drew only the real figures.
+
+**Not checked:** the Label Track bar in the browser (its run starts from the waveform page, which the
+check could not drive without a file picker; the page loads with no console errors and the code is
+the same as the other bars'). A real run on the card. With real timings, the creep during word timing
+is slow: on a 60-second two-track test it moved about 0.01% in 2 seconds, because word timing's share
+is small and the creep is set slow so the model-loading stretch doesn't run far ahead of the first
+real figure.
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.

@@ -239,7 +239,13 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   moves the bar more than a short clip and it no longer lurches. The batch's overall line spells out
   what the % means — **done / total track audio**, each track counted — beside the recordings' own
   length, each counted once (e.g. `2h 44m 10s / 7h 24m 05s of track audio · recordings 2h 28m 02s`),
-  so the bar has a concrete denominator. Polling is hang-proofed: if the server goes briefly unresponsive (e.g.
+  so the bar has a concrete denominator. Between the server's updates, every bar (Transcribe &
+  Merge, Batch's overall bar and each row, Label Track, Benchmark) moves on at the rate it measured
+  from the last few updates of the current step. Where a step has no progress of its own (a model
+  loading, the audio extraction, word timing, the merge), the bar creeps slowly toward the end of
+  the step. A bar never moves back and never passes the end of the step it is in. It holds while
+  the run is paused or waiting for your answer, and with the system's reduced-motion setting on it
+  shows only the server's figures. Polling is hang-proofed: if the server goes briefly unresponsive (e.g.
   loading ~3 GB of models on the first run) the UI keeps waiting and recovers instead of freezing.
 - **Storage-clean** — extracted audio is deleted right after use, and the page's previews are
   deleted when the app next starts; only the small transcription cache persists. The working files
@@ -874,6 +880,12 @@ card with room answers as before: `gpu_warning` (the warning text) and `gpu_rele
 (the run unloaded its models when it ended, as `release-gpu` does). `transcribe --wait` (or `--out`)
 returns them too when the run is done, as `run-batch --wait` does, and `transcribe --wait` and `run-batch --wait` print the
 warning once on the terminal as `warning: …`. None of the other fields changes.
+While a run is in progress, `get-progress` also gives `step_end_percent`: where the step under way
+ends (a track's transcription, its word timing, the merge). It equals `percent` while the run waits
+for another run or for a model download. `percent` can reach it before the next step starts, but
+never passes it. `get-batch` gives it for the batch and for each running item. In the HTTP API,
+`/api/progress/{id}` and `/api/batch/{id}` (the batch, each project and each file) give it as
+`step_end`, a fraction like `progress`.
 `shutdown` (like the page's Shutdown button) stops the server taking requests at once: from its
 answer on, `status` says it isn't running and anything else sent to it is refused with
 `503: the server is shutting down`, so nothing is accepted and then lost. The next command starts
