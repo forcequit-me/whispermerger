@@ -2071,6 +2071,40 @@ document.addEventListener("keydown", (e) => {
 const refreshBleedNames = (box) => box.addEventListener("input",
   () => box.querySelectorAll("details.bleed-from").forEach((d) => d.refresh()));
 
+// Two ticked tracks of one file with the same speaker name (#43): after the merge every line keeps only
+// the name, so their lines couldn't be told apart. The run is refused, as the server, the CLI and MCP
+// refuse it, with the same message (backend/app/speaker_names.py). Names compare without the spaces
+// around them, upper and lower case alike; unticked tracks don't count. Returns { tracks: the clashing
+// ones, msg } or null. project: the Batch project, named first.
+function nameClash(source, project) {
+  const seen = new Map(), tracks = new Set();
+  let msg = "";
+  for (const t of source.tracks) {
+    if (t.selected === false) continue;
+    const key = t.speaker.trim().toLowerCase();
+    if (!seen.has(key)) { seen.set(key, t); continue; }
+    tracks.add(seen.get(key)).add(t);
+    msg ||= `${project != null ? `In project "${project}", two` : "Two"} ticked tracks in "${source.filename}" `
+      + `are both named "${seen.get(key).speaker.trim()}": give each track its own speaker name.`;
+  }
+  return msg ? { tracks, msg } : null;
+}
+// Keeps a file's clashing name boxes (inputs, in track order) in the error colour, with the message
+// under its tracks in `box`, while names are typed and tracks ticked.
+function watchNameClash(box, source, inputs) {
+  const msg = el("div", { className: "err name-clash" });
+  box.append(msg);
+  const check = () => {
+    const c = nameClash(source);
+    source.tracks.forEach((t, i) => inputs[i].classList.toggle("clash", !!c && c.tracks.has(t)));
+    msg.textContent = c ? c.msg : "";
+    msg.hidden = !c;
+  };
+  box.addEventListener("input", check);
+  box.addEventListener("change", check);
+  check();
+}
+
 // A speaker renamed on every line, and in the tracks and recorded languages too (as edit-lines' rename),
 // so each line keeps its filler word list. Whether any line had that name.
 function renameSpeaker(merged, oldName, newName) {
@@ -2118,14 +2152,18 @@ function renderSources() {
 
     // FR-TK-4: track selector only when more than one stream.
     if (it.source.tracks.length > 1) {
+      const names = [];
       it.source.tracks.forEach((t) => {
         const sel = el("input", { type: "checkbox", checked: t.selected });
         sel.onchange = () => { t.selected = sel.checked; };
+        const spk = speakerInput(t);
+        names.push(spk);
         box.append(el("div", { className: "track-row" },
           sel, el("span", { className: "ti", textContent: `track ${t.track_index + 1}` }),
-          speakerInput(t), auditionBtn(it, t.track_index), bleedFromControl(it.source.tracks, t)));
+          spk, auditionBtn(it, t.track_index), bleedFromControl(it.source.tracks, t)));
       });
       refreshBleedNames(box);
+      watchNameClash(box, it.source, names);
     } else {
       const t = it.source.tracks[0];
       box.append(el("div", { className: "track-row" },
@@ -2159,6 +2197,13 @@ function gatherOptions() {
 
 async function runPipeline() {
   const files = [...uploaded];                        // the run's files, as they are now
+  const clash = files.map((it) => nameClash(it.source)).find(Boolean);
+  if (clash) {                                        // its name boxes are marked already
+    $("#progress-wrap").classList.add("show");
+    $("#progress-wrap").classList.remove("finished");
+    setProgress(0, failText("start the run", clash.msg), true, "ended");
+    return;
+  }
   const sources = () => files.map((it) => ({
     file_id: it.file_id,
     sequence: it.source.sequence || 0,
@@ -2283,7 +2328,8 @@ function pollJob(jobId, runBtn) {
         const it = uploaded[0];
         const preview = uploaded.length === 1
           ? { get file_id() { return it.file_id; }, renew: () => renewFile(it), duration: it.source.duration,
-              trackOf: Object.fromEntries(it.source.tracks.map((t) => [t.speaker, t.track_index])) }
+              trackOf: Object.fromEntries(it.source.tracks.filter((t) => t.selected !== false)
+                .map((t) => [t.speaker, t.track_index])) }
           : null;
         exportFolder.set(merged, uploaded[0]?.folder || "");   // beside the (first) recording
         renderEditor($("#editor-transcribe"), merged, preview);
@@ -2954,14 +3000,17 @@ function buildFileRow(proj, fi) {
     el("span", { className: "fctl" }, el("span", { className: "dur muted", textContent: fmtElapsed(f.source.duration) }),
       up, down, rm)));
 
+  const names = [];
   if (!one) f.source.tracks.forEach((t) => {
     const sel = el("input", { type: "checkbox", checked: t.selected !== false });
     sel.onchange = () => { t.selected = sel.checked; };
+    const spk = speakerBox(t);
+    names.push(spk);
     wrap.append(el("div", { className: "track-row" },
-      sel, el("span", { className: "ti", textContent: `track ${t.track_index + 1}` }), speakerBox(t),
+      sel, el("span", { className: "ti", textContent: `track ${t.track_index + 1}` }), spk,
       bleedFromControl(f.source.tracks, t)));
   });
-  if (!one) refreshBleedNames(wrap);
+  if (!one) { refreshBleedNames(wrap); watchNameClash(wrap, f.source, names); }
   return wrap;
 }
 
@@ -3039,6 +3088,9 @@ function runBatch() {
     formats: p.override ? (p.formats || []) : gFormats,
   }));
   if (resolved.some((r) => !r.formats.length)) { err.textContent = failText("start the batch", "pick at least one output format"); return; }
+  // Every file of every project, before anything starts; the file's name boxes are marked already.
+  const clash = resolved.flatMap(({ p }) => p.files.map((f) => nameClash(f.source, p.name))).find(Boolean);
+  if (clash) { err.textContent = failText("start the batch", clash.msg); return; }
 
   // Long speaker names: warn once, and run only on a second click ("Run anyway"), so it isn't missed.
   const long = resolved.flatMap(({ p }) => longSpeakerNames(
@@ -3429,7 +3481,8 @@ async function openBatchResult(url, b) {
         const it = (await a.json())[0];
         const src = (merged.sources || [])[0];   // speaker -> track, so a line plays its own mic
         editPreview = { file_id: it.file_id, path: it.path, name: it.source.filename, duration: it.source.duration,
-          trackOf: src ? Object.fromEntries(src.tracks.map((t) => [t.speaker, t.track_index])) : undefined };
+          trackOf: src ? Object.fromEntries(src.tracks.filter((t) => t.selected !== false)
+            .map((t) => [t.speaker, t.track_index])) : undefined };
         $("#edit-attach-name").textContent = it.source.filename;
         renderEditor($("#editor-edit"), editMerged, editPreview);
       }

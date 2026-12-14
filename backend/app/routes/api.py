@@ -36,6 +36,7 @@ from ..merge import BackchannelRender, MergeOptions
 from ..models import InputSource, MergedOutput, Track
 from ..pipeline import PreparedSource, run_merge_pipeline
 from ..probe import probe
+from ..speaker_names import same_name_refusal
 from ..transcribe import gpu_memory_mb, models_on_gpu, release_models, transcribe_track, unload_models
 
 def _not_stopping(request: Request) -> None:
@@ -768,12 +769,17 @@ def diarize(request: Request, body: DiarizeRequest) -> JobCreated:
 
 # --- transcribe + merge (FR-TR-*, FR-MD-1) ---------------------------------------------
 
-def _prepare_sources(app_state, sources: list[SourceSelection]) -> list[PreparedSource]:
-    """Resolve a list of file_id selections into PreparedSources for the pipeline."""
+def _prepare_sources(app_state, sources: list[SourceSelection], project: str | None = None) -> list[PreparedSource]:
+    """Resolve a list of file_id selections into PreparedSources for the pipeline. Refused (400) when
+    two ticked tracks of one file have the same speaker name (speaker_names; `project`: the Batch
+    project, named in the message)."""
     prepared: list[PreparedSource] = []
     for sel in sources:
         entry = _upload(app_state, sel.file_id)
         base: InputSource = entry["source"]
+        clash = same_name_refusal(base.filename, [(t.speaker, t.selected) for t in sel.tracks], project)
+        if clash:
+            raise HTTPException(400, clash)
         have = {t.track_index for t in base.tracks}
         for t in sel.tracks:
             for j in t.bleed_from:
@@ -1092,7 +1098,7 @@ def start_batch(request: Request, body: BatchRequest) -> BatchCreated:
             raise HTTPException(400, "choose at least one format")
         projects.append(ProjectInput(
             name=p.name,
-            prepared=_prepare_sources(request.app.state, p.sources),
+            prepared=_prepare_sources(request.app.state, p.sources, p.name),
             per_file=p.per_file,
             formats=p.formats,
             options=(p.options or body.options).to_options(),
