@@ -1,9 +1,10 @@
 """A test run writes nothing in the system temp folder: all its scratch goes in .test-tmp in the checkout
-(see conftest.py), which the run removes when it ends, passed or failed, and which the next run removes
+(see wm_test_scratch.py), which the run removes when it ends, passed or failed, and which the next run removes
 when a run that was stopped hard left it.
 
 Checked on a test session of its own: the probe below, collected only when WM_SCRATCH_PROBE is set,
-started with a stand-in system temp folder that must still be empty when the session ends. No GPU."""
+started with a stand-in system temp folder that must stay empty while the session runs and after it ends.
+No GPU."""
 
 import os
 import subprocess
@@ -20,6 +21,8 @@ if os.environ.get("WM_SCRATCH_PROBE"):
         from app.leftovers import make_dir          # a run's folder in the app's working folder
         scratch = Path(os.environ["WM_TEST_TMP"]).resolve()
         assert not (scratch / "left").exists(), "the folder an earlier run left is still there"
+        # while the session runs: pytest's capture files are open now and gone once it ends
+        assert list(Path(os.environ["WM_SYSTEM_TEMP"]).iterdir()) == []
         made = [tmp_path / "a.txt", tmp_path_factory.mktemp("more") / "b.txt",
                 Path(tempfile.mkdtemp(prefix="wm_probe_")) / "c.txt", make_dir("wm_pipe_") / "d.txt"]
         for path in made:
@@ -49,7 +52,7 @@ def test_a_test_run_writes_nothing_in_the_system_temp_folder(tmp_path, probe):
     (scratch / "left").mkdir(parents=True)                # as a run that was stopped hard leaves it
     (scratch / "left" / "old.txt").write_text("x")
     env = {**os.environ, "TEMP": str(system_temp), "TMP": str(system_temp), "TMPDIR": str(system_temp),
-           "WM_TEST_TMP": str(scratch), "WM_SCRATCH_PROBE": probe}
+           "WM_TEST_TMP": str(scratch), "WM_SCRATCH_PROBE": probe, "WM_SYSTEM_TEMP": str(system_temp)}
     env.pop("WM_UPLOAD_DIR")
     env.pop("WM_WORK_DIR")
     run = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",

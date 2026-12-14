@@ -8105,6 +8105,15 @@ Full suite after both changes: 981 passed (951 before, 13 for the card re-check,
 
 Label Track is unchanged: its names are one per speaker already, so the rule doesn't apply there.
 
+Test runs and the system temp folder (review fix, same day): pytest's output capture made two empty
+`tmp…` files in the system temp folder at the start of every run, before `conftest.py` pointed the temp
+folder at `.test-tmp`, and removed them at the end. The scratch setup moved from `conftest.py` to
+`backend/wm_test_scratch.py`, a plugin that `backend/pytest.ini` loads first (`-p`), so those files now
+go in `.test-tmp` too; the folder is removed when the process ends, after pytest has closed them.
+`pythonpath = .` in the same file lets plain `pytest` find the plugin as well as `python -m pytest`.
+`tests/test_no_system_temp.py` now lists its stand-in system temp folder from inside its own test
+session, where these files showed (it failed on the old setup).
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.
