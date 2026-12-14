@@ -17,6 +17,11 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   copied, so 100–200 GB OBS files work (ffmpeg pulls only the audio streams it needs).
 - **Any file type / any track count** — `.mkv/.mov/.mp4/.wav/.mp3/.flac`, with 1, 2, or N
   audio streams per file, mixable in one project. Tracks default to Speaker 1, 2, … (editable).
+  Two ticked tracks of one file can't have the same name (spaces around it and upper or lower case
+  don't count), because each line keeps only its speaker's name and their lines couldn't be told
+  apart. The page marks those name boxes and refuses the run, and the CLI and MCP refuse it too. Batch checks
+  every file of every project before it starts. The same name in different files joined into one
+  transcript is allowed.
 - **Merge engine** — interleaves speakers by time and flags conflicts: backchannel
   ("yeah"/"uh-huh"), genuine overlap, and mic bleed. Conflict detection is toggleable.
 - **Batch "studio"** — queue multiple projects at once and run them unattended. Set **global

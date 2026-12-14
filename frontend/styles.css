@@ -149,6 +149,9 @@ input, select, button, textarea {
   border: 1px solid var(--line); border-radius: 6px; padding: 6px 9px;
 }
 input[type=checkbox] { width: 16px; height: 16px; accent-color: var(--accent); }
+/* Two ticked tracks of one file with the same speaker name: their name boxes, until one is renamed. */
+input.clash, input.clash:focus-visible { border-color: var(--bleed); box-shadow: 0 0 0 1px var(--bleed); }
+.err.name-clash { margin: 2px 0 4px 74px; }
 input[type=radio], input[type=range] { accent-color: var(--accent); }
 button.primary { background: var(--accent); border-color: var(--accent); color: #0b1220; font-weight: 600; cursor: pointer; }
 button.primary:disabled { opacity: .5; cursor: not-allowed; }

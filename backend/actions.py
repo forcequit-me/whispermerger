@@ -29,6 +29,7 @@ from typing import Callable, Optional
 BACKEND = Path(__file__).resolve().parent
 sys.path.insert(0, str(BACKEND))
 from app import fillers, modelstore  # noqa: E402  (settings and the filler word rules; stdlib only)
+from app.speaker_names import same_name_refusal  # noqa: E402  (stdlib only)
 
 PORT = int(os.environ.get("WHISPERMERGER_PORT", "8756"))
 BASE = f"http://127.0.0.1:{PORT}"
@@ -191,7 +192,9 @@ def _bleed_pairs(bleed_from: Optional[list[str]]) -> dict[int, list[int]]:
 
 
 def _selection(item: dict, names: Optional[list[str]], tracks: Optional[list[int]], seq: int,
-               bleed: Optional[dict[int, list[int]]] = None) -> dict:
+               bleed: Optional[dict[int, list[int]]] = None, project: Optional[str] = None) -> dict:
+    """The file's tracks as the run gets them. Refused when two ticked tracks of it have the same
+    speaker name (app.speaker_names; `project`: the run_batch project, named in the message)."""
     have = [t["track_index"] + 1 for t in item["source"]["tracks"]]
     for t, srcs in (bleed or {}).items():
         for s in srcs:
@@ -204,6 +207,9 @@ def _selection(item: dict, names: Optional[list[str]], tracks: Optional[list[int
                     "speaker": names[k] if names and k < len(names) and names[k] else t["speaker"],
                     "selected": tracks is None or (t["track_index"] + 1) in tracks,
                     "bleed_from": [s - 1 for s in (bleed or {}).get(t["track_index"] + 1, [])]})
+    clash = same_name_refusal(item["source"]["filename"], [(t["speaker"], t["selected"]) for t in sel], project)
+    if clash:
+        raise ActionError(clash)
     return {"file_id": item["file_id"], "sequence": seq, "tracks": sel}
 
 
@@ -552,7 +558,7 @@ def transcribe(paths: list[str], names: Optional[list[str]] = None, tracks: Opti
     """Transcribe audio/video files into one merged, speaker-labeled transcript.
 
     paths: files to transcribe; several are joined in that order on one timeline.
-    names: speaker name for each audio track, in track order (default "Speaker 1", "Speaker 2", ...).
+    names: speaker name for each audio track, in track order (default "Speaker 1", "Speaker 2", ...). Two tracks of one file that are both used can't have the same name (spaces around it and upper or lower case don't count): the run is refused. The same name in different files is allowed (the same person across files).
     tracks: which tracks to use, numbered from 1 (default: all).
     bleed_from: which track's microphone also picks up another track's voice (bleed), each as TRACK:SOURCE with tracks numbered as in tracks, e.g. 2:1 when track 2 also hears track 1 (a person near that mic, or speakers playing that track's audio); several for several sources (3:1,3:2). Where the two give the same words at about the same time, the source track's line is then marked preferred whatever the loudness (bleed_prefer_ratio isn't used for that pair); both lines stay in the transcript, flagged as bleed. Two tracks that name each other, or none named (the default), are left to the loudness rule.
     language: language code such as "en", "pt-PT" or "pt-BR" (default: detect it).
@@ -1081,7 +1087,7 @@ def run_batch(paths: list[str], out: Optional[str] = None, per_file: bool = True
     paths: files or folders, which make one project called `name`; none when `projects` lists everything.
     out: folder for the transcripts (default: next to each source file). With "Remove filler words" on, they leave out the filler words, as export does; export a result with raw for every word.
     per_file: one transcript per file; off joins everything into one transcript.
-    names: speaker name for each audio track, in track order, used for every file.
+    names: speaker name for each audio track, in track order, used for every file. As in transcribe, two tracks of one file that are both used can't have the same name; every file of every project is checked before the batch starts, and the refusal names the project and the file.
     tracks: which tracks to use, numbered from 1 (default: all).
     bleed_from: which track picks up another track's voice (bleed), as TRACK:SOURCE (e.g. 2:1), for every file, as in transcribe; a file without one of those tracks is refused, so put files with another layout in a project of their own.
     projects: more projects for the same run. Each is an object with "paths" and, where it differs from what is given here, "name" (default "Project 2", ...), "names", "tracks", "bleed_from", "per_file", "formats" or any of the options below. On the command line: JSON text, or the path of a .json file holding the list.
@@ -1102,7 +1108,8 @@ def run_batch(paths: list[str], out: Optional[str] = None, per_file: bool = True
         items = _with_audio(_register(p["paths"]))
         files += len(items)
         batch.append({"name": p["name"], "per_file": p["per_file"], "formats": p["formats"],
-                      "sources": [_selection(it, p["names"], p["tracks"], k, _bleed_pairs(p["bleed_from"]))
+                      "sources": [_selection(it, p["names"], p["tracks"], k, _bleed_pairs(p["bleed_from"]),
+                                             project=p["name"])
                                   for k, it in enumerate(items)],
                       "export": _export_options(**{k: p[k] for k in _EXPORT_KEYS}),
                       "options": _merge_options(p), "word_timing": p["word_timing"]})
