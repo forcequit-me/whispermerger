@@ -552,3 +552,40 @@ option.lang-fallback { color: var(--overlap); }
 /* The editor's waveform box, before the waveform is drawn: why it isn't yet, in its middle. */
 .wave-msg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
   padding: 0 16px; text-align: center; font-size: 13px; pointer-events: none; }
+
+/* --- Server log (#41): one row per entry, numbers as readouts; amber and red only for warnings and errors --- */
+.log-note { margin: 0 0 12px; font-size: 12px; max-width: 980px; line-height: 1.5; }
+.log-folder { display: block; margin-top: 4px; }
+#log-folder { font-family: var(--mono); color: var(--text); user-select: all; word-break: break-all; }
+.log-controls { margin-bottom: 8px; }
+.field.log-search { flex: 1 1 220px; max-width: 360px; }
+.field.log-search input { width: 100%; }
+.field.log-run select { width: 300px; max-width: 100%; }
+.log-state { display: flex; flex-wrap: wrap; gap: 12px; align-items: baseline; min-height: 18px; font-size: 12px; margin-bottom: 8px; }
+.log-older { margin-bottom: 8px; }
+.log-list {
+  background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 4px 0;
+  height: calc(100vh - 340px); min-height: 280px; overflow: auto; font-family: var(--mono); font-size: 12px;
+}
+.log-entry {
+  display: grid; grid-template-columns: max-content 7ch 10ch minmax(0, 1fr);
+  column-gap: 10px; padding: 1px 10px 1px 8px; line-height: 1.55; border-left: 2px solid transparent;
+}
+.log-entry:hover { background: var(--panel); }
+.log-time { color: var(--muted); font-variant-numeric: tabular-nums; }
+.log-level, .log-source { color: var(--muted); }
+.log-source { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.log-entry.warning { border-left-color: var(--overlap); }
+.log-entry.warning .log-level { color: var(--overlap); }
+.log-entry.error { border-left-color: var(--bleed); }
+.log-entry.error .log-level { color: var(--bleed); }
+.log-msg { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); }
+.log-entry.debug .log-msg { color: var(--muted); }
+.log-job { background: none; border: 0; padding: 0; margin-right: 8px; color: var(--accent); font: inherit; cursor: pointer; }
+.log-job:hover { text-decoration: underline; }
+.log-details { color: var(--muted); margin-left: 8px; }
+.log-tb { grid-column: 4; }
+.log-tb summary { color: var(--muted); cursor: pointer; width: max-content; }
+.log-tb pre { margin: 2px 0 4px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted); font: inherit; }
+.log-empty { color: var(--muted); padding: 10px; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+.run-log { margin-top: 6px; }
