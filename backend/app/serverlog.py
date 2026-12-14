@@ -166,9 +166,12 @@ def _write(entry: dict) -> None:
     if _dir is None:
         return
     line = (json.dumps(entry, ensure_ascii=False) + "\n").encode("utf-8")
+    removed = []
     with _lock:
         try:
             if _file is None or _file_size + len(line) > FILE_BYTES:
+                if _file is not None:     # one full: the old ones go now too, not only at the next start
+                    removed = cleanup(_dir)
                 _dir.mkdir(parents=True, exist_ok=True)
                 # UTC, so the names sort in the order the files were started even across a clock change
                 stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d_%H-%M-%S-%f")[:-3]
@@ -178,6 +181,8 @@ def _write(entry: dict) -> None:
             _file_size += len(line)
         except OSError:                   # a full or missing drive never stops the server
             pass
+    if removed:
+        log("log", f"removed {len(removed)} old log file(s), to keep {KEEP_DAYS} days or {KEEP_BYTES // 1_000_000} MB")
 
 
 def cleanup(folder: Path, now: Optional[float] = None) -> list[str]:
@@ -284,9 +289,12 @@ def _match(e: dict, rank: int, search: Optional[str], job: Optional[str], since:
 def _lines(path: Path, start: int = 0) -> Iterator[tuple[int, bytes]]:
     """(offset, line) for each whole line of the file from byte `start` (a line still being written,
     with no end yet, is left for the next read)."""
-    with open(path, "rb") as f:
-        f.seek(start)
-        data = f.read()
+    try:
+        with open(path, "rb") as f:
+            f.seek(start)
+            data = f.read()
+    except OSError:                       # removed meanwhile (the oldest go when a new file starts)
+        return
     pos = 0
     while True:
         end = data.find(b"\n", pos)
