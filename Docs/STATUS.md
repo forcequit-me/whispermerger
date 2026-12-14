@@ -8013,6 +8013,10 @@ Ingest's check that day, with LM Studio's model loaded but idle (other programs 
 2026-12-08 came with LM Studio working. Changed: `BUSY_CARD_WARNING` in `app/transcribe.py`, the
 `get_progress` description in `actions.py` (CLI and MCP) and the README. Tests: 951, exit code 0.
 
+## A loaded model re-checks the card at each run's start (2026-12-14)
+
+In progress.
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.
