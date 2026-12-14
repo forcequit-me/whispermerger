@@ -8082,7 +8082,13 @@ through before the name was typed (the browser tool missed the box): it loaded W
 card for a few seconds on a 2-second test tone, was canceled, and the models were released at once
 (`release-gpu`: back to 312 MB); the rest of the check ran with the batch start blocked in the browser.
 
-Not checked: Label Track (names there are one per speaker already, so the rule doesn't apply).
+A first version of these tests posted the allowed runs without the transcription stand-in, so in one
+full suite run their background runs used the real transcription code (it may have loaded a speech
+model on the card until the run ended); the tests now use the stand-in and wait for those runs.
+
+Full suite after both changes: 981 passed (951 before, 13 for the card re-check, 17 here), exit code 0.
+
+Label Track is unchanged: its names are one per speaker already, so the rule doesn't apply there.
 
 ## Not started / deferred
 
