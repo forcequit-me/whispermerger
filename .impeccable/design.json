@@ -1,0 +1,434 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-14T16:54:36Z",
+  "title": "Design System: WhisperMerger",
+  "extensions": {
+    "colorMeta": {
+      "accent-signal-blue": {
+        "role": "primary",
+        "displayName": "Signal Blue",
+        "canonical": "#5b9dff",
+        "tonalRamp": [
+          "#0d1a33",
+          "#16294d",
+          "#1f3a6b",
+          "#2c5396",
+          "#3d72c4",
+          "#5b9dff",
+          "#84b6ff",
+          "#b3d2ff",
+          "#dcebff"
+        ]
+      },
+      "conflict-amber": {
+        "role": "secondary",
+        "displayName": "Conflict Amber",
+        "canonical": "#d9a441",
+        "tonalRamp": [
+          "#2e2410",
+          "#48380f",
+          "#6b521a",
+          "#977226",
+          "#c08f33",
+          "#d9a441",
+          "#e6bd6f",
+          "#f0d49e",
+          "#f8e9cb"
+        ]
+      },
+      "conflict-red": {
+        "role": "secondary",
+        "displayName": "Conflict Red",
+        "canonical": "#e0625e",
+        "tonalRamp": [
+          "#33110f",
+          "#4d1816",
+          "#6f231f",
+          "#9a312c",
+          "#c2433d",
+          "#e0625e",
+          "#ea8a86",
+          "#f2b2af",
+          "#f9d9d7"
+        ]
+      },
+      "status-green": {
+        "role": "secondary",
+        "displayName": "Status Green",
+        "canonical": "#57b894",
+        "tonalRamp": [
+          "#0e2a20",
+          "#143d2e",
+          "#1d5944",
+          "#2a7a5e",
+          "#3d9a78",
+          "#57b894",
+          "#82ccb1",
+          "#aedece",
+          "#d6efe6"
+        ]
+      },
+      "surface-base": {
+        "role": "neutral",
+        "displayName": "Workbench Base",
+        "canonical": "#0e1014",
+        "tonalRamp": [
+          "#0b0d10",
+          "#0e1014",
+          "#1c1f26",
+          "#232732",
+          "#2e3340",
+          "#3a4150",
+          "#525a6b",
+          "#9aa3b2",
+          "#e6e9ef"
+        ]
+      },
+      "text-primary": {
+        "role": "neutral",
+        "displayName": "Text Primary",
+        "canonical": "#e6e9ef",
+        "tonalRamp": [
+          "#0e1014",
+          "#232732",
+          "#2e3340",
+          "#525a6b",
+          "#9aa3b2",
+          "#c2c8d3",
+          "#e6e9ef",
+          "#f1f3f7",
+          "#fafbfc"
+        ]
+      },
+      "speaker-2-rose": {
+        "role": "tertiary",
+        "displayName": "Speaker Rose",
+        "canonical": "#f0bed2",
+        "tonalRamp": [
+          "#10080c",
+          "#2f1f25",
+          "#503742",
+          "#745260",
+          "#9b6e81",
+          "#b991a1",
+          "#dabac6",
+          "#fee8f0"
+        ]
+      },
+      "speaker-3-sky": {
+        "role": "tertiary",
+        "displayName": "Speaker Sky",
+        "canonical": "#38c6ea",
+        "tonalRamp": [
+          "#000e14",
+          "#002a36",
+          "#00495b",
+          "#006a84",
+          "#008daf",
+          "#42aecb",
+          "#87d1e7",
+          "#c8f8ff"
+        ]
+      },
+      "speaker-4-plum": {
+        "role": "tertiary",
+        "displayName": "Speaker Plum",
+        "canonical": "#aa78b4",
+        "tonalRamp": [
+          "#100812",
+          "#2e1c31",
+          "#4f3454",
+          "#734d7a",
+          "#9968a2",
+          "#b78dc0",
+          "#d8b7df",
+          "#fce6ff"
+        ]
+      },
+      "speaker-5-deep-cyan": {
+        "role": "tertiary",
+        "displayName": "Speaker Deep Cyan",
+        "canonical": "#2a98b8",
+        "tonalRamp": [
+          "#000d13",
+          "#032934",
+          "#074758",
+          "#0f6880",
+          "#188aa9",
+          "#5aabc6",
+          "#94cee3",
+          "#d0f6ff"
+        ]
+      },
+      "speaker-6-lavender": {
+        "role": "tertiary",
+        "displayName": "Speaker Lavender",
+        "canonical": "#aaa0fa",
+        "tonalRamp": [
+          "#0b0918",
+          "#231f3d",
+          "#3e3867",
+          "#5b5394",
+          "#7a6fc3",
+          "#9b94dd",
+          "#c1bcf6",
+          "#eceaff"
+        ]
+      },
+      "speaker-7-ice": {
+        "role": "tertiary",
+        "displayName": "Speaker Ice",
+        "canonical": "#aad2fa",
+        "tonalRamp": [
+          "#060c12",
+          "#182532",
+          "#2d4256",
+          "#44607c",
+          "#5c81a5",
+          "#82a2c2",
+          "#aec7e0",
+          "#e0f1ff"
+        ]
+      },
+      "speaker-8-orchid": {
+        "role": "tertiary",
+        "displayName": "Speaker Orchid",
+        "canonical": "#f0aafa",
+        "tonalRamp": [
+          "#120613",
+          "#311a34",
+          "#543059",
+          "#794780",
+          "#a161aa",
+          "#bf87c7",
+          "#deb2e4",
+          "#ffe3ff"
+        ]
+      },
+      "surface-panel": {
+        "role": "neutral",
+        "displayName": "Workbench Panel",
+        "canonical": "#1c1f26",
+        "tonalRamp": [
+          "#0a0b0d",
+          "#232427",
+          "#3e4044",
+          "#5b5e64",
+          "#797d86",
+          "#9b9ea6",
+          "#c1c4ca",
+          "#edeef3"
+        ]
+      },
+      "surface-raised": {
+        "role": "neutral",
+        "displayName": "Workbench Raised",
+        "canonical": "#232732",
+        "tonalRamp": [
+          "#0a0b0d",
+          "#222429",
+          "#3d4047",
+          "#5a5d68",
+          "#787d8a",
+          "#9a9eaa",
+          "#c0c4cd",
+          "#eceef5"
+        ]
+      },
+      "hairline": {
+        "role": "neutral",
+        "displayName": "Hairline",
+        "canonical": "#2e3340",
+        "tonalRamp": [
+          "#0a0b0e",
+          "#222429",
+          "#3c4048",
+          "#595d69",
+          "#777d8c",
+          "#999eab",
+          "#c0c4ce",
+          "#ebeef5"
+        ]
+      },
+      "text-muted": {
+        "role": "neutral",
+        "displayName": "Muted Text",
+        "canonical": "#9aa3b2",
+        "tonalRamp": [
+          "#0a0b0e",
+          "#212429",
+          "#3b4048",
+          "#575e69",
+          "#757e8c",
+          "#979fab",
+          "#bfc4ce",
+          "#ebeff5"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "App title only; deliberately small (17px)."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "All editable content and controls."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Uppercase panel section headers and field captions."
+      },
+      "mono": {
+        "displayName": "Readout Mono",
+        "purpose": "Every numeric readout: timecodes, durations, percentages, counts."
+      }
+    },
+    "shadows": [],
+    "motion": [
+      {
+        "name": "bar-fill",
+        "value": "width 0.25s ease",
+        "purpose": "Progress bar fill growth."
+      },
+      {
+        "name": "ui-fade",
+        "value": "0.15s",
+        "purpose": "Hover/dropzone state transitions."
+      },
+      {
+        "name": "stage-dot",
+        "value": "0.2s",
+        "purpose": "Stage stepper dot lighting."
+      }
+    ],
+    "motionNote": "Flat-bench system: animate transform/opacity/width only. Ease-out, no bounce. Honor prefers-reduced-motion on progress, stage stepper, and lane updates.",
+    "breakpoints": [
+      {
+        "name": "app",
+        "value": "1400px",
+        "purpose": "Max working width for non-timeline tabs; Label Track uncaps to full width."
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The single loud action per panel (Run, Export, Transcribe).",
+      "html": "<button class=\"ds-btn-primary\">Run batch</button>",
+      "css": ".ds-btn-primary { background: #5b9dff; color: #0b1220; font-weight: 600; border: 1px solid #5b9dff; border-radius: 6px; padding: 6px 9px; font: inherit; cursor: pointer; } .ds-btn-primary:hover { filter: brightness(1.06); } .ds-btn-primary:disabled { opacity: .5; cursor: not-allowed; } .ds-btn-primary:focus-visible { outline: 2px solid #5b9dff; outline-offset: 2px; }"
+    },
+    {
+      "name": "Ghost Button",
+      "kind": "button",
+      "refersTo": "button-ghost",
+      "description": "Default secondary action; raised surface with hairline.",
+      "html": "<button class=\"ds-btn-ghost\">Choose folder…</button>",
+      "css": ".ds-btn-ghost { background: #232732; color: #e6e9ef; border: 1px solid #2e3340; border-radius: 6px; padding: 6px 9px; font: inherit; cursor: pointer; } .ds-btn-ghost:hover { border-color: #3a4150; } .ds-btn-ghost:focus-visible { outline: 2px solid #5b9dff; outline-offset: 2px; }"
+    },
+    {
+      "name": "Icon Button",
+      "kind": "button",
+      "refersTo": "button-ghost",
+      "description": "Icon-only ghost (play, close, reorder). Inline SVG, never emoji.",
+      "html": "<button class=\"ds-btn-icon\" title=\"Remove line\"><svg width=\"15\" height=\"15\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M6 6l12 12M18 6 6 18\"/></svg></button>",
+      "css": ".ds-btn-icon { display: inline-flex; align-items: center; justify-content: center; background: #232732; color: #e6e9ef; border: 1px solid #2e3340; border-radius: 6px; padding: 6px; line-height: 0; cursor: pointer; } .ds-btn-icon:hover { border-color: #3a4150; } .ds-btn-icon:focus-visible { outline: 2px solid #5b9dff; outline-offset: 2px; }"
+    },
+    {
+      "name": "Panel",
+      "kind": "card",
+      "refersTo": "panel",
+      "description": "The only container. Groups one logical step. Never nested.",
+      "html": "<section class=\"ds-panel\"><h2 class=\"ds-panel-h\">Progress</h2><p>…</p></section>",
+      "css": ".ds-panel { background: #1c1f26; border: 1px solid #2e3340; border-radius: 10px; padding: 16px; color: #e6e9ef; } .ds-panel-h { font-size: 13px; text-transform: uppercase; letter-spacing: .6px; color: #9aa3b2; font-weight: 600; margin: 0 0 12px; }"
+    },
+    {
+      "name": "Text Input",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "Caption sits above; numeric inputs use mono.",
+      "html": "<label class=\"ds-field\"><span>Overlap min (s)</span><input class=\"ds-input ds-mono\" value=\"2\"></label>",
+      "css": ".ds-field { display: flex; flex-direction: column; gap: 4px; } .ds-field span { font-size: 12px; color: #9aa3b2; } .ds-input { background: #232732; color: #e6e9ef; border: 1px solid #2e3340; border-radius: 6px; padding: 6px 9px; font: inherit; } .ds-input.ds-mono { font-family: ui-monospace, \"JetBrains Mono\", Menlo, Consolas, monospace; } .ds-input:focus-visible { outline: 2px solid #5b9dff; outline-offset: 1px; border-color: #5b9dff; }"
+    },
+    {
+      "name": "Conflict Chip",
+      "kind": "chip",
+      "refersTo": "panel",
+      "description": "Read-only flag marker. Hue carries meaning (amber=overlap, red=bleed, green=done).",
+      "html": "<span class=\"ds-chip ds-chip-overlap\">overlap</span>",
+      "css": ".ds-chip { display: inline-block; font-size: 10px; padding: 1px 6px; border-radius: 10px; } .ds-chip-overlap { background: rgba(217,164,65,.2); color: #d9a441; }"
+    },
+    {
+      "name": "Export Preview",
+      "kind": "custom",
+      "refersTo": "panel",
+      "description": "The Export pop-up's preview: a small tab per ticked format, a muted 'From' line, then the sample in mono on the base surface; the old sample stays dimmed while a new one loads.",
+      "html": "<div class=\"ds-xp\"><div class=\"ds-xp-tabs\" role=\"tablist\"><button class=\"ds-xp-tab\" role=\"tab\" aria-selected=\"true\">SRT</button><button class=\"ds-xp-tab\" role=\"tab\" aria-selected=\"false\">TXT</button></div><div class=\"ds-xp-from\">From 1:10 (subtitles 14-19)</div><pre class=\"ds-xp-sample\">14\n00:01:10,000 --&gt; 00:01:13,400\nAna: So that was the plan.\n\n15\n00:01:13,900 --&gt; 00:01:15,200\nBruno: Right.</pre></div>",
+      "css": ".ds-xp { background: #1c1f26; border: 1px solid #2e3340; border-radius: 10px; padding: 12px; width: 420px; } .ds-xp-tabs { display: flex; gap: 4px; margin-bottom: 8px; } .ds-xp-tab { background: transparent; color: #9aa3b2; border: 1px solid transparent; border-radius: 6px; padding: 3px 8px; font: inherit; font-size: 12px; cursor: pointer; } .ds-xp-tab:hover { color: #e6e9ef; } .ds-xp-tab[aria-selected=\"true\"] { background: #232732; color: #e6e9ef; border-color: #2e3340; } .ds-xp-tab:focus-visible { outline: 2px solid #5b9dff; outline-offset: 2px; } .ds-xp-from { color: #9aa3b2; font-size: 12px; margin-bottom: 6px; } .ds-xp-sample { background: #0e1014; color: #e6e9ef; border: 1px solid #2e3340; border-radius: 8px; padding: 8px 10px; margin: 0; font: 12px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; white-space: pre-wrap; } .ds-xp-sample.waiting { opacity: .55; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Workbench",
+    "overview": "WhisperMerger is a maker's workbench for audio, not a dashboard. Tools are laid out where the hand expects them, nothing is decorative, and everything is within reach. The surface is a dark, tinted charcoal so that waveforms, lanes, and conflict colors read like the real material on the bench; the chrome around them stays quiet and gets out of the way. It is an instrument the user works *at* for hours, not a page they look *at*.\n\nThe system rejects, by name, the four things the product is not: the generic AI/SaaS dashboard (no purple gradients, hero-metric cards, identical icon-card grids, or decorative glass); the bloated GUI toolkit look of Gradio / Streamlit / Electron (the whole point is a lean vanilla frontend); consumer-cute (no mascots, no emoji — icons are crisp SVG); and cluttered enterprise admin panels (no boxes-inside-boxes, no gray Bootstrap soup). Depth comes from tonal layering of three near-black surfaces, never from drop shadows.\n\nNumbers are first-class. Timecodes, durations, percentages, and region counts are set in monospace and column-aligned so they read like instrument readouts. Color is reserved almost entirely for meaning — the signal-blue accent and the three conflict hues — and is never spent on decoration.",
+    "keyCharacteristics": [
+      "Dark tinted-charcoal workbench; three tonal surfaces carry all depth (flat, no shadows).",
+      "Width belongs to the waveform — timeline surfaces run wide, not capped like a marketing page.",
+      "Monospace numerics everywhere a number is a readout.",
+      "One accent (signal blue) plus a fixed conflict palette (amber / red / green); nothing else colored, except the Label Track speaker hues (see The Speaker Hues Exception).",
+      "Crisp inline-SVG icons, never emoji."
+    ],
+    "rules": [
+      {
+        "name": "The Meaning-Only Color Rule",
+        "body": "Hue is reserved for the accent and the three conflict states. Amber always means overlap or \"needs your attention\", red always means bleed/error/delete, green always means done/preferred. Never introduce a color that doesn't carry one of those meanings. A neutral that needs to stand out gets a tonal step (base → panel → raised), not a tint.",
+        "section": "colors"
+      },
+      {
+        "name": "The Speaker Hues Exception",
+        "body": "The one allowed exception to the rule above: the Label Track speaker hues, which tell speakers apart and mean nothing else. They are never green, amber or red, and they are used only for speakers (swatch, lane name, regions). Each swatch still carries the speaker's name and region count, so identity never depends on color alone.",
+        "section": "colors"
+      },
+      {
+        "name": "The No-Pure-Black Rule",
+        "body": "#000 and #fff are prohibited. Every neutral is tinted toward the blue hue (the base is `#0e1014`, not `#101010`). Pure black reads as a hole, not a surface.",
+        "section": "colors"
+      },
+      {
+        "name": "The Readout Rule",
+        "body": "Any value that is a measurement — time, duration, percent, count — is set in mono with tabular numerics so digits align in a column. Words stay in the system sans; numbers become readouts. Never set a measurement in the proportional body face.",
+        "section": "typography"
+      },
+      {
+        "name": "The Quiet Title Rule",
+        "body": "No oversized H1. The app title is 17px, and nothing else is larger except exactly two things: the start-screen titles (20px, 600) and the progress percent readout (26px, 700, mono). Control hierarchy with weight, color, and tonal surface, never with a giant hero heading.",
+        "section": "typography"
+      },
+      {
+        "name": "The Flat-Bench Rule",
+        "body": "Surfaces are flat. If something needs to stand out, raise it one tonal step or give it a hairline border — do not add a shadow. If a panel looks like it's floating, the design is wrong.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do keep color meaningful: signal blue for action/live, amber=overlap or needs your attention, red=bleed/error/delete, green=done, grey=canceled or no verdict. The Label Track speaker hues are the one exception. If a color doesn't carry one of those meanings, remove it.",
+      "Do set every measurement (time, duration, percent, count) in the mono stack with tabular numerics, column-aligned.",
+      "Do convey depth with tonal steps (base → panel → raised) and 1px hairlines. Flat by default.",
+      "Do give width to waveforms, lanes, and the transcript table — these surfaces run wide, not capped at a marketing-page max-width.",
+      "Do keep one signal-blue primary button per panel; everything else is a ghost button.",
+      "Do carry a text label + region count alongside every speaker color swatch (colorblind-safe).",
+      "Do put an accent focus ring on every interactive control, and honor `prefers-reduced-motion`."
+    ],
+    "donts": [
+      "Don't ship the generic AI/SaaS dashboard look: no purple/blue gradients as decoration (the progress fill is flat signal blue and the header ends on the plain hairline), no hero-metric cards, no identical icon+heading card grids, no decorative glassmorphism.",
+      "Don't look like a bloated GUI toolkit (Gradio / Streamlit / Electron / PyQt). Stay lean.",
+      "Don't go consumer-cute: no mascots, no emoji (icons are inline SVG, already enforced), no oversized friendly onboarding.",
+      "Don't build cluttered enterprise panels: no boxes inside boxes, no nested cards, no gray Bootstrap soup.",
+      "Don't use `#000` or `#fff`; every neutral is tinted toward the blue hue.",
+      "Don't add drop shadows to convey elevation — raise a tonal step or add a hairline instead.",
+      "Don't use a colored side-stripe (`box-shadow: inset 3px 0 0`, `border-left > 1px`) as a row accent. The conflict flag rows currently do this and should migrate to a full hairline-tint or a leading chip. Flagged for cleanup.",
+      "Don't introduce a web/display font — it breaks the offline-instant feel for zero gain."
+    ]
+  }
+}
