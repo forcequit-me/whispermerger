@@ -52,17 +52,30 @@ class ActionError(Exception):
     logged: Optional[str] = None
 
 
+# Whether the command being run found the server: True once it answered, False once its port took no
+# connection, None while the command hasn't tried. The command's log entry skips a server found down.
+_server_seen: Optional[bool] = None
+LOG_TIMEOUT_S = 0.3        # the most a command's log entry may add to it
+
+
 # --- talking to the server ---------------------------------------------------------------
 
 def _request(method: str, path: str, body=None, timeout: float = 120, raw: bool = False):
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(BASE + path, data=data, method=method,
                                  headers={"Content-Type": "application/json"} if data else {})
+    global _server_seen
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             payload = r.read()
     except urllib.error.HTTPError as e:
+        _server_seen = True
         raise _refused(e.code, e.read().decode("utf-8", "replace")) from None
+    except urllib.error.URLError as e:
+        if not isinstance(e.reason, TimeoutError):
+            _server_seen = False
+        raise
+    _server_seen = True
     return payload if raw else json.loads(payload or b"null")
 
 
@@ -81,15 +94,17 @@ def _refused(code: int, text: str) -> ActionError:
     return err
 
 
-def _listening() -> bool:
-    """Whether the port takes a connection within half a second. Only making the connection is
+def _listening(timeout: float = 0.5) -> bool:
+    """Whether the port takes a connection within `timeout` seconds. Only making the connection is
     timed here: a running server takes one at once however busy it is (the system accepts it for
     the server), while Windows takes 2 s to report a refused local connection."""
+    global _server_seen
     try:
-        socket.create_connection(("127.0.0.1", PORT), timeout=0.5).close()
-        return True
+        socket.create_connection(("127.0.0.1", PORT), timeout=timeout).close()
+        _server_seen = True
     except OSError:
-        return False
+        _server_seen = False
+    return _server_seen
 
 
 def _up() -> bool:
@@ -555,10 +570,12 @@ def call(fn: Callable, kwargs: dict, client: str = "script"):
     says "cli", mcp_server.py "mcp"): the action, the arguments
     given (those that differ from the defaults, transcript text left out), its result (ok, refused,
     error, interrupted; an error's message without the data it was given), how long it took and the
-    run it started or named. The log never starts the server and never fails the action: when the
-    server isn't running, the entry is left out.
+    run it started or named. The log never starts the server, never fails the action and adds at most
+    LOG_TIMEOUT_S to it: when the action found the server down, the entry is left out at once.
     get_log is never logged (reading the log doesn't write to it); status, get_progress and get_batch
     are logged as debug, since a caller that waits asks them over and over."""
+    global _server_seen
+    _server_seen = None
     began = time.monotonic()
     outcome, error, result = "ok", None, None
     try:
@@ -590,9 +607,11 @@ def _log_call(fn: Callable, kwargs: dict, client: str, outcome: str, error: Opti
             "seconds": round(seconds, 2), "job": job if isinstance(job, str) else None,
             "debug": fn in (status, get_progress, get_batch)}
     try:
-        if _listening():
-            _request("POST", "/api/log/client", json.loads(json.dumps(body, default=str)), timeout=5)
-    except Exception:                       # the log is never why a command fails
+        # a server found down is not asked again (on Windows a refused connection takes 2 s to report)
+        if _server_seen is not False and (_server_seen or _listening(LOG_TIMEOUT_S)):
+            # A server that takes the request writes the entry, even if its answer comes too late
+            _request("POST", "/api/log/client", json.loads(json.dumps(body, default=str)), timeout=LOG_TIMEOUT_S)
+    except (Exception, KeyboardInterrupt):  # the log is never why a command fails, or waits after Ctrl+C
         pass
 
 
