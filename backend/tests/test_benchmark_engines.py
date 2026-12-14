@@ -95,7 +95,7 @@ def test_each_model_beside_whisper_runs_the_tests_in_the_languages_it_lists():
 def test_the_portuguese_test_leaves_granite_out(rig, monkeypatch, tmp_path):
     monkeypatch.setattr(benchmark, "synthesize_onecore", lambda dest, text, lang: dest)
     info = {}
-    out = benchmark.run(lambda f, m: None, names=["camoes", PARAKEET, GRANITE], info=info)
+    out = benchmark.run(lambda f, m, *_: None, names=["camoes", PARAKEET, GRANITE], info=info)
     assert [t["test"] for t in info["tests"]] == ["English", "European Portuguese"]
     assert {r["model"] for r in out if r["test"] == "European Portuguese"} == {"camoes", PARAKEET}
     assert {r["model"] for r in out if r["test"] == "English"} == {PARAKEET, GRANITE}
@@ -107,7 +107,7 @@ def test_only_a_whisper_model_detects_the_language_of_your_recording(rig, monkey
     monkeypatch.setattr(benchmark, "language_probs", lambda model, audio: calls.append(model.name) or {"de": 0.9})
     rec = {"path": str(two_stream_file), "track": 1, "language": None, "text": "Guten Morgen"}
     info = {}
-    out = benchmark.run(lambda f, m: None, names=[PARAKEET, CANARY_QWEN, "small"], recording=rec, info=info)
+    out = benchmark.run(lambda f, m, *_: None, names=[PARAKEET, CANARY_QWEN, "small"], recording=rec, info=info)
     assert calls == ["small"]                                  # Whisper listens, and goes first
     assert out[0]["model"] == "small"
     own = info["tests"][1]
@@ -119,7 +119,7 @@ def test_with_only_models_beside_whisper_your_recording_is_taken_as_english(rig,
     monkeypatch.setattr(benchmark, "language_probs", lambda model, audio: pytest.fail("no Whisper model to detect"))
     rec = {"path": str(two_stream_file), "track": 1, "language": None, "text": "Good morning"}
     info = {}
-    benchmark.run(lambda f, m: None, names=[PARAKEET], recording=rec, info=info)
+    benchmark.run(lambda f, m, *_: None, names=[PARAKEET], recording=rec, info=info)
     assert info["tests"][1]["language"] == "en" and info["tests"][1]["assumed"] is True
 
 
@@ -130,7 +130,7 @@ def test_the_worker_start_and_the_warm_up_are_untimed(rig, monkeypatch):
     call, on the test's first 30 s, is a warm-up before anything is timed."""
     monkeypatch.setattr(whisperx, "load_audio", lambda p: np.zeros(16000 * 40, dtype=np.float32))
     steps = []
-    out = benchmark.run(lambda f, m: steps.append(m), names=[PARAKEET])
+    out = benchmark.run(lambda f, m, *_: steps.append(m), names=[PARAKEET])
     assert rig.events == ["start parakeet-ultra", "loaded parakeet-ultra", "vad", "end parakeet-ultra"]
     assert [n for _, n, _ in rig.calls] == [16000 * 30, 16000 * 40]   # warm-up on 30 s, then the whole test
     row = out[0]
@@ -145,7 +145,7 @@ def test_with_no_whisper_model_the_gpu_warm_up_runs_the_voice_detection(rig, mon
     cut = []
     monkeypatch.setattr(benchmark, "_cut_pieces", lambda audio, device: cut.append(len(audio)) or [
         {"start": 0.0, "end": 1.0, "audio": audio}])
-    benchmark.run(lambda f, m: None, names=[PARAKEET])
+    benchmark.run(lambda f, m, *_: None, names=[PARAKEET])
     assert cut[0] == 16000 * 10                                # the warm-up: the 10 s test, up to 30 s
 
 
@@ -153,7 +153,7 @@ def test_a_whisper_model_still_warms_the_gpu_up_beside_engine_models(rig, monkey
     loads = []
     real = benchmark._load_model
     monkeypatch.setattr(benchmark, "_load_model", lambda name, *a: loads.append(name) or real(name, *a))
-    benchmark.run(lambda f, m: None, names=[PARAKEET, "large-v3", "tiny"])
+    benchmark.run(lambda f, m, *_: None, names=[PARAKEET, "large-v3", "tiny"])
     assert loads[0] == "tiny"                                  # the smallest Whisper model, not an engine model
 
 
@@ -166,7 +166,7 @@ def test_each_row_says_where_the_model_ran_and_the_worker_has_one_memory_figure(
     fake_server = []
     monkeypatch.setattr(benchmark, "_process_used_mb", lambda: fake_server.append(1) or 5000.0)
     rec = {"path": str(two_stream_file), "track": 1, "language": "en", "text": "Good morning"}
-    out = benchmark.run(lambda f, m: None, names=["small", PARAKEET, PHONON], recording=rec)
+    out = benchmark.run(lambda f, m, *_: None, names=["small", PARAKEET, PHONON], recording=rec)
     by = {}
     for r in out:
         by.setdefault(r["model"], []).append(r)
@@ -209,7 +209,7 @@ def test_the_real_worker_reports_its_start_before_the_model_loads(fake, monkeypa
                                                                           "audio": np.full(16000, 0.1, np.float32)}])
     monkeypatch.setattr(benchmark, "unload_models", engines.unload)
     try:
-        out = benchmark.run(lambda f, m: None, names=[PARAKEET])
+        out = benchmark.run(lambda f, m, *_: None, names=[PARAKEET])
     finally:
         engines.unload()
     (pid, alive, load_s), = seen
@@ -265,7 +265,7 @@ def test_a_model_refused_for_memory_is_said_and_the_run_goes_on(rig, monkeypatch
         return real(key, *a, **k)
     monkeypatch.setattr(engines, "load_model", load)
     info = {}
-    out = benchmark.run(lambda f, m: None, names=["speech:cohere-transcribe", PARAKEET], info=info)
+    out = benchmark.run(lambda f, m, *_: None, names=["speech:cohere-transcribe", PARAKEET], info=info)
     assert [r["model"] for r in out] == [PARAKEET]
     msg = engines.memory_message("cohere-transcribe", 1.0)
     assert info["notes"] == [f"Cohere Transcribe wasn't timed: {msg}"]
@@ -282,7 +282,7 @@ def test_a_whisper_model_out_of_memory_is_said_the_same_way(rig, monkeypatch, fa
         return real(name, *a)
     monkeypatch.setattr(benchmark, "_load_model", load)
     info = {}
-    out = benchmark.run(lambda f, m: None, names=["large-v3", PARAKEET], info=info)
+    out = benchmark.run(lambda f, m, *_: None, names=["large-v3", PARAKEET], info=info)
     assert [r["model"] for r in out] == [PARAKEET]
     assert info["skipped"] == [{"model": "large-v3", "error": "CUDA failed with error out of memory"}]
     assert info["notes"] == ["Whisper large-v3 wasn't timed: CUDA failed with error out of memory"]
@@ -293,7 +293,7 @@ def test_any_other_failure_still_stops_the_run(rig, monkeypatch):
         raise engines.EngineError("the speech engine stopped unexpectedly (exit code 3)")
     monkeypatch.setattr(engines, "load_model", load)
     with pytest.raises(engines.EngineError, match="exit code 3"):
-        benchmark.run(lambda f, m: None, names=[PARAKEET, "speech:cohere-transcribe"])
+        benchmark.run(lambda f, m, *_: None, names=[PARAKEET, "speech:cohere-transcribe"])
 
 
 def test_the_server_answer_lists_the_models_not_timed(api, rig, monkeypatch):  # noqa: F811

@@ -394,7 +394,7 @@ def test_model_field_goes_through_label_track(tmp_path):
         return {"language": "en", "language_probability": 0.9, "model": "speech:parakeet-ultra",
                 "segments": [{"start": 0.1, "end": 0.5, "text": "hi", "words": []}]}
 
-    m = diarize.transcribe_regions(wav, {"A": [(0.0, 1.0)]}, fn, progress=lambda f, msg: lines.append(msg))
+    m = diarize.transcribe_regions(wav, {"A": [(0.0, 1.0)]}, fn, progress=lambda f, msg, *_: lines.append(msg))
     assert m.languages[0].model == "speech:parakeet-ultra" and m.languages[0].confidence == 0.9
     assert lines[-1] == "transcribing A (1/1) · English 90% · Parakeet Ultra"   # both notes stay on the line
 

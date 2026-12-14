@@ -139,7 +139,7 @@ def test_pipeline_progress_moves_during_a_track(tmp_path):
     sf.write(wav, np.zeros(16000, dtype=np.float32), 16000)
     src = InputSource(filename="a.wav", duration=1.0, tracks=[Track(track_index=0, speaker="S1")])
     run_merge_pipeline([PreparedSource(input=src, path=str(wav))], stub,
-                       progress_cb=lambda f, m: seen.append((round(f, 2), m)))
+                       progress_cb=lambda f, m, *_: seen.append((round(f, 2), m)))
     assert (0.45, "Transcribing track 1/1 · S1 · 50%") in seen   # 90% of the track is transcription
 
 
@@ -379,7 +379,7 @@ def test_detected_language_stays_on_the_track_line(tmp_path):
     sf.write(wav, np.zeros(16000, dtype=np.float32), 16000)
     src = InputSource(filename="a.wav", duration=1.0, tracks=[Track(track_index=0, speaker="S1")])
     out = run_merge_pipeline([PreparedSource(input=src, path=str(wav))], stub,
-                             progress_cb=lambda f, m: seen.append(m))
+                             progress_cb=lambda f, m, *_: seen.append(m))
     assert "Transcribing track 1/1 · S1 · English 97% · 50%" in seen
     assert out.languages[0].model_dump() == {"speaker": "S1", "language": "en", "confidence": 0.97,
                                              "word_timing": True}
@@ -427,6 +427,6 @@ def test_word_timing_is_on_the_track_line(tmp_path):
     sf.write(wav, np.zeros(16000, dtype=np.float32), 16000)
     src = InputSource(filename="a.wav", duration=1.0, tracks=[Track(track_index=0, speaker="S1")])
     run_merge_pipeline([PreparedSource(input=src, path=str(wav))], stub,
-                       progress_cb=lambda f, m: seen.append((round(f, 2), m)))
+                       progress_cb=lambda f, m, *_: seen.append((round(f, 2), m)))
     assert seen[-3:-1] == [(0.9, "Transcribing track 1/1 · S1 · English 100% · 100%"),
                            (0.9, "Transcribing track 1/1 · S1 · English 100% · word timing")]

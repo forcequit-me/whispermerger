@@ -69,6 +69,7 @@ class FileStatus:
     name: str
     status: Status = Status.QUEUED
     progress: float = 0.0
+    step_end: float = 0.0                        # where its step ends while it runs (see jobs.Job.step_end)
     message: str = ""
     weight: float = 0.0                          # audio seconds × selected tracks (progress weight)
     track: int = 0                               # 1-based index of the track currently transcribing
@@ -98,6 +99,7 @@ class ProjectStatus:
     name: str
     status: Status = Status.QUEUED
     progress: float = 0.0
+    step_end: float = 0.0                        # where its step ends while it runs (see jobs.Job.step_end)
     message: str = ""
     weight: float = 0.0                          # total audio seconds × tracks (for batch weighting)
     sources: int = 0                             # how many source files it has
@@ -159,8 +161,26 @@ class BatchStatus:
         return sum(p.progress for p in self.projects) / len(self.projects)
 
     @property
+    def step_end(self) -> float:
+        """Where the overall bar's current step ends: the running project's step end, weighted as in
+        `progress`."""
+        return _weighted_end(self.projects, self.progress)
+
+    @property
     def elapsed(self) -> float:
         return _live_elapsed(self.started_at, self.finished_at, self.paused_total, self.pause_started)
+
+
+def _weighted_end(rows: list, progress: float) -> float:
+    """A parent row's step end: its progress, plus each running child's room to its own step end,
+    weighted by length like the progress (a plain average when no row has a length)."""
+    if not rows:
+        return progress
+    total = sum(r.weight for r in rows)
+    room = [max(0.0, r.step_end - r.progress) if r.status is Status.RUNNING else 0.0 for r in rows]
+    if total > 0:
+        return min(1.0, progress + sum(x * r.weight for x, r in zip(room, rows)) / total)
+    return min(1.0, progress + sum(room) / len(rows))
 
 
 def _safe_name(name: str) -> str:
@@ -296,10 +316,10 @@ def _asker(batch: "BatchStatus", ps: "ProjectStatus") -> Callable[[dict], tuple]
 
 def _guard(cb, is_cancelled: IsCancelled):
     """Wrap a progress callback so every stage boundary is a cooperative cancel checkpoint."""
-    def wrapped(frac: float, msg: str) -> None:
+    def wrapped(frac: float, msg: str, step_end: Optional[float] = None) -> None:
         if is_cancelled():
             raise Cancelled()
-        cb(frac, msg)
+        cb(frac, msg, step_end)
     return wrapped
 
 
@@ -316,9 +336,11 @@ def _download_reporter(ps: ProjectStatus, is_cancelled: IsCancelled) -> Callable
         if is_cancelled():
             raise Cancelled()
         ps.message = msg
+        ps.step_end = ps.progress                # a download has no share of the bar: it holds
         for fs in ps.files:
             if fs.status is Status.RUNNING:
                 fs.message = msg
+                fs.step_end = fs.progress
     return report
 
 
@@ -339,7 +361,7 @@ def _process_project(
     ps.started_at = time.time()
     ps.finished_at = 0.0
     ps.error = None
-    ps.progress = 0.0
+    ps.progress = ps.step_end = 0.0
     ps.status = Status.RUNNING
     options = project.options or options
     run_fn = project.transcribe_fn or transcribe_fn
@@ -382,6 +404,9 @@ def _process_project(
                 fs.error = None
                 fs.tracks = _selected_count(src)
                 fs.message = "extracting audio"
+                # The extraction and the model's loading start the first track's step (its first pass, or
+                # its transcription): they have no share of the row.
+                fs.step_end = (0.5 if modelstore.punctuation_pass() else 0.9) / max(fs.tracks, 1)
                 _recalc_project(ps)
 
             # A first pass (pipeline._first_pass) is the first half of a file's row and of its GPU
@@ -395,7 +420,7 @@ def _process_project(
                         fs.message = ""                  # only its audio was extracted
                         if fs.started_at:
                             first_s[i] = fs.elapsed
-                            fs.progress = 0.5
+                            fs.progress = fs.step_end = 0.5
                             fs.message = f"{FIRST_PASS} done"
                         fs.status, fs.started_at, fs.paused_total, fs.pause_started = Status.QUEUED, 0.0, 0.0, 0.0
                     _recalc_project(ps)
@@ -404,6 +429,7 @@ def _process_project(
                 fs.started_at = fs.started_at or time.time()
                 fs.tracks = total_tracks
                 fs.progress = 0.5 * (j + frac) / max(total_tracks, 1)
+                fs.step_end = fs.progress if waiting else 0.5 * (j + 1) / max(total_tracks, 1)
                 fs.message = f"track {j + 1}/{total_tracks} · {FIRST_PASS}" + (f" · {WAITING}" if waiting else "")
                 _recalc_project(ps)
                 if (is_cancelled() if waiting else cancel_pending()) or fs.cancel_requested:   # as on_chunk
@@ -417,6 +443,8 @@ def _process_project(
                 fs.error = None
                 fs.tracks = _selected_count(src)
                 fs.message = "transcribing"
+                lo = 0.5 if i in first_s else 0.0
+                fs.step_end = max(fs.progress, lo + (1 - lo) * 0.9 / max(fs.tracks, 1))   # the first track's transcription
                 # Real read + ffmpeg time for this file, measured around the extraction itself, so it
                 # holds even when the work was prefetched behind the previous file's GPU run.
                 fs.extract_seconds = extract_s
@@ -432,14 +460,18 @@ def _process_project(
                 fs.tracks = total_tracks
                 lo = 0.5 if i in first_s else 0.0
                 fs.progress = lo + (1 - lo) * j / max(total_tracks, 1)
+                fs.step_end = lo + (1 - lo) * (j + 0.9) / max(total_tracks, 1)
                 fs.message = label[i] = f"track {j + 1}/{total_tracks} · {speaker}"
                 _recalc_project(ps)
 
             def on_chunk(i: int, j: int, total_tracks: int, frac: float, waiting: bool = False,
                          detected: Optional[str] = None, aligning: bool = False) -> None:
                 # Moves the row within a track; transcription is 90% of it, word timing the rest.
+                # Steps: the transcription (to 90%), word timing (to the end); a wait for another run holds.
                 lo = 0.5 if i in first_s else 0.0
                 files[i].progress = lo + (1 - lo) * (j + 0.9 * frac) / max(total_tracks, 1)
+                files[i].step_end = files[i].progress if waiting else \
+                    lo + (1 - lo) * (j + (1.0 if aligning else 0.9)) / max(total_tracks, 1)
                 if detected:                             # what Auto-detect chose stays on the track's line
                     label[i] += f" · {detected}"
                 files[i].message = (f"{label[i]} · {WAITING}" if waiting else
@@ -467,7 +499,7 @@ def _process_project(
                 write(merged, dest, transcript_basename(stem))
                 fs.result, fs.source_path = merged, src.path
                 fs.status = Status.DONE
-                fs.progress = 1.0
+                fs.progress = fs.step_end = 1.0
                 fs.finished_at = time.time()
                 fs.output_dir = str(dest)
                 reused = i in tally_at and reused_since(tally_at[i])
@@ -512,7 +544,7 @@ def _process_project(
         else:
             merged = run_merge_pipeline(
                 project.prepared, transcribe_fn, options=options,
-                progress_cb=_guard(lambda frac, msg: _set(ps, frac, msg), is_cancelled),
+                progress_cb=_guard(lambda frac, msg, end=None: _set(ps, frac, msg, end), is_cancelled),
                 is_cancelled=is_cancelled, cancel_pending=cancel_pending)
             # Same-name project already exported here this minute? Suffix _2, _3 like per-file does.
             when, stem, n = time.time(), base, 1
@@ -538,7 +570,7 @@ def _process_project(
             ps.status = Status.ERROR
             return
         if not project.per_file:                 # a per-file project's is its files' (_recalc_project)
-            ps.progress = 1.0
+            ps.progress = ps.step_end = 1.0
         ps.message = (_file_summary(ps) if project.per_file else
                       ("reused saved result" if reused_since(tally) else f"done in {fmt_duration(ps.elapsed)}") + _lang(merged))
         ps.status = Status.DONE
@@ -564,7 +596,7 @@ def _settle(row) -> None:
     """A row that ended without its transcript (failed or canceled) counts as far as its finished
     tracks go, not the part of a track it was in: so an ended batch's % and its "... / ... audio"
     say how much was transcribed."""
-    row.progress = row.transcribed / row.tracks if row.tracks else 0.0
+    row.progress = row.step_end = row.transcribed / row.tracks if row.tracks else 0.0
 
 
 def _mark_canceled(ps: ProjectStatus) -> None:
@@ -685,8 +717,12 @@ def _ended_canceled(batch: BatchStatus) -> bool:
     return batch.cancelled or bool(batch.projects) and all(p.status is Status.CANCELED for p in batch.projects)
 
 
-def _set(ps: ProjectStatus, frac: float, msg: str) -> None:
+def _set(ps: ProjectStatus, frac: float, msg: str, step_end: Optional[float] = None) -> None:
+    """A joined project's progress, as a job's (see jobs.Job._set_progress)."""
     ps.progress = max(0.0, min(1.0, frac))
+    if step_end is not None:
+        ps.step_end = min(1.0, step_end)
+    ps.step_end = max(ps.step_end, ps.progress)
     ps.message = msg
 
 
@@ -718,6 +754,7 @@ def _roll_up(ps: ProjectStatus) -> None:
         ps.progress = sum(f.progress * f.weight for f in ps.files) / total
     else:
         ps.progress = sum(f.progress for f in ps.files) / len(ps.files)
+    ps.step_end = _weighted_end(ps.files, ps.progress)
 
 
 def _recalc_project(ps: ProjectStatus) -> None:
@@ -885,7 +922,7 @@ class BatchRegistry:
         only what didn't succeed; if every file already succeeded, re-queue them all (a Restart)."""
         ps.status = Status.QUEUED
         ps.error = None
-        ps.progress = 0.0
+        ps.progress = ps.step_end = 0.0
         ps.message = ""
         ps.started_at = 0.0
         ps.finished_at = 0.0
@@ -901,7 +938,7 @@ class BatchRegistry:
     def _reset_fs(fs: FileStatus) -> None:
         fs.status = Status.QUEUED
         fs.error = None
-        fs.progress = 0.0
+        fs.progress = fs.step_end = 0.0
         fs.message = ""
         fs.track = 0
         fs.tracks = 0

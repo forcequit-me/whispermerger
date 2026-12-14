@@ -335,7 +335,7 @@ def test_the_benchmarks_tests_go_in_the_working_folder(work, monkeypatch):
         raise RuntimeError("stop here")
     monkeypatch.setattr(benchmark, "_tests", tests)
     with pytest.raises(RuntimeError, match="stop here"):
-        benchmark.run(lambda f, m: None, names=["tiny"])
+        benchmark.run(lambda f, m, *_: None, names=["tiny"])
     assert seen[0].parent == work and seen[0].name.startswith(leftovers.owned("wm_bench_"))
     assert _made_in(work) == []
 

@@ -382,14 +382,17 @@ def run(progress: Callable[[float, str], None], names: Optional[list[str]] = Non
     notes = info.setdefault("notes", [])
     own = None
     with tempfile.TemporaryDirectory(prefix=owned("wm_bench_"), dir=working_dir()) as tmp:
-        progress(0.0, "Preparing the tests")
+        # Steps: the preparation and the warm-up have no share of the bar, so they start the first
+        # model's step; each model is a step (a wait for another run holds the bar).
+        first_end = 1 / max(len(names), 1)
+        progress(0.0, "Preparing the tests", first_end)
         tests = _tests(Path(tmp), names)
         if recording:
             name = Path(recording["path"]).name
             if not Path(recording["path"]).is_file():
                 notes.append(f"{name} wasn't tested: it is no longer at {Path(recording['path']).parent}.")
             else:
-                progress(0.0, f"Reading {name}")
+                progress(0.0, f"Reading {name}", first_end)
                 try:
                     own = _own_test(Path(tmp), recording, names)
                 except Exception as e:             # changed or damaged since it was chosen
@@ -408,19 +411,21 @@ def run(progress: Callable[[float, str], None], names: Optional[list[str]] = Non
             _set_language(own, "en", _models_for("en", names), names, assumed=True)
     results = [] if results is None else results
     warming = "Warming up the GPU"
-    progress(0.0, warming)
+    progress(0.0, warming, 1 / max(len(names), 1))
     with chunk_progress(lambda f, waiting=False, detected=None: progress(
-            0.0, "Waiting for the current transcription to finish" if waiting else warming)), _gpu_turn():
+            0.0, "Waiting for the current transcription to finish" if waiting else warming,
+            0.0 if waiting else 1 / max(len(names), 1))), _gpu_turn():
         warm_up(names, tests[0])
     for i, name in enumerate(names):
         step = f"Benchmarking {label(name)} ({i + 1}/{len(names)})"
-        progress(i / len(names), step)            # outside the GPU turn: a pause lands here, between models
+        progress(i / len(names), step, (i + 1) / len(names))   # outside the GPU turn: a pause lands here, between models
         # One run at a time on the shared models (and fair timings), taken per model: a pause between
         # models then parks without the turn. While another run has it, say so; that report is a
         # checkpoint too, so Pause and Cancel take effect at once. Each chunk transcribed reports too,
         # so the bar moves during a long recording and Cancel stops it there.
         report = (lambda f, waiting=False, detected=None, i=i, step=step: progress(
-            (i + f) / len(names), "Waiting for the current transcription to finish" if waiting else step))
+            (i + f) / len(names), "Waiting for the current transcription to finish" if waiting else step,
+            (i + f) / len(names) if waiting else (i + 1) / len(names)))
         memory = None
         with chunk_progress(report), _gpu_turn():
             if _engine(name):
@@ -451,7 +456,7 @@ def run(progress: Callable[[float, str], None], names: Optional[list[str]] = Non
                 model = _load_model(name, COMPUTE_TYPE, DEVICE)
                 load_s = time.perf_counter() - t0
                 if name == detector:
-                    progress(i / len(names), f"Detecting the language of {own['about']['test']}")
+                    progress(i / len(names), f"Detecting the language of {own['about']['test']}", (i + 1) / len(names))
                     probs = language_probs(model, own["audio"])
                     code = choose_language(probs, modelstore.my_languages())
                     sure = round(probs[code], 3)

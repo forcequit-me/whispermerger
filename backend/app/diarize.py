@@ -218,7 +218,7 @@ def transcribe_regions(
     transcribe_fn: TranscribeFn,
     *,
     options: Optional[MergeOptions] = None,
-    progress: Optional[Callable[[float, str], None]] = None,
+    progress: Optional[Callable[..., None]] = None,
     bridge_pauses: bool = False,
     unassigned: Optional[list[Region]] = None,
 ) -> MergedOutput:
@@ -227,7 +227,8 @@ def transcribe_regions(
     `bridge_pauses`: a line is kept whole across a gap between its speaker's regions shorter than
     PAUSE_BRIDGE when no other speaker's region and none of `unassigned` (regions on the track left
     without a speaker) lies in it; off, a line is split at every gap.
-    `progress(frac, msg)` fires before each speaker, weighted by labeled seconds; it is also the
+    `progress(frac, msg, step_end)` fires before each speaker, weighted by labeled seconds, with
+    step_end where that speaker's share ends (a wait for another run: frac, the bar holds); it is also the
     job's pause/cancel checkpoint, so those take effect between speakers, and at once while a
     speaker waits for another run to finish with the GPU."""
     import soundfile as sf
@@ -244,17 +245,19 @@ def transcribe_regions(
     try:
         for k, (speaker, regions) in enumerate(speaker_regions.items(), 1):
             line = f"transcribing {speaker} ({k}/{len(speaker_regions)})"
+            end = (done + secs[speaker]) / total
             if progress:
-                progress(done / total, line)
+                progress(done / total, line, end)
 
             # The wait for the GPU says so, and is a checkpoint (pause and cancel at once); Auto-detect's
             # choice and the model writing the text (a model beside Whisper, or the one used in its
             # place) join the line and stay. The speaker's own chunks aren't reported: it runs to the end.
-            def on_chunk(f, waiting=False, detected=None, aligning=False, frac=done / total, line=[line]) -> None:
+            def on_chunk(f, waiting=False, detected=None, aligning=False, frac=done / total, line=[line],
+                         end=end) -> None:
                 if detected:
                     line[0] += f" · {detected}"
                 if progress and (waiting or detected or not f):
-                    progress(frac, f"{line[0]} · {WAITING}" if waiting else line[0])
+                    progress(frac, f"{line[0]} · {WAITING}" if waiting else line[0], frac if waiting else end)
             done += secs[speaker]
             concat, mapping = _concat_regions(audio, regions, sr)
             if len(concat) == 0:

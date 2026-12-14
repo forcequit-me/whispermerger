@@ -115,7 +115,7 @@ def test_best_first_sorts_a_copy_and_keeps_the_tests_in_their_order():
 def test_without_the_built_in_recording_the_windows_voice_reads_the_sentence(fake):
     fake.heard.update(small=benchmark.SENTENCE, medium="lets move the quarterly review")
     steps, info = [], {}
-    out = benchmark.run(lambda f, m: steps.append(m), names=["small", "medium"], info=info)
+    out = benchmark.run(lambda f, m, *_: steps.append(m), names=["small", "medium"], info=info)
     assert fake.spoken == [benchmark.SENTENCE]
     assert [r["model"] for r in out] == ["small", "medium"] and all(r["test"] == "English" for r in out)
     assert out[0]["wer"] == 0.0 and out[1]["wer"] > 0.8 and "match" not in out[0]
@@ -133,7 +133,7 @@ def test_the_smallest_model_warms_the_gpu_up_untimed_before_the_first_is_timed(f
     loads, steps = [], []
     monkeypatch.setattr(benchmark, "_load_model",
                         lambda name, *a: loads.append(name) or fake.built.add(name) or _Model(name, fake.heard))
-    out = benchmark.run(lambda f, m: steps.append(m), names=["large-v3", "small", "tiny"])
+    out = benchmark.run(lambda f, m, *_: steps.append(m), names=["large-v3", "small", "tiny"])
     assert loads == ["tiny", "large-v3", "large-v3", "small", "small", "tiny"]   # tiny: built by the warm-up
     assert [r["model"] for r in out] == ["large-v3", "small", "tiny"]
     assert steps.index("Warming up the GPU") < steps.index("Benchmarking Whisper large-v3 (1/3)")
@@ -152,10 +152,10 @@ def test_each_model_is_set_up_once_untimed_so_its_load_is_only_its_weights(fake,
             fake.built.add(name)
         return _Model(name, fake.heard)
     monkeypatch.setattr(benchmark, "_load_model", load)
-    first = benchmark.run(lambda f, m: None, names=["large-v3", "small", "tiny"])
+    first = benchmark.run(lambda f, m, *_: None, names=["large-v3", "small", "tiny"])
     assert loads == ["tiny", "large-v3", "large-v3", "small", "small", "tiny"]
     loads.clear()
-    second = benchmark.run(lambda f, m: None, names=["large-v3", "small", "tiny"])
+    second = benchmark.run(lambda f, m, *_: None, names=["large-v3", "small", "tiny"])
     assert loads == ["tiny", "large-v3", "small", "tiny"]                       # nothing built again
     assert all(r["load_s"] < 0.2 for r in first + second)
 
@@ -167,7 +167,7 @@ def test_a_cancel_after_a_models_set_up_lands_before_its_timed_load(fake, monkey
     monkeypatch.setattr(benchmark, "_load_model",
                         lambda name, *a: loads.append(name) or fake.built.add(name) or _Model(name, fake.heard))
 
-    def progress(f, m):
+    def progress(f, m, *_):
         seen.append(m)
         if seen.count("Benchmarking Whisper large-v3 (1/2)") == 2:
             raise RuntimeError("canceled")             # what the job's checkpoint raises on Cancel
@@ -195,7 +195,7 @@ def test_each_row_says_how_much_graphics_memory_the_model_took(fake, monkeypatch
         return m
     monkeypatch.setattr(benchmark, "_load_model", load)
     monkeypatch.setattr(benchmark, "unload_models", lambda: fake.card.__setitem__(0, 3000.0))
-    out = benchmark.run(lambda f, m: None, names=["small", "tiny"])
+    out = benchmark.run(lambda f, m, *_: None, names=["small", "tiny"])
     assert {r["model"]: r["gpu_mb"] for r in out} == {"small": 1100, "tiny": 750}
     assert all(isinstance(r["gpu_mb"], int) for r in out)
 
@@ -221,13 +221,13 @@ def test_a_model_with_two_tests_has_one_figure_the_most_it_used(fake, monkeypatc
     monkeypatch.setattr(benchmark, "_load_model", load)
     monkeypatch.setattr(benchmark, "unload_models", lambda: fake.card.__setitem__(0, 3000.0))
     rec = {"path": str(two_stream_file), "track": 1, "language": "en", "text": "We sold twenty-five tickets."}
-    out = benchmark.run(lambda f, m: None, names=["small"], recording=rec)
+    out = benchmark.run(lambda f, m, *_: None, names=["small"], recording=rec)
     assert len(out) == 2 and [r["gpu_mb"] for r in out] == [1100, 1100]
 
 
 def test_without_a_graphics_card_reading_gpu_mb_is_null(fake, monkeypatch):
     monkeypatch.setattr(benchmark, "_process_used_mb", lambda: None)
-    out = benchmark.run(lambda f, m: None, names=["small"])
+    out = benchmark.run(lambda f, m, *_: None, names=["small"])
     assert out[0]["gpu_mb"] is None and out[0]["load_s"] >= 0
 
 
@@ -271,13 +271,13 @@ def test_the_built_in_recording_is_used_once_both_files_are_there(fake):
     (fake.dir / "english.txt").write_text(said + "\n", "utf-8")
     assert benchmark.builtin_recording() is None                   # the text alone: still the voice
     info = {}
-    benchmark.run(lambda f, m: None, names=["small"], info=info)
+    benchmark.run(lambda f, m, *_: None, names=["small"], info=info)
     assert fake.spoken and info["tests"][0]["source"] == "voice"
 
     fake.spoken.clear()
     audio = _silent_wav(fake.dir / "english.flac")                 # any of RECORDING_FORMATS
     assert benchmark.builtin_recording() == (audio, said)
-    out = benchmark.run(lambda f, m: None, names=["small", "medium"], info=info)
+    out = benchmark.run(lambda f, m, *_: None, names=["small", "medium"], info=info)
     assert fake.spoken == [] and str(audio) in fake.loaded
     assert info["tests"][0] == {"test": "English", "source": "recording", "said": said,
                                 "language": "en", "language_name": "English"}
@@ -297,7 +297,7 @@ def test_an_own_english_recording_is_a_second_test_named_after_the_file(fake, tw
     fake.heard.update({"small": "we sold 25 tickets", "small.en": "We sold tickets."})
     rec = {"path": str(two_stream_file), "track": 1, "language": "en", "text": said}
     info, steps = {}, []
-    out = benchmark.run(lambda f, m: steps.append(m), names=["small", "small.en"], recording=rec, info=info)
+    out = benchmark.run(lambda f, m, *_: steps.append(m), names=["small", "small.en"], recording=rec, info=info)
     own = [r for r in out if r["test"] == two_stream_file.name]
     assert [(r["model"], r["wer"]) for r in own] == [("small", 0.0), ("small.en", 0.25)]   # English-only kept
     assert info["tests"][1] == {"test": two_stream_file.name, "source": "own", "said": said, "language": "en",
@@ -310,7 +310,7 @@ def test_another_language_leaves_the_english_only_models_out(fake, two_stream_fi
     fake.heard.update({"small": "", ("small", "pt"): "bom dia", "camoes": "bom dia a todos"})
     rec = {"path": str(two_stream_file), "track": 0, "language": "pt-PT", "text": "Bom dia a todos."}
     info = {}
-    out = benchmark.run(lambda f, m: None, names=["small", "small.en", "camoes"], recording=rec, info=info)
+    out = benchmark.run(lambda f, m, *_: None, names=["small", "small.en", "camoes"], recording=rec, info=info)
     own = {r["model"]: r["wer"] for r in out if r["test"] == two_stream_file.name}
     assert own == {"small": 0.5, "camoes": 0.0}
     assert info["tests"][1]["left_out"] == ["small.en"] and info["tests"][1]["language_name"] == "Portuguese (Portugal)"
@@ -323,7 +323,7 @@ def test_auto_detect_listens_once_with_a_model_that_can_and_says_what_it_chose(f
     fake.heard.update({("medium", "es"): "hola a todos", ("small", "es"): "hola"})
     rec = {"path": str(two_stream_file), "track": 0, "language": None, "text": "Hola a todos"}
     info, steps = {}, []
-    out = benchmark.run(lambda f, m: steps.append(m), names=["small.en", "medium", "small"], recording=rec, info=info)
+    out = benchmark.run(lambda f, m, *_: steps.append(m), names=["small.en", "medium", "small"], recording=rec, info=info)
     assert calls == ["medium"]                                     # the first model that can tell, once
     assert [s for s in steps if s.startswith("Benchmarking")][0] == "Benchmarking Whisper medium (1/3)"
     assert f"Detecting the language of {two_stream_file.name}" in steps
@@ -337,7 +337,7 @@ def test_detected_portuguese_follows_the_auto_portuguese_setting(fake, two_strea
     modelstore.set_pt_default("pt-PT")
     rec = {"path": str(two_stream_file), "track": 0, "language": None, "text": "bom dia"}
     info = {}
-    out = benchmark.run(lambda f, m: None, names=["small", "camoes"], recording=rec, info=info)
+    out = benchmark.run(lambda f, m, *_: None, names=["small", "camoes"], recording=rec, info=info)
     assert info["tests"][1]["language"] == "pt-PT"
     assert {r["model"] for r in out if r["test"] == two_stream_file.name} == {"small", "camoes"}
 
@@ -347,7 +347,7 @@ def test_with_only_english_only_models_auto_detect_takes_english(fake, two_strea
     fake.heard["small.en"] = "hello there"
     rec = {"path": str(two_stream_file), "track": 0, "language": None, "text": "Hello there."}
     info = {}
-    out = benchmark.run(lambda f, m: None, names=["small.en", "base.en"], recording=rec, info=info)
+    out = benchmark.run(lambda f, m, *_: None, names=["small.en", "base.en"], recording=rec, info=info)
     assert info["tests"][1]["language"] == "en" and info["tests"][1]["assumed"] is True
     assert [r["model"] for r in out if r["test"] == two_stream_file.name] == ["small.en", "base.en"]
 
@@ -355,7 +355,7 @@ def test_with_only_english_only_models_auto_detect_takes_english(fake, two_strea
 def test_a_recording_that_has_vanished_is_said_and_the_built_in_test_still_runs(fake, tmp_path):
     gone = tmp_path / "gone" / "talk.wav"
     info = {}
-    out = benchmark.run(lambda f, m: None, names=["small"], info=info,
+    out = benchmark.run(lambda f, m, *_: None, names=["small"], info=info,
                         recording={"path": str(gone), "track": 0, "language": "en", "text": "hi"})
     assert [r["test"] for r in out] == ["English"] and [t["test"] for t in info["tests"]] == ["English"]
     assert info["notes"] == [f"talk.wav wasn't tested: it is no longer at {gone.parent}."]
@@ -372,8 +372,21 @@ def test_a_long_recording_reports_progress_while_it_transcribes(fake, two_stream
         return pipe.transcribe(audio, **kw)
     monkeypatch.setattr(benchmark, "_transcribe_counted", chunked)
     rec = {"path": str(two_stream_file), "track": 0, "language": "en", "text": "x"}
-    benchmark.run(lambda f, m: seen.append(round(f, 3)), names=["small", "medium"], recording=rec)
+    benchmark.run(lambda f, m, *_: seen.append(round(f, 3)), names=["small", "medium"], recording=rec)
     assert seen == sorted(seen) and 0.25 < max(f for f in seen if f < 0.5) <= 0.5 and max(seen) == 1.0
+
+
+def test_each_model_says_where_its_share_ends(fake, two_stream_file, monkeypatch):
+    """step_end (#44): the preparation and warm-up start the first model's share; each model's ends
+    at the next one's start."""
+    seen = []
+    benchmark.run(lambda f, m, end: seen.append((m, round(f, 3), round(end, 3))), names=["small", "medium"])
+    assert all(end >= f for _, f, end in seen)
+    assert ("Warming up the GPU", 0.0, 0.5) in seen
+    first = {}                                     # each model's first report: where its share starts
+    for m, f, end in seen:
+        first.setdefault(m, (f, end))
+    assert [v for m, v in first.items() if m.startswith("Benchmarking")] == [(0.0, 0.5), (0.5, 1.0)]
 
 
 # --- the history ---------------------------------------------------------------------------------
