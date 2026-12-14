@@ -8115,6 +8115,19 @@ Benchmark kept writing its figure on the Models tab after the run had ended); th
 creep carries the speed of the step before (above). Canceled and failed bars show the server's
 figure, and the list of gliding bars drops canceled, failed, removed and earlier-batch rows.
 
+**Checked after the fixes:** tests 988, exit code 0, after merging main (`test_glide.py` now also runs
+the page's own `glideBar` and frame loop in Node at 60 and 144 frames a second). In Opera against the
+app on its own port with a fake slow transcription and merge (no card), bar widths sampled every
+0.1 s. Transcribe & Merge, two tracks: in each word-timing stretch the bar crept 2.1%, 1.3%, 0.8%,
+0.5% in its first four seconds (track 1) and stopped at 49.9% of a step ending at 50%. In the merge it
+crept 0.42%, 0.25%, 0.15% a second while the percentage stayed at 99%. In the first step (extraction
+and model loading) it crept about 0.19% a second. No sample moved back or passed its step end. A
+Batch of two projects: the overall bar was ahead of the last server figure in 300 of 414 samples
+while running, with only 4 step-end values in 53 polls. After Cancel, the Batch bar showed the
+server's 50%; a Transcribe & Merge run canceled during word timing went from 49.9% to the server's 45%.
+**Not checked in the browser:** the Label Track bar, and the paths where the server no longer knows a
+run (they stop the bar; covered by reading the code only).
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.
