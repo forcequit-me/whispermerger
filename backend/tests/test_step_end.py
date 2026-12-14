@@ -111,3 +111,18 @@ def test_get_progress_and_get_batch_give_step_end_percent_while_running(monkeypa
     assert b["items"][0]["step_end_percent"] == 40
     job.update(status="done", progress=1.0, step_end=1.0)
     assert "step_end_percent" not in actions.get_progress("j")
+
+
+def test_a_parent_step_end_stays_the_same_figure_through_its_step():
+    """Recomputed from weighted figures on every poll, a parent row's step end is rounded so it does
+    not differ in its last digits while the step stays the same (the page would take that for a new
+    step and lose the speed it measured)."""
+    from app.batch import FileStatus, Status, _weighted_end
+    a = FileStatus("a", status=Status.RUNNING, weight=3.7, step_end=0.9)
+    b = FileStatus("b", status=Status.QUEUED, weight=11.3)
+    ends = set()
+    for k in range(1, 90):
+        a.progress = k / 100
+        progress = (a.progress * a.weight + b.progress * b.weight) / (a.weight + b.weight)
+        ends.add(_weighted_end([a, b], progress))
+    assert ends == {round(0.9 * 3.7 / 15.0, 6)}

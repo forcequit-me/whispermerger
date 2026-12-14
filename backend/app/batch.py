@@ -173,14 +173,16 @@ class BatchStatus:
 
 def _weighted_end(rows: list, progress: float) -> float:
     """A parent row's step end: its progress, plus each running child's room to its own step end,
-    weighted by length like the progress (a plain average when no row has a length)."""
+    weighted by length like the progress (a plain average when no row has a length). Rounded to 6
+    places: recomputed from weighted figures on every poll, it would otherwise differ in its last
+    digits while the step stays the same."""
     if not rows:
         return progress
     total = sum(r.weight for r in rows)
     room = [max(0.0, r.step_end - r.progress) if r.status is Status.RUNNING else 0.0 for r in rows]
     if total > 0:
-        return min(1.0, progress + sum(x * r.weight for x, r in zip(room, rows)) / total)
-    return min(1.0, progress + sum(room) / len(rows))
+        return round(min(1.0, progress + sum(x * r.weight for x, r in zip(room, rows)) / total), 6)
+    return round(min(1.0, progress + sum(room) / len(rows)), 6)
 
 
 def _safe_name(name: str) -> str:
