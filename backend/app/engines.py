@@ -150,6 +150,7 @@ class EngineModel:
         self._free_after_spill: Optional[float] = None
         self._reserve_gb = ALIGN_RESERVE_GB
         self.free_gb: Optional[float] = None   # the card's free memory the batch was fitted to
+        self.others_gb: Optional[float] = None # other programs' memory then (transcribe.card_others_gb)
         self.card_warning: Optional[str] = None   # other programs squeezed the batch (transcribe.busy_card_warning)
         self._stderr: collections.deque = collections.deque(maxlen=20)
         self._lock = threading.Lock()      # one command at a time
@@ -172,9 +173,11 @@ class EngineModel:
         if self.on_gpu:
             self.free_gb = _card_free_gb()
             self.batch = fit_batch(self.key, self.free_gb, reserve_gb)
-            from .transcribe import busy_card_warning
+            from .transcribe import busy_card_warning, card_others_gb
+            self.others_gb = card_others_gb(self.free_gb)
             self.card_warning = busy_card_warning(self.free_gb, self.batch,
-                                                  lambda free: fit_batch(self.key, free, reserve_gb))
+                                                  lambda free: fit_batch(self.key, free, reserve_gb),
+                                                  others_gb=self.others_gb)
             if self.card_warning:
                 print(f"[engine] {self.key}: batch size {self.batch}: {self.card_warning}", flush=True)
         self.proc = subprocess.Popen(
@@ -212,6 +215,15 @@ class EngineModel:
             return fit_batch(self.key, self.free_gb, reserve_gb) == self.batch
         except EngineMemoryError:
             return False
+
+    def card_moved(self) -> bool:
+        """Whether the card changed since the batch was fitted so that a fresh load would fit it
+        differently (transcribe.card_moved), with the word-timing room this fit kept."""
+        if not self.on_gpu:
+            return False
+        from .transcribe import card_moved
+        return card_moved(self.key, self.free_gb, self.others_gb, self.batch, self.card_warning,
+                          lambda free: fit_batch(self.key, free, self._reserve_gb), free_now=_card_free_gb())
 
     def _spill_need_gb(self) -> float:
         """What a worker the spill watch ended needs, without the word-timing room: what it reached on
