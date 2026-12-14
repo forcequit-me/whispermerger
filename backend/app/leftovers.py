@@ -28,12 +28,13 @@ import ctypes
 import os
 import re
 import shutil
-import sys
 import tempfile
 import threading
 import time
 from pathlib import Path
 from typing import Optional
+
+from . import serverlog
 
 PREFIXES = ("wm_pipe_", "wm_perfile_", "wm_bench_", "wm_diar_")   # the app's folders in the working folder
 UPLOADS = "wm_uploads"      # the page's working files, in the working folder (main.upload_dir)
@@ -235,11 +236,11 @@ def clear_left_over(root: Optional[str | Path] = None, now: Optional[float] = No
             removed.append(entry.name)
             freed += size
     if removed:
-        print(f"[startup] removed {len(removed)} temp folder(s) left by servers no longer running "
-              f"({freed / 1e9:.2f} GB) from {root}: {', '.join(removed)}", file=sys.stderr, flush=True)
+        serverlog.log("startup", f"removed {len(removed)} temp folder(s) left by servers no longer running "
+                                 f"({freed / 1e9:.2f} GB) from {root}: {', '.join(removed)}", console="err")
     if stuck:
-        print(f"[startup] couldn't remove all of {len(stuck)} left-over temp folder(s) in {root} "
-              f"(a file in it is still open): {', '.join(stuck)}", file=sys.stderr, flush=True)
+        serverlog.log("startup", f"couldn't remove all of {len(stuck)} left-over temp folder(s) in {root} "
+                                 f"(a file in it is still open): {', '.join(stuck)}", "warning", console="err")
     return removed
 
 
@@ -295,8 +296,8 @@ def _say_once(msg: str) -> None:
     global _told
     if not _told:
         _told = True
-        print(f"[ffmpeg] {msg}: an ffmpeg running when the server is ended could run on after it",
-              file=sys.stderr, flush=True)
+        serverlog.log("ffmpeg", f"{msg}: an ffmpeg running when the server is ended could run on after it",
+                      "warning", console="err")
 
 
 def _new_job():

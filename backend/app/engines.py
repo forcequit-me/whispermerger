@@ -32,7 +32,7 @@ import time
 from pathlib import Path
 from typing import Callable, Optional
 
-from . import NO_WINDOW, modelstore
+from . import NO_WINDOW, modelstore, serverlog
 from .engine_worker import process_gpu_mib
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
@@ -154,6 +154,7 @@ class EngineModel:
         self.card_warning: Optional[str] = None   # other programs squeezed the batch (transcribe.busy_card_warning)
         self._stderr: collections.deque = collections.deque(maxlen=20)
         self._lock = threading.Lock()      # one command at a time
+        self.run_id: Optional[str] = None  # the run that last loaded or used it: the spill watch's entries name it
 
     @property
     def alive(self) -> bool:
@@ -169,6 +170,7 @@ class EngineModel:
         Raises EngineMemoryError (nothing started) when even the smallest batch doesn't fit, and
         EngineError when the model isn't downloaded or doesn't load."""
         self._reserve_gb = reserve_gb
+        self.run_id = serverlog.current_run()
         file = self.file or model_file(self.key)
         if self.on_gpu:
             self.free_gb = _card_free_gb()
@@ -179,7 +181,8 @@ class EngineModel:
                                                   lambda free: fit_batch(self.key, free, reserve_gb),
                                                   others_gb=self.others_gb)
             if self.card_warning:
-                print(f"[engine] {self.key}: batch size {self.batch}: {self.card_warning}", flush=True)
+                serverlog.log("engine", f"{self.key}: batch size {self.batch}: {self.card_warning}", "warning",
+                              console="out")
         self.proc = subprocess.Popen(
             [sys.executable, "-m", "app.engine_worker", self.engine], cwd=str(BACKEND_DIR),
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=NO_WINDOW,
@@ -303,6 +306,7 @@ class EngineModel:
         pieces short: [{"piece", "error"}], their text kept as far as it got (a repetition or length
         stop)."""
         import numpy as np
+        self.run_id = serverlog.current_run()
         lang = None if self.meta["english_only"] or self.meta["engine"] == "phonon" else language
         batch = max(1, batch or self.batch)
         segments, errors, reported = [], [], None
@@ -340,8 +344,8 @@ class EngineModel:
                     self.peak[k] = max(self.peak[k], m[k])
             if (m.get("shared_mib") or 0) > SPILL_LIMIT_MIB and self.alive:
                 self._spill = m["shared_mib"]
-                print(f"[engine] {self.key} spilled {m['shared_mib']} MiB into system memory; ending it",
-                      flush=True)
+                serverlog.log("engine", f"{self.key} spilled {m['shared_mib']} MiB into system memory; ending it",
+                              "warning", job=self.run_id, console="out")   # this thread runs for no run
                 self._kill()
                 time.sleep(SETTLE_S)
                 self._free_after_spill = _card_free_gb()
@@ -415,8 +419,11 @@ def load_model(key: str, file: Optional[str] = None, engine: Optional[str] = Non
             _current = None
         # Known from the start, so status counts the worker's memory while the model loads (seconds)
         model = _current = EngineModel(key, file, engine)
+        began = time.perf_counter()
         try:
-            return model.load(reserve_gb, started)
+            model.load(reserve_gb, started)
+            serverlog.log("engine", f"loaded {key} in {time.perf_counter() - began:.1f} s (batch size {model.batch})")
+            return model
         except BaseException:
             _current = None
             raise

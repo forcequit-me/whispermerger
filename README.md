@@ -554,6 +554,34 @@ A reload opens the tab you were on (only the tab: recordings, transcripts and ru
   already running when the page opens. The column the table is sorted by is remembered.
   While a Benchmark runs, its tab shows the percentage done, so it can be followed from the other
   tabs. Switching tabs doesn't stop a Benchmark or a download. The Models page reopens on the tab that was open.
+- **Log** — the server's log, for working out why a run failed, stalled or was slow, and for a bug
+  report. Each entry has its time, its level (debug, info, warning or error), the part of the server
+  that wrote it and, when it belongs to a run, the run's id. The log holds errors with their full
+  traceback, each run's steps and timings (audio extraction, each track's transcription and word
+  timing, the merge, model loads and reloads, busy-card warnings, a speech model ended for spilling
+  into system memory, saved results reused) and the
+  commands that came in from the command line and MCP (the command, its arguments and its result).
+  It never holds transcript text: no words, lines or speaker text from a transcript, and a command's
+  `--text` shows as "(left out)". File paths are in it. The tab says this above the entries. An error
+  goes in without the values its message quotes (file paths stay), so an error about a damaged
+  transcript says which line and what is wrong, never its words.
+  The tab shows the newest 500 entries and adds new ones as they are written, keeping the newest
+  3,000; **Pause** stops that while you read. **Level** shows that level and above (Info and up at first), **Search** finds text
+  in an entry's message, traceback, source, run id or details (such as a command's arguments and
+  file paths), and **Run** shows one run's entries. Clicking a run's id in the log does
+  the same, and so do **Log of this run** under a Transcribe & Merge run and **Log of this batch**
+  beside a batch's buttons. **Show older entries** goes back 500 at a time and pauses the view; the
+  page holds up to 5,000 entries. **Copy** and **Download shown** take the entries shown, as text;
+  **Download all** saves every log file as one text file.
+  The log is written to files in `backend\tmp\logs` (one JSON object per line), so it can still be
+  read after a crash or a restart. Each server start begins a new file, and a file that reaches 10 MB
+  makes way for a new one. The app keeps the last 7 days, or 50 MB in all, whichever is less: when
+  the server starts, and each time a new file starts, it deletes the files older than 7 days, then
+  the oldest until the rest hold 50 MB or less. Messages from libraries other than the web server,
+  Python warnings and a crash outside Python (a native library ending the process) don't reach the
+  log files: they go only to the server's console, which `backend\tmp\server.log` keeps, as before.
+  That file is not part of the 7-day / 50 MB rule (a server start renames it `server.old.log` once it
+  is over 10 MB).
 
 ## Speech models beside Whisper
 
@@ -774,6 +802,8 @@ whispermerger set-filler-words en --add ah --remove hmm   :: change one language
 whispermerger set-working-folder --path D:\wm-work      :: where the app keeps its working files (a full path; models shows it); no --path = .app-tmp
 whispermerger transcript <job id> --raw                 :: the stored text, filler words included; edit-lines and export take --raw too
 whispermerger status                                    :: is the server up, and is its GPU in use (never starts it)
+whispermerger get-log --level warning --since 2026-12-14   :: the server log as text (--json: its entries); works while the server is down
+whispermerger get-log --job <job or batch id> --search "word timing" --limit 50
 whispermerger release-gpu                               :: an idle server unloads its models for another program; they load again at the next run (a run that found the card busy does this itself when it ends)
 whispermerger --help                                    :: every command; --json (before or after it) for machine-readable output
 ```
@@ -959,8 +989,30 @@ with it, and a word after a hidden filler word that began a sentence gets its ca
 `get-transcript`, `edit-lines` and `export` uses the stored text, filler words included.
 `list-models`, `status` and the other commands answer as before.
 
+**Server log** from the command line and MCP: `get-log` (MCP: `get_log`) reads the log with the
+Log tab's filters: `--level` (that level and above), `--search` (text in the message, traceback,
+source, run id or details, any case), `--job` (a job or batch
+id, or its start), `--since` (an ISO time such as `2026-12-14T09:30`, local time) and `--limit` (the
+newest entries, 200 by default, at most 5,000). It reads the files itself, so it works while the
+server isn't running, after a crash too, and it never starts the server. The answer has `folder`
+(where the files are), `files` (each file's name and size in bytes), `entries` (oldest first) and
+`more` (older entries also match). Each entry has `id`, `time`, `level`, `source`, `job` (null
+outside a run), `message`, and `traceback` and `details` when it has them. Without `--json` the CLI
+prints each entry on one line, as the Log tab's Copy does. Every command and MCP tool call goes in
+the log with its arguments (those that differ from the defaults; `text` shows as "(left out)"), its
+result (ok, refused, error or interrupted; an error's message goes in without the values it quotes),
+how long it took and the run it started or named. `status`, `get-progress` and `get-batch` go in at
+the debug level when they succeed, since a caller that waits asks them over and over; refused or
+failed ones go in as warnings or errors, as other commands do. `get-log` itself is never logged. A
+command never starts the server only to log itself: when the command found the server down, its
+entry is left out and adds no wait; otherwise logging adds at most 0.3 s. The page reads the log
+through `GET /api/log` (the same filters, plus `before` and `after`, an entry's id, to go back and to
+follow new entries; the answer also has `scanned_to`, the id of the newest entry it looked at,
+matching or not, and the page follows new entries from there), `GET /api/log/runs` (the latest 100
+runs that started) and `GET /api/log/download`.
+
 **MCP server** (`backend/mcp_server.py`, stdio), for Claude Code, Claude Desktop or any MCP client.
-Tools: `add_files`, `transcribe`, `get_progress`, `answer`, `cancel`, `pause`, `resume`,
+Tools: `get_log`, `add_files`, `transcribe`, `get_progress`, `answer`, `cancel`, `pause`, `resume`,
 `get_transcript`, `edit_lines`, `export`, `run_batch`, `get_batch`, `retry_batch`, `list_models`, `download_model`, `cancel_download`, `use_model`,
 `run_benchmark`, `get_benchmark`, `list_benchmarks`, `set_benchmark_recording`, `get_benchmark_recording`,
 `clear_benchmark_recording`, `set_my_languages`, `set_auto_portuguese`, `set_pt_model`, `set_pt_punctuation`,

@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from app import engines, modelstore
+from app import engines, modelstore, serverlog
 from app.engines import EngineCanceled, EngineError, EngineMemoryError, EngineModel
 
 BACKEND = Path(__file__).resolve().parent.parent
@@ -234,17 +234,22 @@ def test_spill_watch_ends_the_run_with_the_memory_message(model_file, monkeypatc
     monkeypatch.setattr(engines, "SETTLE_S", 0.3)       # the run's message waits for the reading after it
     frees = iter([12.0, 0.8])                            # at load, then after the worker ended
     monkeypatch.setattr(engines, "_card_free_gb", lambda: next(frees))
-    m = _open(file=model_file)
+    logged = []
+    monkeypatch.setattr(serverlog, "log", lambda source, message, level="info", **k: logged.append((message, k.get("job"))))
+    with serverlog.run("job-spill"):                     # the run loads it and runs on it
+        m = _open(file=model_file)
     time.sleep(0.2)
     assert m.alive                                       # 40 MiB shared: normal
     filler["on"] = True
     t = time.time()
     with pytest.raises(EngineMemoryError,
                        match=r"^Parakeet Ultra needs about 4\.21 GB free on the graphics card, 0\.80 GB is free; "
-                             r"close other programs using it$"):
+                             r"close other programs using it$"), serverlog.run("job-spill"):
         m.transcribe([_piece(0, 1, code=0.5)], language="en")
     assert time.time() - t < 5
     assert _gone(m.pid) and m.peak == {"dedicated_mib": 900, "shared_mib": 1300}
+    # the watch is a thread of its own: its warning still names the run ("Log of this run" shows it)
+    assert ("parakeet-ultra spilled 1300 MiB into system memory; ending it", "job-spill") in logged
 
 
 def test_spill_watch_leaves_normal_shared_memory_alone(model_file, monkeypatch):
@@ -252,8 +257,9 @@ def test_spill_watch_leaves_normal_shared_memory_alone(model_file, monkeypatch):
     monkeypatch.setattr(engines, "WATCH_EVERY_S", 0.05)
     m = _open(file=model_file)
     time.sleep(0.3)
-    assert m.transcribe([_piece(0, 1)], language="en")["segments"]
-    assert m.alive
+    with serverlog.run("job-b"):                         # a later run on the loaded model: the watch names that one
+        assert m.transcribe([_piece(0, 1)], language="en")["segments"]
+    assert m.alive and m.run_id == "job-b"
 
 
 def test_phonon_runs_on_the_processor_without_fitting_or_watch(model_file, monkeypatch):

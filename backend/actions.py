@@ -28,7 +28,7 @@ from typing import Callable, Optional
 
 BACKEND = Path(__file__).resolve().parent
 sys.path.insert(0, str(BACKEND))
-from app import fillers, modelstore  # noqa: E402  (settings and the filler word rules; stdlib only)
+from app import fillers, modelstore, serverlog  # noqa: E402  (settings, the filler word rules, the log; stdlib only)
 from app.speaker_names import same_name_refusal  # noqa: E402  (stdlib only)
 
 PORT = int(os.environ.get("WHISPERMERGER_PORT", "8756"))
@@ -47,7 +47,15 @@ started: Optional[str] = None
 
 
 class ActionError(Exception):
-    """A request the server refused, with its reason."""
+    """A request the server refused, with its reason. `logged`: the reason as the server log gets it,
+    when that differs (a 422 repeats what was sent: a transcript's lines too)."""
+    logged: Optional[str] = None
+
+
+# Whether the command being run found the server: True once it answered, False once its port took no
+# connection, None while the command hasn't tried. The command's log entry skips a server found down.
+_server_seen: Optional[bool] = None
+LOG_TIMEOUT_S = 0.3        # the most a command's log entry may add to it
 
 
 # --- talking to the server ---------------------------------------------------------------
@@ -56,28 +64,47 @@ def _request(method: str, path: str, body=None, timeout: float = 120, raw: bool 
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(BASE + path, data=data, method=method,
                                  headers={"Content-Type": "application/json"} if data else {})
+    global _server_seen
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             payload = r.read()
     except urllib.error.HTTPError as e:
-        detail = e.read().decode("utf-8", "replace")
-        try:
-            detail = json.loads(detail).get("detail", detail)
-        except ValueError:
-            pass
-        raise ActionError(f"{e.code}: {detail}") from None
+        _server_seen = True
+        raise _refused(e.code, e.read().decode("utf-8", "replace")) from None
+    except urllib.error.URLError as e:
+        if not isinstance(e.reason, TimeoutError):
+            _server_seen = False
+        raise
+    _server_seen = True
     return payload if raw else json.loads(payload or b"null")
 
 
-def _listening() -> bool:
-    """Whether the port takes a connection within half a second. Only making the connection is
+def _refused(code: int, text: str) -> ActionError:
+    """The ActionError for the server's answer `text` with status `code`. A 422 (a request that
+    didn't fit the server's form) lists each problem with the value that was sent; the log's copy of
+    the error keeps where each problem is and what it is, without the value."""
+    detail = text
+    try:
+        detail = json.loads(detail).get("detail", detail)
+    except ValueError:
+        pass
+    err = ActionError(f"{code}: {detail}")
+    if isinstance(detail, list):
+        err.logged = f"{code}: {serverlog.without_input(detail)}"
+    return err
+
+
+def _listening(timeout: float = 0.5) -> bool:
+    """Whether the port takes a connection within `timeout` seconds. Only making the connection is
     timed here: a running server takes one at once however busy it is (the system accepts it for
     the server), while Windows takes 2 s to report a refused local connection."""
+    global _server_seen
     try:
-        socket.create_connection(("127.0.0.1", PORT), timeout=0.5).close()
-        return True
+        socket.create_connection(("127.0.0.1", PORT), timeout=timeout).close()
+        _server_seen = True
     except OSError:
-        return False
+        _server_seen = False
+    return _server_seen
 
 
 def _up() -> bool:
@@ -531,6 +558,61 @@ def _shown(merged: dict, drop_empty: bool = False) -> dict:
 
 def _fmt_time(s: float) -> str:
     return f"{int(s // 3600):02d}:{int(s % 3600 // 60):02d}:{s % 60:05.2f}"
+
+
+# --- the log of the commands that came in -------------------------------------------------
+
+LEFT_OUT = {"text"}        # arguments the log never gets: transcript text (edit_lines; the Benchmark's words)
+
+
+def call(fn: Callable, kwargs: dict, client: str = "script"):
+    """Run action `fn` with `kwargs`, then add it to the server log as a request from `client` (cli.py
+    says "cli", mcp_server.py "mcp"): the action, the arguments
+    given (those that differ from the defaults, transcript text left out), its result (ok, refused,
+    error, interrupted; an error's message without the data it was given), how long it took and the
+    run it started or named. The log never starts the server, never fails the action and adds at most
+    LOG_TIMEOUT_S to it: when the action found the server down, the entry is left out at once.
+    get_log is never logged (reading the log doesn't write to it); status, get_progress and get_batch
+    are logged as debug, since a caller that waits asks them over and over."""
+    global _server_seen
+    _server_seen = None
+    began = time.monotonic()
+    outcome, error, result = "ok", None, None
+    try:
+        result = fn(**kwargs)
+        return result
+    except ActionError as e:
+        outcome, error = "refused", e.logged or str(e)
+        raise
+    except KeyboardInterrupt:
+        outcome = "interrupted"
+        raise
+    except Exception as e:
+        outcome, error = "error", f"{type(e).__name__}: {serverlog.error_text(e)}"
+        raise
+    finally:
+        if fn is not get_log:
+            _log_call(fn, kwargs, client, outcome, error, time.monotonic() - began, result)
+
+
+def _log_call(fn: Callable, kwargs: dict, client: str, outcome: str, error: Optional[str], seconds: float,
+              result) -> None:
+    params = inspect.signature(fn).parameters
+    args = {k: "(left out)" if k in LEFT_OUT else v for k, v in kwargs.items()
+            if k in params and v != params[k].default}
+    job = result.get("job_id") or result.get("batch_id") if isinstance(result, dict) else None
+    for k in ("run_id", "job_id", "batch_id"):
+        job = job or kwargs.get(k)
+    body = {"client": client, "action": fn.__name__, "args": args, "outcome": outcome, "error": error,
+            "seconds": round(seconds, 2), "job": job if isinstance(job, str) else None,
+            "debug": fn in (status, get_progress, get_batch)}
+    try:
+        # a server found down is not asked again (on Windows a refused connection takes 2 s to report)
+        if _server_seen is not False and (_server_seen or _listening(LOG_TIMEOUT_S)):
+            # A server that takes the request writes the entry, even if its answer comes too late
+            _request("POST", "/api/log/client", json.loads(json.dumps(body, default=str)), timeout=LOG_TIMEOUT_S)
+    except (Exception, KeyboardInterrupt):  # the log is never why a command fails, or waits after Ctrl+C
+        pass
 
 
 # --- the actions ---------------------------------------------------------------------------
@@ -1576,6 +1658,34 @@ def release_gpu() -> dict:
     return _request("POST", "/api/gpu/release", timeout=60)
 
 
+def get_log(level: Optional[str] = None, search: Optional[str] = None, job: Optional[str] = None,
+            since: Optional[str] = None, limit: int = 200) -> dict:
+    """Read the server log: what the server did, for working out why a run failed, stalled or was
+    slow. Errors with their full traceback, each run's steps and timings (audio extraction, each
+    track's transcription and word timing, the merge, model loads, busy-card warnings, saved results
+    reused) and the commands that came in from the CLI and MCP. Never transcript text: no words,
+    lines or speaker text from a transcript (file paths are in it). Reads the log files directly, so
+    it works while the server isn't running, after a crash too, and never starts it. The files keep
+    the last 7 days, or 50 MB in all, whichever is less.
+
+    level: the lowest level to include: debug, info, warning or error (default: all).
+    search: only entries with this text in their message, source, traceback, run id or details (any case).
+    job: only the entries of this run (a job id or a batch id, or the start of one).
+    since: only entries from this time on (ISO 8601 such as 2026-12-14 or 2026-12-14T09:30, local time).
+    limit: the most entries to return, the newest (up to 5000).
+
+    Returns folder (where the log files are), files (each file's name and size in bytes), entries
+    (oldest first; each has id, time, level, source, job, message, and traceback and details when
+    it has them) and more (true when older entries also match)."""
+    folder = serverlog.log_dir()
+    try:
+        out = serverlog.read(level=level, search=search, job=job, since=since, limit=limit, folder=folder)
+    except ValueError as e:
+        raise ActionError(str(e)) from None
+    out["files"] = [{"name": f.name, "bytes": f.stat().st_size} for f in serverlog.files(folder)]
+    return out
+
+
 def shutdown() -> dict:
     """Stop the WhisperMerger server (unloads the models from the GPU). Running jobs are lost and
     model downloads stop (status says busy while either is in progress).
@@ -1587,7 +1697,7 @@ def shutdown() -> dict:
 
 
 # The one list. Destructive ones are marked for MCP clients.
-ACTIONS = [add_files, transcribe, get_progress, answer, cancel, pause, resume, get_transcript, edit_lines,
+ACTIONS = [get_log, add_files, transcribe, get_progress, answer, cancel, pause, resume, get_transcript, edit_lines,
            export, run_batch, get_batch, retry_batch, list_models, download_model, cancel_download,
            remove_model, use_model, run_benchmark, get_benchmark, list_benchmarks, remove_benchmark,
            set_benchmark_recording, get_benchmark_recording, clear_benchmark_recording, set_my_languages,

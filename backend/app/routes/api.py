@@ -21,10 +21,10 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
-from .. import NO_WINDOW, benchmark, fillers, leftovers, modelstore
+from .. import NO_WINDOW, benchmark, fillers, leftovers, modelstore, serverlog
 from ..batch import STOPPING, ProjectInput, Status, _RunSpec, canceling, run_batch, source_counts, stopping
 from ..diarize import detect_speech, transcribe_regions
 from ..export import (ExportOptions, excerpt, export_times, preview_stretch, to_csv, to_json, to_srt, to_txt,
@@ -58,6 +58,7 @@ def shutdown(request: Request) -> dict:
     An audio extraction still running is ended first, with what it had written: its ffmpeg would
     otherwise run on after the server, to the end of the file."""
     request.app.state.stopping = True
+    serverlog.log("server", "shutting down: asked to stop")
     def _die() -> None:
         time.sleep(0.3)
         stop_extractions()
@@ -137,8 +138,9 @@ def release_after_run(state, run) -> None:
     loaded = release_models()
     if loaded and any(loaded.values()):
         run.gpu_released_at_end = True
-        print(f"[gpu] the run ended with the card busy: unloaded the "
-              f"{' and '.join(k.replace('_', '-') for k, on in loaded.items() if on)} model(s)", flush=True)
+        serverlog.log("gpu", f"the run ended with the card busy: unloaded the "
+                             f"{' and '.join(k.replace('_', '-') for k, on in loaded.items() if on)} model(s)",
+                      console="out")
 
 
 @router.post("/gpu/release")
@@ -767,7 +769,8 @@ def diarize(request: Request, body: DiarizeRequest) -> JobCreated:
             raise
 
     state = request.app.state
-    state.jobs.run(job, work, on_pause=unload_models, on_end=partial(release_after_run, state))
+    state.jobs.run(job, work, on_pause=unload_models, on_end=partial(release_after_run, state),
+                   what=f"Label Track run on {wav}: {len(speaker_regions)} speaker(s)")
     return JobCreated(job_id=job.id)
 
 
@@ -830,7 +833,10 @@ def transcribe(request: Request, body: TranscribeRequest) -> JobCreated:
             raise
 
     state = request.app.state
-    state.jobs.run(job, work, on_pause=unload_models, on_end=partial(release_after_run, state))
+    tracks = sum(1 for p in prepared for t in p.input.tracks if t.selected)
+    state.jobs.run(job, work, on_pause=unload_models, on_end=partial(release_after_run, state),
+                   what=f"transcription of {len(prepared)} file(s), {tracks} track(s) "
+                        f"({', '.join(str(p.path) for p in prepared)})")
     return JobCreated(job_id=job.id)
 
 
@@ -1119,7 +1125,9 @@ def start_batch(request: Request, body: BatchRequest) -> BatchCreated:
         output_mode=body.output_mode, output_folder=body.output_folder, options=options))
     request.app.state.batches.run(batch, lambda: run_batch(
         batch, projects, transcribe_fn,
-        output_mode=body.output_mode, output_folder=body.output_folder, options=options))
+        output_mode=body.output_mode, output_folder=body.output_folder, options=options),
+        what=f"batch of {len(projects)} project(s): "
+             + "; ".join(f"{p.name!r}: {', '.join(str(s.path) for s in p.prepared)}" for p in projects))
     return BatchCreated(batch_id=batch.id)
 
 
@@ -1640,9 +1648,10 @@ def start_benchmark(request: Request, body: BenchmarkIn | None = None) -> JobCre
                 try:
                     benchmark.keep(_bench_answer(job, run, status, error, sort=False))
                 except OSError as exc:
-                    print(f"[benchmark] couldn't keep run {job.id} in the history: {exc}", flush=True)
+                    serverlog.log("benchmark", f"couldn't keep run {job.id} in the history: {serverlog.error_text(exc)}", "warning",
+                                  exc=exc, console="out")
 
-    state.jobs.run(job, work, on_pause=unload_models)
+    state.jobs.run(job, work, on_pause=unload_models, what="Benchmark")
     return JobCreated(job_id=job.id)
 
 
@@ -1706,3 +1715,56 @@ def best_first(results: list[dict]) -> list[dict]:
     a run still filling its own keeps going undisturbed."""
     tests = list(dict.fromkeys(r["test"] for r in results))
     return sorted(results, key=lambda r: (tests.index(r["test"]), *benchmark.rank(r)))
+
+
+# --- the server log (#41) --------------------------------------------------------------
+
+class ClientCall(BaseModel):
+    """A command from the CLI or a tool call from the MCP server, sent by actions.call once it has
+    ended. `args` never holds transcript text (actions.LEFT_OUT)."""
+    client: str                       # "cli", "mcp" or "script"
+    action: str
+    args: dict = {}
+    outcome: str                      # "ok", "refused", "error" or "interrupted"
+    error: str | None = None
+    seconds: float = 0.0
+    job: str | None = None
+    debug: bool = False               # a poll (status, get_progress, get_batch)
+
+
+@router.post("/log/client")
+def log_client(body: ClientCall) -> dict:
+    level = ("debug" if body.debug and body.outcome == "ok" else "error" if body.outcome == "error"
+             else "warning" if body.outcome == "refused" else "info")
+    message = f"{body.action}: {body.outcome} in {body.seconds:.2f} s" + (f": {body.error}" if body.error else "")
+    serverlog.log(body.client, message, level, job=body.job,
+                  details={"action": body.action, "args": body.args, "outcome": body.outcome, "seconds": body.seconds})
+    return {"logged": True}
+
+
+@router.get("/log")
+def read_log(level: str | None = None, search: str | None = None, job: str | None = None,
+             since: str | None = None, limit: int = 200, before: str | None = None,
+             after: str | None = None) -> dict:
+    """Entries of the server log that pass every filter, oldest first (serverlog.read): the newest
+    `limit`, older ones with `before` (an entry's id), or with `after` the ones written since that
+    entry (what the Log view asks for while it follows the log)."""
+    try:
+        return serverlog.read(level=level, search=search, job=job, since=since, limit=limit,
+                              before=before, after=after)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+
+@router.get("/log/runs")
+def log_runs() -> list[dict]:
+    """The latest runs in the log, newest first: job (its id), time and message (what started)."""
+    return serverlog.runs()
+
+
+@router.get("/log/download")
+def download_log() -> StreamingResponse:
+    """Every log file, oldest entry first, as one text file (the Log view's Download all)."""
+    name = f"whispermerger-log-{time.strftime('%Y-%m-%d_%H-%M')}.txt"
+    return StreamingResponse(serverlog.all_as_text(), media_type="text/plain; charset=utf-8",
+                             headers={"Content-Disposition": f'attachment; filename="{name}"'})

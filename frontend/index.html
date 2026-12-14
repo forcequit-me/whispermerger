@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>WhisperMerger</title>
   <link rel="icon" type="image/svg+xml" href="favicon.svg" />
-  <link rel="stylesheet" href="styles.css?v=60" />
+  <link rel="stylesheet" href="styles.css?v=61" />
 </head>
 <body>
   <header>
@@ -29,6 +29,7 @@
       <button class="tab-btn" data-tab="label">Label Track</button>
       <button class="tab-btn" data-tab="edit">Edit Transcript</button>
       <button class="tab-btn" data-tab="models">Models</button>
+      <button class="tab-btn" data-tab="log" title="Server log: what the server did, for working out why a run failed, stalled or was slow">Log</button>
     </nav>
     <button id="clear-cache-btn" class="ghost icon-btn danger"
             title="Delete cached transcriptions so the next run transcribes cold (for benchmarking)">
@@ -146,6 +147,7 @@
           <button id="pause-batch" class="ghost" style="display:none">Pause</button>
           <button id="cancel-batch" class="ghost" style="display:none">Cancel batch</button>
           <button id="retry-batch" class="ghost" style="display:none">Retry failed</button>
+          <button id="batch-log" class="ghost" hidden title="Open the server log, showing this batch's entries">Log of this batch</button>
           <span id="batch-run-err" class="err"></span>
         </div>
         <div class="gpu-note" id="batch-gpu" hidden></div>
@@ -253,6 +255,7 @@
           </div>
           <div class="progress-msg" id="progress-msg"></div>
           <div class="gpu-note" id="progress-gpu" hidden></div>
+          <button id="job-log" class="ghost run-log" hidden title="Open the server log, showing this run's entries">Log of this run</button>
         </div>
       </div>
 
@@ -531,9 +534,40 @@
       </div>
       </div>
     </section>
+
+    <!-- ============ Server log (#41) ============ -->
+    <section id="tab-log" class="tab">
+      <div class="panel">
+        <h2>Server log</h2>
+        <p class="muted log-note">What the server did: errors with their full traceback, each run's steps and timings, and the
+          commands that came in from the command line and MCP. It never holds transcript text (no words, lines or
+          speaker text from a transcript); file paths are in it. The last 7 days are kept, or 50 MB in all, whichever is less.
+          <span class="log-folder">Files: <span id="log-folder"></span></span></p>
+        <div class="row log-controls">
+          <label class="field"><span>Level</span>
+            <select id="log-level">
+              <option value="debug">Debug and up</option>
+              <option value="info" selected>Info and up</option>
+              <option value="warning">Warnings and errors</option>
+              <option value="error">Errors only</option>
+            </select></label>
+          <label class="field log-search"><span>Search</span>
+            <input id="log-search" type="search" placeholder="Text in a message, traceback, source, run id or details" spellcheck="false"></label>
+          <label class="field log-run"><span>Run</span>
+            <select id="log-run"><option value="">All runs</option></select></label>
+          <button id="log-pause" class="ghost" aria-pressed="false" title="Stop adding new entries while you read">Pause</button>
+          <button id="log-copy" class="ghost" title="Copy the entries shown, as text">Copy</button>
+          <button id="log-download" class="ghost" title="Save the entries shown as a text file">Download shown</button>
+          <button id="log-download-all" class="ghost" title="Save every log file as one text file">Download all</button>
+        </div>
+        <div class="log-state"><span id="log-status" class="muted"></span><span id="log-err" class="err"></span></div>
+        <button id="log-older" class="ghost log-older" hidden>Show older entries</button>
+        <div id="log-list" class="log-list" role="log" aria-live="off"></div>
+      </div>
+    </section>
   </main>
 
-  <script src="app.js?v=113"></script>
+  <script src="app.js?v=115"></script>
   <script type="module" src="labeltrack.js?v=32"></script>
 </body>
 </html>

@@ -8,7 +8,6 @@ from __future__ import annotations
 import contextlib
 import os
 import shutil
-import sys
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -17,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .batch import BatchRegistry
 from .cache import Cache
-from . import extract, leftovers, modelstore
+from . import extract, leftovers, modelstore, serverlog
 from .jobs import JobRegistry
 from .routes.api import router as api_router
 
@@ -38,7 +37,7 @@ def upload_dir() -> Path:
     else:
         folder, problem = leftovers.working_dir_in_use()
         if problem:
-            print(f"[startup] {problem}", file=sys.stderr, flush=True)
+            serverlog.log("startup", problem, "warning", console="err")
         path = folder / leftovers.UPLOADS
     path.mkdir(parents=True, exist_ok=True)
     return path
@@ -74,6 +73,7 @@ def create_app() -> FastAPI:
         allow_origins=["*"], allow_methods=["*"], allow_headers=["*"],
     )
 
+    serverlog.start()                 # the log files first, so what follows is in them
     uploads = upload_dir()
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     _clear_working_dir(uploads)   # drop last session's temp audio; keep the cache

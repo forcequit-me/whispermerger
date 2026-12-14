@@ -1,0 +1,433 @@
+"""The server log (#41): what the server did, in files on disk, so it can still be read after a crash
+or a restart. The Log view in the page, GET /api/log and the get_log action read it.
+
+One JSON object per line, in files named by the time they were started, in UTC (server-<date>_<time>Z.jsonl,
+in backend/tmp/logs; WM_LOG_DIR moves them, for tests). Each server start begins a new file, and so
+does a file that reached FILE_BYTES. When the server starts, and each time a full file makes way for
+a new one, files older than KEEP_DAYS go, then the oldest until all of them hold at most KEEP_BYTES.
+
+An entry: "time" (ISO 8601, local time with its offset), "level" (debug, info, warning, error),
+"source" (which part of the server wrote it: run, extract, gpu, merge, cli, mcp, http...), "job"
+(the id of the run it belongs to, or null), "message", and when there is one "traceback" (an error's
+full traceback) and "details" (an object, e.g. a command's arguments).
+
+NEVER transcript text: no words, lines or speaker text from a transcript. File paths are fine. An
+error's message goes in as error_text makes it, never with the data it was given. Every
+entry also goes to the console as before ("[source] message"), which ensure_server keeps in
+backend/tmp/server.log; files are only written once start() has run (the server does that), so a
+script that imports the app's modules only prints.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import contextvars
+import json
+import logging
+import os
+import re
+import sys
+import threading
+import time
+import traceback
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Iterator, Optional
+
+LEVELS = ("debug", "info", "warning", "error")
+KEEP_DAYS = 7
+KEEP_BYTES = 50_000_000
+FILE_BYTES = 10_000_000
+MAX_ENTRIES = 5000                      # the most one read returns
+
+_run: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar("wm_run", default=None)
+_lock = threading.Lock()
+_dir: Optional[Path] = None             # set by start(); None: console only
+_file: Optional[Path] = None            # the file entries are added to (opened for each, so it is never held open)
+_file_size = 0
+
+
+def log_dir() -> Path:
+    """Where the log files are: WM_LOG_DIR (tests), else backend/tmp/logs."""
+    if os.environ.get("WM_LOG_DIR"):
+        return Path(os.environ["WM_LOG_DIR"])
+    return Path(__file__).resolve().parents[1] / "tmp" / "logs"
+
+
+def files(folder: Optional[Path] = None) -> list[Path]:
+    """The log files, oldest first (their names sort by the time they were started)."""
+    folder = folder or _dir or log_dir()
+    return sorted(folder.glob("server-*.jsonl")) if folder.is_dir() else []
+
+
+# --- writing ---------------------------------------------------------------------------
+
+@contextlib.contextmanager
+def run(job_id: Optional[str]):
+    """Entries written inside (on this thread, or one started with its context) belong to run `job_id`."""
+    token = _run.set(job_id)
+    try:
+        yield
+    finally:
+        _run.reset(token)
+
+
+def current_run() -> Optional[str]:
+    return _run.get()
+
+
+# --- error messages without the data they were given --------------------------------------
+
+# a quoted value: its quote not part of a word (the "'" in "couldn't" opens none)
+_QUOTED = re.compile(r"""(?<!\w)(?:'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*")(?!\w)""")
+_PATH = re.compile(r"""^.(?:[A-Za-z]:[\\/]|[\\/])""")
+
+
+def without_input(errors: list) -> str:
+    """Validation errors (FastAPI's 422 detail, pydantic's errors()) as "where: what" for each one,
+    never the value they were given: their "input" holds the posted data, a transcript's words too."""
+    out = []
+    for e in errors:
+        if isinstance(e, dict):
+            where = ".".join(str(x) for x in e.get("loc") or () if x != "body")
+            out.append(f"{where}: {e.get('msg')}" if where else str(e.get("msg")))
+        else:
+            out.append("(an error)")
+    return "; ".join(out)
+
+
+def error_text(exc: BaseException) -> str:
+    """An error's message as the log keeps it, without the data the failing code was given: a
+    validation error keeps where each problem is and what it is (without_input); an OSError keeps
+    its own message (a file path is fine); any other message has its quoted values replaced by '…',
+    file paths and operators such as '<' excepted (a message such as "could not convert string to
+    float: '...'" quotes what it was given)."""
+    errors = getattr(exc, "errors", None)
+    if callable(errors) and type(exc).__name__ in ("ValidationError", "RequestValidationError"):
+        try:
+            return f"{len(exc.errors())} validation error(s): {without_input(exc.errors())}"
+        except Exception:
+            pass
+    if isinstance(exc, OSError):
+        return str(exc)
+    return _QUOTED.sub(lambda m: m[0] if _PATH.match(m[0]) or not re.search(r"\w", m[0]) else "'…'", str(exc))
+
+
+def _traceback(exc: BaseException) -> str:
+    """The traceback Python would print for `exc` (its causes first), each error's own line made by
+    error_text."""
+    chain: list[BaseException] = []
+    while exc is not None and all(exc is not c for c in chain):
+        chain.append(exc)
+        exc = exc.__cause__ if exc.__cause__ is not None else None if exc.__suppress_context__ else exc.__context__
+    out = []
+    for e in reversed(chain):
+        if out:                                   # how it follows the one above
+            out.append("\nThe above exception was the direct cause of the following exception:\n\n"
+                       if e.__cause__ is not None else
+                       "\nDuring handling of the above exception, another exception occurred:\n\n")
+        if e.__traceback__ is not None:
+            out.append("Traceback (most recent call last):\n" + "".join(traceback.format_tb(e.__traceback__)))
+        kind = type(e)
+        name = kind.__qualname__ if kind.__module__ in ("builtins", "__main__") else f"{kind.__module__}.{kind.__qualname__}"
+        text = error_text(e)
+        out.append(f"{name}: {text}\n" if text else f"{name}\n")
+    return "".join(out).rstrip()
+
+
+def log(source: str, message: str, level: str = "info", *, job: Optional[str] = None,
+        exc: "BaseException | bool | None" = None, details: Optional[dict] = None,
+        console: Optional[str] = None) -> None:
+    """Add an entry. `job` None: the run this code runs for, if any (run()). `exc`: an error whose
+    traceback goes with it (True: the one being handled). `console` "out" or "err": also print it
+    there as "[source] message" (the server console had these lines before the log files), with the
+    traceback on stderr."""
+    if exc is True:
+        exc = sys.exc_info()[1]
+    tb = _traceback(exc) if isinstance(exc, BaseException) else None
+    entry = {"time": datetime.now().astimezone().isoformat(timespec="milliseconds"), "level": level,
+             "source": source, "job": job or _run.get(), "message": message}
+    if tb:
+        entry["traceback"] = tb
+    if details:
+        entry["details"] = details
+    if console:
+        try:
+            print(f"[{source}] {message}", file=sys.stderr if console == "err" else sys.stdout, flush=True)
+            if tb:
+                print(tb, file=sys.stderr, flush=True)
+        except (OSError, ValueError, AttributeError):       # no console (pythonw), or it was closed
+            pass
+    _write(entry)
+
+
+def _write(entry: dict) -> None:
+    global _file, _file_size
+    if _dir is None:
+        return
+    line = (json.dumps(entry, ensure_ascii=False) + "\n").encode("utf-8")
+    removed = []
+    with _lock:
+        try:
+            if _file is None or _file_size + len(line) > FILE_BYTES:
+                if _file is not None:     # one full: the old ones go now too, not only at the next start
+                    removed = cleanup(_dir)
+                _dir.mkdir(parents=True, exist_ok=True)
+                # UTC, so the names sort in the order the files were started even across a clock change
+                stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d_%H-%M-%S-%f")[:-3]
+                _file, _file_size = _dir / f"server-{stamp}Z.jsonl", 0
+            with open(_file, "ab") as f:  # on disk at once: the log is for when the server dies
+                f.write(line)
+            _file_size += len(line)
+        except OSError:                   # a full or missing drive never stops the server
+            pass
+    if removed:
+        log("log", f"removed {len(removed)} old log file(s), to keep {KEEP_DAYS} days or {KEEP_BYTES // 1_000_000} MB")
+
+
+def cleanup(folder: Path, now: Optional[float] = None) -> list[str]:
+    """Remove log files older than KEEP_DAYS, then the oldest until the rest hold at most KEEP_BYTES.
+    Returns the names removed."""
+    now = now or time.time()
+    gone, kept = [], []
+    for f in files(folder):
+        try:
+            st = f.stat()
+        except OSError:
+            continue
+        if now - st.st_mtime > KEEP_DAYS * 86400:
+            gone.append(f)
+        else:
+            kept.append((f, st.st_size))
+    total = sum(size for _, size in kept)
+    while kept and total > KEEP_BYTES:
+        f, size = kept.pop(0)
+        gone.append(f)
+        total -= size
+    removed = []
+    for f in gone:
+        try:
+            f.unlink()
+            removed.append(f.name)
+        except OSError:
+            pass
+    return removed
+
+
+class _Handler(logging.Handler):
+    """Python logging records (uvicorn's: its start, its errors with their traceback) as entries."""
+
+    def emit(self, record):
+        try:
+            level = ("debug" if record.levelno < logging.INFO else "info" if record.levelno < logging.WARNING
+                     else "warning" if record.levelno < logging.ERROR else "error")
+            exc = record.exc_info[1] if record.exc_info else None
+            log("http", record.getMessage(), level, exc=exc)
+        except Exception:
+            pass
+
+
+_handler = None
+
+
+def start(folder: Optional[Path] = None) -> None:
+    """Write entries to files in `folder` (log_dir() by default) from now on, after removing old
+    files (cleanup). Also takes uvicorn's log and errors no code catches (a thread that failed)."""
+    global _dir, _file, _handler
+    folder = folder or log_dir()
+    with _lock:
+        _file, _dir = None, folder
+    removed = cleanup(folder)
+    if _handler is None:
+        _handler = _Handler()
+        logging.getLogger("uvicorn").addHandler(_handler)   # uvicorn.access stays out: every poll would be in it
+        before = threading.excepthook
+
+        def thread_failed(args):
+            log("server", f"a thread stopped on an error: {args.exc_type.__name__}: {args.exc_value}",
+                "error", exc=args.exc_value)
+            before(args)
+        threading.excepthook = thread_failed
+    log("startup", f"server log in {folder}" + (f"; removed {len(removed)} old log file(s)" if removed else ""))
+
+
+def stop() -> None:
+    """Stop writing files (tests): entries go to the console only."""
+    global _dir, _file
+    with _lock:
+        _file, _dir = None, None
+
+
+# --- reading ---------------------------------------------------------------------------
+
+def _since(text: str) -> float:
+    """An ISO 8601 time (a date alone, or a date and time; local time when no offset is given) as a timestamp."""
+    try:
+        when = datetime.fromisoformat(text.strip().replace("Z", "+00:00"))
+    except ValueError:
+        raise ValueError(f"since {text!r} isn't a time such as 2026-12-14 or 2026-12-14T09:30") from None
+    return (when if when.tzinfo else when.astimezone()).timestamp()
+
+
+def _match(e: dict, rank: int, search: Optional[str], job: Optional[str], since: Optional[float]) -> bool:
+    lv = e.get("level")
+    if (LEVELS.index(lv) if lv in LEVELS else 1) < rank:
+        return False
+    if job and not (e.get("job") or "").startswith(job):
+        return False
+    if since is not None and datetime.fromisoformat(e["time"]).timestamp() < since:
+        return False
+    if search:
+        hay = " ".join(str(e.get(k) or "") for k in ("source", "message", "traceback", "job"))
+        if e.get("details"):
+            hay += " " + json.dumps(e["details"], ensure_ascii=False)
+        if search not in hay.lower():
+            return False
+    return True
+
+
+def _lines(path: Path, start: int = 0) -> Iterator[tuple[int, bytes]]:
+    """(offset, line) for each whole line of the file from byte `start` (a line still being written,
+    with no end yet, is left for the next read)."""
+    try:
+        with open(path, "rb") as f:
+            f.seek(start)
+            data = f.read()
+    except OSError:                       # removed meanwhile (the oldest go when a new file starts)
+        return
+    pos = 0
+    while True:
+        end = data.find(b"\n", pos)
+        if end < 0:
+            return
+        yield start + pos, data[pos:end]
+        pos = end + 1
+
+
+def _parse_id(cursor: str) -> tuple[str, int]:
+    name, _, off = cursor.rpartition(":")
+    if not name or not off.isdigit():
+        raise ValueError(f"{cursor!r} isn't an entry id (a file name, a colon and a number)")
+    return name, int(off)
+
+
+def read(*, level: Optional[str] = None, search: Optional[str] = None, job: Optional[str] = None,
+         since: Optional[str] = None, limit: int = 200, before: Optional[str] = None,
+         after: Optional[str] = None, folder: Optional[Path] = None) -> dict:
+    """Entries that pass every filter given, oldest first: the newest `limit` of them (before the
+    entry with id `before`, when given), or with `after` the first `limit` after that entry (what
+    a live view asks for). `level`: that level and above. `search`: text in the message, source,
+    traceback, job or details, any case. `job`: the run's id (or its start). `since`: an ISO time.
+    Answer: {"entries": [...], "more": whether more entries pass the filters beyond these (older
+    ones, or with `after` newer ones), "folder": where the files are, "scanned_to": the id of the
+    newest entry looked at, matching or not (null with `before`, or when none was looked at)}. Each entry
+    has an "id" (its file and place in it) for `before` and `after`; a live view asks for
+    after=scanned_to, so it never reads again what it already looked at, even when its filters
+    matched nothing for a long time."""
+    if level is not None and level not in LEVELS:
+        raise ValueError(f"level {level!r} isn't one of {', '.join(LEVELS)}")
+    rank = LEVELS.index(level) if level else 0
+    limit = max(1, min(int(limit), MAX_ENTRIES))
+    needle = search.lower() if search else None
+    raw = needle.encode("utf-8") if needle and not any(c in needle for c in '"\\') and needle.isascii() else None
+    since_ts = _since(since) if since else None
+    folder = folder or _dir or log_dir()
+    all_files = files(folder)
+    out, more = [], False
+    scanned = after
+
+    def take(name: str, off: int, line: bytes) -> bool:
+        """Add the entry if it passes; True once `limit` are taken and one more passed (more = True)."""
+        nonlocal more
+        if raw is not None and raw not in line.lower():       # cheap test before reading the JSON
+            return False
+        if job and job.encode() not in line:
+            return False
+        try:
+            e = json.loads(line)
+        except ValueError:
+            return False
+        if not isinstance(e, dict) or not _match(e, rank, needle, job, since_ts):
+            return False
+        if len(out) >= limit:
+            more = True
+            return True
+        out.append({"id": f"{name}:{off}", **e})
+        return False
+
+    def answer() -> dict:
+        return {"entries": out, "more": more, "folder": str(folder), "scanned_to": scanned}
+
+    if after:
+        name, off = _parse_id(after)
+        for f in all_files:
+            if f.name < name:
+                continue
+            start = off if f.name == name else 0
+            for o, line in _lines(f, start):
+                if f.name == name and o <= off:
+                    continue
+                if take(f.name, o, line):     # one past the limit: the next read starts after the last taken
+                    scanned = out[-1]["id"]
+                    return answer()
+                scanned = f"{f.name}:{o}"
+        return answer()
+
+    stop_name, stop_off = _parse_id(before) if before else (None, None)
+    for f in reversed(all_files):
+        if stop_name and f.name > stop_name:
+            continue
+        if since_ts is not None:
+            try:
+                if f.stat().st_mtime < since_ts:          # its last entry is older than `since`
+                    break
+            except OSError:
+                continue
+        rows = list(_lines(f))
+        if not before and scanned is None and rows:   # where a live view goes on from: the newest entry now
+            scanned = f"{f.name}:{rows[-1][0]}"
+        for o, line in reversed(rows):
+            if stop_name and f.name == stop_name and o >= stop_off:
+                continue
+            if take(f.name, o, line):
+                break
+        if more:
+            break
+    out.reverse()
+    return answer()
+
+
+def runs(limit: int = 100, folder: Optional[Path] = None) -> list[dict]:
+    """The latest runs that started, newest first: {"job", "time", "message"} of each start entry."""
+    out, seen = [], set()
+    for e in reversed(read(search=" started", limit=MAX_ENTRIES, folder=folder)["entries"]):
+        if e["source"] == "run" and e.get("job") and e["message"].endswith(" started") and e["job"] not in seen:
+            seen.add(e["job"])
+            out.append({"job": e["job"], "time": e["time"], "message": e["message"]})
+    return out[:limit]
+
+
+def as_text(e: dict) -> str:
+    """An entry as a line of text (Copy, Download): time, level, [source], the run, message; its
+    traceback below it."""
+    t = e.get("time", "").replace("T", " ")[:23]
+    job = f" job {e['job']}" if e.get("job") else ""
+    text = f"{t}  {e.get('level', '').upper():<7} [{e.get('source', '')}]{job}  {e.get('message', '')}"
+    if e.get("details"):
+        text += "  " + json.dumps(e["details"], ensure_ascii=False)
+    if e.get("traceback"):
+        text += "\n" + "\n".join("    " + ln for ln in e["traceback"].splitlines())
+    return text
+
+
+def all_as_text(folder: Optional[Path] = None) -> Iterator[str]:
+    """Every entry of every file, oldest first, as text lines (the full download)."""
+    for f in files(folder):
+        try:
+            for _, line in _lines(f):
+                try:
+                    yield as_text(json.loads(line)) + "\n"
+                except ValueError:
+                    continue
+        except OSError:
+            continue

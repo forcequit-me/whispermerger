@@ -15,6 +15,7 @@ import importlib.util
 import os
 import subprocess
 import threading
+import time
 import weakref
 from contextlib import contextmanager
 from functools import lru_cache
@@ -22,7 +23,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from .cache import Cache, cache_key, file_sha256
-from . import NO_WINDOW, modelstore
+from . import NO_WINDOW, modelstore, serverlog
 from .modelstore import EXTRA_ALIGN_MODELS   # extra word-timing models (e.g. Swedish)
 from .punctmerge import merge_punctuation
 
@@ -180,8 +181,8 @@ def card_moved(name: str, fit_free: Optional[float], fit_others: Optional[float]
     squeezed = bool(now) and busy_card_warning(free, now, fit, others_gb=others) is not None
     if now >= was - slack and squeezed == bool(warning):
         return False
-    print(f"[gpu] {name}: loading again at this run's start, other programs now hold {others:.1f} GB "
-          f"({fit_others:.1f} GB when its batch size {batch} was fitted)", flush=True)
+    serverlog.log("gpu", f"{name}: loading again at this run's start, other programs now hold {others:.1f} GB "
+                         f"({fit_others:.1f} GB when its batch size {batch} was fitted)", console="out")
     return True
 
 
@@ -409,6 +410,7 @@ def _build_model(model_name: str, compute_type: str, device: str):
     # Face which revision is current (0.15 to 0.95 s online, per model, 2026-12-05) and would fetch a
     # newer one by itself. A model not downloaded yet downloads as before.
     local = modelstore.is_installed(modelstore.whisper_entry(model_name))
+    began = time.perf_counter()
     try:
         pipe = whisperx.load_model(key[0], device, compute_type=compute_type, model=kept,
                                    local_files_only=local)
@@ -432,10 +434,12 @@ def _build_model(model_name: str, compute_type: str, device: str):
     # fit_batch keeps room for word timing; _load_whisper takes plain_batch for a run without it.
     pipe.fit_batch = pipe.words_batch = _fit_batch(BATCH_SIZE)
     pipe.plain_batch = max(pipe.words_batch, _fit_batch(BATCH_SIZE, word_timing=False))
-    print(f"[gpu] loaded {model_name}", flush=True)   # one line per load, so a run's loads can be counted
+    # one line per load, so a run's loads can be counted
+    serverlog.log("gpu", f"loaded {model_name} in {time.perf_counter() - began:.1f} s (batch size {pipe.fit_batch})",
+                  console="out")
     if pipe.fit_batch < BATCH_SIZE:
-        print(f"[gpu] {model_name}: batch size {pipe.fit_batch} (not {BATCH_SIZE}) to fit the free GPU "
-              "memory; close other GPU apps for full speed", flush=True)
+        serverlog.log("gpu", f"{model_name}: batch size {pipe.fit_batch} (not {BATCH_SIZE}) to fit the free GPU "
+                             "memory; close other GPU apps for full speed", "warning", console="out")
     return pipe
 
 
@@ -459,15 +463,16 @@ def _load_whisper(model_name: str, compute_type: str, device: str, word_timing: 
         _mark_used(pipe)
         if not word_timing and pipe.plain_batch != pipe.fit_batch:
             pipe.fit_batch = pipe.plain_batch
-            print(f"[gpu] {model_name}: batch size {pipe.fit_batch} without word timing (no room kept for "
-                  "a word-timing model)", flush=True)
+            serverlog.log("gpu", f"{model_name}: batch size {pipe.fit_batch} without word timing (no room kept for "
+                                 "a word-timing model)", console="out")
         # what the fit found, for card_moved at a later run's start
         pipe.fit_free, pipe.fit_reserve = _card_free_gb(), _align_reserve_gb(word_timing)
         pipe.fit_others = card_others_gb(pipe.fit_free)
         pipe.card_warning = busy_card_warning(pipe.fit_free, pipe.fit_batch, _whisper_fit(pipe),
                                               others_gb=pipe.fit_others)
         if pipe.card_warning:
-            print(f"[gpu] {model_name}: batch size {pipe.fit_batch}: {pipe.card_warning}", flush=True)
+            serverlog.log("gpu", f"{model_name}: batch size {pipe.fit_batch}: {pipe.card_warning}", "warning",
+                          console="out")
     # A batch one item smaller than the fit is still safe: the fit counts 0.37 GB an item where ~0.32
     # was measured (2026-11-09), 0.7 GB over at 14, and 15 ran on a free 12 GB card with 2 GB to spare
     # (2026-12-05). So one step down keeps the model; a reload costs a few seconds.
@@ -476,8 +481,8 @@ def _load_whisper(model_name: str, compute_type: str, device: str, word_timing: 
         _drop_whisper()
         return _load_whisper(model_name, compute_type, device, word_timing)
     elif word_timing and pipe.fit_batch > pipe.words_batch:
-        print(f"[gpu] {model_name}: loading again with room for word timing (batch size {pipe.fit_batch} "
-              f"was fitted without it)", flush=True)
+        serverlog.log("gpu", f"{model_name}: loading again with room for word timing (batch size {pipe.fit_batch} "
+                             f"was fitted without it)", console="out")
         _drop_whisper()
         return _load_whisper(model_name, compute_type, device, word_timing)
     report_card(getattr(pipe, "card_warning", None))
@@ -502,17 +507,18 @@ def _load_align(language: str, device: str):
         # modelstore.local_dir); torchaudio's (English and four more) are a local file already.
         entry = modelstore.align_entry(language)
         model_name = (modelstore.local_dir(entry) if entry else None) or EXTRA_ALIGN_MODELS.get(language)
+        began = time.perf_counter()
         try:
-            return whisperx.load_align_model(language_code=language, device=device, model_name=model_name)
+            loaded = whisperx.load_align_model(language_code=language, device=device, model_name=model_name)
+            serverlog.log("gpu", f"loaded the {language} word-timing model in {time.perf_counter() - began:.1f} s")
+            return loaded
         except (RuntimeError, NotImplementedError) as exc:
             if "meta tensor" not in str(exc):
                 raise
             # Safety net for the case above: the model came out with empty layers. A second load
             # worked when this happened, so try once more, and say so in the server console.
-            import traceback
-            print(f"[models] loading the {language} word-timing model left empty (meta) weights; "
-                  "loading it again", flush=True)
-            traceback.print_exc()
+            serverlog.log("models", f"loading the {language} word-timing model left empty (meta) weights; "
+                                    "loading it again", "warning", exc=exc, console="out")
             return whisperx.load_align_model(language_code=language, device=device, model_name=model_name)
 
 
@@ -765,7 +771,7 @@ def _ask_download(language: str, confidence: float, entry, probs: dict[str, floa
 def _note_detected(language: str, confidence: float) -> None:
     """Tell the run's progress line what Auto-detect chose, and the server console."""
     text = f"{modelstore.LANG_NAMES.get(language, language)} {confidence:.0%}"
-    print(f"[language] detected {language} ({confidence:.2f}) from speech across the file", flush=True)
+    serverlog.log("language", f"detected {language} ({confidence:.2f}) from speech across the file", console="out")
     fn = getattr(_chunk, "fn", None)
     if fn:
         fn(0.0, detected=text)
@@ -775,7 +781,7 @@ def _note_detected(language: str, confidence: float) -> None:
 
 def _note(text: str) -> None:
     """Add `text` to the track's progress line (as _note_detected does), e.g. the model writing it."""
-    print(f"[speech] {text}", flush=True)
+    serverlog.log("speech", text, console="out")
     fn = getattr(_chunk, "fn", None)
     if fn:
         fn(0.0, detected=text)
@@ -861,8 +867,8 @@ def _engine_text(key: str, audio, language: str, device: str, word_timing: bool 
     report_card(model.card_warning)
     result = model.transcribe(pieces, language, progress=getattr(_chunk, "fn", None))
     if result.get("engine_errors"):
-        print(f"[engine] {key}: {len(result['engine_errors'])} piece(s) cut short, their text kept as far "
-              "as it got", flush=True)
+        serverlog.log("engine", f"{key}: {len(result['engine_errors'])} piece(s) cut short, their text kept as far "
+                                "as it got", "warning", console="out")
     return result
 
 
@@ -1185,6 +1191,7 @@ def transcribe_track(
         if first:
             return None
         _chunk.hits = cache_tally()[0] + 1
+        serverlog.log("cache", f"{audio_path}: saved result reused, not transcribed again")
         return hit
     digest = file_sha256(audio_path) if punct and getattr(_chunk, "stash", None) is not None else None
     if first:
@@ -1220,6 +1227,7 @@ def transcribe_track(
 
         # One run at a time on the shared models; while another run has the GPU, say so.
         with _gpu_turn():
+            began = time.perf_counter()
             plan = speech_plan(in_use, language,
                                modelstore.portugal_model() if language == "pt-PT" else "large-v3")
             text_model = plan["model"]
@@ -1254,8 +1262,11 @@ def transcribe_track(
                     s["text"] = t
 
             detected = result.get("language", "en")
+            serverlog.log("transcribe", f"{audio_path}: {len(result['segments'])} piece(s) written by {text_model} "
+                                        f"({detected}) in {time.perf_counter() - began:.1f} s")
             entry = modelstore.align_entry(detected) if word_timing and has_align_model(detected) else None
             if entry:
+                began = time.perf_counter()
                 if fn := getattr(_chunk, "fn", None):    # word timing has no progress of its own: say it started
                     fn(1.0, aligning=True)
                 modelstore.ensure(entry)
@@ -1275,12 +1286,14 @@ def transcribe_track(
                 # 6.7 s for a 7 min track on a 12 GB card, 2026-11-09. Hand it back.
                 import torch
                 torch.cuda.empty_cache()
+                serverlog.log("align", f"{audio_path}: word timing ({detected}) in {time.perf_counter() - began:.1f} s")
             else:
                 # No word-timing model for this language (or the user chose to go without): keep
                 # Whisper's line timings rather than fail the run. Lines have no words, so SRT splits
                 # inside a long line are estimated.
-                print(f"[align] no word-timing model {'for' if word_timing else 'used for'} language "
-                      f"'{detected}'; keeping line timings only", flush=True)
+                serverlog.log("align", f"no word-timing model {'for' if word_timing else 'used for'} language "
+                                       f"'{detected}'; keeping line timings only", "warning" if word_timing else "info",
+                              console="out")
                 segments = [{"start": s["start"], "end": s["end"], "text": s["text"], "words": []}
                             for s in result["segments"]]
 

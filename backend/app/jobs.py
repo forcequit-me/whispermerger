@@ -7,14 +7,13 @@ WhisperX transcription is blocking/GPU-bound, so a thread (not asyncio) is the r
 from __future__ import annotations
 
 import threading
-import traceback
 import time
 import uuid
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Callable, Optional
 
-from . import modelstore
+from . import modelstore, serverlog
 from .transcribe import asking, cache_tally, card_warnings, holding_gpu_turn, reused_since
 from .models import MergedOutput
 
@@ -190,23 +189,30 @@ class JobRegistry:
 
     def run(self, job: Job, work: Callable[[ProgressCb], MergedOutput],
             *, on_pause: Optional[Callable[[], None]] = None,
-            on_end: Optional[Callable[[Job], None]] = None) -> None:
+            on_end: Optional[Callable[[Job], None]] = None, what: str = "run") -> None:
         """Run `work` in a background thread, streaming progress into the job. `on_pause` (if given)
         runs on the worker thread when the job parks on a pause — used to free the GPU. `on_end` (if
         given) runs on it once the work has ended, done, canceled or failed, while the job still
         reads running, so whatever it does is in place when the job reads ended: it frees the card
-        for another program (routes.api.release_after_run). An error in it never fails the job."""
+        for another program (routes.api.release_after_run). An error in it never fails the job.
+        `what`: the run as the server log names it when it starts (its kind, files and tracks); every
+        entry written while it runs carries its id."""
         job._on_pause = on_pause
 
         def end(status: JobStatus) -> None:
             if on_end:
                 try:
                     on_end(job)
-                except Exception:
-                    traceback.print_exc()
+                except Exception as exc:
+                    serverlog.log("run", f"freeing the card after the run failed: {serverlog.error_text(exc)}", "error", exc=exc, console="err")
             job.status = status
 
         def _target() -> None:
+            with serverlog.run(job.id):
+                _work()
+
+        def _work() -> None:
+            serverlog.log("run", f"{what} started")
             job.started_at = time.time()
             job.status = JobStatus.RUNNING
             tally = cache_tally()
@@ -225,12 +231,16 @@ class JobRegistry:
                 job.message = ("reused saved result" if job.reused else f"done in {fmt_duration(job.elapsed)}") \
                     + (f" · {job.language}" if job.language else "")
                 end(JobStatus.DONE)
+                serverlog.log("run", f"{what}: {job.message}")
             except JobCancelled as exc:  # cooperative cancel at a stage boundary
                 job.finished_at = time.time()
                 job.message = str(exc) or canceled_message()
                 end(JobStatus.CANCELED)
+                serverlog.log("run", f"{what}: {job.message} after {fmt_duration(job.elapsed)}")
             except Exception as exc:  # surface failure via the job, not a crashed thread
-                traceback.print_exc()          # the job keeps the message; the console the whole story
+                # the job keeps the message; the log the whole story
+                serverlog.log("run", f"{what} failed after {fmt_duration(time.time() - job.started_at)}: {serverlog.error_text(exc)}",
+                              "error", exc=exc, console="err")
                 job.finished_at = time.time()
                 job.error = str(exc)
                 end(JobStatus.ERROR)

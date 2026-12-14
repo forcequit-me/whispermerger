@@ -9,6 +9,7 @@ results stay structured. Nothing may print to stdout here: stdout carries the pr
 from __future__ import annotations
 
 import functools
+import inspect
 import sys
 from pathlib import Path
 
@@ -18,7 +19,7 @@ from mcp.server.mcpserver import MCPServer  # noqa: E402
 from mcp.server.mcpserver.exceptions import ToolError  # noqa: E402
 from mcp.types import ToolAnnotations  # noqa: E402
 
-READ_ONLY = {actions.add_files, actions.get_progress, actions.get_transcript, actions.get_batch,
+READ_ONLY = {actions.get_log, actions.add_files, actions.get_progress, actions.get_transcript, actions.get_batch,
              actions.list_models, actions.get_benchmark, actions.list_benchmarks, actions.get_benchmark_recording,
              actions.cache_stats, actions.status, actions.get_filler_words}
 
@@ -31,7 +32,9 @@ server = MCPServer(
         "edit_lines to rename speakers or fix lines, export to write SRT/TXT/CSV/JSON. run_batch does "
         "many files or several projects in one run (follow it with get_batch); cancel, pause and "
         "resume take a job id or a batch id. Paths are "
-        "local file paths; files are read in place. Transcription can take minutes for long files."),
+        "local file paths; files are read in place. Transcription can take minutes for long files. "
+        "get_log reads the server log (errors with tracebacks, each run's steps and timings) when "
+        "something went wrong."),
 )
 
 
@@ -41,7 +44,7 @@ def _tool(fn):
     @functools.wraps(fn)
     def run(*a, **k):
         try:
-            return fn(*a, **k)
+            return actions.call(fn, dict(inspect.signature(fn).bind(*a, **k).arguments), "mcp")
         except actions.ActionError as e:
             raise ToolError(str(e)) from None
     return run

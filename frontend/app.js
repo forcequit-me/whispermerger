@@ -2251,6 +2251,8 @@ window.showGpuNote = showGpuNote;
 
 function pollJob(jobId, runBtn) {
   let fails = 0;
+  const logBtn = $("#job-log");                        // this run's entries in the server log
+  logBtn.hidden = false; logBtn.onclick = () => logShowRun(jobId);
   showGpuNote($("#progress-gpu"), {});                 // a new run: nothing found on the card yet
   const cancelBtn = $("#cancel-job");
   // A refused Pause, Resume or Cancel: on a line under the bar and its buttons (no room beside them).
@@ -3300,6 +3302,8 @@ async function startBatch(body, files) {
 function pollBatch(id, btn, reveal = false) {
   const cancelBtn = $("#cancel-batch"), retryBtn = $("#retry-batch"), pauseBtn = $("#pause-batch");
   const runErr = $("#batch-run-err");                  // refusals of these buttons, and a lost batch
+  const logBtn = $("#batch-log");                      // this batch's entries in the server log
+  logBtn.hidden = false; logBtn.onclick = () => logShowRun(id);
   runErr.textContent = "";
   $("#batch-status-panel").classList.remove("stale");
   glideStop("batch:", true);                           // an earlier batch's bars
@@ -4775,3 +4779,241 @@ async function refreshBenchHistory() {
 }
 loadBenchRec();
 refreshBenchHistory();
+
+// =======================================================================================
+// Server log (#41): the newest entries for the filters, then the ones written since, every two
+// seconds while the tab is open (Pause stops that). Long logs stay fast: at most LOG_SHOWN entries
+// are on the page; "Show older entries" pages back (and pauses), Download all saves every file.
+// No transcript text is ever in the log, so nothing here needs hiding.
+// =======================================================================================
+const LOG_PAGE = 500;                 // entries asked for at a time
+const LOG_SHOWN = 3000;               // the most on the page while following new entries
+const LOG_KEPT = 5000;                // the most on the page after paging back
+// scannedTo: the newest entry the server has looked at for these filters; polls go on from there
+const logView = { entries: [], more: false, paused: false, timer: null, seq: 0, scannedTo: null };
+const logOpen = () => $("#tab-log").classList.contains("active");
+
+// An entry as text, as the server writes it for Download all and the CLI prints it.
+function logText(e) {
+  const job = e.job ? ` job ${e.job}` : "";
+  let t = `${(e.time || "").replace("T", " ").slice(0, 23)}  ${(e.level || "").toUpperCase().padEnd(7)} [${e.source}]${job}  ${e.message}`;
+  if (e.details) t += "  " + JSON.stringify(e.details);
+  if (e.traceback) t += "\n" + e.traceback.split("\n").map((ln) => "    " + ln).join("\n");
+  return t;
+}
+
+function logRow(e) {
+  const t = e.time || "";
+  const msg = el("span", { className: "log-msg" });
+  if (e.job) {
+    const b = el("button", { className: "log-job", textContent: e.job.slice(0, 8), title: `Show only run ${e.job}` });
+    b.onclick = () => logShowRun(e.job);
+    msg.append(b);
+  }
+  msg.append(e.message);
+  if (e.details) msg.append(el("span", { className: "log-details", textContent: JSON.stringify(e.details) }));
+  const row = el("div", { className: `log-entry ${e.level}` },
+    el("span", { className: "log-time", textContent: t.slice(5, 23).replace("T", " "), title: t }),
+    el("span", { className: "log-level", textContent: (e.level || "").toUpperCase() }),
+    el("span", { className: "log-source", textContent: e.source }),
+    msg);
+  if (e.traceback) row.append(el("details", { className: "log-tb" },
+    el("summary", { textContent: "Traceback" }), el("pre", { textContent: e.traceback })));
+  return row;
+}
+
+function logParams(extra = {}) {
+  const p = new URLSearchParams();
+  if ($("#log-level").value !== "debug") p.set("level", $("#log-level").value);
+  const q = $("#log-search").value.trim();
+  if (q) p.set("search", q);
+  if ($("#log-run").value) p.set("job", $("#log-run").value);
+  for (const [k, v] of Object.entries(extra)) p.set(k, v);
+  return p;
+}
+
+async function logFetch(extra) {
+  const r = await fetch(`/api/log?${logParams(extra)}`);
+  if (!r.ok) throw new Error(await errorText(r));
+  return r.json();
+}
+
+function logStatus() {
+  const n = logView.entries.length;
+  $("#log-status").textContent = !n ? "" :
+    `${n.toLocaleString()} entr${n === 1 ? "y" : "ies"} shown, newest last · ` +
+    (logView.paused ? "paused: new entries are added when you resume" : "new entries appear as they come");
+  $("#log-older").hidden = !logView.more || n >= LOG_KEPT;
+  $("#log-pause").textContent = logView.paused ? "Resume" : "Pause";
+  $("#log-pause").setAttribute("aria-pressed", String(logView.paused));
+}
+
+function logRender() {
+  const list = $("#log-list");
+  const frag = document.createDocumentFragment();
+  for (const e of logView.entries) frag.append(logRow(e));
+  if (!logView.entries.length) frag.append(el("div", { className: "log-empty", textContent: "No entries match." }));
+  list.replaceChildren(frag);
+  list.scrollTop = list.scrollHeight;
+  logStatus();
+}
+
+function logAppend(items) {
+  const list = $("#log-list");
+  const atEnd = list.scrollHeight - list.scrollTop - list.clientHeight < 24;
+  if (!logView.entries.length) list.replaceChildren();
+  const frag = document.createDocumentFragment();
+  for (const e of items) frag.append(logRow(e));
+  list.append(frag);
+  logView.entries.push(...items);
+  const over = logView.entries.length - LOG_SHOWN;
+  if (over > 0) {                                     // the oldest go: the page stays light
+    const before = list.scrollHeight;
+    logView.entries.splice(0, over);
+    for (let i = 0; i < over; i++) list.firstElementChild.remove();
+    if (!atEnd) list.scrollTop -= before - list.scrollHeight;   // what is being read stays put
+    logView.more = true;
+  }
+  if (atEnd) list.scrollTop = list.scrollHeight;
+  logStatus();
+}
+
+function logSchedule() {
+  clearTimeout(logView.timer);
+  logView.timer = logOpen() && !logView.paused ? setTimeout(logPoll, 2000) : null;
+}
+
+// The newest entries for the filters, from scratch (the tab opened, a filter changed, Resume after a long pause).
+async function logLoad() {
+  const seq = ++logView.seq;
+  clearTimeout(logView.timer);
+  let r;
+  try {
+    r = await logFetch({ limit: LOG_PAGE });
+  } catch (err) {
+    if (seq === logView.seq) { $("#log-err").textContent = failText("read the log", err.message); logSchedule(); }
+    return;
+  }
+  if (seq !== logView.seq) return;                  // a filter changed meanwhile
+  $("#log-err").textContent = "";
+  $("#log-folder").textContent = r.folder;
+  logView.entries = r.entries;
+  logView.more = r.more;
+  logView.scannedTo = r.scanned_to;
+  logRender();
+  logSchedule();
+}
+
+async function logPoll() {
+  if (!logOpen() || logView.paused) return;
+  if (document.hidden) return logSchedule();
+  // from what the server looked at last, not the last entry shown: with "Errors only" that may be
+  // hours back, and every poll would read all that came since
+  const from = logView.scannedTo || logView.entries[logView.entries.length - 1]?.id;
+  if (!from) return logLoad();
+  const seq = logView.seq;
+  try {
+    const r = await logFetch({ after: from, limit: LOG_PAGE });
+    if (seq !== logView.seq) return;
+    if (r.more) return logLoad();                   // more came than one page: start from the newest
+    logView.scannedTo = r.scanned_to || from;
+    if (r.entries.length) logAppend(r.entries);
+    $("#log-err").textContent = "";
+  } catch (err) {
+    if (seq === logView.seq) $("#log-err").textContent = failText("read the new entries", err.message);
+  }
+  if (seq === logView.seq) logSchedule();
+}
+
+async function refreshLogRuns() {
+  const sel = $("#log-run"), keep = sel.value;
+  let runs = [];
+  try {
+    const r = await fetch("/api/log/runs");
+    if (r.ok) runs = await r.json();
+  } catch (_) { /* the list stays as it was; the log itself says why */ return; }
+  sel.replaceChildren(el("option", { value: "", textContent: "All runs" }), ...runs.map((x) => {
+    const what = x.message.replace(/ started$/, "");
+    return el("option", { value: x.job, title: `${x.job}\n${what}`,
+      textContent: `${x.time.slice(5, 16).replace("T", " ")} · ${what.length > 60 ? what.slice(0, 59) + "…" : what}` });
+  }));
+  logPickRun(keep);
+}
+
+// Choose run `job` in the Run list, adding it when the list doesn't have it (a run older than its 100).
+function logPickRun(job) {
+  const sel = $("#log-run");
+  if (job && ![...sel.options].some((o) => o.value === job)) {
+    sel.append(el("option", { value: job, textContent: `run ${job.slice(0, 8)}`, title: job }));
+  }
+  sel.value = job || "";
+}
+
+// Show only run `job`'s entries (an id in the log, or "Log of this run" in a run's own view).
+function logShowRun(job) {
+  logPickRun(job);
+  if (logOpen()) logLoad();
+  else $('.tab-btn[data-tab="log"]').click();
+}
+
+document.querySelectorAll(".tab-btn").forEach((b) => b.addEventListener("click", () => {
+  if (b.dataset.tab === "log") { refreshLogRuns(); logLoad(); }
+  else { clearTimeout(logView.timer); logView.timer = null; }
+}));
+$("#log-level").onchange = $("#log-run").onchange = () => logLoad();
+let logSearchWait = null;
+$("#log-search").oninput = () => { clearTimeout(logSearchWait); logSearchWait = setTimeout(logLoad, 300); };
+$("#log-pause").onclick = () => {
+  logView.paused = !logView.paused;
+  logStatus();
+  if (!logView.paused) logPoll();
+};
+$("#log-older").onclick = async () => {
+  const first = logView.entries[0];
+  if (!first) return;
+  const seq = logView.seq, btn = $("#log-older");
+  btn.disabled = true;
+  try {
+    const r = await logFetch({ before: first.id, limit: Math.min(LOG_PAGE, LOG_KEPT - logView.entries.length) });
+    if (seq !== logView.seq) return;
+    logView.paused = true;                          // reading back: the page holds still until Resume
+    const list = $("#log-list"), before = list.scrollHeight;
+    const frag = document.createDocumentFragment();
+    for (const e of r.entries) frag.append(logRow(e));
+    list.prepend(frag);
+    list.scrollTop += list.scrollHeight - before;
+    logView.entries.unshift(...r.entries);
+    logView.more = r.more;
+    $("#log-err").textContent = "";
+    logStatus();
+  } catch (err) {
+    $("#log-err").textContent = failText("read older entries", err.message);
+  } finally {
+    btn.disabled = false;
+  }
+};
+$("#log-copy").onclick = async () => {
+  const btn = $("#log-copy");
+  try {
+    await navigator.clipboard.writeText(logView.entries.map(logText).join("\n") + "\n");
+    $("#log-err").textContent = "";
+    btn.textContent = "Copied";
+    setTimeout(() => { btn.textContent = "Copy"; }, 1500);
+  } catch (err) {
+    $("#log-err").textContent = failText("copy the entries", err.message);
+  }
+};
+function logSave(href, name) {
+  const a = el("a", { href, download: name });
+  document.body.append(a);
+  a.click();
+  a.remove();
+}
+const logStamp = () => new Date().toISOString().slice(0, 16).replace("T", "_").replace(":", "-");
+$("#log-download").onclick = () => {
+  const url = URL.createObjectURL(new Blob([logView.entries.map(logText).join("\n") + "\n"], { type: "text/plain" }));
+  logSave(url, `whispermerger-log-shown-${logStamp()}.txt`);
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+};
+$("#log-download-all").onclick = () => logSave("/api/log/download", `whispermerger-log-${logStamp()}.txt`);
+if (logOpen()) { refreshLogRuns(); logLoad(); }   // a reload with the Log tab open
