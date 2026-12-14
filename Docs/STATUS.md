@@ -8031,7 +8031,7 @@ Ingest's check that day, with LM Studio's model loaded but idle (other programs 
   speakers left out, filler-only lines dropped, in start order). With two or more speakers, it
   starts on the line before a speaker change: the first such six with two changes, else with one.
   With one speaker, the start. Above the sample: "From 1:10 (lines 8-13)", numbered as the file
-  writes them. A JSON sample stops after 60 lines of text.
+  writes them; for SRT the subtitle numbers, "From 1:10 (subtitles 14-22)" (fix after review). A JSON sample stops after 60 lines of text.
 - "Don't show again" works as before. There was no way to turn the pop-up back on, so each Export
   panel now shows **Show the Export pop-up again** while it is skipped.
 - CLI and MCP: `export --preview` (`preview=true`) writes nothing and returns `previews`, one per

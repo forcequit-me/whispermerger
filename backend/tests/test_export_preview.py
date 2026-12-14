@@ -124,7 +124,7 @@ def _check(p, files, fmt, opts):
         blocks = text.split("\n\n")
         mine = sample.split("\n\n")
         at = blocks.index(mine[0])
-        assert blocks[at:at + len(mine)] == mine
+        assert [b.rstrip("\n") for b in blocks[at:at + len(mine)]] == mine   # the file's last ends in a newline
         texts = json.loads(files["json"])["segments"][first - 1:last]
         said = " ".join(" ".join(b.split("\n")[2:]) for b in mine).split()
         if not opts.get("show_speakers", True):
@@ -145,8 +145,11 @@ def test_the_preview_is_the_stretch_of_the_written_file(api, tmp_path, opts):
     # Ana alone for 8 lines, then Bruno: the first 6 lines where the speaker changes twice start at line 8.
     assert (p["first_line"], p["last_line"], p["lines"]) == (8, 13, 17)
     start = merged["segments"][7]["start"] - opts.get("pad_seconds", 0)
-    assert p["from"] == f"From {int(start) // 60}:{int(start) % 60:02d} (lines 8-13)"
-    assert all(previews[f]["from"] == p["from"] for f in ("txt", "csv"))
+    at = f"From {int(start) // 60}:{int(start) % 60:02d}"
+    assert all(previews[f]["from"] == f"{at} (lines 8-13)" for f in ("txt", "csv"))
+    # SRT names the subtitles: the sample's first and last block numbers.
+    blocks = [b.split("\n", 1)[0] for b in p["sample"].split("\n\n") if b.strip()]
+    assert p["from"] == f"{at} (subtitles {blocks[0]}-{blocks[-1]})"
 
 
 def test_hidden_speakers_and_filler_words_apply_as_in_the_file(api, tmp_path):
@@ -169,6 +172,20 @@ def test_hidden_speakers_and_filler_words_apply_as_in_the_file(api, tmp_path):
     # raw: the stored text, filler words kept
     raw = _preview(api, merged, ["txt"], raw=True)["txt"]
     assert raw["lines"] == 17 and "Um, a turn by Bruno" in raw["sample"]
+
+
+def test_a_stretch_that_ends_on_the_last_line_stops_there(api, tmp_path):
+    """A short transcript without word times: the six lines reach the last one, and the JSON sample
+    stops at that line's end, before the rest of the file."""
+    segs = [{"speaker": spk, "start": 10.0 * k, "end": 10.0 * k + 5, "text": f"Line {k} by {spk}", "flags": []}
+            for k, spk in enumerate(["Ana", "Bruno", "Ana", "Bruno"])]
+    merged = {**_talk(), "segments": segs}
+    files = _written(api, tmp_path, merged, FORMATS)
+    previews = _preview(api, merged, FORMATS)
+    for fmt in FORMATS:
+        _check(previews[fmt], files, fmt, {})
+    assert (previews["json"]["first_line"], previews["json"]["last_line"]) == (1, 4)
+    assert not previews["json"]["cut_short"] and "languages" not in previews["json"]["sample"]
 
 
 def test_a_long_json_stretch_is_cut_short(api, tmp_path):
@@ -227,7 +244,7 @@ def test_export_preview_through_the_actions_cli_and_mcp(api, tmp_path, capsys):
     assert cli.main(["export", str(src), "--formats", "txt,srt", "--preview"]) == 0
     text = capsys.readouterr().out
     assert text.startswith("TXT: From 1:10 (lines 8-13)\n[00:01:10,000 --> ")
-    assert "\n\nSRT: From 1:10 (lines 8-13)\n8\n" in text
+    assert "\n\nSRT: From 1:10 (subtitles 8-13)\n8\n" in text
     assert cli.main(["--json", "export", str(src), "--preview"]) == 0
     assert json.loads(capsys.readouterr().out)["previews"][0]["format"] == "srt"
 

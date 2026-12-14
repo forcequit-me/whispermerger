@@ -1846,7 +1846,11 @@ function confirmExport(container, merged) {
         const res = await fetch("/api/export-preview", { method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ merged: { ...merged, segments: s.segs }, options: s.options, formats: s.formats }) });
         if (mine !== seq) return;
-        if (res.ok) previews = Object.fromEntries((await res.json()).previews.map((p) => [p.format, p]));
+        if (res.ok) {
+          const got = (await res.json()).previews;
+          if (mine !== seq) return;
+          previews = Object.fromEntries(got.map((p) => [p.format, p]));
+        }
         else text = failText("show the preview", await errorText(res));
       } catch { text = failText("show the preview", "the server didn't answer"); }
       if (mine !== seq) return;

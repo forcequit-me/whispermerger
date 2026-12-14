@@ -197,9 +197,12 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   row. With two or more speakers, they start on the line before a speaker change: the first such six
   in which the speaker changes twice, or once if no six has two changes. With a single speaker, they
   start at the top. Above the sample it says where the lines are from, such as *From 1:10 (lines 8-13)*, with the lines numbered as the
-  file writes them. A JSON sample stops after 60 lines of text. The preview updates a moment after a
+  file writes them; on the SRT tab it gives the subtitle numbers, such as *From 1:10 (subtitles 14-22)*,
+  since a long line splits into several subtitles. A JSON sample stops after 60 lines of text. The preview updates a moment after a
   setting changes. *Don't show again* skips the pop-up, and Export then writes at once;
-  **Show the Export pop-up again**, beside the Export button, brings it back. The count of lines
+  **Show the Export pop-up again**, beside the Export button, brings it back. **Back** closes the
+  pop-up without exporting but keeps any setting changed in it, and the filler-word box changes
+  **Remove filler words** for every editor and for Batch. The count of lines
   edited, added or retimed covers changed text, a
   typed Start or End, added lines and lines *Make room* moved, each line once; after a transcript is
   saved and opened again, only changed text still marked *edited* is counted. The pop-up warns when
@@ -798,8 +801,9 @@ recording instead).
 
 `export --preview` (`preview` for MCP) writes nothing. For each format it returns the preview the
 Export pop-up shows, with the same settings: `sample`, a few lines of the file as it would be
-written, and `from`, where they are from (such as `From 1:10 (lines 8-13)`), plus `first_line`,
-`last_line`, `lines` (the lines the file would hold), `start` (the first line's time in seconds) and
+written, and `from`, where they are from (such as `From 1:10 (lines 8-13)`, or `From 1:10 (subtitles 14-22)` for SRT), plus `first_line`,
+`last_line`, `lines` (the lines the file would hold), `start` (the first line's start in seconds as written, with padding and safe cut times applied;
+empty when there are no lines) and
 `cut_short` (a JSON sample stopped after 60 lines of text). The lines are chosen as in the pop-up.
 
 `edit-lines` edits a job's or a batch's transcript in place. Given a transcript file, it never

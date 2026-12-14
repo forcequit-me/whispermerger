@@ -287,7 +287,7 @@ is wrong.
   Download all, a Label Track file change that would drop speaker labels). Never the browser's own
   `alert`, `confirm` or `prompt`, which look foreign in a packaged window.
 - **Style:** a modal on the panel surface (#1c1f26), 1px hairline, 10px corners,
-  18px/20px padding, about 420px wide, over a dimmed page, as the Export pop-up. One sentence of body text that says what
+  18px/20px padding, about 420px wide, over a dimmed page. One sentence of body text that says what
   will happen, then Cancel (ghost) and the action, right-aligned. The action is the blue primary,
   or the **Danger** button when it deletes or throws work away.
 - **Keyboard:** opens with the action focused, so Enter confirms; Escape cancels; focus goes back to
