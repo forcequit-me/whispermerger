@@ -1061,7 +1061,7 @@ def start_batch(request: Request, body: BatchRequest) -> BatchCreated:
 
 def _batch_out(batch) -> BatchStatusOut:
     return BatchStatusOut(
-        id=batch.id, status=batch.status.value, progress=batch.progress, step_end=batch.step_end,
+        id=batch.id, status=batch.status.value, progress=batch.progress, step_end=max(batch.step_end, batch.progress),
         elapsed=batch.elapsed,
         paused=batch.paused and batch.status in (Status.QUEUED, Status.RUNNING),   # not once it has ended
         gpu_freed=batch.gpu_freed, question=batch.question,

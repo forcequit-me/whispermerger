@@ -626,8 +626,9 @@ def get_progress(job_id: str) -> dict:
     or failed) with no other run in progress unloads its models, as release_gpu does, and then has
     "gpu_released_at_end": true (not when a pause had unloaded them already). Neither appears on a
     card with room. While it runs, "step_end_percent" is where the step under way ends (a track's
-    transcription, its word timing, the merge; the same as "percent" while it waits for another run
-    or a download): the percent can reach it before the next step starts, never pass it."""
+    first pass or transcription, its word timing, or the merge; for Label Track a speaker, for
+    Benchmark a model; the same as "percent" while it waits for another run or a download): the
+    percent can reach it before the next step starts, never pass it."""
     p = _api("GET", f"/api/progress/{job_id}")
     out = {"status": p["status"], "percent": round(p["progress"] * 100), "message": p["message"],
            "elapsed": round(p["elapsed"], 1), "error": p["error"], **_step_end(p)}

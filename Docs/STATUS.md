@@ -8020,19 +8020,30 @@ Batch (the overall bar, each project and each file), Label Track and Benchmark. 
 are unchanged (they already move by bytes).
 - The server says where the current step ends: `step_end` in `/api/progress/{id}` and in
   `/api/batch/{id}` (the batch, each project, each file), a fraction like `progress`. Steps: the
-  extraction and model load (they start the first track's step), each track's transcription (to 90%
-  of its share), its word timing (the rest), the merge (99% to 100%); Label Track: each speaker;
-  Benchmark: each model (the preparation and warm-up start the first). While a run waits for another
-  run or a model download, `step_end` equals `progress`, so the bar holds. `get_progress` and
-  `get_batch` (CLI and MCP) give it as `step_end_percent` while the run or item is running; once it
-  has ended, their answers are as before.
+  extraction and model load (they start the first track's step), each track's first pass (with the
+  punctuation pass on) or transcription (to 90% of its share), its word timing (the rest), and for
+  Transcribe & Merge and joined Batch projects the merge (99% to 100%; per-file rows and Label Track
+  have no merge share); Label Track: each speaker; Benchmark: each model (the preparation and warm-up
+  start the first). While a run waits for another run or a model download, `step_end` equals
+  `progress`, so the bar holds. It is sent in every state: 0 while queued and 1 once done. After a
+  cancel or failure, a Batch row's `step_end` equals its `progress` (the work it finished), and a
+  single run's keeps the end of the step it stopped in. `get_progress` and `get_batch` (CLI and MCP)
+  give it as `step_end_percent` while the run or item is running; once it has ended, their answers
+  are as before.
 - The page (`glideFigure` / `glideBar` in `frontend/app.js`) measures the rate from the last 5 rises
   of the step, leaving out the stretch before the first one (the model loading), and glides at that
-  rate. With no rate yet, or in a step with no progress of its own, it creeps toward the step's end,
-  closing 1/240 of the remaining gap each second. It never moves back, never passes the step's end,
-  catches up to a real figure ahead of it within about a second, and waits for one behind it. Paused,
-  waiting for an answer, canceled and failed bars hold; done shows 100% at once, and the percentage
-  never reads 100% before then. With reduced motion on, the bars show only the server's figures.
+  rate. With no rate yet, or in a step with no progress of its own, it creeps toward the step's end.
+  The creep starts at the speed of the step before (its measured rate, or with fewer than two rises
+  its average: figure gained / time taken) and slows as it nears the end: it closes the gap with a
+  time constant of (step size / that speed), at least 2 s. In the run's first step there is no speed
+  before, so it closes 1/240 of the gap each second, and the model loading does not run far ahead of
+  the first real figure. Label Track sends one figure per speaker, so its bar only creeps. A running
+  bar never moves back, never passes the step's end, catches up to a real figure ahead of it within
+  about a second, and waits for one behind it. Paused bars and bars waiting for an answer hold; a bar
+  still glides during "Pausing…". Canceled and failed bars show the server's figure, which can be a
+  little behind where the bar had moved to (a canceled or failed Batch row drops to the work it
+  finished, as before); done shows 100% at once. The percentage reads 99% until the run is done, even
+  when the bar has filled. With reduced motion on, the bars show only the server's figures.
 
 **Checked:** tests 966, 15 of them new (`test_glide.py` runs the glide function in Node; `test_step_end.py`,
 and a test each in `test_diarize.py` and `test_benchmark.py`, check the server's step ends and the
@@ -8046,9 +8057,18 @@ bar drew only the real figures.
 **Not checked:** the Label Track bar in the browser (its run starts from the waveform page, which the
 check could not drive without a file picker; the page loads with no console errors and the code is
 the same as the other bars'). A real run on the card. With real timings, the creep during word timing
-is slow: on a 60-second two-track test it moved about 0.01% in 2 seconds, because word timing's share
-is small and the creep is set slow so the model-loading stretch doesn't run far ahead of the first
-real figure.
+was slow: on a 60-second two-track test it moved about 0.01% in 2 seconds (fixed by the review fixes
+below: the creep now carries the speed of the step before).
+
+**Review fixes (2026-12-14):** The creep froze when the gap to the step's end was under about 14% of
+the bar: each frame's move was too small to draw, and it was thrown away; now every frame's move is
+kept. Batch's overall bar and project bars lost their measured rate on about 1 poll in 4, because the
+step end, recomputed from weighted figures, differed in its last digits; the server now rounds it to
+6 places, and the page treats a change under 0.000001 as the same step. Bars kept moving after the
+page stopped following the run (the server no longer knew it, a Batch greyed out as stale, and the
+Benchmark kept writing its figure on the Models tab after the run had ended); they now stop. The
+creep carries the speed of the step before (above). Canceled and failed bars show the server's
+figure, and the list of gliding bars drops canceled, failed, removed and earlier-batch rows.
 
 ## Not started / deferred
 
