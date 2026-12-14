@@ -2180,6 +2180,107 @@ const STAGE_ORDER = ["extract", "transcribe", "merge"];
 // The stage the run has reached (an index in STAGE_ORDER), kept while a message names no stage.
 let stageReached = -1;
 
+// Gliding progress bars (#44). The server sends a real figure about every half second, and with it
+// `step_end`: where the step it is in ends (a track's transcription, its word timing, the merge).
+// Between real figures the bar moves on at the rate it measured from the last few rises in this
+// step; with no rate yet (the step has just begun, or it has no progress of its own) it creeps
+// toward the step's end, closing a small share of the gap each second, so it never gets there on
+// its own. It never moves back and never passes the step's end; a real figure ahead of it is caught
+// up within about a second, and one behind it is waited for.
+const GLIDE = {
+  catchUp: 0.25,     // seconds: how quickly the bar reaches a real figure (or the predicted one) ahead of it
+  creep: 240,        // seconds: with no rate, the gap to the step's end shrinks by 1/240 of itself each second
+  rises: 5,          // the rate comes from the last this-many rises of the step
+};
+// The figure a gliding bar shows at `now` (seconds), from the figure `shown` it showed at `then`.
+// `seen`: the step's real figures, [time, figure], the first where the step began and each later one
+// where the figure rose. The first rise is left out of the rate: the time before it holds the model
+// loading, so it is much slower than the rest. `stepEnd`: where the step ends (null: not known, so
+// the bar goes no further than the real figure).
+function glideFigure(now, then, shown, seen, stepEnd) {
+  const real = seen.length ? seen[seen.length - 1][1] : shown;
+  const end = Math.max(stepEnd ?? real, real);
+  const ease = (from, to, tau) => from + (to - from) * (1 - Math.exp(-Math.max(0, now - then) / tau));
+  const catchUp = (from, to) => (to - from < 1e-4 ? to : ease(from, to, GLIDE.catchUp));
+  const rises = seen.slice(1).slice(-GLIDE.rises);
+  let next;
+  if (rises.length >= 2 && rises.at(-1)[0] > rises[0][0]) {
+    const [t0, f0] = rises[0], [t1, f1] = rises.at(-1);
+    const goal = Math.max(real, Math.min(end, f1 + (f1 - f0) / (t1 - t0) * (now - t1)));
+    next = shown < goal ? catchUp(shown, goal) : shown;
+  } else if (shown < real) {
+    next = catchUp(shown, real);
+  } else {
+    next = ease(shown, end, GLIDE.creep);
+  }
+  return Math.max(shown, Math.min(next, end));
+}
+window.glideFigure = glideFigure;
+
+// The percentage a bar shows: never 100% before the run is done.
+const glidePct = (frac, done) => Math.min(Math.round((frac || 0) * 100), done ? 100 : 99);
+
+// Each gliding bar, by name: what it shows, the step it is in, and how to draw it (a bar rebuilt on
+// every poll hands over a new `draw` each time). One animation frame loop moves all of them.
+const glides = new Map();
+let glideFrame = 0;
+const reducedMotion = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : { matches: false };
+
+// A real figure for bar `key`; returns the figure to show now. look: "run" glides; "hold" (paused,
+// waiting for an answer, canceled, failed) stays where it is, moving only up to a higher real figure;
+// "done" shows 100% at once. draw(frac) draws the bar and its percentage. With reduced motion on, the
+// bar shows the real figures only, as before.
+function glideBar(key, real, stepEnd, look, draw) {
+  real = Math.max(0, Math.min(1, real || 0));
+  const now = performance.now() / 1000;
+  let g = glides.get(key);
+  if (look === "done" || reducedMotion.matches) {
+    glides.delete(key);
+    const f = look === "done" ? 1 : real;
+    draw(f, look === "done");
+    return f;
+  }
+  if (!g || real < g.seen.at(-1)[1] - 1e-6) {               // new, or the server's figure went back (a restart)
+    g = { shown: real, at: now, seen: [[now, real]], stepEnd };
+    glides.set(key, g);
+  } else {
+    if (g.moving) g.shown = glideFigure(now, g.at, g.shown, g.seen, g.stepEnd);   // where the bar is now
+    g.at = now;
+    // A new step, or the end of a hold (a pause): the rate is measured afresh.
+    if (stepEnd !== g.stepEnd || look !== "run" || !g.moving) g.seen = [[now, real]];
+    else if (real > g.seen.at(-1)[1]) g.seen.push([now, real]);
+    g.stepEnd = stepEnd;
+    if (look !== "run") g.shown = Math.max(g.shown, real);
+  }
+  g.draw = draw;
+  g.moving = look === "run";
+  draw(g.shown, false);
+  if (g.moving && !glideFrame) glideFrame = requestAnimationFrame(glideTick);
+  return g.shown;
+}
+window.glideBar = glideBar;
+
+function glideTick() {
+  glideFrame = 0;
+  const now = performance.now() / 1000;
+  let any = false;
+  for (const g of glides.values()) {
+    if (!g.moving) continue;
+    any = true;
+    const f = glideFigure(now, g.at, g.shown, g.seen, g.stepEnd);
+    g.at = now;
+    if (f - g.shown > 1e-5) { g.shown = f; g.draw(f, false); }
+  }
+  if (any) glideFrame = requestAnimationFrame(glideTick);
+}
+
+// Draw a bar's fill and percentage text (either may be missing).
+function drawBar(fill, pctEl, frac, done = false) {
+  if (fill) fill.style.width = `${(frac * 100).toFixed(2)}%`;
+  if (pctEl) pctEl.textContent = `${glidePct(frac, done)}%`;
+}
+window.drawBar = drawBar;
+
 // failed: the run failed or was refused, so the sentence shows in the error red. frac null leaves
 // the bar as it is. look: "run" lights the stage the message names; "paused" keeps the stage
 // reached lit with a hollow dot; "ended" (canceled, failed, lost) only marks the stage reached and
