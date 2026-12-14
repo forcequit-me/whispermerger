@@ -17,6 +17,12 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   copied, so 100–200 GB OBS files work (ffmpeg pulls only the audio streams it needs).
 - **Any file type / any track count** — `.mkv/.mov/.mp4/.wav/.mp3/.flac`, with 1, 2, or N
   audio streams per file, mixable in one project. Tracks default to Speaker 1, 2, … (editable).
+  Two ticked tracks of one file can't have the same name (spaces around it and upper or lower case
+  don't count), because each line keeps only its speaker's name and their lines couldn't be told
+  apart. The page marks those name boxes and refuses the run, and the server's API, the CLI and MCP
+  refuse it too. Batch checks every file of every project before it starts. The same name in different
+  files joined into one transcript is allowed. Label Track isn't checked: its names belong to speakers,
+  not tracks.
 - **Merge engine** — interleaves speakers by time and flags conflicts: backchannel
   ("yeah"/"uh-huh"), genuine overlap, and mic bleed. Conflict detection is toggleable.
 - **Batch "studio"** — queue multiple projects at once and run them unattended. Set **global
@@ -346,10 +352,20 @@ Studio otherwise stayed at about a third of its speed until the card was freed. 
 once at its end, never between its files. It doesn't happen when another run is in progress, after a
 Benchmark (which doesn't warn, and unloads its models anyway), or on a card with room, where the models stay loaded
 for the next run as before. The page then adds "WhisperMerger unloaded its models when the run
-ended, to give the card back." The next run loads the models again by itself. A program that starts
-using the card after a model has loaded isn't seen until that model loads again, and a model left
-loaded by a warned run (another run was in progress) keeps its warning until it loads again, even
-after the other program has let go of the card. The warning shows when a track's model is fitted,
+ended, to give the card back." The next run loads the models again by itself. A model that stays loaded
+between runs checks the card again the first time each run uses it. It takes the free memory its batch
+was fitted to, adjusts it by what other programs have taken or let go of since (WhisperMerger's own
+memory doesn't count), and fits the batch again on the result. A Whisper model loads again when its
+batch would come out two or more smaller, or when the busy-card warning would appear or clear. A batch
+one smaller keeps the model, because the fit already counts more memory per batch item than a run
+takes. A model beside Whisper loads again when its batch would come out smaller at all, because its
+next size down is half. A batch that would only come out larger keeps the model, unless the warning
+would clear: then the model loads again at the larger batch that now fits. A model beside Whisper that
+no longer fits at all stops the run with "needs about X GB free", as a fresh load would. When the card
+or WhisperMerger's own memory on it can't be read, the model stays loaded.
+A batch that would only grow doesn't load the model again, and neither does WhisperMerger's own
+memory growing between runs. The check runs once per run, so a program that starts using the card
+during a run isn't seen until the next run (a batch is one run, and so is each retry of it). The warning shows when a track's model is fitted,
 not when you press Start. A track from the cache loads nothing, so a run that comes all from the
 cache neither warns nor frees the card. A run keeps its latest track's answer: a later track whose
 model found room clears the warning, and the models then stay loaded when the run ends.

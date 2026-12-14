@@ -8013,6 +8013,111 @@ Ingest's check that day, with LM Studio's model loaded but idle (other programs 
 2026-12-08 came with LM Studio working. Changed: `BUSY_CARD_WARNING` in `app/transcribe.py`, the
 `get_progress` description in `actions.py` (CLI and MCP) and the README. Tests: 951, exit code 0.
 
+## A loaded model re-checks the card at each run's start (2026-12-14)
+
+A speech model kept loaded between runs used to keep the batch size it was fitted to at load, even when
+another program took or freed graphics memory afterwards. Now the first time a run (a job: Transcribe &
+Merge, Label Track, the CLI's and MCP's `transcribe`; or a batch run, each retry included) uses a model
+loaded before it, the model's fit is checked against the card as it is now
+(`transcribe.card_moved`). The fit's free memory is moved by what other programs took or let go of since
+(their share is the card's used memory less WhisperMerger's own, the engine worker included), and the
+model's own fit is run on it with the word-timing room it kept. The model loads again when that fit
+comes out smaller, or when the busy-card warning would now appear or clear. A fit that would only come
+out bigger, WhisperMerger's own memory growing, or a card that can't be read keeps the model. A model
+beside Whisper that no longer fits at all stops the run with the usual "needs about X GB free".
+Whisper models (`_load_whisper`) and models beside Whisper (`_engine_text`) both do it; the Benchmark
+loads its models itself and doesn't. The check runs once per run (`card_warnings` now marks the run's
+start), never mid-run.
+
+Checked: 13 new tests in `tests/test_card_recheck.py` with the card's readings faked: both directions
+and "unchanged, no reload" for Whisper and for a model beside Whisper (stand-in worker), WhisperMerger's
+own memory growing, a fit that would grow by one, one check per run, none outside a run, an unreadable
+card, a model beside Whisper that no longer fits, and the run boundary through a job and a batch run. 9
+of them fail with the check switched off.
+
+Not checked: a real card (this job had none). Card session to run, with LM Studio or another program
+that can hold about 7 to 8 GB, watching the server log (`backend\tmp\server.log`). Each run needs a
+clip it hasn't transcribed yet, or **Clear cache** first: a track from the cache loads nothing.
+1. Room, then squeezed: on a free card run a short clip (`transcribe --wait`): no warning, and the
+   model stays loaded. Load a model in LM Studio. Run the clip again: the log says "loading again at
+   this run's start", the run warns, and the batch is small.
+2. Squeezed, then room: a warned run unloads its models when it ends unless another run is in
+   progress, so keep one waiting. With LM Studio's model loaded, start a run on a file of a few
+   minutes, then at once a second run on a short clip (it waits for its turn). Unload LM Studio's
+   model while the first run works. The second run's log says "loading again", it gives no warning,
+   and its batch is back to the full size (14 for large-v3 on a 12 GB card).
+3. Unchanged: on a free card run the clip twice: no "loading again" line on the second run.
+4. Steps 1 to 3 again with a model beside Whisper in use (for example Parakeet Ultra, `use-model`).
+5. On a free card run a clip, load LM Studio's model, then run a Batch of two files: one "loading
+   again" line, at the first file only.
+
+Review fixes (same day):
+- The check now runs the fit on both readings, the one the model was fitted with and the card now,
+  and compares the two. Before, a Whisper model compared its stored batch, which came from a reading
+  taken a moment earlier while the model was built: two readings on either side of a step made the
+  next run load again with nothing changed.
+- A Whisper model now loads again only when its batch would come out two or more smaller, or when the
+  warning would appear or clear. One step (0.37 GB) is within the fit's own headroom: it counts 0.37 GB
+  a batch item where ~0.32 was measured (0.7 GB over at 14), and 15 ran on a free 12 GB card with 2 GB
+  to spare (2026-12-05). A model beside Whisper still loads again at one step down (8 to 4 halves it,
+  and its margin covers measured variation, not a spare step).
+- When Windows can't report the engine worker's memory, the check counts that as no change
+  (`gpu_memory_mb(exact=True)`); before, the worker's memory counted as another program's.
+- 4 new tests in `tests/test_card_recheck.py` (two readings across a step, the threshold, the warning
+  appearing or clearing within one step, the unreadable worker); the one-step test now expects no load.
+
+## Two ticked tracks of one file with the same speaker name are refused (2026-12-14, #43)
+
+After the merge every line keeps only its speaker's name, so two tracks of one file with the same name
+couldn't be told apart (Remove speaker, Include, renaming, a line's own-track play, safe cut times).
+Such a run is now refused before it starts: two or more ticked tracks of one file whose names match
+with the spaces around them left out, upper and lower case alike. Unticked tracks don't count, and the
+same name in different files joined into one transcript stays allowed (one person across files). The
+rule and its message live in `app/speaker_names.py`: `Two ticked tracks in "a.mov" are both named
+"Host": give each track its own speaker name.`, with `In project "X", two ...` for Batch.
+- Page: Transcribe & Merge and Batch mark the clashing name boxes in the error colour while names are
+  typed and tracks ticked, with the message under the file's tracks; **Transcribe & Merge** and **Run
+  batch** refuse with it (Batch checks every file of every project first).
+- Server: `/api/transcribe` and `/api/batch` refuse with 400 and the same message; a batch with a
+  clash in any project starts nothing.
+- CLI and MCP: `transcribe` and `run_batch` refuse with the message as it is (no status code), before
+  a run is started; the `names` descriptions say so.
+- A line's own-track play map (`trackOf` in app.js) is built from ticked tracks only, so an unticked
+  track with a ticked track's name no longer takes over its microphone.
+- The same name on different track numbers across joined files doesn't break that map: a result of
+  several files has no per-line audio at all (Transcribe & Merge previews one file only; a batch
+  project gives its source only when it has one file).
+
+Checked: 17 new tests in `tests/test_same_speaker_name.py` (case and space variants, unticked
+duplicates, the same name across joined files, the Batch refusal naming the project with nothing
+started, the CLI and MCP messages, and the page's copy of the rule run in Node against the server's).
+In the browser (Opera, muted, port 8811): both pages mark both boxes and show the message, unticking
+clears it, and both run buttons refuse with the message. During that check one Batch start slipped
+through before the name was typed (the browser tool missed the box): it loaded Whisper large-v3 on the
+card for a few seconds on a 2-second test tone, was canceled, and the models were released at once
+(`release-gpu`: back to 312 MB); the rest of the check ran with the batch start blocked in the browser.
+
+A first version of these tests posted the allowed runs without the transcription stand-in, so in one
+full suite run their background runs used the real transcription code (it may have loaded a speech
+model on the card until the run ended); the tests now use the stand-in and wait for those runs.
+
+Full suite after both changes: 981 passed (951 before, 13 for the card re-check, 17 here), exit code 0.
+
+Label Track is unchanged: its names are one per speaker already, so the rule doesn't apply there.
+
+Test runs and the system temp folder (review fix, same day): pytest's output capture made two empty
+`tmp…` files in the system temp folder at the start of every run, before `conftest.py` pointed the temp
+folder at `.test-tmp`, and removed them at the end. The scratch setup moved from `conftest.py` to
+`backend/wm_test_scratch.py`, a plugin that `backend/pytest.ini` loads first (`-p`), so those files now
+go in `.test-tmp` too; the folder is removed when the process ends, after pytest has closed them.
+`pythonpath = .` in the same file lets plain `pytest` find the plugin as well as `python -m pytest`.
+`tests/test_no_system_temp.py` now lists its stand-in system temp folder from inside its own test
+session, where these files showed (it failed on the old setup).
+Proof: the system temp folder held no `tmp…` files before a full run, while it ran (the two
+capture files were in `.test-tmp\temp`) or after it, and `.test-tmp` was gone at the end.
+
+Full suite after the review fixes and the merge with main (#45): 999 passed, exit code 0.
+
 ## Export preview, and the settings changeable in the Export pop-up (2026-12-14, #45)
 
 **What it does now.**
