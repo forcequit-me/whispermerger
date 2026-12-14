@@ -649,13 +649,14 @@ function setStatus(msg, failed = false) {
 }
 
 // failed: the run failed or was refused, so the sentence shows in the error red.
-// frac null leaves the bar as it is.
-function setLabelBar(frac, msg, failed = false) {
+// frac null leaves the bar as it is. stepEnd: where the run's step ends while it runs, so the bar
+// glides between figures (app.js glideBar); null holds it where it is. ended: the run was canceled,
+// failed or lost: the bar shows the server's figure (with frac null it stops where it is).
+function setLabelBar(frac, msg, failed = false, stepEnd = null, ended = false) {
   if (frac != null) {
-    const pct = Math.round((frac || 0) * 100);
-    $("#label-bar").style.width = pct + "%";
-    $("#label-pct").textContent = pct + "%";
-  }
+    window.glideBar("label", frac, stepEnd, ended ? "end" : stepEnd == null ? "hold" : "run",
+      (f, done) => window.drawBar($("#label-bar"), $("#label-pct"), f, done));
+  } else if (ended) window.glideStop("label");
   $("#label-progress-msg").textContent = msg || "";
   $("#label-progress-msg").classList.toggle("err", failed);
 }
@@ -774,7 +775,7 @@ function poll(jobId, btn, speakerCount) {
     try {
       const r = await window.fetchTO(`/api/progress/${jobId}`);
       if (r.status >= 400 && r.status < 500) {         // refused for good (the run is gone after a server restart)
-        setLabelBar(null, "The server no longer knows this run, probably because it restarted. Press Transcribe labeled regions to run it again.", true);
+        setLabelBar(null, "The server no longer knows this run, probably because it restarted. Press Transcribe labeled regions to run it again.", true, null, true);
         finish(); return;
       }
       if (!r.ok) throw new Error(await window.errorText(r));
@@ -790,7 +791,8 @@ function poll(jobId, btn, speakerCount) {
     pauseBtn.disabled = canceling;
     pauseBtn.textContent = paused ? "Resume" : "Pause";
     const msg = (p.paused && !p.gpu_freed) ? "Pausing… (finishing the current speaker)" : window.labelPercents(window.capFirst(p.message || p.status));
-    setLabelBar(p.progress, msg + (p.elapsed ? " · " + window.fmtElapsed(p.elapsed) : ""));
+    setLabelBar(p.progress, msg + (p.elapsed ? " · " + window.fmtElapsed(p.elapsed) : ""), false,
+      p.status === "running" && !(p.paused && p.gpu_freed) && !p.question ? p.step_end : null);
     window.showQuestion($("#label-progress-msg"), p.question, `/api/answer/${jobId}`);
     window.showGpuNote($("#label-gpu"), p);
     if (p.status === "done") {
@@ -817,8 +819,8 @@ function poll(jobId, btn, speakerCount) {
       finish();
       return;
     }
-    if (p.status === "canceled") { setLabelBar(p.progress, window.capFirst(p.message || "canceled")); finish(); return; }
-    if (p.status === "error") { setLabelBar(p.progress, window.failText("finish the run", p.error), true); finish(); return; }
+    if (p.status === "canceled") { setLabelBar(p.progress, window.capFirst(p.message || "canceled"), false, null, true); finish(); return; }
+    if (p.status === "error") { setLabelBar(p.progress, window.failText("finish the run", p.error), true, null, true); finish(); return; }
     setTimeout(tick, 600);
   };
   tick();

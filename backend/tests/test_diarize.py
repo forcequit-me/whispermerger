@@ -69,9 +69,19 @@ def test_transcribe_regions_reports_progress_by_labeled_seconds(tmp_path):
     stub = lambda _w: {"segments": []}
     calls = []
     transcribe_regions(str(tmp_path / "t.wav"), {"A": [(0, 1)], "B": [(2, 5)]}, stub,
-                       progress=lambda f, m: calls.append((round(f, 2), m)))
+                       progress=lambda f, m, *_: calls.append((round(f, 2), m)))
     # A has 1 of 4 labeled seconds, so B starts at 25%
     assert calls == [(0.0, "transcribing A (1/2)"), (0.25, "transcribing B (2/2)")]
+
+
+def test_each_speaker_says_where_its_share_ends(tmp_path):
+    """step_end (#44): the page glides the Label Track bar up to the end of the speaker's share."""
+    sr = 16000
+    sf.write(str(tmp_path / "t.wav"), np.zeros(sr * 10, dtype=np.float32), sr, subtype="PCM_16")
+    calls = []
+    transcribe_regions(str(tmp_path / "t.wav"), {"A": [(0, 1)], "B": [(2, 5)]}, lambda _w: {"segments": []},
+                       progress=lambda f, m, end: calls.append((round(f, 2), round(end, 2))))
+    assert calls == [(0.0, 0.25), (0.25, 1.0)]
 
 
 def test_detect_speech_is_safe_from_several_threads(tmp_path, monkeypatch):

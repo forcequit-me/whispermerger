@@ -110,7 +110,7 @@ def test_camoes_with_punctuation_loads_each_model_once_with_the_same_words(rig):
     transcribe._load_model.cache_clear()
     seen = []
     out = run_merge_pipeline(_prepared(rig.files), partial(transcribe.transcribe_track, language="pt-PT"),
-                             progress_cb=lambda f, m: seen.append((f, m)))
+                             progress_cb=lambda f, m, *_: seen.append((f, m)))
     assert [s.text for s in out.segments] == [t[0] for t in before]
     assert rig.builds == ["large-v3", "camoes"]
     fractions = [f for f, _ in seen]

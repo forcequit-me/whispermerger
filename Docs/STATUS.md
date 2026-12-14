@@ -8163,6 +8163,76 @@ Full suite after the review fixes and the merge with main (#45): 999 passed, exi
 code; only Edit Transcript was opened). A very long transcript's preview speed (each update sends
 the whole transcript and writes the file three times on the server). No graphics card was used.
 
+## Progress bars glide between the server's figures (#44, 2026-12-14)
+
+Every progress bar that waited for the next figure now moves between them: Transcribe & Merge,
+Batch (the overall bar, each project and each file), Label Track and Benchmark. Model download bars
+are unchanged (they already move by bytes).
+- The server says where the current step ends: `step_end` in `/api/progress/{id}` and in
+  `/api/batch/{id}` (the batch, each project, each file), a fraction like `progress`. Steps: the
+  extraction and model load (they start the first track's step), each track's first pass (with the
+  punctuation pass on) or transcription (to 90% of its share), its word timing (the rest), and for
+  Transcribe & Merge and joined Batch projects the merge (99% to 100%; per-file rows and Label Track
+  have no merge share); Label Track: each speaker; Benchmark: each model (the preparation and warm-up
+  start the first). While a run waits for another run or a model download, `step_end` equals
+  `progress`, so the bar holds. It is sent in every state: 0 while queued and 1 once done. After a
+  cancel or failure, a Batch row's `step_end` equals its `progress` (the work it finished), and a
+  single run's keeps the end of the step it stopped in. `get_progress` and `get_batch` (CLI and MCP)
+  give it as `step_end_percent` while the run or item is running; once it has ended, their answers
+  are as before.
+- The page (`glideFigure` / `glideBar` in `frontend/app.js`) measures the rate from the last 5 rises
+  of the step, leaving out the stretch before the first one (the model loading), and glides at that
+  rate. With no rate yet, or in a step with no progress of its own, it creeps toward the step's end.
+  The creep starts at the speed of the step before (its measured rate, or with fewer than two rises
+  its average: figure gained / time taken) and slows as it nears the end: it closes the gap with a
+  time constant of (step size / that speed), at least 2 s. In the run's first step there is no speed
+  before, so it closes 1/240 of the gap each second, and the model loading does not run far ahead of
+  the first real figure. Label Track sends one figure per speaker, so its bar only creeps. A running
+  bar never moves back, never passes the step's end, catches up to a real figure ahead of it within
+  about a second, and waits for one behind it. Paused bars and bars waiting for an answer hold; a bar
+  still glides during "Pausing…". Canceled and failed bars show the server's figure, which can be a
+  little behind where the bar had moved to (a canceled or failed Batch row drops to the work it
+  finished, as before); done shows 100% at once. The percentage reads 99% until the run is done, even
+  when the bar has filled. With reduced motion on, the bars show only the server's figures.
+
+**Checked:** tests 966, 15 of them new (`test_glide.py` runs the glide function in Node; `test_step_end.py`,
+and a test each in `test_diarize.py` and `test_benchmark.py`, check the server's step ends and the
+CLI/MCP field). In Opera, muted, against the app on its own port with a fake slow transcription (no
+card): bar widths sampled every 0.1 s on a two-track Transcribe & Merge run, a Batch with a
+per-file and a joined project, and a Benchmark. No bar ever moved back or passed its step end, and
+each moved between the server's figures (for example the Benchmark bar in 172 of 264 samples). The
+Batch's overall figure in the summary line followed the big figure. With reduced motion emulated, a
+bar drew only the real figures.
+
+**Not checked:** the Label Track bar in the browser (its run starts from the waveform page, which the
+check could not drive without a file picker; the page loads with no console errors and the code is
+the same as the other bars'). A real run on the card. With real timings, the creep during word timing
+was slow: on a 60-second two-track test it moved about 0.01% in 2 seconds (fixed by the review fixes
+below: the creep now carries the speed of the step before).
+
+**Review fixes (2026-12-14):** The creep froze when the gap to the step's end was under about 14% of
+the bar: each frame's move was too small to draw, and it was thrown away; now every frame's move is
+kept. Batch's overall bar and project bars lost their measured rate on about 1 poll in 4, because the
+step end, recomputed from weighted figures, differed in its last digits; the server now rounds it to
+6 places, and the page treats a change under 0.000001 as the same step. Bars kept moving after the
+page stopped following the run (the server no longer knew it, a Batch greyed out as stale, and the
+Benchmark kept writing its figure on the Models tab after the run had ended); they now stop. The
+creep carries the speed of the step before (above). Canceled and failed bars show the server's
+figure, and the list of gliding bars drops canceled, failed, removed and earlier-batch rows.
+
+**Checked after the fixes:** tests 988, exit code 0, after merging main (`test_glide.py` now also runs
+the page's own `glideBar` and frame loop in Node at 60 and 144 frames a second). In Opera against the
+app on its own port with a fake slow transcription and merge (no card), bar widths sampled every
+0.1 s. Transcribe & Merge, two tracks: in each word-timing stretch the bar crept 2.1%, 1.3%, 0.8%,
+0.5% in its first four seconds (track 1) and stopped at 49.9% of a step ending at 50%. In the merge it
+crept 0.42%, 0.25%, 0.15% a second while the percentage stayed at 99%. In the first step (extraction
+and model loading) it crept about 0.19% a second. No sample moved back or passed its step end. A
+Batch of two projects: the overall bar was ahead of the last server figure in 300 of 414 samples
+while running, with only 4 step-end values in 53 polls. After Cancel, the Batch bar showed the
+server's 50%; a Transcribe & Merge run canceled during word timing went from 49.9% to the server's 45%.
+**Not checked in the browser:** the Label Track bar, and the paths where the server no longer knows a
+run (they stop the bar; covered by reading the code only).
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.

@@ -50,8 +50,9 @@ def canceled_message(transcribed: int = 0, tracks: int = 0, unit: str = "track")
 
 WAITING_ANSWER = "waiting for your answer"       # status line while a run has a question for the user
 
-# A pipeline reports progress through this callback: fraction in [0,1] + a status message.
-ProgressCb = Callable[[float, str], None]
+# A pipeline reports progress through this callback: fraction in [0,1], a status message, and
+# optionally where the current step ends (step_end, see Job.step_end).
+ProgressCb = Callable[..., None]
 
 
 @dataclass
@@ -59,6 +60,9 @@ class Job:
     id: str
     status: JobStatus = JobStatus.PENDING
     progress: float = 0.0
+    # Where the step the job is in ends, as a fraction like `progress` (never below it): a track's
+    # transcription, its word timing, the merge. The page glides the bar up to it between figures.
+    step_end: float = 0.0
     message: str = ""
     result: Optional[MergedOutput] = None
     error: Optional[str] = None
@@ -141,13 +145,17 @@ class Job:
         self._wake.set()
         return True
 
-    def _set_progress(self, fraction: float, message: str) -> None:
+    def _set_progress(self, fraction: float, message: str, step_end: Optional[float] = None) -> None:
+        """`step_end`: where the step now under way ends; None keeps the one before."""
         # Never parks inside the GPU turn: the pause waits for the end of the track (see holding_gpu_turn).
         if self.paused and not self._cancel.is_set() and not holding_gpu_turn():
             self._park(lambda: self.paused, "paused · GPU released")
         if self._cancel.is_set():
             raise JobCancelled()
         self.progress = max(0.0, min(1.0, fraction))
+        if step_end is not None:
+            self.step_end = min(1.0, step_end)
+        self.step_end = max(self.step_end, self.progress)
         self.message = message
 
     @property
@@ -205,11 +213,13 @@ class JobRegistry:
             try:
                 # A model download inside the work reports on the job's progress line; that same
                 # call is the pause/cancel checkpoint, so Cancel also stops the download.
-                with modelstore.reporting(lambda msg: job._set_progress(job.progress, msg)), asking(job.ask), \
+                # A download is a step of its own with no share of the bar: the bar holds while it runs.
+                with modelstore.reporting(lambda msg: job._set_progress(job.progress, msg, job.progress)), \
+                        asking(job.ask), \
                         card_warnings(lambda w: setattr(job, "gpu_warning", w)):
                     job.result = work(job._set_progress)
                 job.finished_at = time.time()
-                job.progress = 1.0
+                job.progress = job.step_end = 1.0
                 job.reused = reused_since(tally)
                 job.language = job.result.language_note() if isinstance(job.result, MergedOutput) else ""
                 job.message = ("reused saved result" if job.reused else f"done in {fmt_duration(job.elapsed)}") \

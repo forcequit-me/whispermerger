@@ -214,6 +214,7 @@ class JobCreated(BaseModel):
 class ProgressResponse(BaseModel):
     status: str
     progress: float
+    step_end: float = 0.0                    # where the step under way ends (never below progress)
     message: str
     elapsed: float = 0.0
     error: str | None = None
@@ -313,6 +314,7 @@ class FileStatusOut(BaseModel):
     name: str
     status: str
     progress: float
+    step_end: float = 0.0                    # where the step under way ends (never below progress)
     message: str
     track: int = 0                           # 1-based index of the track currently transcribing
     tracks: int = 0                          # total selected tracks in this file
@@ -327,6 +329,7 @@ class ProjectStatusOut(BaseModel):
     name: str
     status: str
     progress: float
+    step_end: float = 0.0                    # where the step under way ends (never below progress)
     message: str
     weight: float = 0.0                       # total audio-seconds × tracks (what the % is measured against)
     sources: int = 0                          # how many source files it has
@@ -345,6 +348,7 @@ class BatchStatusOut(BaseModel):
     id: str
     status: str
     progress: float
+    step_end: float = 0.0                     # where the step under way ends (never below progress)
     elapsed: float = 0.0
     paused: bool = False                      # pause requested
     gpu_freed: bool = False                   # the GPU has actually been released (worker parked)
@@ -838,7 +842,7 @@ def progress(request: Request, job_id: str) -> ProgressResponse:
     if job is None:
         raise HTTPException(404, "unknown job")
     return ProgressResponse(status=job.status.value, progress=job.progress,
-                            message=job.message, elapsed=job.elapsed, error=job.error,
+                            step_end=max(job.step_end, job.progress), message=job.message, elapsed=job.elapsed, error=job.error,
                             # an ended run isn't pausing any more, whatever was asked before it ended
                             paused=job.paused and job.status in (JobStatus.PENDING, JobStatus.RUNNING),
                             gpu_freed=job.gpu_freed, reused=job.reused,
@@ -1121,19 +1125,21 @@ def start_batch(request: Request, body: BatchRequest) -> BatchCreated:
 
 def _batch_out(batch) -> BatchStatusOut:
     return BatchStatusOut(
-        id=batch.id, status=batch.status.value, progress=batch.progress, elapsed=batch.elapsed,
+        id=batch.id, status=batch.status.value, progress=batch.progress, step_end=max(batch.step_end, batch.progress),
+        elapsed=batch.elapsed,
         paused=batch.paused and batch.status in (Status.QUEUED, Status.RUNNING),   # not once it has ended
         gpu_freed=batch.gpu_freed, question=batch.question,
         gpu_warning=batch.gpu_warning, gpu_released_at_end=batch.gpu_released_at_end,
         projects=[ProjectStatusOut(name=p.name, status=p.status.value, progress=p.progress,
-                                   message=p.message, weight=p.weight, sources=p.sources,
+                                   step_end=max(p.step_end, p.progress), message=p.message, weight=p.weight, sources=p.sources,
                                    duration=p.duration,
                                    **{f"files_{k}": n for k, n in source_counts(p).items()},
                                    elapsed=p.elapsed,
                                    output_dir=p.output_dir, error=p.error,
                                    canceling=canceling(batch, p),
                                    files=[FileStatusOut(name=f.name, status=f.status.value,
-                                                        progress=f.progress, message=f.message,
+                                                        progress=f.progress, step_end=max(f.step_end, f.progress),
+                                                        message=f.message,
                                                         track=f.track, tracks=f.tracks,
                                                         extract_seconds=f.extract_seconds,
                                                         elapsed=f.elapsed, output_dir=f.output_dir,

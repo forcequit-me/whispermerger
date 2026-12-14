@@ -262,7 +262,19 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   moves the bar more than a short clip and it no longer lurches. The batch's overall line spells out
   what the % means — **done / total track audio**, each track counted — beside the recordings' own
   length, each counted once (e.g. `2h 44m 10s / 7h 24m 05s of track audio · recordings 2h 28m 02s`),
-  so the bar has a concrete denominator. Polling is hang-proofed: if the server goes briefly unresponsive (e.g.
+  so the bar has a concrete denominator. Between the server's updates, every bar (Transcribe &
+  Merge, Batch's overall bar and each row, Label Track, Benchmark) keeps moving, and its percentage
+  with it. Within a step that sends updates often (a track's transcription), it moves at the rate it
+  measured from the last few. Where a step sends no updates of its own (word timing, the merge, a
+  Label Track speaker, a Benchmark model), the bar creeps toward the end of the step: it starts at
+  the speed of the step before and slows as it gets closer. In a run's first step (the audio
+  extraction and the model loading) there is no step before, so it creeps slowly. A bar never passes
+  the end of the step it is in, and never moves back while the run is going. When a run is canceled
+  or fails, its bar shows the server's figure, which can be a little behind where it had moved to; a
+  canceled or failed Batch row drops to the work it finished, as before. The percentage reads 99%
+  until the run is done, even when the bar has filled. A bar holds while the run is paused or
+  waiting for your answer; during "Pausing…" (the current track finishing) it still moves. With the
+  system's reduced-motion setting on, a bar shows only the server's figures. Polling is hang-proofed: if the server goes briefly unresponsive (e.g.
   loading ~3 GB of models on the first run) the UI keeps waiting and recovers instead of freezing.
 - **Storage-clean** — extracted audio is deleted right after use, and the page's previews are
   deleted when the app next starts; only the small transcription cache persists. The working files
@@ -915,6 +927,15 @@ card with room answers as before: `gpu_warning` (the warning text) and `gpu_rele
 (the run unloaded its models when it ended, as `release-gpu` does). `transcribe --wait` (or `--out`)
 returns them too when the run is done, as `run-batch --wait` does, and `transcribe --wait` and `run-batch --wait` print the
 warning once on the terminal as `warning: …`. None of the other fields changes.
+While a run is in progress, `get-progress` also gives `step_end_percent`: where the step under way
+ends (a track's first pass or transcription, its word timing, or the merge; for Label Track a
+speaker, for Benchmark a model). It equals `percent` while the run waits
+for another run or for a model download. `percent` can reach it before the next step starts, but
+never passes it. `get-batch` gives it for the batch and for each running item. In the HTTP API,
+`/api/progress/{id}` and `/api/batch/{id}` (the batch, each project and each file) give it as
+`step_end`, a fraction like `progress`, in every state: 0 while queued and 1 once done. After a
+cancel or failure, a Batch row's `step_end` equals its `progress` (the work it finished), and a
+single run's keeps the end of the step it stopped in.
 `shutdown` (like the page's Shutdown button) stops the server taking requests at once: from its
 answer on, `status` says it isn't running and anything else sent to it is refused with
 `503: the server is shutting down`, so nothing is accepted and then lost. The next command starts

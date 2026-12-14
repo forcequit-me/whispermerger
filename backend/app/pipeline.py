@@ -33,7 +33,8 @@ FIRST_PASS_GROUP_S = 2 * 3600
 
 # transcribe_fn(audio_path) -> WhisperX output dict ({"segments": [...]})
 TranscribeFn = Callable[[str], dict]
-ProgressCb = Callable[[float, str], None]
+ProgressCb = Callable[..., None]           # (fraction, message, step_end): see jobs.Job.step_end
+MERGE_AT = 0.99                             # where the merge starts on the bar; it ends at 1
 IsCancelled = Callable[[], bool]
 
 
@@ -167,9 +168,11 @@ def run_merge_pipeline(
     offsets: list[float] = []
     sources: list[InputSource] = []
 
-    def report(frac: float, msg: str) -> None:
+    def report(frac: float, msg: str, step_end: Optional[float] = None) -> None:
+        """`step_end`: where the step under way ends (the bar glides up to it between reports);
+        None: the step goes on. Steps end no later than MERGE_AT, where the merge starts."""
         if progress_cb:
-            progress_cb(frac, msg)
+            progress_cb(frac, msg, None if step_end is None else min(step_end, MERGE_AT))
 
     # Prefetch: while the GPU transcribes file N, file N+1's audio extracts in the background, so
     # the GPU never waits on ffmpeg/disk between files (the main idle we're removing). Each file's
@@ -192,10 +195,13 @@ def run_merge_pipeline(
         nonlocal first_done, done_weight
         label = f"{FIRST_PASS.capitalize()} · track {first_done + 1}/{total} · {track.speaker}"
         w, d = (1 - share) * p.input.duration, done_weight
-        report(d / total_weight, label)
+        report(d / total_weight, label, (d + w) / total_weight)
 
         def on_chunk(f: float, waiting=False, detected=None, aligning=False) -> None:
-            report((d + f * w) / total_weight, f"{label} · {WAITING if waiting else f'{int(f * 100)}%'}")
+            # Waiting for another run is a step of its own: the bar holds.
+            frac = (d + f * w) / total_weight
+            report(frac, f"{label} · {WAITING if waiting else f'{int(f * 100)}%'}",
+                   frac if waiting else (d + w) / total_weight)
 
         try:
             with chunk_progress(on_chunk), first_pass():
@@ -216,21 +222,29 @@ def run_merge_pipeline(
         report, lambda: done_weight / total_weight)
     try:
         if prepared:
-            report(0.0, f"Extracting audio · {prepared[0].input.filename}")
+            # The extraction and the model's loading have no share of the bar: they are the start of
+            # the first step, the first track's first pass or its transcription.
+            first = next((q for q in prepared if any(t.selected for t in q.input.tracks)), prepared[0])
+            report(0.0, f"Extracting audio · {first.input.filename}",
+                   (1 - share if share < 1 else 0.9) * first.input.duration / total_weight)
         for p, wavs in ahead:
             sources.append(p.input)
             for track in (t for t in p.input.tracks if t.selected):
                 n = done + 1
                 label = f"Transcribing track {n}/{total} · {track.speaker}"
-                report(done_weight / total_weight, label)
+                w = share * p.input.duration
+                report(done_weight / total_weight, label, (done_weight + 0.9 * w) / total_weight)
 
-                # ponytail: chunks fill 90% of the track's share; word timing (no progress hook) the rest
-                def on_chunk(f: float, waiting=False, detected=None, aligning=False, w=share * p.input.duration,
+                # ponytail: chunks fill 90% of the track's share; word timing (no progress hook) the rest.
+                # Steps: the transcription (to 90%), word timing (to the end); a wait for another run holds.
+                def on_chunk(f: float, waiting=False, detected=None, aligning=False, w=w,
                              d=done_weight, label=[label]) -> None:
                     if detected:                   # what Auto-detect chose stays on this track's line
                         label[0] += f" · {detected}"
                     now = WAITING if waiting else WORD_TIMING if aligning else f"{int(f * 100)}%"
-                    report((d + 0.9 * f * w) / total_weight, f"{label[0]} · {now}")
+                    frac = (d + 0.9 * f * w) / total_weight
+                    report(frac, f"{label[0]} · {now}",
+                           frac if waiting else (d + (1.0 if aligning else 0.9) * w) / total_weight)
 
                 with chunk_progress(on_chunk):     # moves the bar while this track transcribes
                     outputs.append(transcribe_fn(str(wavs[track.track_index])))
@@ -244,7 +258,8 @@ def run_merge_pipeline(
                 done_weight += share * p.input.duration
             base += p.input.duration
 
-        report(0.99, "Merging tracks…")
+        if progress_cb:
+            progress_cb(MERGE_AT, "Merging tracks…", 1.0)
         return merge(outputs, labels, offsets, options=options, sources=sources,
                      rms_fn=_rms_from(profiles), silence_fn=_silence_from(silences),
                      sound_fn=_sound_from(silences), sound_end_fn=_sound_end_from(silences),
