@@ -4789,7 +4789,8 @@ refreshBenchHistory();
 const LOG_PAGE = 500;                 // entries asked for at a time
 const LOG_SHOWN = 3000;               // the most on the page while following new entries
 const LOG_KEPT = 5000;                // the most on the page after paging back
-const logView = { entries: [], more: false, paused: false, timer: null, seq: 0 };
+// scannedTo: the newest entry the server has looked at for these filters; polls go on from there
+const logView = { entries: [], more: false, paused: false, timer: null, seq: 0, scannedTo: null };
 const logOpen = () => $("#tab-log").classList.contains("active");
 
 // An entry as text, as the server writes it for Download all and the CLI prints it.
@@ -4898,6 +4899,7 @@ async function logLoad() {
   $("#log-folder").textContent = r.folder;
   logView.entries = r.entries;
   logView.more = r.more;
+  logView.scannedTo = r.scanned_to;
   logRender();
   logSchedule();
 }
@@ -4905,13 +4907,16 @@ async function logLoad() {
 async function logPoll() {
   if (!logOpen() || logView.paused) return;
   if (document.hidden) return logSchedule();
-  const last = logView.entries[logView.entries.length - 1];
-  if (!last) return logLoad();
+  // from what the server looked at last, not the last entry shown: with "Errors only" that may be
+  // hours back, and every poll would read all that came since
+  const from = logView.scannedTo || logView.entries[logView.entries.length - 1]?.id;
+  if (!from) return logLoad();
   const seq = logView.seq;
   try {
-    const r = await logFetch({ after: last.id, limit: LOG_PAGE });
+    const r = await logFetch({ after: from, limit: LOG_PAGE });
     if (seq !== logView.seq) return;
     if (r.more) return logLoad();                   // more came than one page: start from the newest
+    logView.scannedTo = r.scanned_to || from;
     if (r.entries.length) logAppend(r.entries);
     $("#log-err").textContent = "";
   } catch (err) {

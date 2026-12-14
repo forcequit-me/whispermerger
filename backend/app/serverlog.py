@@ -310,8 +310,11 @@ def read(*, level: Optional[str] = None, search: Optional[str] = None, job: Opti
     a live view asks for). `level`: that level and above. `search`: text in the message, source,
     traceback, job or details, any case. `job`: the run's id (or its start). `since`: an ISO time.
     Answer: {"entries": [...], "more": whether more entries pass the filters beyond these (older
-    ones, or with `after` newer ones), "folder": where the files are}. Each entry has an "id" (its
-    file and place in it) for `before` and `after`."""
+    ones, or with `after` newer ones), "folder": where the files are, "scanned_to": the id of the
+    newest entry looked at, matching or not (null with `before`, or when none was looked at)}. Each entry
+    has an "id" (its file and place in it) for `before` and `after`; a live view asks for
+    after=scanned_to, so it never reads again what it already looked at, even when its filters
+    matched nothing for a long time."""
     if level is not None and level not in LEVELS:
         raise ValueError(f"level {level!r} isn't one of {', '.join(LEVELS)}")
     rank = LEVELS.index(level) if level else 0
@@ -322,6 +325,7 @@ def read(*, level: Optional[str] = None, search: Optional[str] = None, job: Opti
     folder = folder or _dir or log_dir()
     all_files = files(folder)
     out, more = [], False
+    scanned = after
 
     def take(name: str, off: int, line: bytes) -> bool:
         """Add the entry if it passes; True once `limit` are taken and one more passed (more = True)."""
@@ -342,6 +346,9 @@ def read(*, level: Optional[str] = None, search: Optional[str] = None, job: Opti
         out.append({"id": f"{name}:{off}", **e})
         return False
 
+    def answer() -> dict:
+        return {"entries": out, "more": more, "folder": str(folder), "scanned_to": scanned}
+
     if after:
         name, off = _parse_id(after)
         for f in all_files:
@@ -351,9 +358,11 @@ def read(*, level: Optional[str] = None, search: Optional[str] = None, job: Opti
             for o, line in _lines(f, start):
                 if f.name == name and o <= off:
                     continue
-                if take(f.name, o, line):
-                    return {"entries": out, "more": True, "folder": str(folder)}
-        return {"entries": out, "more": more, "folder": str(folder)}
+                if take(f.name, o, line):     # one past the limit: the next read starts after the last taken
+                    scanned = out[-1]["id"]
+                    return answer()
+                scanned = f"{f.name}:{o}"
+        return answer()
 
     stop_name, stop_off = _parse_id(before) if before else (None, None)
     for f in reversed(all_files):
@@ -365,7 +374,10 @@ def read(*, level: Optional[str] = None, search: Optional[str] = None, job: Opti
                     break
             except OSError:
                 continue
-        for o, line in reversed(list(_lines(f))):
+        rows = list(_lines(f))
+        if not before and scanned is None and rows:   # where a live view goes on from: the newest entry now
+            scanned = f"{f.name}:{rows[-1][0]}"
+        for o, line in reversed(rows):
             if stop_name and f.name == stop_name and o >= stop_off:
                 continue
             if take(f.name, o, line):
@@ -373,7 +385,7 @@ def read(*, level: Optional[str] = None, search: Optional[str] = None, job: Opti
         if more:
             break
     out.reverse()
-    return {"entries": out, "more": more, "folder": str(folder)}
+    return answer()
 
 
 def runs(limit: int = 100, folder: Optional[Path] = None) -> list[dict]:
