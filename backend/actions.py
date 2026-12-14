@@ -1669,7 +1669,7 @@ def get_log(level: Optional[str] = None, search: Optional[str] = None, job: Opti
     the last 7 days, or 50 MB in all, whichever is less.
 
     level: the lowest level to include: debug, info, warning or error (default: all).
-    search: only entries with this text in their message, source, traceback or details (any case).
+    search: only entries with this text in their message, source, traceback, run id or details (any case).
     job: only the entries of this run (a job id or a batch id, or the start of one).
     since: only entries from this time on (ISO 8601 such as 2026-12-14 or 2026-12-14T09:30, local time).
     limit: the most entries to return, the newest (up to 5000).
