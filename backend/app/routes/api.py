@@ -62,6 +62,7 @@ def shutdown(request: Request) -> dict:
     def _die() -> None:
         time.sleep(0.3)
         stop_extractions()
+        serverlog.ended()
         os._exit(0)
     threading.Thread(target=_die, daemon=True).start()
     return {"stopping": True}

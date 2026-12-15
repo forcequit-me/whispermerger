@@ -248,6 +248,14 @@ def test_export_preview_through_the_actions_cli_and_mcp(api, tmp_path, capsys):
     assert cli.main(["--json", "export", str(src), "--preview"]) == 0
     assert json.loads(capsys.readouterr().out)["previews"][0]["format"] == "srt"
 
+    # how many lines have no safe cut times: said as when the files are written, and only with safe_cut
+    assert "note" not in got
+    noted = actions.export(str(src), formats=["txt"], preview=True, safe_cut=True)
+    assert noted["note"].startswith("16 of 17 lines have no safe cut times")
+    assert noted["note"] == actions.export(str(src), out=str(out), formats=["txt"], safe_cut=True)["note"]
+    assert cli.main(["export", str(src), "--formats", "txt", "--preview", "--safe-cut"]) == 0
+    assert capsys.readouterr().out.endswith(f"\n\nnote: {noted['note']}\n")
+
     import asyncio
     import mcp_server
     tool = next(t for t in asyncio.run(mcp_server.server.list_tools()) if t.name == "export")

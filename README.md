@@ -29,9 +29,17 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   name by then. Where the number stays (the other track had no lines to remove, for example), *Rename
   globally* takes it off. On Transcribe & Merge, changing a track's name box after a run renames that
   track in the transcript and leaves the other tracks of the file alone; if one of them already has the
-  new name there, the renamed track gets its track number on it. The same name in different files joined
+  new name there, the renamed track gets its track number on it. If a speaker of another joined file, or
+  one given only to single lines, has the new name, the page asks first (see **Renaming a speaker**). The same name in different files joined
   into one transcript is one person and gets no number for that, but a file that has the name on two
   ticked tracks still gets its numbers.
+- **Renaming a speaker** — *Rename globally* in any editor renames a speaker on every line. When another
+  speaker in the transcript already has the new name (spaces around it and upper or lower case don't
+  count), the rename would join the two for good, so the page asks first, with both names and how many
+  lines each has. **Join speakers** puts all these lines under the name as the other speaker's lines
+  spell it; **Cancel** changes nothing. A track's name box on Transcribe & Merge asks the same after a
+  run, and Cancel puts the box back to the name it had. Changing the speaker of a single line never asks,
+  and neither does **Remove speaker** when it gives the last of several same-named tracks its plain name back.
 - **Merge engine** — interleaves speakers by time and flags conflicts: backchannel
   ("yeah"/"uh-huh"), genuine overlap, and mic bleed. Conflict detection is toggleable.
 - **Batch "studio"** — queue multiple projects at once and run them unattended. Set **global
@@ -215,7 +223,7 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   file writes them; on the SRT tab it gives the subtitle numbers, such as *From 1:10 (subtitles 14-22)*,
   since a long line splits into several subtitles. A JSON sample stops after 60 lines of text. The preview updates a moment after a
   setting changes. *Don't show again* skips the pop-up, and Export then writes at once;
-  **Show the Export pop-up again**, beside the Export button, brings it back. **Back** closes the
+  **Show the Export pop-up again**, beside the Export button of every editor, brings it back. **Back** closes the
   pop-up without exporting but keeps any setting changed in it, and the filler-word box changes
   **Remove filler words** for every editor and for Batch. The count of lines
   edited, added or retimed covers changed text, a
@@ -228,7 +236,7 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   **Safe cut times** writes each line's *safe cut* start and end in place of its own, in every format:
   the start moved back and the end moved forward to the nearest silence in that speaker's own track
   (at most 0.2 s, never past the middle of the gap to the same speaker's neighbouring line, never into
-  another speaker's line; another track with the same name doesn't count), so a cut made from the transcript lands in silence, not inside a sound.
+  another speaker's line, where lines marked as possible bleed and tracks with the same name don't count), so a cut made from the transcript lands in silence, not inside a sound.
   Off (the default) writes the tight word-timing times, which subtitles want; a line that starts or
   ends on a number ("$4,000", "10%") is the exception, since word timing can't place digits: that
   edge reaches out to the silence around the number (at most 1.5 s, never past the same speaker's
@@ -568,8 +576,9 @@ A reload opens the tab you were on (only the tab: recordings, transcripts and ru
   that wrote it and, when it belongs to a run, the run's id. The log holds errors with their full
   traceback, each run's steps and timings (audio extraction, each track's transcription and word
   timing, the merge, model loads and reloads, busy-card warnings, a speech model ended for spilling
-  into system memory, saved results reused) and the
-  commands that came in from the command line and MCP (the command, its arguments and its result).
+  into system memory, saved results reused), the
+  commands that came in from the command line and MCP (the command, its arguments and its result),
+  warnings and errors of the libraries the app runs, and crashes outside Python.
   It never holds transcript text (no words, lines or speaker text from a transcript) or speaker
   names: a command's `--text`, `--names`, `--rename-from`, `--rename-to`, `--remove-speaker` and
   `--speaker` show as "(left out)", and so do the names inside `--projects`. A refusal that would name a speaker
@@ -588,11 +597,29 @@ A reload opens the tab you were on (only the tab: recordings, transcripts and ru
   read after a crash or a restart. Each server start begins a new file, and a file that reaches 10 MB
   makes way for a new one. The app keeps the last 7 days, or 50 MB in all, whichever is less: when
   the server starts, and each time a new file starts, it deletes the files older than 7 days, then
-  the oldest until the rest hold 50 MB or less. Messages from libraries other than the web server,
-  Python warnings and a crash outside Python (a native library ending the process) don't reach the
-  log files: they go only to the server's console, which `backend\tmp\server.log` keeps, as before.
-  That file is not part of the 7-day / 50 MB rule (a server start renames it `server.old.log` once it
-  is over 10 MB).
+  the oldest until the rest hold 50 MB or less.
+  Messages of libraries other than the web server (source `http`) have the source `library`. Warnings and
+  errors that a library gives to Python's logging go in as warnings and errors; Python warnings (nearly all about old or coming versions) go in as
+  info. A message goes in without the values it quotes and what follows the `?` of a web address, cut at 1,000
+  characters, and only from libraries whose messages never hold a transcript's words, such as PyTorch,
+  pyannote, transformers and huggingface_hub. From any other,
+  WhisperX and faster-whisper among them, the log has only who wrote it, the file and line, and an
+  error's type and traceback. The same place in a library's code gets 5 entries after a server start,
+  then only its 10th, 100th, 1000th and so on.
+  A crash outside Python (a native library ending the process) has the source `crash`. The server
+  leaves what each thread was running (files, line numbers and function names) in `crash-<process id>.txt`
+  beside the log files (empty while nothing is wrong, and removed at a normal shutdown). The next server
+  start makes one error entry of it and deletes the file. That entry has the time of this start, gives the
+  time of the crash in its message and belongs to no run, so **Run** and `--job` leave it out. A crash that
+  ends the process without giving it time to write leaves no entry, and neither does ending the server from
+  outside (Task Manager, a power cut), unless a library's native error came before it.
+  The speech engines beside Whisper run in a process of their own: when one crashes, the run fails with
+  "the speech engine stopped unexpectedly", and that is in the log. Model downloads have their own process
+  too; their messages don't reach the log.
+  What a library prints in the server's process instead of logging, and what native code writes there
+  itself, goes only to the server's console, which `backend\tmp\server.log` keeps. Unlike the log, that file can hold lines of a
+  transcript: WhisperX prints the text of a line it can't time. It is not part of the 7-day / 50 MB
+  rule (a server start renames it `server.old.log` once it is over 10 MB).
 
 ## Speech models beside Whisper
 
@@ -774,6 +801,7 @@ isn't running and leave it running, so the speech model stays loaded. Files are 
 whispermerger transcribe "D:\rec\ep1.mov" --names "Host,Guest" --language en --out D:\subs --formats srt,json
 whispermerger transcript <job id>                       :: numbered lines with speakers and times
 whispermerger edit-lines <job id> --rename-from Guest --rename-to Ana   :: or --line 12 --text "..." / --delete
+whispermerger edit-lines <job id> --rename-from Guest --rename-to Host --join-speakers   :: Host is already a speaker: joins the two, for good
 whispermerger edit-lines <job id> --remove-speaker "Host (track 3)"   :: every line of that speaker, for good
 whispermerger edit-lines talk.srt --line 3 --text "..." --out talk-edited.json   :: a file: the edited copy is a .json
 whispermerger edit-lines <job id> --add-after 12 --text "..." --speaker Ana   :: a new line 13; --add-after -1 adds before the first
@@ -875,6 +903,8 @@ written, and `from`, where they are from (such as `From 1:10 (lines 8-13)`, or `
 `last_line`, `lines` (the lines the file would hold), `start` (the first line's start in seconds as written, with padding and safe cut times applied;
 empty when there are no lines) and
 `cut_short` (a JSON sample stopped after 60 lines of text). The lines are chosen as in the pop-up.
+With `--safe-cut`, when some lines have no safe cut times, the answer also has the `note` that writing the files
+gives: how many lines of how many, written at their own times.
 
 `edit-lines` edits a job's or a batch's transcript in place. Given a transcript file, it never
 writes over it: the edited copy goes to the `.json` file you name with `--out` (`out` for MCP),
@@ -883,6 +913,13 @@ TXT or CSV. No `--out`, `--out` set to the file itself, or an `--out` that isn't
 says so and writes nothing; an existing file at `--out` is overwritten, as `export` does. A
 `.json` that `edit-lines` wrote carries `"edit_lines_copy": true`, and that one is edited in
 place, so edits in a row go `--out talk-edited.json` once, then `edit-lines talk-edited.json ...`.
+
+`--rename-from` and `--rename-to` rename a speaker on every line. When another speaker already has the
+new name (spaces around it and upper or lower case don't count), the rename is refused and nothing
+changes, since the two would become one speaker for good; the refusal names both and says how many lines
+each has. `--join-speakers` (`join_speakers` for MCP) goes ahead: both speakers' lines get the name as the
+other speaker's lines spell it. A rename that only changes how the speaker's own name is written, and
+`--line N --speaker NAME`, are never refused for this.
 
 `--remove-speaker NAME` (`remove_speaker` for MCP) removes every line of one speaker, as **Remove
 speaker** does in the editor. The name must be written as `get-transcript` shows it: a name no line has

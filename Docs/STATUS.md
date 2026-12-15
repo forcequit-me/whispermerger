@@ -8429,6 +8429,69 @@ suite: 1079 passed, exit code 0, run on its own.
 **Not checked:** a real recording with two microphones of one voice: the checks used a transcription
 stand-in, because this work was to stay off the graphics card.
 
+## Rename confirmation, Export pop-up and log fixes (2026-12-15)
+
+**A rename that joins two speakers asks first.** *Rename globally* to a name another speaker in the
+transcript already has joined their lines for good without asking. It now asks in the app's confirm box,
+with both names and how many lines each has; Cancel changes nothing. A track's name box after a run asks
+the same when a speaker of another joined file (or one given only to single lines) has the name, and
+Cancel puts the box back. The same check is in `speaker_names.other_speaker` and the page's `otherSpeaker`.
+- Two names are the same as for same-named tracks: outer spaces ignored, upper and lower case alike. The
+  joined lines get the name as the other speaker's lines spell it; without that, a
+  rename to `host` would leave `host` and `Host` as two speakers. A rename that only respells the speaker's own name doesn't ask.
+- The rename that Remove speaker does by itself (the plain name back on the last of several same-named
+  tracks) doesn't ask, also when another joined file has that name: that is one person by rule.
+- `edit_lines` refuses such a rename, with each speaker's line count, unless `join_speakers`
+  (`--join-speakers`) is given. The log's copy of the refusal has the counts and no names.
+
+**Export pop-up.** *Show the Export pop-up again* appears and goes in every editor at once. A click or key
+press on a format tab or a speaker keeps the keyboard focus there. `export --preview` returns the same
+`note` about lines without safe cut times as writing the files does, and the CLI prints it. The *Safe cut
+times* tooltip no longer says a cut never goes into a neighbouring line: lines marked possible bleed and
+same-named tracks are exceptions.
+
+**Server log.** It now also gets:
+- Library messages from warning up, and Python warnings (as info), with the source `library`. They are
+  taken where Python makes the record (`logging.setLogRecordFactory`, `warnings.showwarning`), because
+  transformers and lightning keep their messages from the root logger; the console still gets them.
+  Only libraries whose messages never hold a transcript's words have their text logged (`serverlog._NO_WORDS`), with
+  quoted values and what follows the `?` of a web address left out, at most 1,000 characters. Of any other: who, where, and an
+  error's type and traceback. Each place in the code gets 5 entries, then its 10th, 100th, 1000th and so on.
+  The one-time warnings of transformers all come from one place in its code, so they share that count.
+- A crash of the server outside Python, with the source `crash`: Python's `faulthandler` writes each thread's files, lines
+  and function names to `crash-<process id>.txt` in the log folder, and the next start turns it into one
+  entry. A normal shutdown removes the file. Windows can end a process at once for some errors, and those
+  leave nothing.
+- The error of a thread that failed is logged without the values it quotes, as other errors were already.
+
+What WhisperX says about lines it can't time is printed, not logged, so it stays out of the log files; it
+holds the line's text, and `backend\tmp\server.log` keeps it, as before.
+
+**Log tab.** Warning and error rows have a tinted background and the level in bold instead of a coloured
+left border. The live refresh added the same entries twice when Pause and Resume were pressed while an
+answer was slow to come, and added entries after Pause; both are fixed (`logPoll`).
+
+**Checked:** new tests `test_library_log.py` (with real crashed processes), `test_log_refresh.py` and
+`test_export_popup.py`, and additions to `test_same_speaker_name.py`, `test_server_log.py` and
+`test_export_preview.py`. In Opera, muted, port 8833, the card hidden, a transcription stand-in:
+- Both ways into the question on two joined files, with Cancel, Escape and Join speakers; a single line's
+  speaker asks nothing. Focus on format tabs and speakers by mouse and keyboard. The *again* button
+  in two editors.
+- The Log tab: entries one by one, 60 at once and 620 at once, Pause and Resume, level and search filters
+  with new entries coming, *Show older entries*: none doubled and none skipped. No requests while paused or
+  on another tab.
+- The Label Track bar, three speakers, sampled every 0.05 s: it never moved back while running, showed
+  100% only when done, and stood still after a cancel.
+
+Full suite after merging main: 1096 passed, exit code 0, run on its own.
+
+**Not checked:** what the libraries write in a real run on the card, because another job had it. A crash of a
+real library: the tests crash the process with Python's own test function.
+
+**Found, not changed:** a canceled run's bar goes back to the server's last figure, which is one step
+behind its message: Label Track said "2 of 3 speakers transcribed" at 38%, where two speakers were 75%.
+In the Export pop-up, the *Filler words* box loses the keyboard focus when it is used.
+
 ## Graphics card checks: the busy-card warning, the re-check, Parakeet's restart; numbers inside a line measured (2026-12-15)
 
 A checking job: no app code changed. RTX 3080 Ti (12 GB, driver 621.47), the code at 8cad5c3, a server of

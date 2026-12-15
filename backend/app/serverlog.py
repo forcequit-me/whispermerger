@@ -14,8 +14,10 @@ full traceback) and "details" (an object, e.g. a command's arguments).
 NEVER transcript text: no words, lines or speaker text from a transcript. NEVER speaker names:
 people's names (actions.LEFT_OUT leaves them out of a command's arguments and refusals). File
 paths are fine. An error's message goes in as error_text makes it, never with the data it was
-given. Every entry also goes to the console as before ("[source] message"), which ensure_server keeps in
-backend/tmp/server.log; files are only written once start() has run (the server does that), so a
+given. A library's message goes in only when that library's messages never hold a transcript's words
+(_NO_WORDS); of any other, who wrote it and where (source "library"). A crash outside Python becomes an entry at the next
+server start (source "crash", watch_for_crash). An entry written with `console` is also printed ("[source] message"), and a library's
+message still reaches the console its own way; ensure_server keeps the console in backend/tmp/server.log. Files are only written once start() has run (the server does that), so a
 script that imports the app's modules only prints.
 """
 
@@ -23,6 +25,7 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import faulthandler
 import json
 import logging
 import os
@@ -31,9 +34,10 @@ import sys
 import threading
 import time
 import traceback
+import warnings
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Iterator, Optional
+from typing import Callable, Iterator, Optional
 
 LEVELS = ("debug", "info", "warning", "error")
 KEEP_DAYS = 7
@@ -111,12 +115,16 @@ def error_text(exc: BaseException) -> str:
             pass
     if isinstance(exc, OSError):
         return str(exc)
-    return _QUOTED.sub(lambda m: m[0] if _PATH.match(m[0]) or not re.search(r"\w", m[0]) else "'…'", str(exc))
+    return _without_quoted(str(exc))
 
 
-def _traceback(exc: BaseException) -> str:
+def _without_quoted(text: str) -> str:
+    return _QUOTED.sub(lambda m: m[0] if _PATH.match(m[0]) or not re.search(r"\w", m[0]) else "'…'", text)
+
+
+def _traceback(exc: BaseException, say: Callable[[BaseException], str] = error_text) -> str:
     """The traceback Python would print for `exc` (its causes first), each error's own line made by
-    error_text."""
+    `say`."""
     chain: list[BaseException] = []
     while exc is not None and all(exc is not c for c in chain):
         chain.append(exc)
@@ -131,21 +139,21 @@ def _traceback(exc: BaseException) -> str:
             out.append("Traceback (most recent call last):\n" + "".join(traceback.format_tb(e.__traceback__)))
         kind = type(e)
         name = kind.__qualname__ if kind.__module__ in ("builtins", "__main__") else f"{kind.__module__}.{kind.__qualname__}"
-        text = error_text(e)
+        text = say(e)
         out.append(f"{name}: {text}\n" if text else f"{name}\n")
     return "".join(out).rstrip()
 
 
 def log(source: str, message: str, level: str = "info", *, job: Optional[str] = None,
         exc: "BaseException | bool | None" = None, details: Optional[dict] = None,
-        console: Optional[str] = None) -> None:
+        console: Optional[str] = None, trace: Optional[str] = None) -> None:
     """Add an entry. `job` None: the run this code runs for, if any (run()). `exc`: an error whose
     traceback goes with it (True: the one being handled). `console` "out" or "err": also print it
     there as "[source] message" (the server console had these lines before the log files), with the
-    traceback on stderr."""
+    traceback on stderr. `trace`: a traceback that is text already, in place of `exc`."""
     if exc is True:
         exc = sys.exc_info()[1]
-    tb = _traceback(exc) if isinstance(exc, BaseException) else None
+    tb = _traceback(exc) if isinstance(exc, BaseException) else trace
     entry = {"time": datetime.now().astimezone().isoformat(timespec="milliseconds"), "level": level,
              "source": source, "job": job or _run.get(), "message": message}
     if tb:
@@ -228,12 +236,114 @@ class _Handler(logging.Handler):
             pass
 
 
+# --- messages of libraries, Python warnings, native crashes ----------------------------------
+
+# The libraries the server runs whose messages never hold a transcript's words (they are about audio, models,
+# files and web addresses): what they say goes in. Any other may hold words (whisperx, faster_whisper, pydantic, which quotes the data
+# it was given...), and a formatted message doesn't show which part of it was a value, so of those only who
+# spoke and where goes in, and an error's type and traceback without its message.
+_NO_WORDS = {"torch", "torchaudio", "ctranslate2", "pyannote", "lightning", "lightning_fabric", "lightning_utilities",
+             "pytorch_lightning", "speechbrain", "silero_vad", "onnxruntime", "transformers", "huggingface_hub",
+             "urllib3", "requests", "httpx", "httpcore"}
+LIBRARY_REPEATS = 5                     # of one place in the code; after these, its 10th, 100th, 1000th... message
+LIBRARY_CHARS = 1000                    # of one message
+_LEFT_OUT = "its text is left out, since it could hold a transcript's words"
+_library_seen: dict[tuple[str, int], int] = {}
+
+
+def _from_library(path: str, line: int, what: str, text: Callable[[], str], level: str, exc=None) -> None:
+    """Add a library's message, written at `path`:`line`. `what`: who and what kind. `text` gives the message;
+    it goes in, without the values it quotes and what follows the "?" of a web address (a download's access
+    key), for a library of _NO_WORDS only."""
+    n = _library_seen[path, line] = _library_seen.get((path, line), 0) + 1
+    if n > LIBRARY_REPEATS and str(n).strip("0") != "1":
+        return
+    inside = re.split(r"[\\/]site-packages[\\/]", path)
+    place = f"{inside[-1] if len(inside) > 1 else os.path.basename(path)}:{line}".replace("\\", "/")
+    if len(inside) > 1 and re.split(r"[\\/.]", inside[-1])[0] in _NO_WORDS:
+        said = re.sub(r"(https?://[^\s?]+)\?\S+", r"\1?…", _without_quoted(text().strip()))
+        said = f"{said[:LIBRARY_CHARS]}…" if len(said) > LIBRARY_CHARS else said
+        trace = _traceback(exc) if exc else None
+    else:
+        said, trace = _LEFT_OUT, _traceback(exc, lambda e: _LEFT_OUT) if exc else None
+    often = (f" [the {n}th from here since the server started]" if n > LIBRARY_REPEATS else
+             " [from here on only the 10th, 100th, 1000th... message of this place goes in the log]" if n == LIBRARY_REPEATS else "")
+    log("library", f"{what} ({place}): {said}{often}", level, trace=trace)
+
+
+def _watch_libraries() -> None:
+    """Take every warning or error a library gives to Python's logging, and every Python warning shown.
+    Both still go to the console as before. The records are taken where they are made, not by a handler on the
+    root logger: that one misses the libraries that keep their messages to themselves (transformers, lightning),
+    and its being there would stop Python printing the others."""
+    make, show = logging.getLogRecordFactory(), warnings.showwarning
+
+    def made(*a, **k):
+        record = make(*a, **k)
+        if record.levelno >= logging.WARNING and record.name.split(".")[0] != "uvicorn":     # uvicorn's: _Handler
+            with contextlib.suppress(Exception):      # never why the library's own call fails
+                _from_library(record.pathname, record.lineno, record.name, record.getMessage,
+                              "warning" if record.levelno < logging.ERROR else "error",
+                              record.exc_info[1] if record.exc_info else None)
+        return record
+
+    def shown(message, category, filename, lineno, file=None, line=None):
+        with contextlib.suppress(Exception):
+            # info: nearly all are about old or coming versions, each time the server starts
+            _from_library(filename, lineno, f"Python warning {category.__name__}", lambda: str(message), "info")
+        show(message, category, filename, lineno, file, line)
+    logging.setLogRecordFactory(made)
+    warnings.showwarning = shown
+
+
+_crash_file = None
+
+
+def watch_for_crash() -> None:
+    """From now on a crash outside Python (a native library's) leaves what each thread was running (files,
+    lines and function names, never values) in crash-<process id>.txt in the log folder. One an earlier server
+    left becomes an entry here. ended() removes this server's: without a crash there is nothing to tell."""
+    global _crash_file
+    if _dir is None:
+        return
+    for f in sorted(_dir.glob("crash-*.txt")):
+        try:
+            text, when = f.read_text("utf-8", "replace").strip(), datetime.fromtimestamp(f.stat().st_mtime)
+            f.unlink()                    # refused by Windows while the server that writes it runs
+        except OSError:
+            continue
+        if not text:                      # ended from outside (Task Manager, a power cut), or with nothing left behind
+            continue
+        # a library may have dealt with an earlier one itself: the last is the one nothing came after
+        last = [m.start() for m in re.finditer(r"^(?:Windows fatal exception|Fatal Python error)", text, re.M)]
+        text = text[last[-1] if last else 0:].split("\nExtension modules:")[0]
+        log("crash", f"an earlier server (process {f.stem[6:]}) had an error outside Python at {when:%Y-%m-%d %H:%M:%S} "
+            f"and didn't shut down normally after it: {text.splitlines()[0]}", "error", trace=text[:20_000])
+    try:
+        _crash_file = open(_dir / f"crash-{os.getpid()}.txt", "w", encoding="utf-8")
+        faulthandler.enable(_crash_file)
+    except OSError:
+        pass
+
+
+def ended() -> None:
+    """The server is shutting down as it should (watch_for_crash)."""
+    global _crash_file
+    if _crash_file is not None:
+        faulthandler.disable()
+        _crash_file.close()
+        with contextlib.suppress(OSError):
+            os.unlink(_crash_file.name)
+        _crash_file = None
+
+
 _handler = None
 
 
 def start(folder: Optional[Path] = None) -> None:
     """Write entries to files in `folder` (log_dir() by default) from now on, after removing old
-    files (cleanup). Also takes uvicorn's log and errors no code catches (a thread that failed)."""
+    files (cleanup). Also takes uvicorn's log, errors no code catches (a thread that failed), and the
+    messages of other libraries (_watch_libraries)."""
     global _dir, _file, _handler
     folder = folder or log_dir()
     with _lock:
@@ -245,10 +355,11 @@ def start(folder: Optional[Path] = None) -> None:
         before = threading.excepthook
 
         def thread_failed(args):
-            log("server", f"a thread stopped on an error: {args.exc_type.__name__}: {args.exc_value}",
+            log("server", f"a thread stopped on an error: {args.exc_type.__name__}: {error_text(args.exc_value)}",
                 "error", exc=args.exc_value)
             before(args)
         threading.excepthook = thread_failed
+        _watch_libraries()
     log("startup", f"server log in {folder}" + (f"; removed {len(removed)} old log file(s)" if removed else ""))
 
 

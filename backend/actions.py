@@ -29,7 +29,7 @@ from typing import Callable, Optional
 BACKEND = Path(__file__).resolve().parent
 sys.path.insert(0, str(BACKEND))
 from app import fillers, modelstore, serverlog  # noqa: E402  (settings, the filler word rules, the log; stdlib only)
-from app.speaker_names import dropped_label  # noqa: E402  (stdlib only)
+from app.speaker_names import dropped_label, other_speaker  # noqa: E402  (stdlib only)
 
 PORT = int(os.environ.get("WHISPERMERGER_PORT", "8756"))
 BASE = f"http://127.0.0.1:{PORT}"
@@ -818,8 +818,8 @@ def get_transcript(source: str, full: bool = False, project: Optional[int] = Non
     flag no_timing. A line transcribed by this version also has safe_start and safe_end: its "safe
     cut" times, the start moved back and the end moved forward to the nearest silence in that
     speaker's own track (by at most 0.2 s, never past the middle of the gap to the same speaker's
-    next or previous line, never into another speaker's line; another track with the same name, such as
-    "Host (track 2)" for "Host (track 3)", doesn't count), for cutting video without chopping a
+    next or previous line, never into another speaker's line; lines flagged bleed_suspected and
+    another track with the same name, such as "Host (track 2)" for "Host (track 3)", don't count), for cutting video without chopping a
     sound; equal to start and end where there's no such silence. start and end stay the tight word
     timing, for subtitles. A job, a batch result or a .json made by this version also has tracks:
     each track's speaker, language and model (the speech model that wrote its text, e.g.
@@ -975,8 +975,26 @@ def _rename(merged: dict, old: str, new: str) -> int:
     return len(mine)
 
 
+def _joined_name(segs: list[dict], old: str, new: str, join: bool) -> str:
+    """The name a rename of `old` to `new` gives. Where another speaker has that name already, the two
+    become one for good: refused unless `join`, and then the name as that speaker's lines have it."""
+    other = other_speaker(dict.fromkeys(s["speaker"] for s in segs), old, new)
+    if other is None:
+        return new
+    if not join:
+        a, b = (sum(s["speaker"] == who for s in segs) for who in (old, other))
+        lines = lambda n: f"{n} line{'' if n == 1 else 's'}"
+        err = ActionError(f"another speaker is already called {other!r}: renaming {old!r} to it would join the two for "
+                          f"good, with no way to tell their lines apart again ({old!r} has {lines(a)}, {other!r} has "
+                          f"{lines(b)}). Nothing was changed; to join them, add join_speakers (--join-speakers)")
+        err.logged = (f"the rename would join two speakers ({lines(a)} and {lines(b)}; names left out) and "
+                      "join_speakers wasn't given")
+        raise err
+    return other
+
+
 def edit_lines(source: str, rename_from: Optional[str] = None, rename_to: Optional[str] = None,
-               remove_speaker: Optional[str] = None,
+               join_speakers: bool = False, remove_speaker: Optional[str] = None,
                line: Optional[int] = None, text: Optional[str] = None, speaker: Optional[str] = None,
                start: Optional[float] = None, end: Optional[float] = None,
                delete: bool = False, add_after: Optional[int] = None, no_room: str = "refuse",
@@ -997,7 +1015,8 @@ def edit_lines(source: str, rename_from: Optional[str] = None, rename_to: Option
     file: with a batch id: the file's number in get_batch (project defaults to 1).
     rename_from: a speaker name to rename on every line, to rename_to (also in the transcript's tracks
     and recorded languages, so the speaker keeps its filler word list).
-    rename_to: the new name for rename_from.
+    rename_to: the new name for rename_from. Refused when another speaker of the transcript already has that name (spaces around it and upper or lower case don't count), since the two would become one speaker for good; the refusal says how many lines each has. See join_speakers.
+    join_speakers: go ahead with such a rename: both speakers' lines get the name as the other speaker's lines already have it, and can't be told apart again.
     remove_speaker: a speaker name whose lines are all removed, for good. The result's changed_lines is how many. When the speaker shared its name with other tracks of the file ("Host (track 2)" and "Host (track 3)", see transcribe) and only one of them is left, that one gets the plain name back ("Host") on its lines, tracks and recorded languages, and the result's renamed says so: {"from", "to"}. It keeps the number when another used track of that file has the plain name, or, in a transcript that records no files (an .srt, .txt or .csv), when any line has it.
     line: line number from get_transcript (counted from 0) to change with text / speaker / start / end, or delete.
     add_after: line number to add a new line after (-1: before the first line); the lines after it move down one.
@@ -1052,7 +1071,7 @@ def edit_lines(source: str, rename_from: Optional[str] = None, rename_to: Option
         if not (rename_from and rename_to):
             raise ActionError("a rename needs both rename_from and rename_to")
         _known_speaker(segs, rename_from)
-        changed += _rename(merged, rename_from, rename_to)
+        changed += _rename(merged, rename_from, _joined_name(segs, rename_from, rename_to, join_speakers))
     renamed = None
     if remove_speaker is not None:
         if delete or any(v is not None for v in (rename_from, line, text, speaker, start, end, add_after)):
@@ -1153,6 +1172,17 @@ def edit_lines(source: str, rename_from: Optional[str] = None, rename_to: Option
     return {**result, "file": str(dest.resolve())}
 
 
+def _safe_cut_note(merged: dict, safe_cut: bool, raw: bool) -> dict:
+    """{"note": how many of the lines export writes have no safe cut times}, or {} when all have them or
+    safe_cut is off."""
+    if not safe_cut:
+        return {}
+    written = merged["segments"] if raw else _shown(merged, drop_empty=True)["segments"]
+    without = sum(1 for s in written if any(s.get(k) is None for k in _SAFE_CUT))
+    return {"note": (f"{without} of {len(written)} lines have no safe cut times (changed by hand, added, or from a "
+                     "transcript made without them) and are written at their own times")} if without else {}
+
+
 def export(source: str, out: Optional[str] = None, formats: list[str] = ["srt"], filename: Optional[str] = None,
            max_chars: int = 42, max_lines: int = 2, pad: float = 0.0, subtitle_limits: bool = True,
            show_speakers: bool = True, name_on_change: bool = False, txt_timestamps: bool = True,
@@ -1180,7 +1210,7 @@ def export(source: str, out: Optional[str] = None, formats: list[str] = ["srt"],
     With "Remove filler words" on, every format is written without the filler words (as get_transcript
     shows the lines), JSON's word timings included, and a line that held only filler words is left out.
     raw: write the stored text, filler words included, whatever the setting.
-    preview: write nothing; return, for each format, a few lines of the file as it would be written with these settings ("sample") and where they are from ("from": time and line numbers in the file). With two or more speakers, the lines are the first stretch where the speaker changes, twice if any stretch has that. A JSON sample stops after 60 lines of text."""
+    preview: write nothing; return, for each format, a few lines of the file as it would be written with these settings ("sample") and where they are from ("from": time and line numbers in the file). With two or more speakers, the lines are the first stretch where the speaker changes, twice if any stretch has that. A JSON sample stops after 60 lines of text. With safe_cut, the same "note" as when writing."""
     merged, name = _merged(source, project, file, frame_rate, timeline_start)
     opts = _export_options(max_chars, max_lines, pad, subtitle_limits, show_speakers, name_on_change,
                            txt_timestamps, min_duration, edited_timing, safe_cut)
@@ -1188,8 +1218,9 @@ def export(source: str, out: Optional[str] = None, formats: list[str] = ["srt"],
         bad = [f for f in formats if f not in FORMATS]
         if bad:
             raise ActionError(f"unknown format {', '.join(bad)} (use {', '.join(FORMATS)})")
-        return _api("POST", "/api/export-preview", {"merged": merged, "options": opts, "formats": formats,
-                                                    **({"raw": True} if raw else {})})
+        shown = _api("POST", "/api/export-preview", {"merged": merged, "options": opts, "formats": formats,
+                                                     **({"raw": True} if raw else {})})
+        return {**shown, **_safe_cut_note(merged, safe_cut, raw)}
     src, name = Path(source).expanduser(), filename or name
     if out is None:
         out = str(src.parent) if src.is_file() else os.getcwd()
@@ -1197,13 +1228,7 @@ def export(source: str, out: Optional[str] = None, formats: list[str] = ["srt"],
         if src.is_file() and dest.exists() and dest.samefile(src):
             raise ActionError(f"that would write over {src.name}, the transcript being read; "
                               "give another out folder or filename")
-    result = {"files": _write(merged, out, name, formats, opts, raw)}
-    written = merged["segments"] if raw else _shown(merged, drop_empty=True)["segments"]
-    without = sum(1 for s in written if any(s.get(k) is None for k in _SAFE_CUT))
-    if safe_cut and without:
-        result["note"] = (f"{without} of {len(written)} lines have no safe cut times (changed by "
-                          "hand, added, or from a transcript made without them) and are written at their own times")
-    return result
+    return {"files": _write(merged, out, name, formats, opts, raw), **_safe_cut_note(merged, safe_cut, raw)}
 
 
 def run_batch(paths: list[str], out: Optional[str] = None, per_file: bool = True,
@@ -1699,7 +1724,11 @@ def get_log(level: Optional[str] = None, search: Optional[str] = None, job: Opti
     """Read the server log: what the server did, for working out why a run failed, stalled or was
     slow. Errors with their full traceback, each run's steps and timings (audio extraction, each
     track's transcription and word timing, the merge, model loads, busy-card warnings, saved results
-    reused) and the commands that came in from the CLI and MCP. Never transcript text: no words,
+    reused), the commands that came in from the CLI and MCP, warnings and errors of the libraries in use
+    (source "library"; one that could hold transcript text has only who wrote it and where, and an error's
+    type and traceback; Python warnings have the level info) and crashes of the server outside Python
+    (source "crash", with what each thread was running; written at the next server start, so search for it
+    without a job). Never transcript text: no words,
     lines or speaker text from a transcript. Never speaker names: a command's names, rename and
     speaker arguments show as "(left out)". File paths are in it. Reads the log files directly, so
     it works while the server isn't running, after a crash too, and never starts it. The files keep

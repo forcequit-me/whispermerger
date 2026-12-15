@@ -568,15 +568,19 @@ option.lang-fallback { color: var(--overlap); }
 }
 .log-entry {
   display: grid; grid-template-columns: max-content 7ch 10ch minmax(0, 1fr);
-  column-gap: 10px; padding: 1px 10px 1px 8px; line-height: 1.55; border-left: 2px solid transparent;
+  column-gap: 10px; padding: 1px 10px; line-height: 1.55;
 }
 .log-entry:hover { background: var(--panel); }
+/* Warnings and errors: the whole row tinted, as the transcript's conflict rows, and the level's word in bold. */
+.log-entry.warning { background: rgba(217, 164, 65, .10); }
+.log-entry.error { background: rgba(224, 98, 94, .14); }
+.log-entry.warning:hover { background: rgba(217, 164, 65, .18); }
+.log-entry.error:hover { background: rgba(224, 98, 94, .22); }
+.log-entry.warning .log-level, .log-entry.error .log-level { font-weight: 700; }
 .log-time { color: var(--muted); font-variant-numeric: tabular-nums; }
 .log-level, .log-source { color: var(--muted); }
 .log-source { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.log-entry.warning { border-left-color: var(--overlap); }
 .log-entry.warning .log-level { color: var(--overlap); }
-.log-entry.error { border-left-color: var(--bleed); }
 .log-entry.error .log-level { color: var(--bleed); }
 .log-msg { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); }
 .log-entry.debug .log-msg { color: var(--muted); }

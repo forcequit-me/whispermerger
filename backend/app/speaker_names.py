@@ -18,6 +18,14 @@ def name_key(name: str) -> str:
     return name.strip().lower()
 
 
+def other_speaker(speakers: Iterable[str], old: str, new: str) -> Optional[str]:
+    """The speaker besides `old` who has the name `new` already, as it is written in `speakers`, or None: a
+    rename of `old` to `new` would join the two (edit_lines; app.js, otherSpeaker). Names are compared by
+    name_key; one written exactly as `new` comes first."""
+    same = [s for s in speakers if s != old and name_key(s) == name_key(new)]
+    return new if new in same else same[0] if same else None
+
+
 def track_names(tracks: Iterable[tuple[int, str, bool]]) -> list[str]:
     """The name each track's lines get. `tracks`: one file's (track number from 1, name as typed, ticked).
     A name no other ticked track has stays as typed. A label another ticked track has as its typed name
