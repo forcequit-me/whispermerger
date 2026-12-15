@@ -818,8 +818,8 @@ def get_transcript(source: str, full: bool = False, project: Optional[int] = Non
     flag no_timing. A line transcribed by this version also has safe_start and safe_end: its "safe
     cut" times, the start moved back and the end moved forward to the nearest silence in that
     speaker's own track (by at most 0.2 s, never past the middle of the gap to the same speaker's
-    next or previous line, never into another speaker's line; another track with the same name, such as
-    "Host (track 2)" for "Host (track 3)", doesn't count), for cutting video without chopping a
+    next or previous line, never into another speaker's line; lines flagged bleed_suspected and
+    another track with the same name, such as "Host (track 2)" for "Host (track 3)", don't count), for cutting video without chopping a
     sound; equal to start and end where there's no such silence. start and end stay the tight word
     timing, for subtitles. A job, a batch result or a .json made by this version also has tracks:
     each track's speaker, language and model (the speech model that wrote its text, e.g.
@@ -1724,7 +1724,9 @@ def get_log(level: Optional[str] = None, search: Optional[str] = None, job: Opti
     """Read the server log: what the server did, for working out why a run failed, stalled or was
     slow. Errors with their full traceback, each run's steps and timings (audio extraction, each
     track's transcription and word timing, the merge, model loads, busy-card warnings, saved results
-    reused) and the commands that came in from the CLI and MCP. Never transcript text: no words,
+    reused), the commands that came in from the CLI and MCP, warnings and errors of the libraries in use
+    (source "library"; one that could hold transcript text has only who wrote it and where) and, after the
+    next server start, a crash outside Python (source "crash", with what each thread was running). Never transcript text: no words,
     lines or speaker text from a transcript. Never speaker names: a command's names, rename and
     speaker arguments show as "(left out)". File paths are in it. Reads the log files directly, so
     it works while the server isn't running, after a crash too, and never starts it. The files keep

@@ -138,7 +138,7 @@ def _crashes(d) -> list:
 
 @pytest.mark.skipif(os.name != "nt", reason="the app's own system")
 def test_a_native_crash_becomes_one_entry_at_the_next_start(folder):  # noqa: F811
-    assert _server(folder, f"def in_the_library(text):\n  faulthandler._sigsegv()\nin_the_library('{WORDS[0]}')") != 0
+    assert _server(folder, f"def in_the_library(text):\n  faulthandler._read_null()\nin_the_library('{WORDS[0]}')") != 0
     assert len(list(folder.glob("crash-*.txt"))) == 1 and _crashes(folder) == []
     assert _server(folder, "serverlog.ended()") == 0
     e, = _crashes(folder)

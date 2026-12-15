@@ -4984,12 +4984,15 @@ async function logPoll() {
   if (document.hidden) return logSchedule();
   // from what the server looked at last, not the last entry shown: with "Errors only" that may be
   // hours back, and every poll would read all that came since
-  const from = logView.scannedTo || logView.entries[logView.entries.length - 1]?.id;
+  const last = () => logView.scannedTo || logView.entries[logView.entries.length - 1]?.id;
+  const from = last();
   if (!from) return logLoad();
   const seq = logView.seq;
   try {
     const r = await logFetch({ after: from, limit: LOG_PAGE });
-    if (seq !== logView.seq) return;
+    // Paused meanwhile, or (Pause and Resume during a slow answer) another poll or load already went on from
+    // here: these entries come, or came, with that one.
+    if (seq !== logView.seq || logView.paused || last() !== from) return;
     if (r.more) return logLoad();                   // more came than one page: start from the newest
     logView.scannedTo = r.scanned_to || from;
     if (r.entries.length) logAppend(r.entries);

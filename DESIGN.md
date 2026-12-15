@@ -219,6 +219,9 @@ is wrong.
 - **Not a chip:** `unsafe_cut_start` / `unsafe_cut_end` (a cut at that end lands inside sound) are on
   a quarter to a third of a real recording's lines, so they get no chip and no row tint: a 5px muted
   grey dot in the corner of that line's Start or End box, explained by the box's hover text.
+- **Log rows** (the Log tab): a warning's whole row has a faint amber tint (10%), an error's a faint red
+  one (14%), and the level's word (WARNING, ERROR) is bold in that hue, so color is never the only sign.
+  Other rows have no tint. No left border.
 - **Line edges** (the editor's waveform, "Show line edges", off by default): 1px muted lines at a
   line's start and end, each with a 3px arm pointing into the line; a dashed muted line at its safe
   cut time where that lies 2px or more away (the arm reaches out to it); the same 5px muted dot, just
