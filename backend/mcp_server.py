@@ -29,7 +29,7 @@ server = MCPServer(
         "WhisperMerger transcribes multi-track recordings locally on the GPU and merges each track "
         "into one speaker-labeled transcript with word timings. Typical flow: add_files to see a "
         "file's tracks, transcribe (returns a job id), get_progress until done, get_transcript, "
-        "edit_lines to rename speakers or fix lines, export to write SRT/TXT/CSV/JSON. run_batch does "
+        "edit_lines to rename or remove speakers or fix lines, export to write SRT/TXT/CSV/JSON. run_batch does "
         "many files or several projects in one run (follow it with get_batch); cancel, pause and "
         "resume take a job id or a batch id. Paths are "
         "local file paths; files are read in place. Transcription can take minutes for long files. "

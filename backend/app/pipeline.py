@@ -12,7 +12,7 @@ import shutil
 import tempfile
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -46,6 +46,9 @@ class _FileCancelled(Exception):
 class PreparedSource:
     path: str               # real path to the source file on disk
     input: InputSource      # filename, duration, tracks (with selected + speaker), sequence
+    # The tracks (by track_index) that were given the same name, so they are one voice, and that name
+    # (speaker_names); their speaker here has the track number on it. The merge doesn't compare them.
+    same_voice: dict[int, str] = field(default_factory=dict)
 
 
 def _rms_from(profiles: list):
@@ -76,6 +79,12 @@ def _bleed_from(sources: list[InputSource]) -> list[list[int]]:
         (n, t) for n, src in enumerate(sources) for t in src.tracks if t.selected)}
     return [[at[n, j] for j in t.bleed_from if (n, j) in at]
             for n, src in enumerate(sources) for t in src.tracks if t.selected]
+
+
+def _voices(prepared: list[PreparedSource]) -> list[Optional[str]]:
+    """merge()'s voices: for each selected track, in the order they're transcribed, the name it shares
+    with another track of its file; None for a track with a name of its own."""
+    return [p.same_voice.get(t.track_index) for p in prepared for t in p.input.tracks if t.selected]
 
 
 def _extract_into(tmpdir: Path, p: "PreparedSource", stop: IsCancelled) -> dict:
@@ -264,7 +273,7 @@ def run_merge_pipeline(
         return merge(outputs, labels, offsets, options=options, sources=sources,
                      rms_fn=_rms_from(profiles), silence_fn=_silence_from(silences),
                      sound_fn=_sound_from(silences), sound_end_fn=_sound_end_from(silences),
-                     bleed_from=_bleed_from(sources))
+                     bleed_from=_bleed_from(sources), voices=_voices(prepared))
     finally:
         _close(ahead, finished)
         shutil.rmtree(tmpdir, ignore_errors=True)
@@ -393,7 +402,7 @@ def run_per_file_pipeline(
                                    options=options, sources=[p.input], rms_fn=_rms_from(profiles),
                                    silence_fn=_silence_from(silences), sound_fn=_sound_from(silences),
                                    sound_end_fn=_sound_end_from(silences),
-                                   bleed_from=_bleed_from([p.input]))
+                                   bleed_from=_bleed_from([p.input]), voices=_voices([p]))
                     on_done(i, p, merged)
             except _FileCancelled:
                 on_skip(i, p)
