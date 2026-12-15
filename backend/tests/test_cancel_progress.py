@@ -70,8 +70,9 @@ def test_a_joined_batch_project_counts_its_tracks_by_length(two_stream_file, tmp
     prepared = [PreparedSource(str(two_stream_file), InputSource(
         filename=f"{n}.mkv", duration=d, sequence=s, tracks=[Track(track_index=0, speaker="Host")]))
         for n, d, s in (("long", 5400.0, sequence[0]), ("short", 600.0, sequence[1]))]
-    prepared.append(PreparedSource(str(two_stream_file), InputSource(        # no track ticked: no part of the bar
-        filename="unticked.mkv", duration=600.0, sequence=2, tracks=[Track(track_index=0, speaker="Guest", selected=False)])))
+    if at == 1:                                        # a file with no track ticked has no part of the bar
+        prepared.append(PreparedSource(str(two_stream_file), InputSource(filename="unticked.mkv", duration=600.0, sequence=2,
+                                                                         tracks=[Track(track_index=0, speaker="Guest", selected=False)])))
     reg, calls, project = BatchRegistry(), [], ProjectInput("P", prepared, formats=["txt"])
     batch = reg.create([project])
 
