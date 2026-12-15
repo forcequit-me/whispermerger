@@ -14,10 +14,10 @@ full traceback) and "details" (an object, e.g. a command's arguments).
 NEVER transcript text: no words, lines or speaker text from a transcript. NEVER speaker names:
 people's names (actions.LEFT_OUT leaves them out of a command's arguments and refusals). File
 paths are fine. An error's message goes in as error_text makes it, never with the data it was
-given. A library's message goes in only when that library never gets a transcript's words (_NO_WORDS); of
-any other, who wrote it and where (source "library"). A crash outside Python becomes an entry at the next
-server start (source "crash", watch_for_crash). Every entry also goes to the console as before ("[source] message"), which ensure_server keeps in
-backend/tmp/server.log; files are only written once start() has run (the server does that), so a
+given. A library's message goes in only when that library's messages never hold a transcript's words
+(_NO_WORDS); of any other, who wrote it and where (source "library"). A crash outside Python becomes an entry at the next
+server start (source "crash", watch_for_crash). An entry written with `console` is also printed ("[source] message"), and a library's
+message still reaches the console its own way; ensure_server keeps the console in backend/tmp/server.log. Files are only written once start() has run (the server does that), so a
 script that imports the app's modules only prints.
 """
 
@@ -238,8 +238,8 @@ class _Handler(logging.Handler):
 
 # --- messages of libraries, Python warnings, native crashes ----------------------------------
 
-# The libraries the server runs that get only audio, models, files and web addresses, never a transcript's words:
-# what they say goes in. Any other may hold words (whisperx, faster_whisper, pydantic, which quotes the data
+# The libraries the server runs whose messages never hold a transcript's words (they are about audio, models,
+# files and web addresses): what they say goes in. Any other may hold words (whisperx, faster_whisper, pydantic, which quotes the data
 # it was given...), and a formatted message doesn't show which part of it was a value, so of those only who
 # spoke and where goes in, and an error's type and traceback without its message.
 _NO_WORDS = {"torch", "torchaudio", "ctranslate2", "pyannote", "lightning", "lightning_fabric", "lightning_utilities",
@@ -274,7 +274,7 @@ def _from_library(path: str, line: int, what: str, text: Callable[[], str], leve
 def _watch_libraries() -> None:
     """Take every warning or error a library gives to Python's logging, and every Python warning shown.
     Both still go to the console as before. The records are taken where they are made, not by a handler on the
-    root logger: that one misses the libraries that keep their messages to themselves (huggingface_hub, lightning),
+    root logger: that one misses the libraries that keep their messages to themselves (transformers, lightning),
     and its being there would stop Python printing the others."""
     make, show = logging.getLogRecordFactory(), warnings.showwarning
 

@@ -8432,13 +8432,13 @@ stand-in, because this work was to stay off the graphics card.
 ## Rename confirmation, Export pop-up and log fixes (2026-12-15)
 
 **A rename that joins two speakers asks first.** *Rename globally* to a name another speaker in the
-transcript already has joined their lines for good, without a word. It now asks in the app's confirm box,
+transcript already has joined their lines for good without asking. It now asks in the app's confirm box,
 with both names and how many lines each has; Cancel changes nothing. A track's name box after a run asks
 the same when a speaker of another joined file (or one given only to single lines) has the name, and
 Cancel puts the box back. The same check is in `speaker_names.other_speaker` and the page's `otherSpeaker`.
 - Two names are the same as for same-named tracks: outer spaces ignored, upper and lower case alike. The
-  joined lines get the name as the other speaker's lines spell it; otherwise `host` would join `Host` in
-  the question but not in the transcript. A rename that only respells the speaker's own name doesn't ask.
+  joined lines get the name as the other speaker's lines spell it; without that, a
+  rename to `host` would leave `host` and `Host` as two speakers. A rename that only respells the speaker's own name doesn't ask.
 - The rename that Remove speaker does by itself (the plain name back on the last of several same-named
   tracks) doesn't ask, also when another joined file has that name: that is one person by rule.
 - `edit_lines` refuses such a rename, with each speaker's line count, unless `join_speakers`
@@ -8453,11 +8453,12 @@ same-named tracks are exceptions.
 **Server log.** It now also gets:
 - Library messages from warning up, and Python warnings (as info), with the source `library`. They are
   taken where Python makes the record (`logging.setLogRecordFactory`, `warnings.showwarning`), because
-  huggingface_hub and lightning keep their messages from the root logger; the console still gets them.
-  Only libraries that never get a transcript's words have their text logged (`serverlog._NO_WORDS`), with
-  quoted values and what follows the `?` of a web address cut. Of any other: who, where, and an
-  error's type and traceback. Each place in the code gets 5 entries, then its 10th, 100th, 1000th...
-- A crash outside Python, with the source `crash`: Python's `faulthandler` writes each thread's files, lines
+  transformers and lightning keep their messages from the root logger; the console still gets them.
+  Only libraries whose messages never hold a transcript's words have their text logged (`serverlog._NO_WORDS`), with
+  quoted values and what follows the `?` of a web address left out, at most 1,000 characters. Of any other: who, where, and an
+  error's type and traceback. Each place in the code gets 5 entries, then its 10th, 100th, 1000th and so on.
+  The one-time warnings of transformers all come from one place, so only 5 of them go in per server start.
+- A crash of the server outside Python, with the source `crash`: Python's `faulthandler` writes each thread's files, lines
   and function names to `crash-<process id>.txt` in the log folder, and the next start turns it into one
   entry. A normal shutdown removes the file. Windows can end a process at once for some errors, and those
   leave nothing.

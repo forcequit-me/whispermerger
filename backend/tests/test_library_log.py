@@ -44,7 +44,7 @@ def _said(d) -> list:
 
 def test_library_messages_from_warning_up_reach_the_log(folder):  # noqa: F811
     log = "logging.getLogger('huggingface_hub.file_download')"
-    logging.getLogger("huggingface_hub.file_download").propagate = False     # as the library keeps them to itself
+    logging.getLogger("huggingface_hub.file_download").propagate = False     # as transformers and lightning have it
     with serverlog.run("job1"):
         _in("huggingface_hub/file_download.py", f"{log}.warning('Error while downloading from %s: %s', "
             "'https://cdn.example/model.bin?X-Signature=abc123', 'timed out')")

@@ -1725,8 +1725,10 @@ def get_log(level: Optional[str] = None, search: Optional[str] = None, job: Opti
     slow. Errors with their full traceback, each run's steps and timings (audio extraction, each
     track's transcription and word timing, the merge, model loads, busy-card warnings, saved results
     reused), the commands that came in from the CLI and MCP, warnings and errors of the libraries in use
-    (source "library"; one that could hold transcript text has only who wrote it and where) and, after the
-    next server start, a crash outside Python (source "crash", with what each thread was running). Never transcript text: no words,
+    (source "library"; one that could hold transcript text has only who wrote it and where, and an error's
+    type and traceback; Python warnings have the level info) and crashes of the server outside Python
+    (source "crash", with what each thread was running; written at the next server start, so search for it
+    without a job). Never transcript text: no words,
     lines or speaker text from a transcript. Never speaker names: a command's names, rename and
     speaker arguments show as "(left out)". File paths are in it. Reads the log files directly, so
     it works while the server isn't running, after a crash too, and never starts it. The files keep

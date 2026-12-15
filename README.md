@@ -29,8 +29,8 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   name by then. Where the number stays (the other track had no lines to remove, for example), *Rename
   globally* takes it off. On Transcribe & Merge, changing a track's name box after a run renames that
   track in the transcript and leaves the other tracks of the file alone; if one of them already has the
-  new name there, the renamed track gets its track number on it. If a speaker of another joined file has
-  the new name, the page asks first (see **Renaming a speaker**). The same name in different files joined
+  new name there, the renamed track gets its track number on it. If a speaker of another joined file, or
+  one given only to single lines, has the new name, the page asks first (see **Renaming a speaker**). The same name in different files joined
   into one transcript is one person and gets no number for that, but a file that has the name on two
   ticked tracks still gets its numbers.
 - **Renaming a speaker** — *Rename globally* in any editor renames a speaker on every line. When another
@@ -38,7 +38,8 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   count), the rename would join the two for good, so the page asks first, with both names and how many
   lines each has. **Join speakers** puts all these lines under the name as the other speaker's lines
   spell it; **Cancel** changes nothing. A track's name box on Transcribe & Merge asks the same after a
-  run, and Cancel puts the box back to the name it had. Changing the speaker of a single line never asks.
+  run, and Cancel puts the box back to the name it had. Changing the speaker of a single line never asks,
+  and neither does **Remove speaker** when it gives the last of several same-named tracks its plain name back.
 - **Merge engine** — interleaves speakers by time and flags conflicts: backchannel
   ("yeah"/"uh-huh"), genuine overlap, and mic bleed. Conflict detection is toggleable.
 - **Batch "studio"** — queue multiple projects at once and run them unattended. Set **global
@@ -597,19 +598,26 @@ A reload opens the tab you were on (only the tab: recordings, transcripts and ru
   makes way for a new one. The app keeps the last 7 days, or 50 MB in all, whichever is less: when
   the server starts, and each time a new file starts, it deletes the files older than 7 days, then
   the oldest until the rest hold 50 MB or less.
-  Messages of libraries have the source `library`. Warnings and errors that a library gives to
-  Python's logging keep their level; Python warnings (nearly all about old or coming versions) go in as
-  info. A message goes in without the values it quotes, and only from libraries that never get a
-  transcript's words, such as PyTorch, pyannote, transformers and the model downloader. From any other,
+  Messages of libraries other than the web server (source `http`) have the source `library`. Warnings and
+  errors that a library gives to Python's logging go in as warnings and errors; Python warnings (nearly all about old or coming versions) go in as
+  info. A message goes in without the values it quotes and what follows the `?` of a web address, cut at 1,000
+  characters, and only from libraries whose messages never hold a transcript's words, such as PyTorch,
+  pyannote, transformers and huggingface_hub. From any other,
   WhisperX and faster-whisper among them, the log has only who wrote it, the file and line, and an
   error's type and traceback. The same place in a library's code gets 5 entries after a server start,
   then only its 10th, 100th, 1000th and so on.
   A crash outside Python (a native library ending the process) has the source `crash`. The server
-  leaves what each thread was running (files, line numbers and function names) in `crash-<process id>.txt` beside the log files,
-  and the next server start makes one error entry of it and deletes the file. A crash that ends the process without
-  giving it time to write, and a server ended from outside (Task Manager, a power cut), leave no entry.
-  What a library prints instead of logging, and what native code writes itself, goes only to the
-  server's console, which `backend\tmp\server.log` keeps. Unlike the log, that file can hold lines of a
+  leaves what each thread was running (files, line numbers and function names) in `crash-<process id>.txt`
+  beside the log files (empty while nothing is wrong, and removed at a normal shutdown). The next server
+  start makes one error entry of it and deletes the file. That entry has the time of this start, gives the
+  time of the crash in its message and belongs to no run, so **Run** and `--job` leave it out. A crash that
+  ends the process without giving it time to write leaves no entry, and neither does ending the server from
+  outside (Task Manager, a power cut), unless a library's native error came before it.
+  The speech engines beside Whisper run in a process of their own: when one crashes, the run fails with
+  "the speech engine stopped unexpectedly", and that is in the log. Model downloads have their own process
+  too; their messages don't reach the log.
+  What a library prints in the server's process instead of logging, and what native code writes there
+  itself, goes only to the server's console, which `backend\tmp\server.log` keeps. Unlike the log, that file can hold lines of a
   transcript: WhisperX prints the text of a line it can't time. It is not part of the 7-day / 50 MB
   rule (a server start renames it `server.old.log` once it is over 10 MB).
 
