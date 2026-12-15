@@ -8453,7 +8453,8 @@ same-named tracks are exceptions.
 **Server log.** It now also gets:
 - Library messages from warning up, and Python warnings (as info), with the source `library`. They are
   taken where Python makes the record (`logging.setLogRecordFactory`, `warnings.showwarning`), because
-  transformers and lightning keep their messages from the root logger; the console still gets them.
+  transformers and lightning keep their messages from the root logger; the console still gets them
+  (since the fix below, without the text of those that could hold a transcript's words).
   Only libraries whose messages never hold a transcript's words have their text logged (`serverlog._NO_WORDS`), with
   quoted values and what follows the `?` of a web address left out, at most 1,000 characters. Of any other: who, where, and an
   error's type and traceback. Each place in the code gets 5 entries, then its 10th, 100th, 1000th and so on.
@@ -8465,7 +8466,8 @@ same-named tracks are exceptions.
 - The error of a thread that failed is logged without the values it quotes, as other errors were already.
 
 What WhisperX says about lines it can't time is printed, not logged, so it stays out of the log files; it
-holds the line's text, and `backend\tmp\server.log` keeps it, as before.
+held the line's text, and `backend\tmp\server.log` kept it, until the fix in "Canceled bars, the Filler
+words box, and no transcript text on the console" below.
 
 **Log tab.** Warning and error rows have a tinted background and the level in bold instead of a coloured
 left border. The live refresh added the same entries twice when Pause and Resume were pressed while an
@@ -8491,6 +8493,7 @@ real library: the tests crash the process with Python's own test function.
 **Found, not changed:** a canceled run's bar goes back to the server's last figure, which is one step
 behind its message: Label Track said "2 of 3 speakers transcribed" at 38%, where two speakers were 75%.
 In the Export pop-up, the *Filler words* box loses the keyboard focus when it is used.
+Both are fixed since, see the section named above.
 
 ## Graphics card checks: the busy-card warning, the re-check, Parakeet's restart; numbers inside a line measured (2026-12-15)
 
@@ -8586,6 +8589,59 @@ are approximate. One recording, in English, with few numbers: a recording full o
 **Not checked:** a program that is working on the card while it holds the memory; Label Track's warning in the
 page itself; the other models beside Whisper; whether the spill watch still ends a worker that overflows
 (nothing overflowed); a drive pulled out during a run; speed.
+
+## Canceled bars, the Filler words box, and no transcript text on the console (2026-12-15)
+
+**A canceled bar stands at what was reached.** A cancel takes effect at the run's next progress report, and
+that report's figure was thrown away. If a speaker or track had just ended, the bar went back to where that
+speaker or track began to count, or to the start of its word timing, while the message already counted it.
+- Label Track and Transcribe & Merge: the figure of that last report is kept (`Job._set_progress`),
+  the part of a track it was in included, which a Batch row leaves out. Three
+  speakers with 38%, 38% and 25% of the labeled speech, canceled during the second: 75%, before 38%.
+  Benchmark runs through the same code. `get_progress` gives the same figure.
+- Batch: a canceled or failed row drops to its finished tracks, as before. A project joined into one
+  transcript counted them by number; it now counts them by length, as its bar does while it runs
+  (`_settle` in `batch.py`). With a 90-minute and a 10-minute file, canceled after the long one: 90%, before
+  50%. Rows with one transcript per file were right, since a file's tracks are equally long.
+
+**Filler words box in the Export pop-up.** It was disabled while the setting was saved, and a browser takes the
+keyboard focus off a disabled box. It now stays enabled, and a click during the save does nothing.
+
+**No transcript text on the server's console**, so none in `backend\tmp\server.log`. A server started by hand is
+covered too. What could print it during a run:
+- WhisperX, for a line it can't time (three places in `whisperx/alignment.py`). The app gives that module a
+  `print` of its own, which keeps the reason and drops the text (`transcribe._print_without_text`). The old
+  print also ended the run with an error when the line had letters the file's encoding can't hold
+  (Japanese, for example).
+- Library messages given to Python's logging, from warning up, and Python warnings. They are printed without their text unless
+  they come from a library on the log's list of those that never hold transcript words
+  (`serverlog._NO_WORDS`). For the others the console, like the log, has only who wrote it and where,
+  and an error's type and traceback.
+- Errors reported by the web server (uvicorn) and of a thread that failed: printed as the log has them, without
+  the values their message quotes.
+
+WhisperX can also print each piece of text as it transcribes (its `verbose` option); the app never turns that
+on. The speech engines beside Whisper run in a process of their own, whose output isn't sent to the console.
+When one fails, its error or the last line it wrote (up to 300 characters) goes into the run's error, which is
+printed and logged without the values it quotes.
+
+Each start from `Startup.bat`, the command line or MCP adds to `server.log`; one that finds it over 10 MB renames it
+`server.old.log`. Lines written before this fix stay in both files until they are replaced or deleted.
+
+**Checked:** `test_cancel_progress.py` (Label Track and Transcribe & Merge through the server's routes, and the
+joined Batch project), `test_console_text.py` and an addition to `test_export_popup.py`; each was seen to fail on
+the old code. `test_console_text.py` writes a process's console to a file as the app does: a track goes through
+`transcribe_track` and WhisperX's real `align` on the processor, with stand-in models, and reaches all three
+prints. In Chrome, muted, port 8841, the card hidden, a transcription stand-in:
+- Label Track canceled during the second of three speakers: the bar ended at 75% and never moved back.
+- Transcribe & Merge canceled in the first track's word timing: 50%, never moved back.
+- Batch, two files joined, canceled during the third of three tracks: from 91% to 90%, "36s / 40s of track audio".
+- The Filler words box by mouse, by the space bar, and twice quickly: it never lost the focus.
+
+Full suite: 1105 passed, exit code 0, run on its own.
+
+**Not checked:** a real run on the card, because this work was to stay off it. Real WhisperX lines that can't be
+timed were produced with stand-in models. A Benchmark canceled in the browser.
 
 ## Not started / deferred
 

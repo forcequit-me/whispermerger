@@ -617,9 +617,16 @@ A reload opens the tab you were on (only the tab: recordings, transcripts and ru
   "the speech engine stopped unexpectedly", and that is in the log. Model downloads have their own process
   too; their messages don't reach the log.
   What a library prints in the server's process instead of logging, and what native code writes there
-  itself, goes only to the server's console, which `backend\tmp\server.log` keeps. Unlike the log, that file can hold lines of a
-  transcript: WhisperX prints the text of a line it can't time. It is not part of the 7-day / 50 MB
-  rule (a server start renames it `server.old.log` once it is over 10 MB).
+  itself, goes only to the server's console, which `backend\tmp\server.log` keeps. That file never gets a transcript's
+  words either. When WhisperX can't time a line, its message there has the reason without the line's text.
+  A library message or Python warning that could hold transcript text is printed with only who wrote it and
+  where, and an error without the values its message quotes, both as in the log. The other libraries' messages
+  are printed whole, so unlike the log the file can hold a download address with its access key. It also has the
+  web address of each request, and so what you type in the Log tab's **Search**. A server started by hand
+  prints the same in its window. `server.log` is not part of the 7-day / 50 MB rule: each start from
+  `Startup.bat`, the command line or MCP adds to it, and one that finds it over 10 MB first renames it
+  `server.old.log`, replacing the one before. Both files can still hold transcript lines written before this was
+  fixed on 2026-12-15; to remove them, delete the two files while the server is stopped.
 
 ## Speech models beside Whisper
 

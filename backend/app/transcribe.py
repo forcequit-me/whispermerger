@@ -17,7 +17,7 @@ import subprocess
 import threading
 import time
 import weakref
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from functools import lru_cache
 from pathlib import Path
 from typing import Callable, Optional
@@ -525,6 +525,19 @@ def _load_align(language: str, device: str):
 # Voice detection for a model beside Whisper: the same object and options WhisperX builds for its
 # own pipeline (whisperx.load_model), so the pieces sent to the engine are the ones Whisper gets.
 VAD_OPTIONS = {"chunk_size": 30, "vad_onset": 0.500, "vad_offset": 0.363}
+
+
+def _print_without_text(*args, **kw) -> None:
+    """`print` for whisperx.alignment, which prints the text of a line it can't time ('Failed to align
+    segment ("..."): why'): the reason stays, the text goes, so the server's console and
+    backend/tmp/server.log never hold a transcript's words. A console that can't take it (closed) never
+    fails the run."""
+    said = " ".join(map(str, args))
+    if said.startswith("Failed to align segment"):
+        _, found, why = said.rpartition('"): ')          # the last one: the text may hold it too
+        args = ("Failed to align segment" + (f": {why}" if found else ""),)
+    with suppress(OSError, ValueError):
+        print(*args, **kw)
 
 
 @lru_cache(maxsize=1)
@@ -1271,6 +1284,8 @@ def transcribe_track(
                     fn(1.0, aligning=True)
                 modelstore.ensure(entry)
                 align_model, metadata = _load_align(detected, device)
+                from whisperx import alignment
+                alignment.print = _print_without_text
                 segments = whisperx.align(
                     result["segments"], align_model, metadata, audio, device,
                     return_char_alignments=False,

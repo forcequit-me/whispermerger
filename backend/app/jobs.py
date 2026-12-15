@@ -150,6 +150,9 @@ class Job:
         if self.paused and not self._cancel.is_set() and not holding_gpu_turn():
             self._park(lambda: self.paused, "paused · GPU released")
         if self._cancel.is_set():
+            # What this report brings was reached before the cancel (a track that ended meanwhile, say),
+            # and the canceled message counts it, so the bar does too.
+            self.progress = max(self.progress, min(1.0, fraction))
             raise JobCancelled()
         self.progress = max(0.0, min(1.0, fraction))
         if step_end is not None:
