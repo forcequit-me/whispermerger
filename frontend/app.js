@@ -461,6 +461,10 @@ function fmtClock(s) {
 // Line -> audio-stream index, stamped once when a result loads. Playback follows the line, not
 // the speaker name, so Rename globally or a per-line speaker edit keeps playing the right mic.
 const segTrack = new WeakMap();
+// Speaker -> audio-stream index, from the transcript's own record of its (one) file, so a line plays its
+// own microphone.
+const trackOf = (merged) => Object.fromEntries((((merged.sources || [])[0] || {}).tracks || [])
+  .filter((t) => t.selected !== false).map((t) => [t.speaker, t.track_index]));
 
 function renderEditor(container, merged, preview) {
   if (preview !== undefined) container._preview = preview;  // persist across re-renders
@@ -836,7 +840,7 @@ function buildToolbar(container, merged) {
   const renameBtn = el("button", { className: "ghost", textContent: "Rename globally" });
   renameBtn.onclick = () => {
     if (!to.value.trim()) return;
-    renameSpeaker(merged, from.value, to.value.trim());
+    renameInEditor(container, from.value, to.value.trim());
     to.value = "";
     renderEditor(container, merged);
   };
@@ -848,6 +852,8 @@ function buildToolbar(container, merged) {
     if (!count) return;
     if (!(await confirmBox(`Remove speaker "${spk}" and all ${count} of their line(s)? This can't be undone.`, "Remove speaker", true))) return;
     merged.segments = merged.segments.filter((s) => s.speaker !== spk);
+    const label = droppedLabel(merged, spk);   // the last of two same-named tracks: its name without the number
+    if (label) renameInEditor(container, ...label);
     renderEditor(container, merged);
   };
 
@@ -2020,12 +2026,12 @@ function auditionBtn(item, trackIndex) {
 }
 
 // A track's speaker name box. Before a run it just sets the name; after a run, changing it also
-// renames that speaker in the transcript below (like Rename globally).
-function speakerInput(t) {
+// renames that track's speaker in the transcript below (like Rename globally). item: the track's file.
+function speakerInput(item, t) {
   const spk = el("input", { value: t.speaker });
   spk.oninput = () => { t.speaker = spk.value; };
   spk.onfocus = () => { spk._was = t.speaker; };
-  spk.onchange = () => renameSpeakerInResult(spk._was, t.speaker.trim());
+  spk.onchange = () => { renameTrackInResult(item, t, spk._was); spk._was = t.speaker; };   // Enter keeps the focus
   return spk;
 }
 
@@ -2071,38 +2077,60 @@ document.addEventListener("keydown", (e) => {
 const refreshBleedNames = (box) => box.addEventListener("input",
   () => box.querySelectorAll("details.bleed-from").forEach((d) => d.refresh()));
 
-// Two ticked tracks of one file with the same speaker name (#43): after the merge every line keeps only
-// the name, so their lines couldn't be told apart. The run is refused, as the server, the CLI and MCP
-// refuse it, with the same message (backend/app/speaker_names.py). Names compare without the spaces
-// around them, upper and lower case alike; unticked tracks don't count. Returns { tracks: the clashing
-// ones, msg } or null. project: the Batch project, named first.
-function nameClash(source, project) {
-  const seen = new Map(), tracks = new Set();
-  let msg = "";
-  for (const t of source.tracks) {
-    if (t.selected === false) continue;
-    const key = t.speaker.trim().toLowerCase();
-    if (!seen.has(key)) { seen.set(key, t); continue; }
-    tracks.add(seen.get(key)).add(t);
-    msg ||= `${project != null ? `In project "${project}", two` : "Two"} ticked tracks in "${source.filename}" `
-      + `are both named "${seen.get(key).speaker.trim()}": give each track its own speaker name.`;
-  }
-  return msg ? { tracks, msg } : null;
+// Ticked tracks of one file with the same speaker name (#43), such as a raw and a processed recording of
+// one microphone: the server puts the track number on each one's name ("Host (track 2)"), so their lines
+// can be told apart. As track_names in backend/app/speaker_names.py: the page only shows what the names
+// will be. Names compare without the spaces around them, upper and lower case alike; unticked tracks
+// don't count. The name each of the file's tracks gets, in order.
+const nameKey = (name) => name.trim().toLowerCase();
+function trackNames(tracks) {
+  const typed = tracks.filter((t) => t.selected !== false).map((t) => nameKey(t.speaker));
+  return tracks.map((t) => {
+    let name = t.speaker;
+    if (t.selected === false || typed.filter((k) => k === nameKey(name)).length < 2) return name;
+    name = name.trim();
+    while (typed.includes(nameKey(name))) name = `${name} (track ${t.track_index + 1})`.trim();
+    return name;
+  });
 }
-// Keeps a file's clashing name boxes (inputs, in track order) in the error colour, with the message
-// under its tracks in `box`, while names are typed and tracks ticked.
-function watchNameClash(box, source, inputs) {
-  const msg = el("div", { className: "err name-clash" });
-  box.append(msg);
+// Says under a file's tracks, in `box`, what same-named tracks will be called, while names are typed and
+// tracks ticked.
+function noteSameNames(box, source) {
+  const note = el("div", { className: "muted same-names" });
+  box.append(note);
   const check = () => {
-    const c = nameClash(source);
-    source.tracks.forEach((t, i) => inputs[i].classList.toggle("clash", !!c && c.tracks.has(t)));
-    msg.textContent = c ? c.msg : "";
-    msg.hidden = !c;
+    const names = trackNames(source.tracks).filter((name, i) => name !== source.tracks[i].speaker);
+    note.textContent = names.length ? `Tracks with the same name get their track number in the transcript: ${names.join(", ")}.` : "";
+    note.hidden = !names.length;
   };
   box.addEventListener("input", check);
   box.addEventListener("change", check);
   check();
+}
+
+// The name a label was made from, or null when `name` isn't one (as _without_number in speaker_names.py):
+// in a transcript that records its files, the number must be that of a ticked track with this name.
+const tickedTracks = (src) => (src.tracks || []).filter((t) => t.selected !== false);
+function withoutNumber(name, sources) {
+  const m = /^(.+?)( \(track ([0-9]+)\))\2*$/s.exec(name);
+  if (!m || (sources.length && !sources.some((src) => tickedTracks(src)
+    .some((t) => t.speaker === name && t.track_index === +m[3] - 1)))) return null;
+  return m[1];
+}
+// Once the lines of speaker `removed` are gone: [the one label left of those that shared its name, that
+// name, which it can have again], or null (as dropped_label in speaker_names.py): `removed` had no label,
+// two or more are left or none is, or another track has the name by now.
+function droppedLabel(merged, removed) {
+  const sources = merged.sources || [], name = withoutNumber(removed, sources);
+  if (name === null) return null;
+  const names = distinctSpeakers(merged);
+  const left = names.map((n) => [n, withoutNumber(n, sources)])
+    .filter(([, plain]) => plain !== null && nameKey(plain) === nameKey(name));
+  if (left.length !== 1) return null;
+  const [label, plain] = left[0];
+  const others = sources.length ? sources.map(tickedTracks).filter((ts) => ts.some((t) => t.speaker === label))
+    .flat().map((t) => t.speaker || "") : names;
+  return others.some((n) => nameKey(n) === nameKey(plain)) ? null : [label, plain];
 }
 
 // A speaker renamed on every line, and in the tracks and recorded languages too (as edit-lines' rename),
@@ -2117,17 +2145,42 @@ function renameSpeaker(merged, oldName, newName) {
   return hit;
 }
 
-// Rename a speaker in the finished Transcribe & Merge result: every line, the Include toggles and
-// the speaker dropdown (via re-render), merged.sources (exports), and the speaker -> track map that
-// per-line playback stamps new lines from. Lines already stamped keep their track (segTrack).
-function renameSpeakerInResult(oldName, newName) {
-  const box = $("#editor-transcribe"), merged = box._merged;
-  if (!merged || !newName || oldName === newName) return;
-  if (!renameSpeaker(merged, oldName, newName)) return;
-  if (box._disabled.delete(oldName)) box._disabled.add(newName);
-  const trackOf = box._preview && box._preview.trackOf;
-  if (trackOf && oldName in trackOf) { trackOf[newName] = trackOf[oldName]; delete trackOf[oldName]; }
-  renderEditor(box, merged);
+// Rename a speaker in an editor's transcript (renameSpeaker), and with it the Include toggles and the
+// speaker -> track map that per-line playback stamps new lines from. Lines already stamped keep their
+// track (segTrack). A name another speaker has already keeps that speaker's toggle and track. Whether any
+// line had the old name; the caller draws the editor again.
+function renameInEditor(box, oldName, newName) {
+  if (oldName === newName) return false;
+  const joins = distinctSpeakers(box._merged).includes(newName);
+  if (!renameSpeaker(box._merged, oldName, newName)) return false;
+  if (box._disabled.delete(oldName) && !joins) box._disabled.add(newName);
+  const map = box._preview && box._preview.trackOf;
+  if (map && oldName in map) {
+    if (!joins || !(newName in map)) map[newName] = map[oldName];
+    delete map[oldName];
+  }
+  return true;
+}
+
+// A track's name box changed after a run, from `was`: rename that track's speaker in the Transcribe & Merge
+// result, also where its name has the track number on it there ("Host (track 2)" for a track named Host):
+// the transcript's own record of the track has the name. As in Rename globally, the same name in other
+// joined files is renamed with it. Where another track of the file has the new name there, this one gets
+// its track number on it, as in a run, so the two stay apart. Nothing changes for a track with no lines
+// (removed, or silent), or one that was renamed some other way since (Rename globally, the same name's box
+// on another joined file), so that name isn't written over.
+function renameTrackInResult(item, t, was) {
+  const box = $("#editor-transcribe"), merged = box._merged, name = t.speaker.trim();
+  const src = merged && (merged.sources || [])[(box._ran || []).indexOf(item)];
+  const track = src && tickedTracks(src).find((o) => o.track_index === t.track_index);
+  const speaking = merged ? distinctSpeakers(merged) : [];
+  if (!track || !name || !speaking.includes(track.speaker)) return;
+  if (![track.speaker, withoutNumber(track.speaker, merged.sources) ?? ""].some((n) => nameKey(n) === nameKey(was))) return;
+  const taken = tickedTracks(src).filter((o) => o !== track && speaking.includes(o.speaker))
+    .flatMap((o) => [o.speaker, withoutNumber(o.speaker, merged.sources) ?? o.speaker]).map(nameKey);
+  let newName = name;
+  while (taken.includes(nameKey(newName))) newName += ` (track ${t.track_index + 1})`;
+  if (renameInEditor(box, track.speaker, newName)) renderEditor(box, merged);
 }
 
 function renderSources() {
@@ -2152,23 +2205,21 @@ function renderSources() {
 
     // FR-TK-4: track selector only when more than one stream.
     if (it.source.tracks.length > 1) {
-      const names = [];
       it.source.tracks.forEach((t) => {
         const sel = el("input", { type: "checkbox", checked: t.selected });
         sel.onchange = () => { t.selected = sel.checked; };
-        const spk = speakerInput(t);
-        names.push(spk);
+        const spk = speakerInput(it, t);
         box.append(el("div", { className: "track-row" },
           sel, el("span", { className: "ti", textContent: `track ${t.track_index + 1}` }),
           spk, auditionBtn(it, t.track_index), bleedFromControl(it.source.tracks, t)));
       });
       refreshBleedNames(box);
-      watchNameClash(box, it.source, names);
+      noteSameNames(box, it.source);
     } else {
       const t = it.source.tracks[0];
       box.append(el("div", { className: "track-row" },
         el("span", { className: "ti", textContent: "speaker" }),
-        speakerInput(t), auditionBtn(it, t.track_index)));
+        speakerInput(it, t), auditionBtn(it, t.track_index)));
     }
 
     // sequence order (UC2) — only shown with multiple files
@@ -2197,13 +2248,8 @@ function gatherOptions() {
 
 async function runPipeline() {
   const files = [...uploaded];                        // the run's files, as they are now
-  const clash = files.map((it) => nameClash(it.source)).find(Boolean);
-  if (clash) {                                        // its name boxes are marked already
-    $("#progress-wrap").classList.add("show");
-    $("#progress-wrap").classList.remove("finished");
-    setProgress(0, failText("start the run", clash.msg), true, "ended");
-    return;
-  }
+  // In the order the transcript records them (merged.sources), so a track's name box finds its track.
+  const ran = [...files].sort((a, b) => (a.source.sequence || 0) - (b.source.sequence || 0));
   const sources = () => files.map((it) => ({
     file_id: it.file_id,
     sequence: it.source.sequence || 0,
@@ -2235,7 +2281,7 @@ async function runPipeline() {
   }
   if (!res.ok) { setProgress(0, failText("start the run", await errorText(res)), true, "ended"); runBtn.disabled = false; return; }
   const { job_id } = await res.json();
-  pollJob(job_id, runBtn);
+  pollJob(job_id, runBtn, ran);
 }
 
 // The run's gpu_warning (another program holds so much of the graphics card that the run is squeezed)
@@ -2249,7 +2295,7 @@ function showGpuNote(box, p) {
 }
 window.showGpuNote = showGpuNote;
 
-function pollJob(jobId, runBtn) {
+function pollJob(jobId, runBtn, ran) {
   let fails = 0;
   const logBtn = $("#job-log");                        // this run's entries in the server log
   logBtn.hidden = false; logBtn.onclick = () => logShowRun(jobId);
@@ -2331,9 +2377,9 @@ function pollJob(jobId, runBtn) {
         const it = uploaded[0];
         const preview = uploaded.length === 1
           ? { get file_id() { return it.file_id; }, renew: () => renewFile(it), duration: it.source.duration,
-              trackOf: Object.fromEntries(it.source.tracks.filter((t) => t.selected !== false)
-                .map((t) => [t.speaker, t.track_index])) }
+              trackOf: trackOf(merged) }
           : null;
+        $("#editor-transcribe")._ran = ran;
         exportFolder.set(merged, uploaded[0]?.folder || "");   // beside the (first) recording
         renderEditor($("#editor-transcribe"), merged, preview);
         // Collapse to one line: "Done in 4m 12s · 2 tracks".
@@ -3143,17 +3189,15 @@ function buildFileRow(proj, fi) {
     el("span", { className: "fctl" }, el("span", { className: "dur muted", textContent: fmtElapsed(f.source.duration) }),
       up, down, rm)));
 
-  const names = [];
   if (!one) f.source.tracks.forEach((t) => {
     const sel = el("input", { type: "checkbox", checked: t.selected !== false });
     sel.onchange = () => { t.selected = sel.checked; };
     const spk = speakerBox(t);
-    names.push(spk);
     wrap.append(el("div", { className: "track-row" },
       sel, el("span", { className: "ti", textContent: `track ${t.track_index + 1}` }), spk,
       bleedFromControl(f.source.tracks, t)));
   });
-  if (!one) { refreshBleedNames(wrap); watchNameClash(wrap, f.source, names); }
+  if (!one) { refreshBleedNames(wrap); noteSameNames(wrap, f.source); }
   return wrap;
 }
 
@@ -3231,13 +3275,10 @@ function runBatch() {
     formats: p.override ? (p.formats || []) : gFormats,
   }));
   if (resolved.some((r) => !r.formats.length)) { err.textContent = failText("start the batch", "pick at least one output format"); return; }
-  // Every file of every project, before anything starts; the file's name boxes are marked already.
-  const clash = resolved.flatMap(({ p }) => p.files.map((f) => nameClash(f.source, p.name))).find(Boolean);
-  if (clash) { err.textContent = failText("start the batch", clash.msg); return; }
 
   // Long speaker names: warn once, and run only on a second click ("Run anyway"), so it isn't missed.
   const long = resolved.flatMap(({ p }) => longSpeakerNames(
-    p.files.flatMap((f) => f.source.tracks.filter((t) => t.selected !== false).map((t) => t.speaker)),
+    p.files.flatMap((f) => trackNames(f.source.tracks).filter((_, k) => f.source.tracks[k].selected !== false)),
     (p.settings || batchSettings).export).map((n) => `"${n}" (${p.name})`));
   const warning = long.length ? `Long speaker name${long.length > 1 ? "s" : ""} for the subtitle line limit: ${long.join(", ")}. Shorten in the project, or click Run anyway.` : "";
   if (warning && runBatch.acknowledged !== warning) {
@@ -3647,10 +3688,8 @@ async function openBatchResult(url, b) {
         body: JSON.stringify({ paths: [source_path] }) }, 60000);
       if (a.ok) {
         const it = (await a.json())[0];
-        const src = (merged.sources || [])[0];   // speaker -> track, so a line plays its own mic
         editPreview = { file_id: it.file_id, path: it.path, name: it.source.filename, duration: it.source.duration,
-          trackOf: src ? Object.fromEntries(src.tracks.filter((t) => t.selected !== false)
-            .map((t) => [t.speaker, t.track_index])) : undefined };
+          trackOf: trackOf(merged) };
         $("#edit-attach-name").textContent = it.source.filename;
         renderEditor($("#editor-edit"), editMerged, editPreview);
       }

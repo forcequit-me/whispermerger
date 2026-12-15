@@ -17,6 +17,9 @@ Conflict hierarchy applied per pair of time-overlapping segments from *different
 
 Precedence note: bleed is checked before backchannel/overlap because near-duplicate text
 masquerades as simultaneous speech and must not be mistaken for it.
+
+Tracks that were given the same speaker name (`voices`) are one voice recorded twice: their lines are
+not compared with each other, only with the other tracks'.
 """
 
 from __future__ import annotations
@@ -216,7 +219,8 @@ def extend_number_edges(segments: Sequence[Segment], sound_end: Callable[[Segmen
 
 
 def add_safe_cuts(segments: Sequence[Segment], safe_fn: Callable[[Segment, str], Optional[float]],
-                  in_sound: Optional[Callable[[Segment, str, float], bool]] = None) -> None:
+                  in_sound: Optional[Callable[[Segment, str, float], bool]] = None,
+                  voice_of: Optional[dict[str, str]] = None) -> None:
     """Give every line its safe cut start and end (#40), in place. `safe_fn(line, "start" | "end")`
     is where a cut at that edge lands in the line's own track's silence (None: no silence in reach).
 
@@ -224,8 +228,8 @@ def add_safe_cuts(segments: Sequence[Segment], safe_fn: Callable[[Segment, str],
     passes the middle of the gap to the same speaker's previous (or next) line, so two lines of one
     speaker never get overlapping safe cut times (they may meet in the middle); and the stretch it
     adds never overlaps another speaker's line, since a cut there would land in that speaker's sound
-    (a line flagged as bleed is the same voice on another microphone, so it doesn't count). Otherwise,
-    and when there's no silence in reach, the safe cut time is the line's own time.
+    (a line flagged as bleed is the same voice on another microphone, so it doesn't count; nor does a
+    line of a speaker with the same voice in `voice_of`, speaker -> voice). Otherwise, and when there's no silence in reach, the safe cut time is the line's own time.
 
     A line whose safe cut time stayed on its own time inside sound gets the flag UNSAFE_CUT[side]: a cut
     there chops a sound. `in_sound(line, side, t)` says whether a cut at t, that edge's safe cut time as
@@ -237,9 +241,10 @@ def add_safe_cuts(segments: Sequence[Segment], safe_fn: Callable[[Segment, str],
     # Other speakers' lines, sorted by start, with the latest end so far: "does any of them overlap
     # (a, b)" is then a binary search.
     others = [s for s in segments if "bleed_suspected" not in s.flags]
+    voice = lambda spk: (voice_of or {}).get(spk, spk)
     reach_of = {}
     for spk in {s.speaker for s in segments}:
-        spans = sorted((s.start, s.end) for s in others if s.speaker != spk)
+        spans = sorted((s.start, s.end) for s in others if voice(s.speaker) != voice(spk))
         ends, latest = [], float("-inf")
         for _, e in spans:
             latest = max(latest, e)
@@ -290,6 +295,7 @@ def merge(
     sound_fn: Optional[SoundFn] = None,
     sound_end_fn: Optional[SoundEndFn] = None,
     bleed_from: Optional[Sequence[Sequence[int]]] = None,
+    voices: Optional[Sequence[Optional[str]]] = None,
 ) -> MergedOutput:
     """Merge per-track WhisperX outputs into one conflict-flagged transcript.
 
@@ -315,6 +321,10 @@ def merge(
                declared to pick up as bleed. On a pair flagged bleed_suspected where one line's track
                declares the other's and not the reverse, the other (the source) is preferred and
                rms_fn isn't consulted; declared both ways, or not at all, loudness decides as usual.
+    voices   : optional, per output, the voice it shares with other outputs (the same microphone
+               recorded twice), None for one of its own. Outputs of one voice are not compared with
+               each other: no flags between them (a bleed_from between them does nothing), and they
+               don't hold back each other's safe cut times.
     """
     started = time.perf_counter()
     if len(outputs) != len(labels):
@@ -325,6 +335,9 @@ def merge(
         raise ValueError("offsets must match outputs length")
     if bleed_from is not None and len(bleed_from) != len(outputs):
         raise ValueError("bleed_from must match outputs length")
+    if voices is not None and len(voices) != len(outputs):
+        raise ValueError("voices must match outputs length")
+    voice_of = {label: v for label, v in zip(labels, voices or []) if v is not None}
 
     # Parse + offset every track, tagging each segment with its source index so we never
     # compare two segments from the same track against each other.
@@ -346,13 +359,13 @@ def merge(
         loudness = lambda seg, s, e: rms_fn(track_of[id(seg)], s - offs[track_of[id(seg)]],
                                             e - offs[track_of[id(seg)]])
 
-    # Pairwise conflict detection across different tracks only.
+    # Pairwise conflict detection across tracks of different voices only.
     if opts.detect_conflicts:
         for x in range(len(tagged)):
             ix, a = tagged[x]
             for y in range(x + 1, len(tagged)):
                 iy, b = tagged[y]
-                if ix == iy:
+                if ix == iy or (voices and voices[ix] is not None and voices[ix] == voices[iy]):
                     continue
                 if _overlap_seconds(a, b) > 0:
                     picks_b = bool(bleed_from) and iy in bleed_from[ix]    # a's mic hears b's track
@@ -373,7 +386,7 @@ def merge(
         def in_sound(seg: Segment, side: str, t: float) -> bool:
             i = track_of[id(seg)]
             return sound_fn(i, t - offs[i], side)
-        add_safe_cuts(segments, safe_fn, in_sound if sound_fn is not None else None)
+        add_safe_cuts(segments, safe_fn, in_sound if sound_fn is not None else None, voice_of)
 
     serverlog.log("merge", f"{len(outputs)} track(s) into {len(segments)} line(s) in "
                            f"{time.perf_counter() - started:.2f} s")

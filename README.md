@@ -17,12 +17,21 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   copied, so 100–200 GB OBS files work (ffmpeg pulls only the audio streams it needs).
 - **Any file type / any track count** — `.mkv/.mov/.mp4/.wav/.mp3/.flac`, with 1, 2, or N
   audio streams per file, mixable in one project. Tracks default to Speaker 1, 2, … (editable).
-  Two ticked tracks of one file can't have the same name (spaces around it and upper or lower case
-  don't count), because each line keeps only its speaker's name and their lines couldn't be told
-  apart. The page marks those name boxes and refuses the run, and the server's API, the CLI and MCP
-  refuse it too. Batch checks every file of every project before it starts. The same name in different
-  files joined into one transcript is allowed. Label Track isn't checked: its names belong to speakers,
-  not tracks.
+- **One person on two microphones** — to compare two recordings of the same voice, such as a raw and a
+  processed one, give both tracks the same name. Where two or more ticked tracks of one file have the
+  same name (spaces around it and upper or lower case don't count), each gets its track number on it in
+  the transcript: `Host (track 2)`, `Host (track 3)`. This is the same on Transcribe & Merge, in Batch,
+  and through the CLI, MCP and the API; on the page, a note under the file's tracks shows these names
+  before the run. The merge treats the tracks as one voice: it doesn't mark backchannels, overlaps or
+  bleed between them, *Picks up bleed from* between them does nothing, and each of them is compared with
+  the other tracks as usual. **Remove speaker** then takes out the one you don't want. When that leaves
+  only one of them, its name becomes plain `Host` again, unless another ticked track of the file has that
+  name by then. Where the number stays (the other track had no lines to remove, for example), *Rename
+  globally* takes it off. On Transcribe & Merge, changing a track's name box after a run renames that
+  track in the transcript and leaves the other tracks of the file alone; if one of them already has the
+  new name there, the renamed track gets its track number on it. The same name in different files joined
+  into one transcript is one person and gets no number for that, but a file that has the name on two
+  ticked tracks still gets its numbers.
 - **Merge engine** — interleaves speakers by time and flags conflicts: backchannel
   ("yeah"/"uh-huh"), genuine overlap, and mic bleed. Conflict detection is toggleable.
 - **Batch "studio"** — queue multiple projects at once and run them unattended. Set **global
@@ -219,7 +228,7 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   **Safe cut times** writes each line's *safe cut* start and end in place of its own, in every format:
   the start moved back and the end moved forward to the nearest silence in that speaker's own track
   (at most 0.2 s, never past the middle of the gap to the same speaker's neighbouring line, never into
-  another speaker's line), so a cut made from the transcript lands in silence, not inside a sound.
+  another speaker's line; another track with the same name doesn't count), so a cut made from the transcript lands in silence, not inside a sound.
   Off (the default) writes the tight word-timing times, which subtitles want; a line that starts or
   ends on a number ("$4,000", "10%") is the exception, since word timing can't place digits: that
   edge reaches out to the silence around the number (at most 1.5 s, never past the same speaker's
@@ -562,8 +571,8 @@ A reload opens the tab you were on (only the tab: recordings, transcripts and ru
   into system memory, saved results reused) and the
   commands that came in from the command line and MCP (the command, its arguments and its result).
   It never holds transcript text (no words, lines or speaker text from a transcript) or speaker
-  names: a command's `--text`, `--names`, `--rename-from`, `--rename-to` and `--speaker` show as
-  "(left out)", and so do the names inside `--projects`. A refusal that would name a speaker
+  names: a command's `--text`, `--names`, `--rename-from`, `--rename-to`, `--remove-speaker` and
+  `--speaker` show as "(left out)", and so do the names inside `--projects`. A refusal that would name a speaker
   leaves the name out too. File paths are in it. The tab says this above the entries. An error
   goes in without the values its message quotes (file paths stay), so an error about a damaged
   transcript says which line and what is wrong, never its words.
@@ -765,6 +774,7 @@ isn't running and leave it running, so the speech model stays loaded. Files are 
 whispermerger transcribe "D:\rec\ep1.mov" --names "Host,Guest" --language en --out D:\subs --formats srt,json
 whispermerger transcript <job id>                       :: numbered lines with speakers and times
 whispermerger edit-lines <job id> --rename-from Guest --rename-to Ana   :: or --line 12 --text "..." / --delete
+whispermerger edit-lines <job id> --remove-speaker "Host (track 3)"   :: every line of that speaker, for good
 whispermerger edit-lines talk.srt --line 3 --text "..." --out talk-edited.json   :: a file: the edited copy is a .json
 whispermerger edit-lines <job id> --add-after 12 --text "..." --speaker Ana   :: a new line 13; --add-after -1 adds before the first
 whispermerger export <job id or transcript.json> --format srt --max-chars 42
@@ -873,6 +883,13 @@ TXT or CSV. No `--out`, `--out` set to the file itself, or an `--out` that isn't
 says so and writes nothing; an existing file at `--out` is overwritten, as `export` does. A
 `.json` that `edit-lines` wrote carries `"edit_lines_copy": true`, and that one is edited in
 place, so edits in a row go `--out talk-edited.json` once, then `edit-lines talk-edited.json ...`.
+
+`--remove-speaker NAME` (`remove_speaker` for MCP) removes every line of one speaker, as **Remove
+speaker** does in the editor. The name must be written as `get-transcript` shows it: a name no line has
+is refused, and the refusal lists the speakers. It goes alone, with no other change in the same command.
+The result's `changed_lines` is how many lines were removed. When that leaves one of several same-named
+tracks (`Host (track 2)`), that one is renamed to the plain name, and the result's `renamed` gives
+`from` and `to`.
 
 `--add-after N` (`add_after` for MCP) adds a line after line N, placed as Edit Transcript places
 it: it starts where line N ends and lasts 2 seconds, or less to end where the next line starts
