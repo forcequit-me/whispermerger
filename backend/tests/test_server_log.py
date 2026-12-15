@@ -286,11 +286,49 @@ def test_a_run_logs_its_steps_and_never_its_words(run_app, folder, two_stream_fi
     by = {(e["source"], e["details"]["action"]): e for e in calls}
     tr = by[("cli", "transcribe")]
     assert tr["job"] == job and tr["details"]["outcome"] == "ok" and tr["level"] == "info"
-    assert tr["details"]["args"] == {"paths": [str(two_stream_file)], "names": ["Host", "Guest"],
+    assert tr["details"]["args"] == {"paths": [str(two_stream_file)], "names": "(left out)",
                                      "language": "en", "wait": True}
     assert by[("cli", "edit_lines")]["details"]["args"] == {"source": job, "line": 0, "text": "(left out)"}
     assert by[("mcp", "export")]["job"] is None and by[("mcp", "export")]["details"]["outcome"] == "ok"
     assert by[("mcp", "get_transcript")]["details"]["args"] == {"source": job}
+
+
+NAMES = ["Xanthippe", "Yorvaldo", "Wilhelmina", "Odalysse", "Brannoc", "Thessaly"]   # speaker names no log line holds by chance
+
+
+def test_speaker_names_never_go_in_the_log(run_app, folder, two_stream_file, capsys):
+    xa, yo, wi, od, br, th = NAMES
+    assert cli.main(["--json", "transcribe", str(two_stream_file), "--names", f"{xa},{yo}", "--wait",
+                     "--language", "en"]) == 0
+    job = json.loads(capsys.readouterr().out)["job_id"]
+    assert cli.main(["edit-lines", job, "--rename-from", xa, "--rename-to", wi]) == 0
+    assert cli.main(["edit-lines", job, "--line", "0", "--speaker", od]) == 0
+    assert cli.main(["edit-lines", job, "--rename-from", br, "--rename-to", th]) == 1      # no such speaker
+    assert cli.main(["transcribe", str(two_stream_file), "--names", f"{br},{br.lower()}"]) == 1   # two tracks, one name
+    assert cli.main(["run-batch", "--projects", json.dumps([{"paths": [str(two_stream_file)], "names": [th, th]}])]) == 1
+    out = capsys.readouterr()
+    assert th in out.err and br in out.err                     # the person running the command is told the names...
+
+    raw = b"".join(f.read_bytes() for f in serverlog.files(folder)).decode("utf-8").lower()
+    for name in NAMES:
+        assert name.lower() not in raw                         # ...the log never has them
+    calls = [e for e in _all(folder) if e["source"] == "cli"]
+    assert calls[1]["details"]["args"] == {"source": job, "rename_from": "(left out)", "rename_to": "(left out)"}
+    assert calls[2]["details"]["args"] == {"source": job, "line": 0, "speaker": "(left out)"}
+    assert "no speaker by that name (names left out)" in calls[3]["message"]
+    assert 'are both named (left out): give each track' in calls[4]["message"]
+    assert calls[5]["details"]["args"]["projects"] == [{"paths": [str(two_stream_file)], "names": "(left out)"}]
+    assert 'In project "Project 1", two ticked tracks' in calls[5]["message"]
+
+
+def test_a_refusal_from_the_server_keeps_the_name_out_of_the_log():
+    from app.speaker_names import same_name_refusal
+    said = same_name_refusal("talk.mkv", [(NAMES[0], True), (NAMES[0].upper(), True)])
+    err = actions._refused(400, json.dumps({"detail": said}))
+    assert NAMES[0] in str(err)                                # the caller sees it
+    assert err.logged == '400: Two ticked tracks in "talk.mkv" are both named (left out): give each track its own speaker name.'
+    odd = same_name_refusal("talk.mkv", [('A "quoted": name', True), ('a "quoted": name', True)])
+    assert "quoted" not in actions._refused(400, json.dumps({"detail": odd})).logged
 
 
 def test_a_failed_run_has_its_traceback_and_a_refused_command_is_a_warning(run_app, folder, two_stream_file, monkeypatch):

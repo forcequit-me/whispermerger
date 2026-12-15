@@ -1721,7 +1721,7 @@ def best_first(results: list[dict]) -> list[dict]:
 
 class ClientCall(BaseModel):
     """A command from the CLI or a tool call from the MCP server, sent by actions.call once it has
-    ended. `args` never holds transcript text (actions.LEFT_OUT)."""
+    ended. `args` never holds transcript text or speaker names (actions.LEFT_OUT)."""
     client: str                       # "cli", "mcp" or "script"
     action: str
     args: dict = {}

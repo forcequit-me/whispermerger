@@ -11,7 +11,8 @@ An entry: "time" (ISO 8601, local time with its offset), "level" (debug, info, w
 (the id of the run it belongs to, or null), "message", and when there is one "traceback" (an error's
 full traceback) and "details" (an object, e.g. a command's arguments).
 
-NEVER transcript text: no words, lines or speaker text from a transcript. File paths are fine. An
+NEVER transcript text: no words, lines or speaker text from a transcript. NEVER speaker names:
+people's names (actions.LEFT_OUT leaves them out of a command's arguments and refusals). File paths are fine. An
 error's message goes in as error_text makes it, never with the data it was given. Every
 entry also goes to the console as before ("[source] message"), which ensure_server keeps in
 backend/tmp/server.log; files are only written once start() has run (the server does that), so a

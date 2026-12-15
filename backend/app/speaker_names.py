@@ -8,6 +8,7 @@ imports it."""
 
 from __future__ import annotations
 
+import re
 from typing import Iterable, Optional
 
 
@@ -26,3 +27,11 @@ def same_name_refusal(filename: str, tracks: Iterable[tuple[str, bool]],
                     "give each track its own speaker name.")
         seen[key] = name.strip()
     return None
+
+
+_NAMED = re.compile(r'(are both named )".*?"(?=: give each track its own speaker name)', re.S)
+
+
+def without_name(message: str) -> str:
+    """`message` (a same_name_refusal) with the speaker name left out, as the server log keeps it."""
+    return _NAMED.sub(r'\1(left out)', message)
