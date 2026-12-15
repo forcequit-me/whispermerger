@@ -8453,7 +8453,8 @@ same-named tracks are exceptions.
 **Server log.** It now also gets:
 - Library messages from warning up, and Python warnings (as info), with the source `library`. They are
   taken where Python makes the record (`logging.setLogRecordFactory`, `warnings.showwarning`), because
-  transformers and lightning keep their messages from the root logger; the console still gets them.
+  transformers and lightning keep their messages from the root logger; the console still gets them
+  (since the fix below, without the text of those that could hold a transcript's words).
   Only libraries whose messages never hold a transcript's words have their text logged (`serverlog._NO_WORDS`), with
   quoted values and what follows the `?` of a web address left out, at most 1,000 characters. Of any other: who, where, and an
   error's type and traceback. Each place in the code gets 5 entries, then its 10th, 100th, 1000th and so on.
@@ -8492,6 +8493,7 @@ real library: the tests crash the process with Python's own test function.
 **Found, not changed:** a canceled run's bar goes back to the server's last figure, which is one step
 behind its message: Label Track said "2 of 3 speakers transcribed" at 38%, where two speakers were 75%.
 In the Export pop-up, the *Filler words* box loses the keyboard focus when it is used.
+Both are fixed since, see the section named above.
 
 ## Graphics card checks: the busy-card warning, the re-check, Parakeet's restart; numbers inside a line measured (2026-12-15)
 
@@ -8593,7 +8595,8 @@ page itself; the other models beside Whisper; whether the spill watch still ends
 **A canceled bar stands at what was reached.** A cancel takes effect at the run's next progress report, and
 that report's figure was thrown away. If a speaker or track had just ended, the bar went back to where that
 speaker or track began to count, or to the start of its word timing, while the message already counted it.
-- Label Track and Transcribe & Merge: the figure of that last report is kept (`Job._set_progress`). Three
+- Label Track and Transcribe & Merge: the figure of that last report is kept (`Job._set_progress`),
+  the part of a track it was in included, which a Batch row leaves out. Three
   speakers with 38%, 38% and 25% of the labeled speech, canceled during the second: 75%, before 38%.
   Benchmark runs through the same code. `get_progress` gives the same figure.
 - Batch: a canceled or failed row drops to its finished tracks, as before. A project joined into one
@@ -8612,14 +8615,17 @@ covered too. What could print it during a run:
   (Japanese, for example).
 - Library messages given to Python's logging, from warning up, and Python warnings. They are printed without their text unless
   they come from a library on the log's list of those that never hold transcript words
-  (`serverlog._NO_WORDS`). For the others the console, like the log, has only who wrote it and where.
+  (`serverlog._NO_WORDS`). For the others the console, like the log, has only who wrote it and where,
+  and an error's type and traceback.
 - Errors reported by the web server (uvicorn) and of a thread that failed: printed as the log has them, without
   the values their message quotes.
 
 WhisperX can also print each piece of text as it transcribes (its `verbose` option); the app never turns that
 on. The speech engines beside Whisper run in a process of their own, whose output isn't sent to the console.
+When one fails, its error or the last line it wrote (up to 300 characters) goes into the run's error, which is
+printed and logged without the values it quotes.
 
-Each start adds to `server.log`; a start that finds it over 10 MB renames it
+Each start from `Startup.bat`, the command line or MCP adds to `server.log`; one that finds it over 10 MB renames it
 `server.old.log`. Lines written before this fix stay in both files until they are replaced or deleted.
 
 **Checked:** `test_cancel_progress.py` (Label Track and Transcribe & Merge through the server's routes, and the

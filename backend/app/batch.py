@@ -105,7 +105,7 @@ class ProjectStatus:
     duration: float = 0.0                        # their total length, each counted once (not per track)
     tracks: int = 0                              # selected tracks over all its files
     transcribed: int = 0                         # tracks finished (and cached) in this run, joined projects
-    transcribed_weight: float = 0.0              # their audio seconds, as in `weight`
+    transcribed_share: float = 0.0               # their share of the bar, by length
     output_dir: Optional[str] = None
     error: Optional[str] = None
     started_at: float = 0.0
@@ -377,7 +377,8 @@ def _process_project(
         if out is not None:                      # None: a first pass (pipeline._first_pass), nothing cached
             row[0].transcribed += 1              # it returned, so it is in the cache
             if row[0] is ps:
-                ps.transcribed_weight = sum(lengths[:ps.transcribed])
+                ps.transcribed_share = (sum(lengths[:ps.transcribed]) / sum(lengths) if sum(lengths)
+                                        else ps.transcribed / len(lengths))
         return out
 
     ex = project.export or ExportOptions()
@@ -604,8 +605,8 @@ def _settle(row) -> None:
     tracks go, not the part of a track it was in: so an ended batch's % and its "... / ... audio"
     say how much was transcribed. By length in a joined project, whose files can differ; a file's
     tracks are all as long as the file."""
-    if isinstance(row, ProjectStatus) and row.weight:
-        row.progress = row.step_end = min(1.0, row.transcribed_weight / row.weight)
+    if isinstance(row, ProjectStatus):
+        row.progress = row.step_end = row.transcribed_share
     else:
         row.progress = row.step_end = row.transcribed / row.tracks if row.tracks else 0.0
 
@@ -940,7 +941,7 @@ class BatchRegistry:
         ps.cancel_requested = False
         ps.paused_total = 0.0
         ps.pause_started = 0.0
-        ps.transcribed, ps.transcribed_weight = 0, 0.0
+        ps.transcribed, ps.transcribed_share = 0, 0.0
         failed = [fs for fs in ps.files if fs.status in (Status.ERROR, Status.CANCELED)]
         for fs in failed or ps.files:
             BatchRegistry._reset_fs(fs)

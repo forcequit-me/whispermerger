@@ -282,8 +282,8 @@ def _from_library(path: str, line: int, what: str, text: Callable[[], str], leve
 
 def _watch_libraries() -> None:
     """Take every warning or error a library gives to Python's logging, and every Python warning shown.
-    Both still go to the console, where one of a library that isn't in _NO_WORDS, and an error uvicorn
-    reports, is without its text as in the log. The records are taken where they are made, not by a handler on the
+    Both still go to the console: there one of a library that isn't in _NO_WORDS is without its text, and
+    an error uvicorn reports is without the values its message quotes, both as in the log. The records are taken where they are made, not by a handler on the
     root logger: that one misses the libraries that keep their messages to themselves (transformers, lightning),
     and its being there would stop Python printing the others."""
     make, show = logging.getLogRecordFactory(), warnings.showwarning
