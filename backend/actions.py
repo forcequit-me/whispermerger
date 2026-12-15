@@ -1683,8 +1683,8 @@ def get_log(level: Optional[str] = None, search: Optional[str] = None, job: Opti
     slow. Errors with their full traceback, each run's steps and timings (audio extraction, each
     track's transcription and word timing, the merge, model loads, busy-card warnings, saved results
     reused) and the commands that came in from the CLI and MCP. Never transcript text: no words,
-    lines or speaker text from a transcript; never speaker names (a command's names, rename and
-    speaker arguments show as "(left out)"; file paths are in it). Reads the log files directly, so
+    lines or speaker text from a transcript. Never speaker names: a command's names, rename and
+    speaker arguments show as "(left out)". File paths are in it. Reads the log files directly, so
     it works while the server isn't running, after a crash too, and never starts it. The files keep
     the last 7 days, or 50 MB in all, whichever is less.
 

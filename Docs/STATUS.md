@@ -8320,6 +8320,46 @@ was not seen in the first run, and nothing in the project or its packages names 
 **Not checked:** the Log tab in the browser after the polling change (the endpoint is tested; the
 page change is three lines and passes a syntax check).
 
+## Speaker names left out of the server log; design files tidied (2026-12-15)
+
+**Speaker names in the log.** Speaker names are people's names, so the server log now leaves them
+out the same way it leaves out transcript text.
+- A command's arguments: `names` (transcribe, run_batch), the `names` inside each of run_batch's
+  `projects`, and edit_lines' `rename_from`, `rename_to` and `speaker` show as "(left out)"
+  (`actions.LEFT_OUT`, `actions._logged`).
+- Refusals: the same-name refusal ("…are both named "X"…") goes into the log as "are both named
+  (left out)", whether the CLI or MCP refused it or the server did
+  (`speaker_names.without_name`, used by `actions._selection` and `actions._refused`). It matches the
+  message's exact wording, so a change to that wording needs the same change there (the new test
+  fails otherwise). edit_lines'
+  unknown-speaker refusal lists the transcript's speakers, so the log gets "no speaker by that name
+  (names left out)". The caller still sees the full message.
+- Checked and left as they were: `bleed_from` holds track numbers, not names; the server's own
+  entries (run starts, Label Track runs, merge, extract, Batch) name files, projects and counts, not
+  speakers; an error that isn't a refusal already has its quoted values replaced by `'…'`, and no
+  other refusal quotes a speaker name. Project names in Batch
+  entries stay: they are names of projects.
+- README, the note on the Log tab (`frontend/index.html`, which has no version tag), `get_log`'s
+  description (the CLI and MCP help), and the `serverlog.py` and `/api/log/client` docstrings say
+  speaker names are left out.
+
+**Design files.** `PRODUCT.md` uses the current product format (schema marker, Platform, Positioning,
+Operating Context, Capabilities and Constraints, Brand Commitments, Product Principles), built only
+from what PRODUCT.md, DESIGN.md and the README already said. Its old "Register" section is gone
+because the new format has no such section. `DESIGN.md` is shorter: repeated wording removed, and
+two stale lines fixed (the header has six tabs, not four; the conflict flag rows no longer use a side
+stripe). No rule, colour, size or component was removed. `.impeccable/design.json` matches it
+(overview, key characteristics, do's and don'ts).
+
+**Checked:** a new test runs transcribe, edit_lines (rename, a line's speaker, an unknown speaker), a
+same-name transcribe and a same-name run_batch project through the CLI and searches the log files
+for six speaker names: none is there, while the caller's messages still show them. A second test
+checks a server-side same-name refusal. With `LEFT_OUT` set back to transcript text only, the new test
+fails. Full suite: 1050 passed, exit code 0, run on its own.
+**Not checked:** the Log tab's note in the browser (one sentence of text changed, no layout change).
+The Log tab's own rows use a 2px coloured left border for warnings and errors, which DESIGN.md's
+side-stripe rule forbids; that is app code and was left alone.
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.
