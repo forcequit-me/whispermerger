@@ -29,7 +29,7 @@ from typing import Callable, Optional
 BACKEND = Path(__file__).resolve().parent
 sys.path.insert(0, str(BACKEND))
 from app import fillers, modelstore, serverlog  # noqa: E402  (settings, the filler word rules, the log; stdlib only)
-from app.speaker_names import same_name_refusal  # noqa: E402  (stdlib only)
+from app.speaker_names import same_name_refusal, without_name  # noqa: E402  (stdlib only)
 
 PORT = int(os.environ.get("WHISPERMERGER_PORT", "8756"))
 BASE = f"http://127.0.0.1:{PORT}"
@@ -91,6 +91,8 @@ def _refused(code: int, text: str) -> ActionError:
     err = ActionError(f"{code}: {detail}")
     if isinstance(detail, list):
         err.logged = f"{code}: {serverlog.without_input(detail)}"
+    elif isinstance(detail, str):
+        err.logged = f"{code}: {without_name(detail)}"
     return err
 
 
@@ -236,7 +238,9 @@ def _selection(item: dict, names: Optional[list[str]], tracks: Optional[list[int
                     "bleed_from": [s - 1 for s in (bleed or {}).get(t["track_index"] + 1, [])]})
     clash = same_name_refusal(item["source"]["filename"], [(t["speaker"], t["selected"]) for t in sel], project)
     if clash:
-        raise ActionError(clash)
+        err = ActionError(clash)
+        err.logged = without_name(clash)
+        raise err
     return {"file_id": item["file_id"], "sequence": seq, "tracks": sel}
 
 
@@ -562,14 +566,27 @@ def _fmt_time(s: float) -> str:
 
 # --- the log of the commands that came in -------------------------------------------------
 
-LEFT_OUT = {"text"}        # arguments the log never gets: transcript text (edit_lines; the Benchmark's words)
+# Arguments the log never gets: transcript text (edit_lines; the Benchmark's words) and speaker names
+# (people's names: transcribe's and run_batch's names, also inside run_batch's projects; edit_lines' rename
+# and speaker).
+LEFT_OUT = {"text", "names", "rename_from", "rename_to", "speaker"}
+
+
+def _logged(key: str, value):
+    """An argument as the log gets it: "(left out)" for one in LEFT_OUT, also inside run_batch's projects."""
+    if key in LEFT_OUT:
+        return "(left out)"
+    if key == "projects" and isinstance(value, list):
+        return [{k: _logged(k, v) for k, v in p.items()} if isinstance(p, dict) else p for p in value]
+    return value
 
 
 def call(fn: Callable, kwargs: dict, client: str = "script"):
     """Run action `fn` with `kwargs`, then add it to the server log as a request from `client` (cli.py
     says "cli", mcp_server.py "mcp"): the action, the arguments
-    given (those that differ from the defaults, transcript text left out), its result (ok, refused,
-    error, interrupted; an error's message without the data it was given), how long it took and the
+    given (those that differ from the defaults, transcript text and speaker names left out: LEFT_OUT),
+    its result (ok, refused, error, interrupted; an error's message without the data it was given or
+    a speaker name), how long it took and the
     run it started or named. The log never starts the server, never fails the action and adds at most
     LOG_TIMEOUT_S to it: when the action found the server down, the entry is left out at once.
     get_log is never logged (reading the log doesn't write to it); status, get_progress and get_batch
@@ -598,7 +615,7 @@ def call(fn: Callable, kwargs: dict, client: str = "script"):
 def _log_call(fn: Callable, kwargs: dict, client: str, outcome: str, error: Optional[str], seconds: float,
               result) -> None:
     params = inspect.signature(fn).parameters
-    args = {k: "(left out)" if k in LEFT_OUT else v for k, v in kwargs.items()
+    args = {k: _logged(k, v) for k, v in kwargs.items()
             if k in params and v != params[k].default}
     job = result.get("job_id") or result.get("batch_id") if isinstance(result, dict) else None
     for k in ("run_id", "job_id", "batch_id"):
@@ -1016,7 +1033,9 @@ def edit_lines(source: str, rename_from: Optional[str] = None, rename_to: Option
             raise ActionError("a rename needs both rename_from and rename_to")
         names = sorted({s["speaker"] for s in segs})
         if rename_from not in names:
-            raise ActionError(f"no speaker {rename_from!r} (speakers: {', '.join(names)})")
+            err = ActionError(f"no speaker {rename_from!r} (speakers: {', '.join(names)})")
+            err.logged = "no speaker by that name (names left out)"
+            raise err
         for s in segs:
             if s["speaker"] == rename_from:
                 s["speaker"] = rename_to
@@ -1664,7 +1683,8 @@ def get_log(level: Optional[str] = None, search: Optional[str] = None, job: Opti
     slow. Errors with their full traceback, each run's steps and timings (audio extraction, each
     track's transcription and word timing, the merge, model loads, busy-card warnings, saved results
     reused) and the commands that came in from the CLI and MCP. Never transcript text: no words,
-    lines or speaker text from a transcript (file paths are in it). Reads the log files directly, so
+    lines or speaker text from a transcript. Never speaker names: a command's names, rename and
+    speaker arguments show as "(left out)". File paths are in it. Reads the log files directly, so
     it works while the server isn't running, after a crash too, and never starts it. The files keep
     the last 7 days, or 50 MB in all, whichever is less.
 

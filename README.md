@@ -561,8 +561,10 @@ A reload opens the tab you were on (only the tab: recordings, transcripts and ru
   timing, the merge, model loads and reloads, busy-card warnings, a speech model ended for spilling
   into system memory, saved results reused) and the
   commands that came in from the command line and MCP (the command, its arguments and its result).
-  It never holds transcript text: no words, lines or speaker text from a transcript, and a command's
-  `--text` shows as "(left out)". File paths are in it. The tab says this above the entries. An error
+  It never holds transcript text (no words, lines or speaker text from a transcript) or speaker
+  names: a command's `--text`, `--names`, `--rename-from`, `--rename-to` and `--speaker` show as
+  "(left out)", and so do the names inside `--projects`. A refusal that would name a speaker
+  leaves the name out too. File paths are in it. The tab says this above the entries. An error
   goes in without the values its message quotes (file paths stay), so an error about a damaged
   transcript says which line and what is wrong, never its words.
   The tab shows the newest 500 entries and adds new ones as they are written, keeping the newest
