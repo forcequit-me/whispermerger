@@ -36,7 +36,7 @@ from ..merge import BackchannelRender, MergeOptions
 from ..models import InputSource, MergedOutput, Track
 from ..pipeline import PreparedSource, run_merge_pipeline
 from ..probe import probe
-from ..speaker_names import same_name_refusal
+from ..speaker_names import name_key, track_names
 from ..transcribe import gpu_memory_mb, models_on_gpu, release_models, transcribe_track, unload_models
 
 def _not_stopping(request: Request) -> None:
@@ -776,17 +776,13 @@ def diarize(request: Request, body: DiarizeRequest) -> JobCreated:
 
 # --- transcribe + merge (FR-TR-*, FR-MD-1) ---------------------------------------------
 
-def _prepare_sources(app_state, sources: list[SourceSelection], project: str | None = None) -> list[PreparedSource]:
-    """Resolve a list of file_id selections into PreparedSources for the pipeline. Refused (400) when
-    two ticked tracks of one file have the same speaker name (speaker_names; `project`: the Batch
-    project, named in the message)."""
+def _prepare_sources(app_state, sources: list[SourceSelection]) -> list[PreparedSource]:
+    """Resolve a list of file_id selections into PreparedSources for the pipeline. Ticked tracks of one
+    file with the same speaker name get their track number on it (speaker_names)."""
     prepared: list[PreparedSource] = []
     for sel in sources:
         entry = _upload(app_state, sel.file_id)
         base: InputSource = entry["source"]
-        clash = same_name_refusal(base.filename, [(t.speaker, t.selected) for t in sel.tracks], project)
-        if clash:
-            raise HTTPException(400, clash)
         have = {t.track_index for t in base.tracks}
         for t in sel.tracks:
             for j in t.bleed_from:
@@ -795,15 +791,17 @@ def _prepare_sources(app_state, sources: list[SourceSelection], project: str | N
                 if j not in have:
                     raise HTTPException(400, f"track {t.track_index + 1} can't pick up bleed from track {j + 1}: "
                                              f"{base.filename} has no track {j + 1}")
+        names = track_names([(t.track_index + 1, t.speaker, t.selected) for t in sel.tracks])
         source = InputSource(
             filename=base.filename,
             duration=base.duration,
             sequence=sel.sequence,
-            tracks=[Track(track_index=t.track_index, speaker=t.speaker, selected=t.selected,
+            tracks=[Track(track_index=t.track_index, speaker=name, selected=t.selected,
                           bleed_from=sorted(set(t.bleed_from)))
-                    for t in sel.tracks],
+                    for t, name in zip(sel.tracks, names)],
         )
-        prepared.append(PreparedSource(path=entry["path"], input=source))
+        prepared.append(PreparedSource(path=entry["path"], input=source, same_voice={
+            t.track_index: name_key(t.speaker) for t, name in zip(sel.tracks, names) if name != t.speaker}))
     return prepared
 
 
@@ -1108,7 +1106,7 @@ def start_batch(request: Request, body: BatchRequest) -> BatchCreated:
             raise HTTPException(400, "choose at least one format")
         projects.append(ProjectInput(
             name=p.name,
-            prepared=_prepare_sources(request.app.state, p.sources, p.name),
+            prepared=_prepare_sources(request.app.state, p.sources),
             per_file=p.per_file,
             formats=p.formats,
             options=(p.options or body.options).to_options(),

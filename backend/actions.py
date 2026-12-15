@@ -29,7 +29,7 @@ from typing import Callable, Optional
 BACKEND = Path(__file__).resolve().parent
 sys.path.insert(0, str(BACKEND))
 from app import fillers, modelstore, serverlog  # noqa: E402  (settings, the filler word rules, the log; stdlib only)
-from app.speaker_names import same_name_refusal, without_name  # noqa: E402  (stdlib only)
+from app.speaker_names import dropped_label  # noqa: E402  (stdlib only)
 
 PORT = int(os.environ.get("WHISPERMERGER_PORT", "8756"))
 BASE = f"http://127.0.0.1:{PORT}"
@@ -91,8 +91,6 @@ def _refused(code: int, text: str) -> ActionError:
     err = ActionError(f"{code}: {detail}")
     if isinstance(detail, list):
         err.logged = f"{code}: {serverlog.without_input(detail)}"
-    elif isinstance(detail, str):
-        err.logged = f"{code}: {without_name(detail)}"
     return err
 
 
@@ -221,9 +219,8 @@ def _bleed_pairs(bleed_from: Optional[list[str]]) -> dict[int, list[int]]:
 
 
 def _selection(item: dict, names: Optional[list[str]], tracks: Optional[list[int]], seq: int,
-               bleed: Optional[dict[int, list[int]]] = None, project: Optional[str] = None) -> dict:
-    """The file's tracks as the run gets them. Refused when two ticked tracks of it have the same
-    speaker name (app.speaker_names; `project`: the run_batch project, named in the message)."""
+               bleed: Optional[dict[int, list[int]]] = None) -> dict:
+    """The file's tracks as the run gets them."""
     have = [t["track_index"] + 1 for t in item["source"]["tracks"]]
     for t, srcs in (bleed or {}).items():
         for s in srcs:
@@ -236,11 +233,6 @@ def _selection(item: dict, names: Optional[list[str]], tracks: Optional[list[int
                     "speaker": names[k] if names and k < len(names) and names[k] else t["speaker"],
                     "selected": tracks is None or (t["track_index"] + 1) in tracks,
                     "bleed_from": [s - 1 for s in (bleed or {}).get(t["track_index"] + 1, [])]})
-    clash = same_name_refusal(item["source"]["filename"], [(t["speaker"], t["selected"]) for t in sel], project)
-    if clash:
-        err = ActionError(clash)
-        err.logged = without_name(clash)
-        raise err
     return {"file_id": item["file_id"], "sequence": seq, "tracks": sel}
 
 
@@ -567,9 +559,9 @@ def _fmt_time(s: float) -> str:
 # --- the log of the commands that came in -------------------------------------------------
 
 # Arguments the log never gets: transcript text (edit_lines; the Benchmark's words) and speaker names
-# (people's names: transcribe's and run_batch's names, also inside run_batch's projects; edit_lines' rename
-# and speaker).
-LEFT_OUT = {"text", "names", "rename_from", "rename_to", "speaker"}
+# (people's names: transcribe's and run_batch's names, also inside run_batch's projects; edit_lines' rename,
+# remove_speaker and speaker).
+LEFT_OUT = {"text", "names", "rename_from", "rename_to", "remove_speaker", "speaker"}
 
 
 def _logged(key: str, value):
@@ -657,7 +649,7 @@ def transcribe(paths: list[str], names: Optional[list[str]] = None, tracks: Opti
     """Transcribe audio/video files into one merged, speaker-labeled transcript.
 
     paths: files to transcribe; several are joined in that order on one timeline.
-    names: speaker name for each audio track, in track order (default "Speaker 1", "Speaker 2", ...). Two tracks of one file that are both used can't have the same name (spaces around it and upper or lower case don't count): the run is refused. The same name in different files is allowed (the same person across files).
+    names: speaker name for each audio track, in track order (default "Speaker 1", "Speaker 2", ...). Where two or more used tracks of one file have the same name (spaces around it and upper or lower case don't count), such as a raw and a processed recording of one microphone, each gets its track number on it in the transcript: "Host (track 2)", "Host (track 3)". They count as one voice, so they are not compared with each other for backchannels, overlaps and bleed, and a bleed_from between them does nothing. To keep only one of them, see edit_lines remove_speaker. The same name in different files is the same person across files and gets no number for that.
     tracks: which tracks to use, numbered from 1 (default: all).
     bleed_from: which track's microphone also picks up another track's voice (bleed), each as TRACK:SOURCE with tracks numbered as in tracks, e.g. 2:1 when track 2 also hears track 1 (a person near that mic, or speakers playing that track's audio); several for several sources (3:1,3:2). Where the two give the same words at about the same time, the source track's line is then marked preferred whatever the loudness (bleed_prefer_ratio isn't used for that pair); both lines stay in the transcript, flagged as bleed. Two tracks that name each other, or none named (the default), are left to the loudness rule.
     language: language code such as "en", "pt-PT" or "pt-BR" (default: detect it).
@@ -826,7 +818,8 @@ def get_transcript(source: str, full: bool = False, project: Optional[int] = Non
     flag no_timing. A line transcribed by this version also has safe_start and safe_end: its "safe
     cut" times, the start moved back and the end moved forward to the nearest silence in that
     speaker's own track (by at most 0.2 s, never past the middle of the gap to the same speaker's
-    next or previous line, never into another speaker's line), for cutting video without chopping a
+    next or previous line, never into another speaker's line; another track with the same name, such as
+    "Host (track 2)" for "Host (track 3)", doesn't count), for cutting video without chopping a
     sound; equal to start and end where there's no such silence. start and end stay the tight word
     timing, for subtitles. A job, a batch result or a .json made by this version also has tracks:
     each track's speaker, language and model (the speech model that wrote its text, e.g.
@@ -957,7 +950,33 @@ def _make_room(segs: list[dict], prev: Optional[dict], start: float,
     return start - a, at + b, k
 
 
+def _known_speaker(segs: list[dict], name: str) -> None:
+    """Refuse a speaker name no line has."""
+    names = sorted({s["speaker"] for s in segs})
+    if name not in names:
+        err = ActionError(f"no speaker {name!r} (speakers: {', '.join(names)})")
+        err.logged = "no speaker by that name (names left out)"
+        raise err
+
+
+def _rename(merged: dict, old: str, new: str) -> int:
+    """Rename a speaker on every line, and in the tracks and recorded languages, so each line keeps its
+    filler word list (as renameSpeaker in the page). How many lines it changed."""
+    mine = [s for s in merged["segments"] if s["speaker"] == old]
+    for s in mine:
+        s["speaker"] = new
+    for src in merged.get("sources", []):
+        for t in src.get("tracks", []):
+            if t["speaker"] == old:
+                t["speaker"] = new
+    for x in merged.get("languages") or []:
+        if isinstance(x, dict) and x.get("speaker") == old:
+            x["speaker"] = new
+    return len(mine)
+
+
 def edit_lines(source: str, rename_from: Optional[str] = None, rename_to: Optional[str] = None,
+               remove_speaker: Optional[str] = None,
                line: Optional[int] = None, text: Optional[str] = None, speaker: Optional[str] = None,
                start: Optional[float] = None, end: Optional[float] = None,
                delete: bool = False, add_after: Optional[int] = None, no_room: str = "refuse",
@@ -970,7 +989,7 @@ def edit_lines(source: str, rename_from: Optional[str] = None, rename_to: Option
     change. A transcript file is never written over: the edited copy goes to out, always a
     WhisperMerger .json (export turns it into SRT, TXT or CSV). A .json that edit_lines wrote can
     be edited again in place, with out left out. Give a rename, or a line with at least one
-    change, or add_after, or a rename with one of the others.
+    change, or add_after, or a rename with one of the last two, or remove_speaker alone.
 
     source: the job id, a batch id, or a transcript file.
     out: with a transcript file: the .json file to write the edited copy to (an existing file there is overwritten, as export does).
@@ -979,6 +998,7 @@ def edit_lines(source: str, rename_from: Optional[str] = None, rename_to: Option
     rename_from: a speaker name to rename on every line, to rename_to (also in the transcript's tracks
     and recorded languages, so the speaker keeps its filler word list).
     rename_to: the new name for rename_from.
+    remove_speaker: a speaker name whose lines are all removed, for good. The result's changed_lines is how many. When the speaker shared its name with other tracks of the file ("Host (track 2)" and "Host (track 3)", see transcribe) and only one of them is left, that one gets the plain name back ("Host") on its lines, tracks and recorded languages, and the result's renamed says so: {"from", "to"}. It keeps the number when another used track of that file has the plain name, or, in a transcript that records no files (an .srt, .txt or .csv), when any line has it.
     line: line number from get_transcript (counted from 0) to change with text / speaker / start / end, or delete.
     add_after: line number to add a new line after (-1: before the first line); the lines after it move down one.
     The new line starts where that line ends and lasts 2 seconds, less if the next line starts sooner
@@ -1031,22 +1051,18 @@ def edit_lines(source: str, rename_from: Optional[str] = None, rename_to: Option
     if rename_from is not None or rename_to is not None:
         if not (rename_from and rename_to):
             raise ActionError("a rename needs both rename_from and rename_to")
-        names = sorted({s["speaker"] for s in segs})
-        if rename_from not in names:
-            err = ActionError(f"no speaker {rename_from!r} (speakers: {', '.join(names)})")
-            err.logged = "no speaker by that name (names left out)"
-            raise err
-        for s in segs:
-            if s["speaker"] == rename_from:
-                s["speaker"] = rename_to
-                changed += 1
-        for src in merged.get("sources", []):
-            for t in src.get("tracks", []):
-                if t["speaker"] == rename_from:
-                    t["speaker"] = rename_to
-        for x in merged.get("languages") or []:            # so the line keeps its filler word list
-            if isinstance(x, dict) and x.get("speaker") == rename_from:
-                x["speaker"] = rename_to
+        _known_speaker(segs, rename_from)
+        changed += _rename(merged, rename_from, rename_to)
+    renamed = None
+    if remove_speaker is not None:
+        if delete or any(v is not None for v in (rename_from, line, text, speaker, start, end, add_after)):
+            raise ActionError("remove_speaker goes alone: give the other changes in a call of their own")
+        _known_speaker(segs, remove_speaker)
+        changed = sum(s["speaker"] == remove_speaker for s in segs)
+        segs[:] = [s for s in segs if s["speaker"] != remove_speaker]
+        renamed = dropped_label(merged, remove_speaker)
+        if renamed:
+            _rename(merged, *renamed)
     if add_after is not None:
         if line is not None or delete:
             raise ActionError("give line (to change or delete a line) or add_after (to add one), not both")
@@ -1119,8 +1135,10 @@ def edit_lines(source: str, rename_from: Optional[str] = None, rename_to: Option
         changed += 1
     if not changed:
         raise ActionError("nothing to change: give rename_from + rename_to, or line with text/speaker/start/end/delete, "
-                          "or add_after")
+                          "or add_after, or remove_speaker")
     result = {"changed_lines": changed, "lines": len(segs)}
+    if renamed:
+        result["renamed"] = {"from": renamed[0], "to": renamed[1]}
     if add_after is not None:
         result["added_line"] = add_after + 1
     if moved:   # numbered as get_transcript now numbers them: those after the new line moved down one
@@ -1205,7 +1223,7 @@ def run_batch(paths: list[str], out: Optional[str] = None, per_file: bool = True
     paths: files or folders, which make one project called `name`; none when `projects` lists everything.
     out: folder for the transcripts (default: next to each source file). With "Remove filler words" on, they leave out the filler words, as export does; export a result with raw for every word.
     per_file: one transcript per file; off joins everything into one transcript.
-    names: speaker name for each audio track, in track order, used for every file. As in transcribe, two tracks of one file that are both used can't have the same name; every file of every project is checked before the batch starts, and the refusal names the project and the file.
+    names: speaker name for each audio track, in track order, used for every file. As in transcribe, two or more used tracks of one file with the same name get their track number on it in the transcript ("Host (track 2)").
     tracks: which tracks to use, numbered from 1 (default: all).
     bleed_from: which track picks up another track's voice (bleed), as TRACK:SOURCE (e.g. 2:1), for every file, as in transcribe; a file without one of those tracks is refused, so put files with another layout in a project of their own.
     projects: more projects for the same run. Each is an object with "paths" and, where it differs from what is given here, "name" (default "Project 2", ...), "names", "tracks", "bleed_from", "per_file", "formats" or any of the options below. On the command line: JSON text, or the path of a .json file holding the list.
@@ -1226,8 +1244,7 @@ def run_batch(paths: list[str], out: Optional[str] = None, per_file: bool = True
         items = _with_audio(_register(p["paths"]))
         files += len(items)
         batch.append({"name": p["name"], "per_file": p["per_file"], "formats": p["formats"],
-                      "sources": [_selection(it, p["names"], p["tracks"], k, _bleed_pairs(p["bleed_from"]),
-                                             project=p["name"])
+                      "sources": [_selection(it, p["names"], p["tracks"], k, _bleed_pairs(p["bleed_from"]))
                                   for k, it in enumerate(items)],
                       "export": _export_options(**{k: p[k] for k in _EXPORT_KEYS}),
                       "options": _merge_options(p), "word_timing": p["word_timing"]})
