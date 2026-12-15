@@ -8390,15 +8390,19 @@ before.
 **Removing one.** When Remove speaker leaves one label where there were two or more of the same name, that
 one gets the plain name back on its lines, track, recorded language, Include toggle and playback map
 (`speaker_names.dropped_label`; `droppedLabel` in the page). In a transcript that records its files, a
-name counts as a label only when its number is that of a ticked track with that name, so a typed name that
-only looks like one isn't shortened. The number also stays when another ticked track of that file has the
-plain name by then.
+name counts as a label only when its number is that of a ticked track with that name, so a typed name with
+another track's number isn't shortened. One typed with its own track's number can't be told from a label
+and counts as one. The number also stays when another ticked track of that file has the plain name by then
+(in a transcript that records no files, when any line has it), when the other track had no lines to remove,
+and, in joined files, while a third number of the same name is left in any of them.
 
 **After a run, in the editor.**
-- A track's name box finds its track in the transcript's own record (`merged.sources`) instead of by the
-  typed name, so it renames that track's lines only, whatever they are called by then. If the new name is
-  another track's name in that file, the renamed one gets its track number instead of the two becoming one
-  speaker. The box of a track with no lines, or of an unticked track, changes nothing.
+- A track's name box finds its track in the transcript's own record (`merged.sources`), so it finds the
+  lines with the number on their name too, and leaves the other tracks of the file alone. The same name in
+  other joined files is renamed with it, as before. If the new name is another track's name in that file,
+  the renamed one gets its track number instead of the two becoming one speaker. The box changes nothing
+  for a track with no lines, an unticked track, or a track renamed some other way since (Rename globally,
+  or the same name's box on another joined file).
 - A line's own-track play on Transcribe & Merge also reads the transcript's record (`trackOf`), as a Batch
   result already did.
 - Rename globally now moves the Include toggle and the playback map to the new name too. Before, an

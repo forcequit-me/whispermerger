@@ -365,23 +365,40 @@ def test_a_tracks_name_box_renames_that_tracks_lines_only():
     m = _merged(["Guest", "Host (track 2)", "Host (track 3)"])
     out = _js(f"""
 const M = {json.dumps(m)}, item = {{}};
-const type = (k, speaker) => renameTrackInResult(item, {{ track_index: k, speaker }});
+const typed = {{}};
+const type = (k, speaker) => {{ renameTrackInResult(item, {{ track_index: k, speaker }}, typed[k] ?? "Host"); typed[k] = speaker; }};
 load(structuredClone(M), item);
 type(2, "Ana"); out.push(state());                                   // track 3 only
 type(1, "ana "); out.push(state());                                  // the same name again: kept apart
-load(structuredClone(M), item);
+type(1, "Bob"); out.push(state());                                   // from the name with the number on it again
+load(structuredClone(M), item); delete typed[1]; delete typed[2];
 type(1, "HOST"); out.push(state());                                  // still track 3's name
 remove("Host (track 3)"); out.push(state());
 type(2, "Nobody"); out.push(state());                                // a track with no lines left
 type(1, "Ana"); out.push(state());                                   // after the number has gone
-renameTrackInResult({{}}, {{ track_index: 1, speaker: "X" }}); out.push(state());      // a file added since""")
+renameTrackInResult({{}}, {{ track_index: 1, speaker: "X" }}, "Ana"); out.push(state());      // a file added since""")
     lines = [s["lines"] for s in out]
     assert lines[0] == ["Guest", "Host (track 2)", "Ana"]
     assert lines[1] == ["Guest", "ana (track 2)", "Ana"]
     assert out[1]["map"] == {"Guest": 0, "ana (track 2)": 1, "Ana": 2}
-    assert lines[2] == ["Guest", "HOST (track 2)", "Host (track 3)"]
-    assert lines[3] == lines[4] == ["Guest", "HOST"]
-    assert lines[5] == lines[6] == ["Guest", "Ana"] and out[5]["map"]["Ana"] == 1
+    assert lines[2] == ["Guest", "Bob", "Ana"]
+    assert lines[3] == ["Guest", "HOST (track 2)", "Host (track 3)"]
+    assert lines[4] == lines[5] == ["Guest", "HOST"]
+    assert lines[6] == lines[7] == ["Guest", "Ana"] and out[6]["map"]["Ana"] == 1
+
+
+@needs_node
+def test_a_name_box_never_writes_over_a_name_given_another_way_since():
+    """Joined files with the same names: one file's box renames the person in both, and the other file's box,
+    which still says the old name, then leaves the new one alone. So does a box after Rename globally."""
+    out = _js(f"""
+const a = {{}}, b = {{}};
+load({json.dumps(_merged(["Speaker 1", "Speaker 2"], ["Speaker 1", "Speaker 2"]))}, a); box._ran = [a, b];
+renameTrackInResult(a, {{ track_index: 0, speaker: "Ana" }}, "Speaker 1"); out.push(state().lines);
+renameTrackInResult(b, {{ track_index: 0, speaker: "Bob" }}, "Speaker 1"); out.push(state().lines);
+renameInEditor(box, "Ana", "Speaker 2");
+renameTrackInResult(a, {{ track_index: 0, speaker: "Cam" }}, "Ana"); out.push(state().lines);""")
+    assert out == [["Ana", "Speaker 2"], ["Ana", "Speaker 2"], ["Speaker 2", "Speaker 2"]]
 
 
 @needs_node
@@ -401,5 +418,5 @@ def test_an_unticked_tracks_name_box_leaves_the_ticked_ones_lines_alone():
     out = _js(f"""
 const item = {{}};
 load({json.dumps(m)}, item);
-renameTrackInResult(item, {{ track_index: 0, speaker: "Spare" }}); out.push(state());""")
+renameTrackInResult(item, {{ track_index: 0, speaker: "Spare" }}, "Host"); out.push(state());""")
     assert out[0]["lines"] == ["Host", "Guest"]

@@ -2,8 +2,8 @@
 microphone (#43). After the merge every line keeps only its speaker's name, so each of those tracks gets
 its track number on its name, counted from 1 as the app shows it: "Host (track 2)", "Host (track 3)".
 Names are compared with the spaces around them left out, upper and lower case alike; unticked tracks don't
-count. The same name in different files joined into one transcript is one person across files and stays as
-it is. The server names the tracks of every run (routes.api._prepare_sources); the page (app.js,
+count. The same name in different files joined into one transcript is one person across files and gets no
+number for that. The server names the tracks of every run (routes.api._prepare_sources); the page (app.js,
 trackNames) only shows what the names will be. `dropped_label` takes the number off again once the other
 tracks' lines are removed (edit_lines; app.js, droppedLabel). Standard library only: actions imports it."""
 

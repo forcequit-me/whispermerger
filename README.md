@@ -26,8 +26,12 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   bleed between them, *Picks up bleed from* between them does nothing, and each of them is compared with
   the other tracks as usual. **Remove speaker** then takes out the one you don't want. When that leaves
   only one of them, its name becomes plain `Host` again, unless another ticked track of the file has that
-  name by then. On Transcribe & Merge, changing a track's name box after a run renames that track's lines
-  only. The same name in different files joined into one transcript is one person, and stays as typed.
+  name by then. Where the number stays (the other track had no lines to remove, for example), *Rename
+  globally* takes it off. On Transcribe & Merge, changing a track's name box after a run renames that
+  track in the transcript and leaves the other tracks of the file alone; if one of them already has the
+  new name there, the renamed track gets its track number on it. The same name in different files joined
+  into one transcript is one person and gets no number for that, but a file that has the name on two
+  ticked tracks still gets its numbers.
 - **Merge engine** — interleaves speakers by time and flags conflicts: backchannel
   ("yeah"/"uh-huh"), genuine overlap, and mic bleed. Conflict detection is toggleable.
 - **Batch "studio"** — queue multiple projects at once and run them unattended. Set **global
@@ -224,7 +228,7 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   **Safe cut times** writes each line's *safe cut* start and end in place of its own, in every format:
   the start moved back and the end moved forward to the nearest silence in that speaker's own track
   (at most 0.2 s, never past the middle of the gap to the same speaker's neighbouring line, never into
-  another speaker's line), so a cut made from the transcript lands in silence, not inside a sound.
+  another speaker's line; another track with the same name doesn't count), so a cut made from the transcript lands in silence, not inside a sound.
   Off (the default) writes the tight word-timing times, which subtitles want; a line that starts or
   ends on a number ("$4,000", "10%") is the exception, since word timing can't place digits: that
   edge reaches out to the silence around the number (at most 1.5 s, never past the same speaker's

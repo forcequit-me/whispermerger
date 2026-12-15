@@ -649,7 +649,7 @@ def transcribe(paths: list[str], names: Optional[list[str]] = None, tracks: Opti
     """Transcribe audio/video files into one merged, speaker-labeled transcript.
 
     paths: files to transcribe; several are joined in that order on one timeline.
-    names: speaker name for each audio track, in track order (default "Speaker 1", "Speaker 2", ...). Where two or more used tracks of one file have the same name (spaces around it and upper or lower case don't count), such as a raw and a processed recording of one microphone, each gets its track number on it in the transcript: "Host (track 2)", "Host (track 3)". They count as one voice, so they are not compared with each other for backchannels, overlaps and bleed, and a bleed_from between them does nothing. To keep only one of them, see edit_lines remove_speaker. The same name in different files is the same person across files and stays as given.
+    names: speaker name for each audio track, in track order (default "Speaker 1", "Speaker 2", ...). Where two or more used tracks of one file have the same name (spaces around it and upper or lower case don't count), such as a raw and a processed recording of one microphone, each gets its track number on it in the transcript: "Host (track 2)", "Host (track 3)". They count as one voice, so they are not compared with each other for backchannels, overlaps and bleed, and a bleed_from between them does nothing. To keep only one of them, see edit_lines remove_speaker. The same name in different files is the same person across files and gets no number for that.
     tracks: which tracks to use, numbered from 1 (default: all).
     bleed_from: which track's microphone also picks up another track's voice (bleed), each as TRACK:SOURCE with tracks numbered as in tracks, e.g. 2:1 when track 2 also hears track 1 (a person near that mic, or speakers playing that track's audio); several for several sources (3:1,3:2). Where the two give the same words at about the same time, the source track's line is then marked preferred whatever the loudness (bleed_prefer_ratio isn't used for that pair); both lines stay in the transcript, flagged as bleed. Two tracks that name each other, or none named (the default), are left to the loudness rule.
     language: language code such as "en", "pt-PT" or "pt-BR" (default: detect it).
@@ -818,7 +818,8 @@ def get_transcript(source: str, full: bool = False, project: Optional[int] = Non
     flag no_timing. A line transcribed by this version also has safe_start and safe_end: its "safe
     cut" times, the start moved back and the end moved forward to the nearest silence in that
     speaker's own track (by at most 0.2 s, never past the middle of the gap to the same speaker's
-    next or previous line, never into another speaker's line), for cutting video without chopping a
+    next or previous line, never into another speaker's line; another track with the same name, such as
+    "Host (track 2)" for "Host (track 3)", doesn't count), for cutting video without chopping a
     sound; equal to start and end where there's no such silence. start and end stay the tight word
     timing, for subtitles. A job, a batch result or a .json made by this version also has tracks:
     each track's speaker, language and model (the speech model that wrote its text, e.g.
@@ -997,7 +998,7 @@ def edit_lines(source: str, rename_from: Optional[str] = None, rename_to: Option
     rename_from: a speaker name to rename on every line, to rename_to (also in the transcript's tracks
     and recorded languages, so the speaker keeps its filler word list).
     rename_to: the new name for rename_from.
-    remove_speaker: a speaker name whose lines are all removed, for good. The result's changed_lines is how many. When the speaker shared its name with other tracks of the file ("Host (track 2)" and "Host (track 3)", see transcribe) and only one of them is left, that one gets the plain name back ("Host") on its lines, tracks and recorded languages, and the result's renamed says so: {"from", "to"}. It keeps the number when another track of that file has the plain name.
+    remove_speaker: a speaker name whose lines are all removed, for good. The result's changed_lines is how many. When the speaker shared its name with other tracks of the file ("Host (track 2)" and "Host (track 3)", see transcribe) and only one of them is left, that one gets the plain name back ("Host") on its lines, tracks and recorded languages, and the result's renamed says so: {"from", "to"}. It keeps the number when another used track of that file has the plain name, or, in a transcript that records no files (an .srt, .txt or .csv), when any line has it.
     line: line number from get_transcript (counted from 0) to change with text / speaker / start / end, or delete.
     add_after: line number to add a new line after (-1: before the first line); the lines after it move down one.
     The new line starts where that line ends and lasts 2 seconds, less if the next line starts sooner

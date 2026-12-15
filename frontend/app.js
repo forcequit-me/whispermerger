@@ -2030,7 +2030,8 @@ function auditionBtn(item, trackIndex) {
 function speakerInput(item, t) {
   const spk = el("input", { value: t.speaker });
   spk.oninput = () => { t.speaker = spk.value; };
-  spk.onchange = () => renameTrackInResult(item, t);
+  spk.onfocus = () => { spk._was = t.speaker; };
+  spk.onchange = () => { renameTrackInResult(item, t, spk._was); spk._was = t.speaker; };   // Enter keeps the focus
   return spk;
 }
 
@@ -2161,17 +2162,20 @@ function renameInEditor(box, oldName, newName) {
   return true;
 }
 
-// A track's name box changed after a run: rename that track's speaker in the Transcribe & Merge result,
-// whatever it is called there by now ("Host (track 2)" for a track named Host, say): the transcript's
-// own record of the track has that name. Where another track of the file has the new name there, this one
-// gets its track number on it, as in a run, so the two stay apart. A track with no lines (removed, or
-// silent) changes nothing.
-function renameTrackInResult(item, t) {
+// A track's name box changed after a run, from `was`: rename that track's speaker in the Transcribe & Merge
+// result, also where its name has the track number on it there ("Host (track 2)" for a track named Host):
+// the transcript's own record of the track has the name. As in Rename globally, the same name in other
+// joined files is renamed with it. Where another track of the file has the new name there, this one gets
+// its track number on it, as in a run, so the two stay apart. Nothing changes for a track with no lines
+// (removed, or silent), or one that was renamed some other way since (Rename globally, the same name's box
+// on another joined file), so that name isn't written over.
+function renameTrackInResult(item, t, was) {
   const box = $("#editor-transcribe"), merged = box._merged, name = t.speaker.trim();
   const src = merged && (merged.sources || [])[(box._ran || []).indexOf(item)];
   const track = src && tickedTracks(src).find((o) => o.track_index === t.track_index);
   const speaking = merged ? distinctSpeakers(merged) : [];
   if (!track || !name || !speaking.includes(track.speaker)) return;
+  if (![track.speaker, withoutNumber(track.speaker, merged.sources) ?? ""].some((n) => nameKey(n) === nameKey(was))) return;
   const taken = tickedTracks(src).filter((o) => o !== track && speaking.includes(o.speaker))
     .flatMap((o) => [o.speaker, withoutNumber(o.speaker, merged.sources) ?? o.speaker]).map(nameKey);
   let newName = name;
