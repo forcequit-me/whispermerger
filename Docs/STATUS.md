@@ -8424,7 +8424,7 @@ server's answers. The log test searches for the name given to `--remove-speaker`
 (Opera, muted, port 8811, a transcription stand-in) on a file with three tracks, on both pages: the note
 shows, the run starts, the result has two numbered speakers, removing one gives the other its plain name,
 and a line's play asks for its own microphone's track, also on a line added after the removal. Full
-suite: 1078 passed, exit code 0, run on its own.
+suite: 1079 passed, exit code 0, run on its own.
 
 **Not checked:** a real recording with two microphones of one voice: the checks used a transcription
 stand-in, because this work was to stay off the graphics card.
