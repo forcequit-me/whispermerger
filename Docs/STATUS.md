@@ -8068,6 +8068,9 @@ Review fixes (same day):
 
 ## Two ticked tracks of one file with the same speaker name are refused (2026-12-14, #43)
 
+*Replaced on 2026-12-15: such a run now starts, see "Same-named tracks of one file get their track
+number" below.*
+
 After the merge every line keeps only its speaker's name, so two tracks of one file with the same name
 couldn't be told apart (Remove speaker, Include, renaming, a line's own-track play, safe cut times).
 Such a run is now refused before it starts: two or more ticked tracks of one file whose names match
@@ -8359,6 +8362,68 @@ fails. Full suite: 1050 passed, exit code 0, run on its own.
 **Not checked:** the Log tab's note in the browser (one sentence of text changed, no layout change).
 The Log tab's own rows use a 2px coloured left border for warnings and errors, which DESIGN.md's
 side-stripe rule forbids; that is app code and was left alone.
+
+## Same-named tracks of one file get their track number (2026-12-15, #43)
+
+Replaces the refusal of 2026-12-14. One person can be on two tracks of a recording, such as a raw and a
+processed microphone. To compare them, name both the same, run all tracks, and remove one afterwards.
+
+**The names.** Where two or more ticked tracks of one file have the same name (compared as before: outer
+spaces ignored, upper and lower case alike), each one's lines get the name with the track number, counted
+from 1: `Host (track 2)`, `Host (track 3)`. A name no other ticked track of the file has stays exactly as
+typed. The same name in joined files is one person, and the check is per file.
+- One place: `speaker_names.track_names`, called by `_prepare_sources`, which every transcription and
+  batch run goes through, so the page, the API, the CLI, MCP and Batch all get it. The page has a copy
+  (`trackNames` in app.js) only to show the names before the run.
+- A label that another ticked track has as its typed name gets the number once more:
+  `Host (track 2) (track 2)`. The typed name stays.
+- The transcript's format is unchanged: the label is the speaker's name on the lines, the track and its
+  recorded language.
+- The page shows a muted note under the file's tracks in place of the red boxes and message, and the run
+  buttons no longer refuse. Batch's long-name warning counts the names with their numbers.
+
+**The merge** gets `voices`: which tracks share a typed name. It doesn't compare two such tracks with each
+other, so there is no bleed, backchannel or overlap between them, and neither holds back the other's safe
+cut times. A "Picks up bleed from" between them does nothing. Every other pair of tracks is compared as
+before.
+
+**Removing one.** When Remove speaker leaves one label where there were two or more of the same name, that
+one gets the plain name back on its lines, track, recorded language, Include toggle and playback map
+(`speaker_names.dropped_label`; `droppedLabel` in the page). In a transcript that records its files, a
+name counts as a label only when its number is that of a ticked track with that name, so a typed name that
+only looks like one isn't shortened. The number also stays when another ticked track of that file has the
+plain name by then.
+
+**After a run, in the editor.**
+- A track's name box finds its track in the transcript's own record (`merged.sources`) instead of by the
+  typed name, so it renames that track's lines only, whatever they are called by then. If the new name is
+  another track's name in that file, the renamed one gets its track number instead of the two becoming one
+  speaker. The box of a track with no lines, or of an unticked track, changes nothing.
+- A line's own-track play on Transcribe & Merge also reads the transcript's record (`trackOf`), as a Batch
+  result already did.
+- Rename globally now moves the Include toggle and the playback map to the new name too. Before, an
+  excluded speaker came back when renamed, and a line added after a rename played all tracks mixed.
+
+**CLI and MCP.** `edit_lines` had no way to remove a speaker. It now has `remove_speaker`
+(`--remove-speaker`), with the same rule for the label; the result says `renamed` when a label went. It is
+refused together with any other change, and for a name no line has. The server log leaves the name out
+(`LEFT_OUT`). `transcribe` and `run_batch` no longer refuse same-named tracks.
+
+Gone with the refusal: `same_name_refusal`, `without_name`, `nameClash`, `watchNameClash` and their tests.
+
+**Checked:** `tests/test_same_speaker_name.py` is rewritten for the new behaviour: the rule (case and
+space variants, unticked duplicates, three same-named tracks, two pairs, a label equal to a typed name,
+joined files), the merge with a third track, safe cut times and number edges per track, filler words per
+track, Batch both ways (one transcript per file, and joined), the CLI and MCP flow through
+`remove_speaker`, and the page's names, removal and name boxes run in Node, the first two against the
+server's answers. The log test searches for the name given to `--remove-speaker` too. In the browser
+(Opera, muted, port 8811, a transcription stand-in) on a file with three tracks, on both pages: the note
+shows, the run starts, the result has two numbered speakers, removing one gives the other its plain name,
+and a line's play asks for its own microphone's track, also on a line added after the removal. Full
+suite: 1078 passed, exit code 0, run on its own.
+
+**Not checked:** a real recording with two microphones of one voice: the checks used a transcription
+stand-in, because this work was to stay off the graphics card.
 
 ## Not started / deferred
 
