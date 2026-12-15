@@ -17,8 +17,11 @@ paths are fine. An error's message goes in as error_text makes it, never with th
 given. A library's message goes in only when that library's messages never hold a transcript's words
 (_NO_WORDS); of any other, who wrote it and where (source "library"). A crash outside Python becomes an entry at the next
 server start (source "crash", watch_for_crash). An entry written with `console` is also printed ("[source] message"), and a library's
-message still reaches the console its own way; ensure_server keeps the console in backend/tmp/server.log. Files are only written once start() has run (the server does that), so a
-script that imports the app's modules only prints.
+message still reaches the console its own way; ensure_server keeps the console in backend/tmp/server.log.
+The console never gets transcript text either: there too a message or error that could hold it goes
+without it (_watch_libraries), and WhisperX's own prints are handled in transcribe._print_without_text.
+Files are only written once start() has run (the server does that), so a script that imports the app's
+modules only prints.
 """
 
 from __future__ import annotations
@@ -251,6 +254,13 @@ _LEFT_OUT = "its text is left out, since it could hold a transcript's words"
 _library_seen: dict[tuple[str, int], int] = {}
 
 
+def _library_place(path: str, line: int) -> tuple[str, bool]:
+    """Where a message was written, as "package/file.py:line", and whether its library is one of _NO_WORDS."""
+    inside = re.split(r"[\\/]site-packages[\\/]", path)
+    place = f"{inside[-1] if len(inside) > 1 else os.path.basename(path)}:{line}".replace("\\", "/")
+    return place, len(inside) > 1 and re.split(r"[\\/.]", inside[-1])[0] in _NO_WORDS
+
+
 def _from_library(path: str, line: int, what: str, text: Callable[[], str], level: str, exc=None) -> None:
     """Add a library's message, written at `path`:`line`. `what`: who and what kind. `text` gives the message;
     it goes in, without the values it quotes and what follows the "?" of a web address (a download's access
@@ -258,9 +268,8 @@ def _from_library(path: str, line: int, what: str, text: Callable[[], str], leve
     n = _library_seen[path, line] = _library_seen.get((path, line), 0) + 1
     if n > LIBRARY_REPEATS and str(n).strip("0") != "1":
         return
-    inside = re.split(r"[\\/]site-packages[\\/]", path)
-    place = f"{inside[-1] if len(inside) > 1 else os.path.basename(path)}:{line}".replace("\\", "/")
-    if len(inside) > 1 and re.split(r"[\\/.]", inside[-1])[0] in _NO_WORDS:
+    place, no_words = _library_place(path, line)
+    if no_words:
         said = re.sub(r"(https?://[^\s?]+)\?\S+", r"\1?…", _without_quoted(text().strip()))
         said = f"{said[:LIBRARY_CHARS]}…" if len(said) > LIBRARY_CHARS else said
         trace = _traceback(exc) if exc else None
@@ -273,24 +282,37 @@ def _from_library(path: str, line: int, what: str, text: Callable[[], str], leve
 
 def _watch_libraries() -> None:
     """Take every warning or error a library gives to Python's logging, and every Python warning shown.
-    Both still go to the console as before. The records are taken where they are made, not by a handler on the
+    Both still go to the console, where one of a library that isn't in _NO_WORDS, and an error uvicorn
+    reports, is without its text as in the log. The records are taken where they are made, not by a handler on the
     root logger: that one misses the libraries that keep their messages to themselves (transformers, lightning),
     and its being there would stop Python printing the others."""
     make, show = logging.getLogRecordFactory(), warnings.showwarning
 
     def made(*a, **k):
         record = make(*a, **k)
-        if record.levelno >= logging.WARNING and record.name.split(".")[0] != "uvicorn":     # uvicorn's: _Handler
+        exc = record.exc_info[1] if record.exc_info else None
+        if record.name.split(".")[0] == "uvicorn":    # the log has it from _Handler
+            if exc:
+                with contextlib.suppress(Exception):
+                    record.exc_text = _traceback(exc)     # what a console handler prints for exc_info
+        elif record.levelno >= logging.WARNING:
             with contextlib.suppress(Exception):      # never why the library's own call fails
                 _from_library(record.pathname, record.lineno, record.name, record.getMessage,
-                              "warning" if record.levelno < logging.ERROR else "error",
-                              record.exc_info[1] if record.exc_info else None)
+                              "warning" if record.levelno < logging.ERROR else "error", exc)
+            with contextlib.suppress(Exception):
+                place, no_words = _library_place(record.pathname, record.lineno)
+                if not no_words:
+                    record.msg, record.args = f"{record.name} ({place}): {_LEFT_OUT}", ()
+                    if exc:
+                        record.exc_text = _traceback(exc, lambda e: _LEFT_OUT)
         return record
 
     def shown(message, category, filename, lineno, file=None, line=None):
         with contextlib.suppress(Exception):
             # info: nearly all are about old or coming versions, each time the server starts
             _from_library(filename, lineno, f"Python warning {category.__name__}", lambda: str(message), "info")
+        if not _library_place(filename, lineno)[1]:
+            message = _LEFT_OUT
         show(message, category, filename, lineno, file, line)
     logging.setLogRecordFactory(made)
     warnings.showwarning = shown
@@ -352,12 +374,10 @@ def start(folder: Optional[Path] = None) -> None:
     if _handler is None:
         _handler = _Handler()
         logging.getLogger("uvicorn").addHandler(_handler)   # uvicorn.access stays out: every poll would be in it
-        before = threading.excepthook
 
         def thread_failed(args):
             log("server", f"a thread stopped on an error: {args.exc_type.__name__}: {error_text(args.exc_value)}",
-                "error", exc=args.exc_value)
-            before(args)
+                "error", exc=args.exc_value, console="err")
         threading.excepthook = thread_failed
         _watch_libraries()
     log("startup", f"server log in {folder}" + (f"; removed {len(removed)} old log file(s)" if removed else ""))

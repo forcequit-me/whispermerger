@@ -36,3 +36,30 @@ kept["wm-skip-export-summary"] = "1"; syncPopupAgain(); out.push(buttons.map((b)
 delete kept["wm-skip-export-summary"]; syncPopupAgain(); out.push(buttons.map((b) => b.hidden));
 process.stdout.write(JSON.stringify(out));""")
     assert out == [[False, False], [True, True]]
+
+
+def test_the_filler_words_box_keeps_the_focus_and_takes_one_click_at_a_time():
+    """As a browser does: a box that gets disabled loses the keyboard focus, and a click turns it unless
+    the click is canceled."""
+    src = APP_JS.read_text("utf-8").replace("\r\n", "\n")
+    a = src.index("  const fillerBox = el(")
+    out = _node("""const document = { activeElement: null }, FILLERS = { on: false }, saves = [];
+let refreshes = 0, saved;
+const refresh = () => refreshes++;
+const setRemoveFillers = (on) => { saves.push(on); return new Promise((r) => { saved = () => { FILLERS.on = on; r(); }; }); };
+const el = (tag, props) => ({ ...props, set disabled(v) { if (v && document.activeElement === this) document.activeElement = null; },
+  focus() { document.activeElement = this; },
+  press() { let off = false; this.checked = !this.checked; this.onclick?.({ preventDefault() { off = true; } });
+    if (off) this.checked = !this.checked; else this.onchange(); } });
+""" + src[a:src.index("  const fillerNote", a)] + """
+(async () => {
+  const out = [], look = () => out.push([document.activeElement === fillerBox, fillerBox.checked, saves.length, refreshes]);
+  const settle = async () => { saved(); await new Promise((r) => setTimeout(r)); };
+  fillerBox.focus();
+  fillerBox.press(); look();                                  // being saved
+  fillerBox.press(); look();                                  // pressed again meanwhile: nothing
+  await settle(); look();
+  fillerBox.press(); await settle(); look();                  // and off again
+  process.stdout.write(JSON.stringify(out));
+})();""")
+    assert out == [[True, True, 1, 0], [True, True, 1, 0], [True, True, 1, 1], [True, False, 2, 2]]

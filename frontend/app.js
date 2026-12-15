@@ -1791,11 +1791,14 @@ function confirmExport(container, merged) {
   const fillerBox = el("input", { type: "checkbox", checked: !!FILLERS.on,
     title: "The app's \"Remove filler words\" setting (Settings), for every editor and export" });
   const fillerErr = el("span", { className: "err" });
+  // While a change is saved, another click does nothing. Not `disabled`: that takes the keyboard focus away.
+  let fillerSaving = false;
+  fillerBox.onclick = (e) => { if (fillerSaving) e.preventDefault(); };
   fillerBox.onchange = async () => {
-    fillerBox.disabled = true;
+    fillerSaving = true;
     await setRemoveFillers(fillerBox.checked, fillerErr);
     fillerBox.checked = !!FILLERS.on;
-    fillerBox.disabled = false;
+    fillerSaving = false;
     refresh();
   };
   const fillerNote = muted();
