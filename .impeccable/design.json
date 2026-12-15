@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-14T16:54:36Z",
+  "generatedAt": "2026-12-15T12:00:00Z",
   "title": "Design System: WhisperMerger",
   "extensions": {
     "colorMeta": {
@@ -371,10 +371,10 @@
   ],
   "narrative": {
     "northStar": "The Workbench",
-    "overview": "WhisperMerger is a maker's workbench for audio, not a dashboard. Tools are laid out where the hand expects them, nothing is decorative, and everything is within reach. The surface is a dark, tinted charcoal so that waveforms, lanes, and conflict colors read like the real material on the bench; the chrome around them stays quiet and gets out of the way. It is an instrument the user works *at* for hours, not a page they look *at*.\n\nThe system rejects, by name, the four things the product is not: the generic AI/SaaS dashboard (no purple gradients, hero-metric cards, identical icon-card grids, or decorative glass); the bloated GUI toolkit look of Gradio / Streamlit / Electron (the whole point is a lean vanilla frontend); consumer-cute (no mascots, no emoji — icons are crisp SVG); and cluttered enterprise admin panels (no boxes-inside-boxes, no gray Bootstrap soup). Depth comes from tonal layering of three near-black surfaces, never from drop shadows.\n\nNumbers are first-class. Timecodes, durations, percentages, and region counts are set in monospace and column-aligned so they read like instrument readouts. Color is reserved almost entirely for meaning — the signal-blue accent and the three conflict hues — and is never spent on decoration.",
+    "overview": "WhisperMerger is a maker's workbench for audio, not a dashboard: tools where the hand expects them, nothing decorative, everything within reach. A dark, tinted charcoal surface lets waveforms, lanes and conflict colors read like the real material on the bench, while the chrome stays quiet. It is an instrument the user works *at* for hours, not a page they look *at*. What it must never look like is listed under Don'ts.",
     "keyCharacteristics": [
       "Dark tinted-charcoal workbench; three tonal surfaces carry all depth (flat, no shadows).",
-      "Width belongs to the waveform — timeline surfaces run wide, not capped like a marketing page.",
+      "Width belongs to the waveform: timeline surfaces run wide, not capped like a marketing page.",
       "Monospace numerics everywhere a number is a readout.",
       "One accent (signal blue) plus a fixed conflict palette (amber / red / green); nothing else colored, except the Label Track speaker hues (see The Speaker Hues Exception).",
       "Crisp inline-SVG icons, never emoji."
@@ -414,8 +414,8 @@
     "dos": [
       "Do keep color meaningful: signal blue for action/live, amber=overlap or needs your attention, red=bleed/error/delete, green=done, grey=canceled or no verdict. The Label Track speaker hues are the one exception. If a color doesn't carry one of those meanings, remove it.",
       "Do set every measurement (time, duration, percent, count) in the mono stack with tabular numerics, column-aligned.",
-      "Do convey depth with tonal steps (base → panel → raised) and 1px hairlines. Flat by default.",
-      "Do give width to waveforms, lanes, and the transcript table — these surfaces run wide, not capped at a marketing-page max-width.",
+      "Do convey depth with tonal steps (base → panel → raised) and 1px hairlines.",
+      "Do give width to waveforms, lanes, and the transcript table, not a marketing-page max-width.",
       "Do keep one signal-blue primary button per panel; everything else is a ghost button.",
       "Do carry a text label + region count alongside every speaker color swatch (colorblind-safe).",
       "Do put an accent focus ring on every interactive control, and honor `prefers-reduced-motion`."
@@ -423,12 +423,12 @@
     "donts": [
       "Don't ship the generic AI/SaaS dashboard look: no purple/blue gradients as decoration (the progress fill is flat signal blue and the header ends on the plain hairline), no hero-metric cards, no identical icon+heading card grids, no decorative glassmorphism.",
       "Don't look like a bloated GUI toolkit (Gradio / Streamlit / Electron / PyQt). Stay lean.",
-      "Don't go consumer-cute: no mascots, no emoji (icons are inline SVG, already enforced), no oversized friendly onboarding.",
+      "Don't go consumer-cute: no mascots, no emoji (icons are inline SVG), no oversized friendly onboarding.",
       "Don't build cluttered enterprise panels: no boxes inside boxes, no nested cards, no gray Bootstrap soup.",
       "Don't use `#000` or `#fff`; every neutral is tinted toward the blue hue.",
-      "Don't add drop shadows to convey elevation — raise a tonal step or add a hairline instead.",
-      "Don't use a colored side-stripe (`box-shadow: inset 3px 0 0`, `border-left > 1px`) as a row accent. The conflict flag rows currently do this and should migrate to a full hairline-tint or a leading chip. Flagged for cleanup.",
-      "Don't introduce a web/display font — it breaks the offline-instant feel for zero gain."
+      "Don't add drop shadows to convey elevation; raise a tonal step or add a hairline instead.",
+      "Don't use a colored side-stripe (`box-shadow: inset 3px 0 0`, `border-left > 1px`) as a row accent.",
+      "Don't introduce a web/display font: it breaks the offline-instant feel for zero gain."
     ]
   }
 }
