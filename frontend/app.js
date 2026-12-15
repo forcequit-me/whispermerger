@@ -838,9 +838,9 @@ function buildToolbar(container, merged) {
   refreshFrom();
   const to = el("input", { placeholder: "new name", size: 12 });
   const renameBtn = el("button", { className: "ghost", textContent: "Rename globally" });
-  renameBtn.onclick = () => {
+  renameBtn.onclick = async () => {
     if (!to.value.trim()) return;
-    renameInEditor(container, from.value, to.value.trim());
+    if (!(await askToRename(container, from.value, to.value.trim()))) return;
     to.value = "";
     renderEditor(container, merged);
   };
@@ -1503,8 +1503,8 @@ const HELP = {
 };
 // Hover text of the "Safe cut times" export choice (Export panels and Batch).
 const SAFE_CUT_TITLE = "Write each line's safe cut times in place of its own: its start moved back and its end " +
-  "moved forward to the nearest silence in that speaker's track (up to 0.2 s, never into a neighbouring line), " +
-  "for cutting video without chopping a sound. Off: the tight times, for subtitles. Pad is added on top. " +
+  "moved forward to the nearest silence in that speaker's track (up to 0.2 s, never into another speaker's line, except one " +
+  "marked possible bleed or on a track with the same name), for cutting video without chopping a sound. Off: the tight times, for subtitles. Pad is added on top. " +
   "Lines without them (times changed by hand, added lines, older or imported transcripts) keep their own.";
 
 // Export's folder, per transcript: the source recording's folder when the page knows it (set where the
@@ -1622,14 +1622,11 @@ function buildExportPanel(container, merged) {
   };
   if (container._exported?.merged === merged) showDone(container._exported);
   // "Show the Export pop-up again", while "Don't show again" is in force.
-  const again = el("button", { className: "ghost", textContent: "Show the Export pop-up again",
-    title: "Export then shows its pop-up, with the preview and these settings, again" });
-  const syncAgain = () => { again.hidden = !exportPopupSkipped(); };
-  again.onclick = () => { try { localStorage.removeItem(SKIP_EXPORT_POPUP); } catch {} syncAgain(); };
-  syncAgain();
+  const again = el("button", { className: "ghost popup-again", textContent: "Show the Export pop-up again",
+    title: "Export then shows its pop-up, with the preview and these settings, again", hidden: !exportPopupSkipped() });
+  again.onclick = () => { try { localStorage.removeItem(SKIP_EXPORT_POPUP); } catch {} syncPopupAgain(); };
   // Writes the files with the settings in this panel (the pop-up changes them here).
   const write = async () => {
-    syncAgain();
     fail.textContent = "";
     const options = exportOptions();
     const fmts = formats();
@@ -1697,9 +1694,10 @@ function buildExportPanel(container, merged) {
 }
 
 // "Don't show again" in the Export pop-up, remembered in this browser only; each Export panel then
-// offers "Show the Export pop-up again".
+// offers "Show the Export pop-up again" (syncPopupAgain: all of them, so each follows a change made in another).
 const SKIP_EXPORT_POPUP = "wm-skip-export-summary";
 const exportPopupSkipped = () => { try { return localStorage.getItem(SKIP_EXPORT_POPUP) === "1"; } catch { return false; } };
+const syncPopupAgain = () => document.querySelectorAll(".popup-again").forEach((b) => { b.hidden = !exportPopupSkipped(); });
 
 // What Export writes from this editor now: the included lines (`segs`), and what the pop-up says about them.
 function exportState(container, merged) {
@@ -1714,6 +1712,13 @@ function exportState(container, merged) {
     changed: written.filter((s) => changedByHand.has(s) || (s.flags || []).includes("edited")).length,
     untimed: written.filter((s) => (s.flags || []).includes("no_timing")).length,
     safe: written.filter((s) => s.safe_start != null && s.safe_end != null).length };
+}
+
+// New buttons in place of `box`'s old ones; the one in the focused one's place gets the keyboard focus.
+function replaceButtons(box, buttons) {
+  const at = [...box.children].indexOf(document.activeElement);
+  box.replaceChildren(...buttons);
+  if (at >= 0) box.children[at]?.focus();
 }
 
 // The Export pop-up: what will shape the export, each setting changeable here (they are the Export
@@ -1774,7 +1779,7 @@ function confirmExport(container, merged) {
   const editedNote = muted();
   const txtNote = muted();
   const speakers = el("div", { className: "row spk-bar" });
-  const drawSpeakers = () => speakers.replaceChildren(...distinctSpeakers(merged).map((spk) => {
+  const drawSpeakers = () => replaceButtons(speakers, distinctSpeakers(merged).map((spk) => {
     const off = container._disabled.has(spk);
     const chip = el("button", { className: "spk-toggle" + (off ? " off" : ""), type: "button",
       title: off ? "Left out of the export: click to include" : "Click to leave out of the export" },
@@ -1828,7 +1833,7 @@ function confirmExport(container, merged) {
   };
   const drawTabs = () => {
     if (!s.formats.includes(shown)) shown = s.formats[0] || null;
-    tabs.replaceChildren(...s.formats.map((f) => {
+    replaceButtons(tabs, s.formats.map((f) => {
       const t = el("button", { className: "ghost", type: "button", role: "tab", textContent: f.toUpperCase() });
       t.setAttribute("aria-selected", String(f === shown));
       t.onclick = () => { shown = f; drawTabs(); drawSample(); };
@@ -1906,7 +1911,7 @@ function confirmExport(container, merged) {
       clearTimeout(timer);
       seq++;
       const go = dlg.returnValue === "export";
-      if (go && skip.checked) { try { localStorage.setItem(SKIP_EXPORT_POPUP, "1"); } catch {} }
+      if (go && skip.checked) { try { localStorage.setItem(SKIP_EXPORT_POPUP, "1"); } catch {} syncPopupAgain(); }
       dlg.remove();
       resolve(go);
     };
@@ -2026,12 +2031,19 @@ function auditionBtn(item, trackIndex) {
 }
 
 // A track's speaker name box. Before a run it just sets the name; after a run, changing it also
-// renames that track's speaker in the transcript below (like Rename globally). item: the track's file.
+// renames that track's speaker in the transcript below (like Rename globally). A rename called off puts
+// the name it had back in the box. item: the track's file.
 function speakerInput(item, t) {
   const spk = el("input", { value: t.speaker });
   spk.oninput = () => { t.speaker = spk.value; };
   spk.onfocus = () => { spk._was = t.speaker; };
-  spk.onchange = () => { renameTrackInResult(item, t, spk._was); spk._was = t.speaker; };   // Enter keeps the focus
+  spk.onchange = async () => {
+    const was = spk._was;
+    spk._was = t.speaker;                                      // Enter keeps the focus
+    if (await renameTrackInResult(item, t, was)) return;
+    spk.value = spk._was = was;
+    spk.dispatchEvent(new Event("input", { bubbles: true }));   // sets t.speaker, and the notes that show names
+  };
   return spk;
 }
 
@@ -2162,25 +2174,49 @@ function renameInEditor(box, oldName, newName) {
   return true;
 }
 
+// The speaker besides `oldName` who has the name `newName` already, as the lines have it, or null (as
+// other_speaker in speaker_names.py): renaming `oldName` to it would join the two.
+function otherSpeaker(merged, oldName, newName) {
+  const same = distinctSpeakers(merged).filter((s) => s !== oldName && nameKey(s) === nameKey(newName));
+  return same.includes(newName) ? newName : same[0] ?? null;
+}
+// renameInEditor, asking first when it would join two speakers for good; their lines then all get the name
+// as the other speaker has it. False when that was called off, and nothing changed.
+async function askToRename(box, oldName, newName) {
+  const merged = box._merged, other = otherSpeaker(merged, oldName, newName);
+  if (other !== null) {
+    const lines = (who) => { const n = merged.segments.filter((s) => s.speaker === who).length; return `${n.toLocaleString()} line${n === 1 ? "" : "s"}`; };
+    if (!(await confirmBox(`Join "${oldName}" (${lines(oldName)}) with "${other}" (${lines(other)})? This transcript already has a ` +
+      `speaker "${other}". All these lines get that name and can't be separated again.`, "Join speakers", true))) return false;
+    if (box._merged !== merged) return false;         // a run that ended meanwhile put another transcript here
+  }
+  renameInEditor(box, oldName, other ?? newName);
+  return true;
+}
+
 // A track's name box changed after a run, from `was`: rename that track's speaker in the Transcribe & Merge
 // result, also where its name has the track number on it there ("Host (track 2)" for a track named Host):
 // the transcript's own record of the track has the name. As in Rename globally, the same name in other
 // joined files is renamed with it. Where another track of the file has the new name there, this one gets
 // its track number on it, as in a run, so the two stay apart. Nothing changes for a track with no lines
 // (removed, or silent), or one that was renamed some other way since (Rename globally, the same name's box
-// on another joined file), so that name isn't written over.
-function renameTrackInResult(item, t, was) {
+// on another joined file), so that name isn't written over. A speaker of another joined file (or one only
+// given to single lines) may have the new name: askToRename then asks. False when that was called off.
+async function renameTrackInResult(item, t, was) {
   const box = $("#editor-transcribe"), merged = box._merged, name = t.speaker.trim();
   const src = merged && (merged.sources || [])[(box._ran || []).indexOf(item)];
   const track = src && tickedTracks(src).find((o) => o.track_index === t.track_index);
   const speaking = merged ? distinctSpeakers(merged) : [];
-  if (!track || !name || !speaking.includes(track.speaker)) return;
-  if (![track.speaker, withoutNumber(track.speaker, merged.sources) ?? ""].some((n) => nameKey(n) === nameKey(was))) return;
+  if (!track || !name || !speaking.includes(track.speaker)) return true;
+  if (![track.speaker, withoutNumber(track.speaker, merged.sources) ?? ""].some((n) => nameKey(n) === nameKey(was))) return true;
   const taken = tickedTracks(src).filter((o) => o !== track && speaking.includes(o.speaker))
     .flatMap((o) => [o.speaker, withoutNumber(o.speaker, merged.sources) ?? o.speaker]).map(nameKey);
   let newName = name;
   while (taken.includes(nameKey(newName))) newName += ` (track ${t.track_index + 1})`;
-  if (renameInEditor(box, track.speaker, newName)) renderEditor(box, merged);
+  if (newName === track.speaker) return true;
+  if (!(await askToRename(box, track.speaker, newName))) return false;
+  renderEditor(box, merged);
+  return true;
 }
 
 function renderSources() {

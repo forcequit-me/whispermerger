@@ -305,6 +305,7 @@ def test_speaker_names_never_go_in_the_log(run_app, folder, two_stream_file, cap
     assert cli.main(["edit-lines", job, "--line", "0", "--speaker", od]) == 0
     assert cli.main(["edit-lines", job, "--rename-from", br, "--rename-to", th]) == 1      # no such speaker
     assert cli.main(["edit-lines", job, "--remove-speaker", br]) == 1                      # nor here
+    assert cli.main(["edit-lines", job, "--rename-from", od, "--rename-to", yo]) == 1      # would join two speakers
     assert br in capsys.readouterr().err                       # the person running the command is told the name...
     assert cli.main(["edit-lines", job, "--remove-speaker", yo]) == 0
     assert cli.main(["transcribe", str(two_stream_file), "--names", f"{br},{br.lower()}", "--wait",
@@ -320,8 +321,9 @@ def test_speaker_names_never_go_in_the_log(run_app, folder, two_stream_file, cap
     assert calls[2]["details"]["args"] == {"source": job, "line": 0, "speaker": "(left out)"}
     assert "no speaker by that name (names left out)" in calls[3]["message"]
     assert "no speaker by that name (names left out)" in calls[4]["message"]
-    assert calls[5]["details"]["args"] == {"source": job, "remove_speaker": "(left out)"}
-    assert calls[7]["details"]["args"]["projects"] == [{"paths": [str(two_stream_file)], "names": "(left out)"}]
+    assert "would join two speakers (1 line and 1 line; names left out)" in calls[5]["message"]
+    assert calls[6]["details"]["args"] == {"source": job, "remove_speaker": "(left out)"}
+    assert calls[8]["details"]["args"]["projects"] == [{"paths": [str(two_stream_file)], "names": "(left out)"}]
 
 
 def test_a_failed_run_has_its_traceback_and_a_refused_command_is_a_warning(run_app, folder, two_stream_file, monkeypatch):

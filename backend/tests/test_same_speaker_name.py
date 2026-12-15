@@ -17,7 +17,7 @@ from app import fillers, routes
 from app.batch import Status
 from app.jobs import JobStatus
 from app.merge import BackchannelRender, MergeOptions, merge
-from app.speaker_names import dropped_label, track_names
+from app.speaker_names import dropped_label, other_speaker, track_names
 from tests.test_actions import _mcp, _until, api  # noqa: F401  (api is a fixture)
 from tests.test_api import _add, client  # noqa: F401  (client is a fixture)
 from tests.test_fillers import _node, _page_fn
@@ -314,7 +314,10 @@ def _page() -> str:
         a = src.index("const trackOf = ")
         PAGE = "\n".join([line("const nameKey ="), line("const tickedTracks ="), src[a:src.index(";\n", a) + 1]]
                          + [_page_fn(n) for n in ("trackNames", "withoutNumber", "droppedLabel", "distinctSpeakers",
-                                                  "renameSpeaker", "renameInEditor", "renameTrackInResult")]) + """
+                                                  "renameSpeaker", "renameInEditor", "otherSpeaker", "askToRename",
+                                                  "renameTrackInResult", "speakerInput")]) + """
+const asked = []; let answer = true;                        // the confirm box's questions, and what is answered
+const confirmBox = async (text) => { asked.push(text); return answer; };
 const box = { _disabled: new Set() };
 const $ = () => box, renderEditor = () => { box.drawn = (box.drawn || 0) + 1; };
 // What Remove speaker does once it is confirmed (buildToolbar).
@@ -335,7 +338,7 @@ const out = [];
 
 
 def _js(script: str):
-    return _node(_page() + script + "\nprocess.stdout.write(JSON.stringify(out));")
+    return _node(_page() + f"(async () => {{{script}\nprocess.stdout.write(JSON.stringify(out)); }})();")
 
 
 @needs_node
@@ -420,3 +423,81 @@ const item = {{}};
 load({json.dumps(m)}, item);
 renameTrackInResult(item, {{ track_index: 0, speaker: "Spare" }}, "Host"); out.push(state());""")
     assert out[0]["lines"] == ["Host", "Guest"]
+
+
+# --- a rename to a name another speaker has ----------------------------------------------------------------
+
+OTHERS = [   # speakers, renamed, new name -> the other speaker it would join
+    (["Guest", "Host"], "Guest", "Host", "Host"),
+    (["Guest", "Host"], "Guest", " hOST ", "Host"),
+    (["Guest", "host", "Host"], "Guest", "Host", "Host"),      # the one spelled so comes first
+    (["Guest", "Host"], "Guest", "Ana", None),
+    (["Guest", "Host"], "Host", "host", None),                 # its own name, spelled another way
+    (["host", "Host"], "host", "Host", "Host"),
+]
+
+
+def test_which_speaker_a_rename_would_join():
+    assert [other_speaker(s, old, new) for s, old, new, _ in OTHERS] == [o[3] for o in OTHERS]
+
+
+@needs_node
+def test_the_page_finds_the_same_one():
+    asks = [[{"segments": [{"speaker": n} for n in s]}, old, new] for s, old, new, _ in OTHERS]
+    assert _js(f"for (const a of {json.dumps(asks)}) out.push(otherSpeaker(...a));") == [o[3] for o in OTHERS]
+
+
+@needs_node
+def test_rename_globally_asks_before_it_joins_two_speakers_and_cancel_changes_nothing():
+    m = _merged(["Guest", "Host", "Ana"], lines=["Guest", "Host", "Guest", "Ana"])
+    out = _js(f"""
+load({json.dumps(m)}, {{}});
+out.push(await askToRename(box, "Guest", "Bob"), asked.length);           // nobody's name: no question
+answer = false;
+out.push(await askToRename(box, "Bob", "host"), state().lines, asked);
+answer = true;
+out.push(await askToRename(box, "Bob", "host"), state().lines);""")
+    assert out[:2] == [True, 0]
+    assert out[2] is False and out[3] == ["Bob", "Host", "Bob", "Ana"]
+    text = out[4][0]
+    assert '"Bob" (2 lines)' in text and '"Host" (1 line)' in text and "can't be separated again" in text
+    assert out[5] is True and out[6] == ["Host", "Host", "Host", "Ana"]       # spelled as the other one's lines
+
+
+@needs_node
+def test_a_name_box_asks_before_it_joins_another_files_speaker_and_cancel_puts_the_name_back():
+    out = _js(f"""
+globalThis.Event = class {{}};
+const el = (tag, props) => ({{ ...props, dispatchEvent() {{ this.oninput(); }} }});
+const a = {{}}, b = {{}}, t = {{ track_index: 1, speaker: "Guest" }};
+load({json.dumps(_merged(["Host", "Guest"], ["Ana", "Bo"]))}, a); box._ran = [a, b];
+const input = eval("(" + speakerInput + ")")(a, t);
+const type = async (v) => {{ input.onfocus(); input.value = v; input.oninput(); await input.onchange(); }};
+answer = false;
+await type("Ana"); out.push(input.value, t.speaker, state().lines, asked.length, input._was);
+answer = true;
+await type("Ana"); out.push(input.value, t.speaker, state().lines, asked.length);
+await type("Cam"); out.push(state().lines, asked.length);                   // no one else's name: no question""")
+    assert out[:5] == ["Guest", "Guest", ["Host", "Guest", "Ana", "Bo"], 1, "Guest"]
+    assert out[5:9] == ["Ana", "Ana", ["Host", "Ana", "Ana", "Bo"], 2]
+    assert out[9:] == [["Host", "Cam", "Cam", "Bo"], 2]
+
+
+def test_edit_lines_refuses_a_rename_that_joins_two_speakers_unless_told(api, tmp_path, capsys):  # noqa: F811
+    src, out = tmp_path / "t.json", tmp_path / "e.json"
+    src.write_text(json.dumps(_merged(["Guest", "Host"], lines=["Guest", "Host", "Host"])), "utf-8")
+    rename = ["edit-lines", str(src), "--out", str(out), "--rename-from", "Guest", "--rename-to", "host "]
+    assert cli.main(rename) == 1
+    err = capsys.readouterr().err
+    assert "another speaker is already called 'Host'" in err and "'Guest' has 1 line, 'Host' has 2 lines" in err
+    assert "--join-speakers" in err and not out.exists()
+    with pytest.raises(Exception, match="already called 'Host'"):
+        _mcp("edit_lines", dict(source=str(src), out=str(out), rename_from="Guest", rename_to="Host"))
+    assert not out.exists()
+    assert cli.main([*rename, "--join-speakers"]) == 0
+    m = json.loads(out.read_text("utf-8"))
+    assert [s["speaker"] for s in m["segments"]] == ["Host"] * 3              # spelled as the other one's lines
+    assert [t["speaker"] for t in m["sources"][0]["tracks"]] == ["Host", "Host"]
+    _mcp("edit_lines", dict(source=str(src), out=str(out), rename_from="Host", rename_to="HOST"))    # its own name: no question
+    _mcp("edit_lines", dict(source=str(src), out=str(out), line=0, speaker="Host"))                  # one line: not a rename
+    assert [s["speaker"] for s in json.loads(out.read_text("utf-8"))["segments"]] == ["Host"] * 3
