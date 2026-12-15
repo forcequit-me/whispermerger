@@ -527,7 +527,6 @@ def _load_align(language: str, device: str):
 VAD_OPTIONS = {"chunk_size": 30, "vad_onset": 0.500, "vad_offset": 0.363}
 
 
-@lru_cache(maxsize=1)
 def _print_without_text(*args, **kw) -> None:
     """`print` for whisperx.alignment, which prints the text of a line it can't time ('Failed to align
     segment ("..."): why'): the reason stays, the text goes, so the server's console and
@@ -541,6 +540,7 @@ def _print_without_text(*args, **kw) -> None:
         print(*args, **kw)
 
 
+@lru_cache(maxsize=1)
 def _load_vad(device: str):
     import torch
     from whisperx.vads import Pyannote

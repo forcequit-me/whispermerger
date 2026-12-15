@@ -43,7 +43,7 @@ def _canceled_in_call(client, monkeypatch, path, body, at, before=lambda: None):
 
 
 def _file(client, path):
-    return client.post("/api/add-paths", json={"paths": [str(path)]}).json()["files"][0]["file_id"]
+    return client.post("/api/add-path", json={"paths": [str(path)]}).json()[0]["file_id"]
 
 
 def test_label_track_stands_at_the_speakers_it_transcribed(client, two_stream_file, monkeypatch):
