@@ -58,10 +58,12 @@ def _clear_working_dir(path: Path) -> None:
 
 @contextlib.asynccontextmanager
 async def _lifespan(app: FastAPI):
+    serverlog.watch_for_crash()
     yield
     # Ending without Shutdown (Ctrl+C, Ctrl+Break): a running extraction would keep the process
     # waiting for its ffmpeg, so end it. However else the process ends, ffmpeg ends with it (leftovers.tie).
     extract.close()
+    serverlog.ended()
 
 
 def create_app() -> FastAPI:
