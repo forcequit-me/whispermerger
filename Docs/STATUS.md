@@ -8429,6 +8429,101 @@ suite: 1079 passed, exit code 0, run on its own.
 **Not checked:** a real recording with two microphones of one voice: the checks used a transcription
 stand-in, because this work was to stay off the graphics card.
 
+## Graphics card checks: the busy-card warning, the re-check, Parakeet's restart; numbers inside a line measured (2026-12-15)
+
+A checking job: no app code changed. RTX 3080 Ti (12 GB, driver 621.47), the code at 8cad5c3, a server of
+its own with its own settings, cache and log, Hugging Face offline. A small program holding a chosen amount
+of the card's memory stood in for another program; it only held the memory, it did no work on the card.
+The card's memory and each process's share were recorded about 3 times a second. Clips: public English
+recordings (34 s to 15 minutes) and 655 s of European Portuguese parliament speech. Language set, word
+timing on unless said. Nothing here was timed for speed.
+
+**The busy-card warning in real runs.** In each run below `gpu_warning` appeared during the run,
+`gpu_released_at_end` was true, and the models were off the card afterwards.
+
+| Run | Other programs hold (warning) | Batch size |
+|---|---|---|
+| Parakeet Ultra, `transcribe --wait` | 8.5 of 12.9 GB | 4 (8 on the free card) |
+| Label Track, large-v3 | 5.8 of 12.9 GB | 2 (14 on the free card, a later run) |
+| Batch of two files, large-v3 | 5.8 of 12.9 GB | 2 |
+| Transcribe & Merge in the page, large-v3 | 5.8 of 12.9 GB | 2 |
+
+- The figure in every warning matched the recorder's (the card's used memory less the server's and its
+  worker's) within 0.1 GB.
+- The batch unloaded its models once, when it ended, not between its files.
+- In the page (Chrome) the warning showed in the warning colour under the progress line during the run, and
+  the sentence about the unloaded models in grey after it. No page errors.
+- Label Track was run through the server's requests (`/api/vad`, `/api/diarize`), not by clicking in the page.
+
+**A loaded model re-checks the card at each run's start** (the list under "Card session to run", 2026-12-14).
+All five steps did what they should:
+
+| Step | Whisper large-v3 | Parakeet Ultra |
+|---|---|---|
+| 1. Room, then squeezed | loaded again, batch 13 to 2, warned | loaded again, batch 8 to 4, warned |
+| 2. Squeezed, then room (a second run waiting) | loaded again, batch 2 to 13, no warning | loaded again, batch 4 to 8, no warning |
+| 3. Unchanged card | not loaded again, same text | not loaded again, same text |
+| 5. Free card, then a squeezed Batch of two | one "loading again" line, at the first file | not part of the list |
+
+Step 4 is the Parakeet Ultra column. In step 2 the first run kept its warning and unloaded nothing, since the
+second was waiting. The free card gave large-v3 batch 13, not the 14 the list expects: the desktop's programs
+held about 1.7 GB. At batch 2, large-v3 wrote 4 of 153 words differently from batch 13 (one phrase misheard);
+Parakeet Ultra's text was the same at batch 4 and 8.
+
+**Parakeet Ultra restarting beside the Portuguese word-timing model.** It recovers and finishes. Five runs
+of the 655 s track with the card squeezed, two of them with a restart, gave exactly the same text as one on the
+free card:
+- Restarted with the Portuguese model already on the card (8.7 GB held by other programs): batch 8 to 4, done,
+  the card at 11,628 of 12,288 MiB at most.
+- Started without word timing, then run with it (9.1 GB held): batch 8 to 1, the Portuguese model loaded beside
+  the new worker, done, the card at 11,796 MiB at most. This is the case that failed on 2026-12-09, when the
+  batch-1 worker grew to 4.2 GB. It now stayed at 1,048 MiB.
+- The same with 8.4 GB held: batch 8 still fitted with word timing, so nothing restarted. The card reached
+  11,587 MiB.
+- The spill watch never acted: no worker had more than 31 MiB in system memory. Windows did move up to about
+  190 MiB of the server's own memory there, and about 190 MiB of the stand-in's. The watch reads only the worker's.
+- The log: the first case has "loading again at this run's start, other programs now hold 8.7 GB (1.5 GB when
+  its batch size 8 was fitted)", the warning and "loaded parakeet-ultra … (batch size 4)". The second has only
+  the warning and a second "loaded parakeet-ultra" line with batch size 1. Nothing says it restarted to make
+  room for word timing, where Whisper logs "loading again with room for word timing".
+
+**Found along the way: Label Track can lose quiet sentences in a track with very uneven loudness.** The Label
+Track clip joins eight sentences about 40 dB apart in loudness. Five of them were missing from the result (105
+of 162 words differed from the reference), with the card squeezed and free alike, so the busy card isn't the
+cause. Transcribe & Merge on the same clip differed in 6 words.
+- Speech detection marked nothing in two of the quiet sentences, 20% of a third and 57% of a fourth.
+  With each sentence on its own, it marks 57% to 90% of all four.
+- Two of the missing five had been marked for a good part (90% and 57%). Label Track joins a speaker's regions
+  without pauses. In one voice Whisper was given the quiet sentence together with the loud ones and left it
+  out; in the other, WhisperX's own speech detection dropped it.
+- A voice that goes from loud to 40 dB quieter is rare in a real recording, and none was tested for this.
+
+**Numbers in the middle of a line: measured.** One run of `edge_clip_measure.py run` on the real recording
+(81 minutes, three tracks, large-v3 at batch 12, Auto-detect): 1,189 lines, 11,171 words, 1,537 subtitles at
+the default limits. The run is kept outside the repo. November's run gave 1,191 lines. Its files are lost, so
+the two that differ can't be named. A different batch size can change where a sentence splits, and that run's
+batch size wasn't written down. Track 0 has 381 lines and 611 regions in both.
+- **Inside a line** (not its first or last word): 48 numbers, about 30 of them said once each, since two of the
+  tracks share a room.
+- **Where a subtitle splits at one:** 2 of the 48. One subtitle ends on a number, 80 ms before the next word
+  starts; another starts on one.
+- **How squeezed:** a number got 400 ms (median) where ordinary words of the same number of syllables got 520 ms.
+  The median number got 81% of the usual time, 13 of 48 under half, 2 under a quarter. No number had less than half the usual time from its start to the next word's start.
+- **After the number's end:** 140 ms of sound before the next word (median), 0.2 s or more at 15 of 48.
+- **At the edges of lines:** 7 lines start on a number, 5 of them with no silence within 1.5 s; 16 end on one, 2
+  of them with none. Another 2 starts and 6 ends have silence in reach but stop short of it, at the
+  neighbouring line.
+
+Recommendation: spelling numbers out for word timing isn't worth building on this evidence. In 81 minutes one
+subtitle ended early because of a number, by 80 ms. Apart from where subtitles split, only the JSON export
+writes the word times inside a line. It could help the 7 line edges without silence in
+reach, which is a separate reason and wasn't tested. The syllables are estimated from spelling, so the shares
+are approximate. One recording, in English, with few numbers: a recording full of prices or dates could differ.
+
+**Not checked:** a program that is working on the card while it holds the memory; Label Track's warning in the
+page itself; the other models beside Whisper; whether the spill watch still ends a worker that overflows
+(nothing overflowed); a drive pulled out during a run; speed.
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.
