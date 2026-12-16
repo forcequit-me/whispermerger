@@ -9063,7 +9063,7 @@ the real fetch process, against a stand-in for Hugging Face and its storage on t
 faults failed on the old code. On a real server, port 8815, with the stand-in: `list-models` (text), and MCP's
 `list_models` and `status`, for a gated file, a missing model, a cancel while it waits, no working folder (its reason
 read once the folder could be made again), and passing failures that end in an installed model.
-Full suite: TESTCOUNT passed, exit code 0, run on its own.
+Full suite: 1180 passed, exit code 0, run on its own.
 
 **Not checked:** a real download from Hugging Face or PyTorch that fails or whose address expires; the page in a browser
 (its code didn't change, and its texts come from the server).
