@@ -9126,7 +9126,7 @@ Full suite: 1186 passed, exit code 0, run on its own.
 
 ## The default working folder can't be used, and downloads broken off for real (2026-12-16)
 
-This fixes the three faults the entry above lists under "Found, not changed", and three more.
+This fixes the three faults the entry above lists under "Found, not changed", and four more.
 
 **The app starts when its default working folder can't be used.** It made its folder for the page's files as it
 started, and stopped when Windows refused. It now starts, writes the reason to the server log, and gives it as
@@ -9135,7 +9135,8 @@ once the folder can be used:
 - A run ends as failed, and a download with "the download stopped on an error: can't use the default …".
 - The requests behind previews, waveforms and Label Track answer 503 with the sentence (`leftovers.NoWorkingFolder`,
   handled in `main.create_app`). They answered 500. When only `wm_uploads` can't be made in a folder that is fine
-  otherwise, they say "can't make … (why); the page's previews and Label Track need it".
+  otherwise, they say "can't make … (why); the page's previews and Label Track need it". `working_folder_problem` doesn't report
+  that case.
 - The page shows it beside the control that was pressed. The Play button of a track and of a line showed nothing when
   the server refused the audio, whatever the reason, and Label Track showed only the status code: both now ask
   the server why (`audioRefusal` in `frontend/app.js`). After a failure the next press of Play tries again; it took two
@@ -9158,7 +9159,8 @@ download of the torchaudio files does. A connection that breaks loses at most 1 
 bring 1 MB in 90 s, about 12 KB/s.
 
 **A lost connection says so in words first:** "lost the connection to the download server: …", then the library's own
-text, in the retrying text and in the final reason. It was only the library's text.
+text, in the retrying text (which keeps the first 120 characters of the reason) and in the final reason. It was only the
+library's text. Time-outs and proxy, address lookup and certificate errors begin with the same words.
 
 **Checked, the working folder:** new tests in `test_working_folder.py`, which failed on the old code; the unwritable folders are real ones, with a
 Windows rule that denies new files, new folders or both. On a real server, port 8821, in Opera, with a file where the default
@@ -9201,7 +9203,7 @@ Full suite: 1198 passed, exit code 0, run on its own.
 
 **Found, not changed:**
 - A download that fails leaves nothing in the server log, except when the app itself had the error. Its reason is on the Models page and in
-  `list-models` until the server restarts.
+  `list-models` until a new download of the model starts, the model is installed or removed, or the server restarts.
 - The speed and the time left come from the last second alone. On a line of a few MB/s or less they jump, and
   disappear in a second that brought no full block.
 - The table of an earlier Benchmark stays under a new one while it runs, with no word that it is the earlier one's. From the

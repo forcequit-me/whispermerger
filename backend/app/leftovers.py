@@ -124,7 +124,7 @@ _checked: dict[Path, tuple[float, Optional[str]]] = {}
 
 
 class NoWorkingFolder(OSError):
-    """No working folder can be used; its text says why, as a sentence for the user."""
+    """No working folder can be used, or UPLOADS can't be made in it; its text says why, as a sentence for the user."""
 
 
 NO_DRIVE = "its drive isn't there. Plug the drive in or choose another folder"

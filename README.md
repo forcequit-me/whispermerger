@@ -488,8 +488,8 @@ A reload opens the tab you were on (only the tab: recordings, transcripts and ru
   restart. When the default is needed and the app can't make it or write in it, the app still starts
   and the same two places say why. Runs, the page's previews and waveforms, Label Track and model
   downloads then fail with that reason, and work again, with no restart, once the folder can be used.
-  **Back to the default** is refused, with the reason, while the default can't be used; the setting
-  stays as it was.
+  **Back to the default**, or saving an empty box, is refused, with the reason, while the default
+  can't be used; the setting stays as it was.
 
   Cleanup: each run's folder is deleted when the run ends, also when it is canceled or fails, and
   the previews are deleted when the app next starts. A starting app also deletes run folders left by
@@ -516,7 +516,9 @@ A reload opens the tab you were on (only the tab: recordings, transcripts and ru
   Hugging Face switched off with `HF_HUB_OFFLINE`)
   fail at once with the reason. A dropped connection or a busy server is retried, also at the first request, which asks for the
   model's size and files: the download waits 2 s, then 2 s longer each time up to 10 s, and gives up after 4 attempts in a
-  row that bring nothing new. With no network when it starts, it gives up after about 12 s. Hugging Face sends a download on to its storage, at an
+  row that bring nothing new. With no network when it starts, it gives up after about 12 s. A download that
+  writes nothing to disk for 90 s is restarted in the same way. Files are written 1 MB at a time, so a line slower than about 12 KB/s
+  can't finish a model, and a break loses at most the last 1 MB. Hugging Face sends a download on to its storage, at an
   address that expires: when the storage refuses it, the download asks for a new address, and fails if that is refused too. In a download's error and retrying text, a web
   address stops at its `?`, with "…" for the rest, so the page, the command line and MCP don't show the
   access key the address may hold. A run that needs a missing model
