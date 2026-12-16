@@ -9068,7 +9068,7 @@ Full suite: 1180 passed, exit code 0, run on its own.
 **Not checked:** a real download from Hugging Face or PyTorch that fails or whose address expires; the page in a browser
 (its code didn't change, and its texts come from the server).
 
-**Found, not changed:**
+**Found, not changed** (the first two fixed since: see "Two small faults", the next entry)**:**
 - The Models list (and `list-models`) answers with an error 500 while the app's default working folder is needed and
   can't be made.
 - Phonon's package prints several lines when the disk has too little room to unpack the model. The app reads the last
@@ -9077,6 +9077,52 @@ Full suite: 1180 passed, exit code 0, run on its own.
   be resumed: the next request asks for the part after its end, which a server answers with 416. It now fails at once,
   where it was retried until it gave up. Remove deletes it, and the next download starts over. This is read from the
   code, not tried.
+
+## Two small faults: the Models list without a working folder, Phonon without disk space (2026-12-16)
+
+This fixes the first two faults the entry above lists under "Found, not changed".
+
+**The models are listed while the default working folder can't be made.** The list asks whether the saved folder can be
+used, and that check also makes the default folder when it is needed. When Windows refused, the whole answer failed. The
+list now gets its line from `leftovers.working_folder_problem`, which puts the refusal in words. The page shows it in red
+under the **Working folder** box, and `list-models` and MCP's `list_models` give it as `working_folder_problem`:
+- The default is the folder in use: "can't use the default … (why); runs and model downloads need it".
+- A saved folder can't be used either: "can't use … (why), nor the default … (why); runs and model downloads need one of
+  them".
+
+Nothing is made anywhere else. A run or a download that needs the folder still fails with Windows' reason. The other
+read-only answers tried don't use the working folder: `status`, the cache figures, the filler words, the Benchmark's
+history and recording, the log. The page's previews and waveforms write files there, so they still fail.
+
+**Phonon without enough disk space fails at once, with the figures.** Its package (fermion-research 0.2.15) checks the
+disk before it fetches the model: it wants room for the whole download (156 MB), the unpacked model (178 MB) and 64 MiB
+to spare. If there is less, it prints the figures over several lines and ends the process without an error that names
+the disk.
+- The app's own check, before a download starts, counted only what was left to download. For Phonon it now counts what
+  the package asks for, 401 MB (`unpack_bytes` in `ENGINE_MODELS`; a test compares it with the package; where the package's `.fsq` decoder doesn't load, it
+  fetches a 163 MB archive instead and asks for 408 MB, which only its own check covers). The download
+  isn't started, and the message is "not enough disk space: needs 401 MB (the download, the unpacked model and some to
+  spare), … free". The package asks for the whole download even when part of it is already there, so the app does too.
+- If the disk fills after that check, `fetch_phonon` reads the figures from the package's message: "not enough disk space:
+  needs ~0.33 GB (0.16 GB download + 0.18 GB unpacked model) and some to spare, … free". It isn't retried.
+- A disk that fills during the download or the unpacking already ended the download at once. Its reason, for every
+  model, now usually reads "not enough disk space: No space left on device" in place of "OSError: [Errno 28] No space left on
+  device".
+
+**Checked:** new tests in `test_working_folder.py` and `test_download_faults.py`, which failed on the old code. One runs
+the installed package in the real fetch process, with stand-ins for the free space and the model's description. On a
+real server, port 8816, with a file where the default folder belongs: `list-models`, `status`, `cache-stats`, the
+Models page in Opera, and a run and a download, which failed with the reason.
+Full suite: 1186 passed, exit code 0, run on its own.
+
+**Not checked:** a disk that is really full, and a real Phonon download.
+
+**Found, not changed:**
+- The server doesn't start while the default working folder is needed and can't be made: it makes its folder for the
+  page's files as it starts.
+- **Back to the default** saves the setting and then answers with an error 500 when the default folder can't be made.
+- A default folder that is there but that the app can't write in isn't reported in the list; only a run, a download or
+  a preview fails.
 
 ## Not started / deferred
 

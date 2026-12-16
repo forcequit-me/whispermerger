@@ -75,12 +75,14 @@ def test_pinned_revisions_are_the_tested_ones():
 
 
 def test_phonon_names_match_its_package(tmp_path, monkeypatch, hf_cache):
+    from fermion import cli
     from fermion._catalog import SPEECH_PROFILES
     from fermion._speech import fetch as ff
     meta = ms.ENGINE_MODELS["phonon-2.5"]
     pin = SPEECH_PROFILES[meta["profile"]]
     assert (pin["repo"], pin["filename"], pin["unpack_dir"]) == (meta["repo"], meta["file"], meta["unpack_dir"])
     assert round(pin["download_bytes"] / 1e6) == meta["size_mb"]
+    assert pin["unpacked_bytes"] + cli._SPACE_MARGIN == meta["unpack_bytes"]
     monkeypatch.setenv("FERMION_CACHE_DIR", str(ms.fermion_dir()))
     assert ff.profile_dir(pin["repo"], pin["unpack_dir"]) == ms._phonon_dir(ms.get("speech:phonon-2.5"))
 

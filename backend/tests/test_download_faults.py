@@ -334,7 +334,54 @@ def test_a_full_disk_in_phonons_own_download_ends_it_with_the_reason(monkeypatch
     monkeypatch.setattr(huggingface_hub, "snapshot_download", full)
     ended = _raised(lambda: cli._snapshot("downloading the model", repo_id="acme/tiny"))
     assert isinstance(ended, SystemExit)
-    assert fetch.why(ended) == (fetch.NO_RETRY, "OSError: [Errno 28] No space left on device")
+    assert fetch.why(ended) == (fetch.NO_RETRY, "not enough disk space: No space left on device")
+
+
+PHONON = ms.get("speech:phonon-2.5")
+
+
+def test_too_little_room_for_phonon_is_not_retried_and_says_how_much(tmp_path, monkeypatch):
+    """The real package in the real fetch process, with stand-ins for the metadata and the free space:
+    it prints its message over several lines, the last a hint about a setting, and ends the process."""
+    pytest.importorskip("fermion.cli")
+    code = ("import collections, pathlib, runpy, shutil, sys; import fermion.cli as cli\n"
+            f"cli._snapshot = lambda during, **k: pathlib.Path({str(tmp_path)!r})\n"
+            "shutil.disk_usage = lambda p: collections.namedtuple('U', 'total used free')(0, 0, 200_000_000)\n"
+            "sys.argv = ['fetch', sys.argv[1]]; runpy.run_module('app.fetch', run_name='__main__')")
+    spec = {"kind": "phonon", "cache": str(tmp_path), "profile": PHONON.info["profile"]}
+    monkeypatch.setattr(ms, "is_installed", lambda e: False)
+    monkeypatch.setattr(ms, "_free_bytes", lambda p: 10**12)           # the disk filled up after the app looked
+    monkeypatch.setattr(ms, "_plan", lambda e: (spec, lambda: 0, 1))
+    start = subprocess.Popen
+    monkeypatch.setattr(ms.subprocess, "Popen",
+                        lambda args, **k: start([sys.executable, "-c", code, args[-1]], **k))
+    d, notes = _run(PHONON)
+    assert (d.status, notes) == ("error", [])
+    assert d.error == ("not enough disk space: needs ~0.33 GB (0.16 GB download + 0.18 GB unpacked model) "
+                       "and some to spare, 0.20 GB free")
+
+
+def test_a_disk_that_fills_while_phonon_unpacks_is_not_retried(tmp_path, monkeypatch):
+    ff = pytest.importorskip("fermion._speech.fetch")
+    from fermion._speech import _fsq
+
+    def full(*a, **k):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(_fsq, "unpack", full)
+    ended = _raised(lambda: ff.unpack_any(tmp_path / "phonon-2.5.fsq", tmp_path / "out"))
+    assert fetch.why(ended) == (fetch.NO_RETRY, "not enough disk space: No space left on device")
+
+
+def test_phonon_isnt_started_without_room_for_its_unpacking(monkeypatch):
+    """The package asks for the whole download, the unpacked model and some to spare, also when part is there."""
+    monkeypatch.setattr(ms, "is_installed", lambda e: False)
+    monkeypatch.setattr(ms, "_plan", lambda e: ({}, lambda: 156_000_000, 156_181_652))
+    monkeypatch.setattr(ms.subprocess, "Popen", lambda *a, **k: pytest.fail("the download was started"))
+    monkeypatch.setattr(ms, "_free_bytes", lambda p: 300_000_000)
+    d, notes = _run(PHONON)
+    assert (d.status, d.error, notes) == ("error", "not enough disk space: needs 401 MB (the download, the unpacked "
+                                          "model and some to spare), 300 MB free", [])
 
 
 def test_hugging_face_switched_off_is_not_retried(hub, monkeypatch):

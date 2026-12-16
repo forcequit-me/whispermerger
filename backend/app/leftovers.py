@@ -164,6 +164,22 @@ def working_dir_in_use() -> tuple[Path, Optional[str]]:
     return default, None
 
 
+def working_folder_problem() -> Optional[str]:
+    """Why the saved working folder isn't in use, None when it is. For what only shows the settings: it also
+    answers when the default is needed and can't be made, where working_dir_in_use raises."""
+    from . import modelstore
+    try:
+        return working_dir_in_use()[1]
+    except OSError as e:
+        saved, default = modelstore.working_folder(), modelstore.default_working_folder()
+        why = e.strerror or str(e)
+        if saved == default:
+            return f"can't use the default {default} ({why}); runs and model downloads need it"
+        first = NO_DRIVE if _no_drive(saved) else _checked[saved][1]
+        return (f"can't use {saved} ({first}), nor the default {default} ({why}); "
+                "runs and model downloads need one of them")
+
+
 def working_dir() -> Path:
     """The working folder in use (see working_dir_in_use), made if it isn't there."""
     return working_dir_in_use()[0]
