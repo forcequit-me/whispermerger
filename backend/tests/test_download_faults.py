@@ -17,7 +17,7 @@ import requests
 from huggingface_hub import constants, file_download
 from huggingface_hub.utils import reset_sessions
 
-from app import fetch, modelstore as ms
+from app import fetch, modelstore as ms, serverlog
 
 MB = 1 << 20
 BLOB = bytes(range(256)) * 4096 * 21        # 21 MB, the stand-in model's model.bin
@@ -335,6 +335,76 @@ def test_a_lost_connection_says_so_first(exc):
     assert type(exc).__name__ in reason
 
 
+@pytest.fixture
+def untrusted(tmp_path):
+    """A server whose certificate nobody vouches for; its address is in `at`."""
+    import datetime
+    import ipaddress
+    import ssl
+    x509 = pytest.importorskip("cryptography.x509")
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "stand-in")])
+    now = datetime.datetime.now(datetime.timezone.utc)
+    cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
+            .serial_number(1).not_valid_before(now - datetime.timedelta(days=1)).not_valid_after(now + datetime.timedelta(days=1))
+            .add_extension(x509.SubjectAlternativeName([x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]), False).sign(key, hashes.SHA256()))
+    pem = tmp_path / "server.pem"
+    pem.write_bytes(cert.public_bytes(serialization.Encoding.PEM) + key.private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(pem)
+
+    class Server(ThreadingHTTPServer):
+        def get_request(self):
+            sock, at = super().get_request()
+            return context.wrap_socket(sock, server_side=True), at
+
+        def handle_error(self, *a):
+            pass
+    server = Server(("127.0.0.1", 0), BaseHTTPRequestHandler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    server.at = f"https://127.0.0.1:{server.server_port}"
+    yield server
+    server.shutdown()
+
+
+CERTIFICATE = "the download server's certificate couldn't be checked: "
+
+
+def test_a_certificate_that_cant_be_checked_is_not_retried(untrusted, monkeypatch):
+    from huggingface_hub import HfApi, hf_hub_download
+    monkeypatch.setattr(time, "sleep", lambda s: None)      # huggingface_hub looks a file up again 5 times, waiting in between
+    asked = [lambda: urllib.request.urlopen(untrusted.at + "/a.pt?Signature=KEY", timeout=10),
+             lambda: requests.get(untrusted.at + "/a.pt?Signature=KEY", timeout=10),
+             lambda: HfApi(endpoint=untrusted.at).model_info("acme/tiny"),
+             lambda: hf_hub_download("acme/tiny", "config.json", endpoint=untrusted.at)]
+    for ask in asked:
+        code, reason = fetch.why(_raised(ask))
+        assert code == fetch.NO_RETRY and reason.startswith(CERTIFICATE) and "lost the connection" not in reason
+        assert "CERTIFICATE_VERIFY_FAILED" in reason and "self-signed certificate" in reason and "KEY" not in reason
+
+
+@pytest.mark.parametrize("step", ["the first request", "the files"])
+def test_a_download_ends_at_once_at_a_certificate_that_cant_be_checked(untrusted, tmp_path, monkeypatch, step):
+    monkeypatch.setattr("torch.hub.get_dir", lambda: str(tmp_path))
+    e = ms.ModelEntry("align:standin", "align", "Stand-in", 1, url=untrusted.at + "/a.pt")
+    if step == "the files":
+        spec = {"kind": "url", "url": e.url, "dest": str(e.dest), "size": 1}
+        monkeypatch.setattr(ms, "_plan", lambda e: (spec, lambda: 0, 1))
+    d, notes = _run(e)
+    assert d.status == "error" and notes == [] and d.error.startswith(CERTIFICATE) and "self-signed" in d.error
+
+
+def test_other_ssl_faults_are_still_a_lost_connection():
+    import ssl
+    for exc in (urllib.error.URLError(ssl.SSLEOFError(8, "EOF occurred in violation of protocol")),
+                requests.exceptions.SSLError("[SSL: WRONG_VERSION_NUMBER] wrong version number")):
+        code, reason = fetch.why(exc)
+        assert code == fetch.RETRY and reason.startswith("lost the connection to the download server: ")
+
+
 def test_a_full_disk_in_phonons_own_download_ends_it_with_the_reason(monkeypatch, capsys):
     """Its package prints several lines and ends the process: the disk is only in the error behind that."""
     cli = pytest.importorskip("fermion.cli")
@@ -419,7 +489,7 @@ def test_a_helper_that_cant_start_ends_the_download(monkeypatch, what):
         raise FileNotFoundError(3, "The system cannot find the path specified", r"X:\work")
 
     if what == "folder":
-        monkeypatch.setattr(ms, "working_dir", gone)
+        monkeypatch.setattr(ms, "new_file", gone)
     else:
         monkeypatch.setattr(ms.subprocess, "Popen", gone)
     mgr = ms.DownloadManager()
@@ -440,6 +510,66 @@ def test_a_helper_that_cant_start_ends_the_download(monkeypatch, what):
     assert d.status == "error" and r"X:\\work" in d.error and "cannot find the path" in d.error
     assert ended == [f"Download of Stand-in error: {d.error}"]
     assert mgr._slots.acquire(timeout=0)                               # the next one can start
+
+
+# --- what a failed download leaves in the server log ----------------------------------------
+
+@pytest.fixture
+def logged(tmp_path):
+    """The downloads' entries in the log files, as they are on disk."""
+    serverlog.start(tmp_path / "logs")
+    yield lambda: [(e["level"], e["message"]) for e in serverlog.read(folder=tmp_path / "logs")["entries"]
+                   if e["source"] == "download"]
+    serverlog.stop()
+
+
+def test_a_failed_download_is_one_error_in_the_log_with_the_pages_reason(hub, logged, monkeypatch):
+    def failed(d):
+        assert d.status == "error" and d.error and "KEY" not in d.error
+        return "error", f"{TINY.id} failed: {d.error}"
+    hub.answers["info"] = 404                                         # at the first request
+    want = [failed(_run()[0])]
+    assert logged() == want
+    hub.answers = {"blob": 403}                                       # by the storage, at a signed address
+    want.append(failed(_run()[0]))
+    assert "blob?…" in want[-1][1]
+    monkeypatch.setattr(ms, "_free_bytes", lambda p: 1)               # no room
+    want.append(failed(_run()[0]))
+    assert "not enough disk space" in want[-1][1] and logged() == want
+    monkeypatch.setattr(ms, "_free_bytes", lambda p: 10**12)
+    hub.answers = {}
+    d, _ = _run()                                                     # one that goes well adds nothing
+    assert d.status == "done" and logged() == want
+
+
+def test_an_error_of_the_apps_own_is_in_the_log_once(logged, monkeypatch):
+    def gone(*a, **k):
+        raise FileNotFoundError(3, "The system cannot find the path specified", r"X:\work")
+    monkeypatch.setattr(ms, "_plan", lambda e: ({}, lambda: 0, 1))
+    monkeypatch.setattr(ms, "is_installed", lambda e: False)
+    monkeypatch.setattr(ms, "new_file", gone)
+    d, _ = _run()
+    assert d.status == "error" and [level for level, _ in logged()] == ["error"]
+
+
+@pytest.mark.parametrize("when", ["while it waits to retry", "as it fails for good"])
+def test_a_canceled_download_is_not_a_failure_in_the_log(logged, monkeypatch, when):
+    """Also one canceled while the request whose failure would end it is still out."""
+    mgr = ms.DownloadManager()
+    for_good = when == "as it fails for good"
+
+    def ask(e):
+        if for_good:
+            mgr.cancel(e.id)
+        raise urllib.error.HTTPError("http://x/a.bin?sig=KEY", 404 if for_good else 503, "no", {}, None)
+    monkeypatch.setattr(ms, "is_installed", lambda e: False)
+    monkeypatch.setattr(ms, "_plan", ask)
+    d, end = mgr.start(TINY), time.time() + 10
+    while d.active and time.time() < end:
+        if d.status == "retrying":
+            mgr.cancel(TINY.id)
+        time.sleep(0.02)
+    assert (d.status, d.error, logged()) == ("canceled", "", [])
 
 
 def _helper(monkeypatch, code, measure=lambda: 0):

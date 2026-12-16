@@ -33,7 +33,7 @@ import threading
 import time
 import uuid
 from pathlib import Path
-from typing import Optional
+from typing import BinaryIO, Optional
 
 from . import serverlog
 
@@ -115,7 +115,7 @@ _NAME = re.compile(r"^(?:%s)(?:o(\d+)-(\d+)_)?[a-z0-9_]+$" % "|".join(map(re.esc
 
 
 def owned(prefix: str) -> str:
-    """`prefix` (one of PREFIXES) with this process named as the owner, for tempfile's prefix=."""
+    """`prefix` (one of PREFIXES) with this process named as the owner."""
     return f"{prefix}{_OWNER}_"
 
 
@@ -124,7 +124,7 @@ _checked: dict[Path, tuple[float, Optional[str]]] = {}
 
 
 class NoWorkingFolder(OSError):
-    """No working folder can be used, or UPLOADS can't be made in it; its text says why, as a sentence for the user."""
+    """No working folder can be used, or something can't be made in it; its text says why, as a sentence for the user."""
 
 
 NO_DRIVE = "its drive isn't there. Plug the drive in or choose another folder"
@@ -154,7 +154,8 @@ def working_dir_in_use() -> tuple[Path, Optional[str]]:
     """The working folder in use, and why the saved one isn't (None when it is). A saved folder the
     app can't make or write in (a drive that isn't there now) gives way to the default one; the setting
     is kept, and the saved folder is used again once it can be. Checked at most every CHECK_SECONDS,
-    and at once when a folder that could be used is gone (its drive unplugged while the app runs).
+    and at once when a folder that could be used is gone (its drive unplugged while the app runs) or has
+    refused a new folder or file (_refused).
     The default is checked each time it is needed; NoWorkingFolder when it can't be used either."""
     from . import modelstore
     saved, default = modelstore.working_folder(), modelstore.default_working_folder()
@@ -193,20 +194,66 @@ def working_dir() -> Path:
     return working_dir_in_use()[0]
 
 
-def uploads_dir(folder: Path) -> Path:
-    """The page's working files (UPLOADS) in the working folder `folder`, made if it isn't there."""
+def uploads_dir(folder: Path, sub: Optional[str] = None) -> Path:
+    """The page's working files (UPLOADS) in the working folder `folder`, or the folder `sub` in it for new
+    files, made if it isn't there. NoWorkingFolder when it can't be made, or `sub` takes no new files."""
     path = folder / UPLOADS
+    need = "the page's previews and Label Track need it"
     try:
         path.mkdir(parents=True, exist_ok=True)
     except OSError as e:
-        raise NoWorkingFolder(f"can't make {path} ({e.strerror or e}); the page's previews and Label Track need it") from e
+        raise NoWorkingFolder(f"can't make {path} ({e.strerror or e}); {need}") from e
+    if sub is None:
+        return path
+    probe = path / sub / f"wm_write_check_{uuid.uuid4().hex}"
+    try:
+        probe.parent.mkdir(exist_ok=True)
+        _new_file(probe).close()
+        probe.unlink(missing_ok=True)
+    except OSError as e:
+        raise NoWorkingFolder(f"can't write in {path} ({e.strerror or e}); {need}") from e
+    return path / sub
+
+
+# New folders and files for runs and downloads. Not with tempfile: on Windows it takes a refusal for a name
+# already in use and tries the next one, two billion times, so a run in a folder that stopped taking new
+# files after its check (working_dir_in_use) never ended.
+
+def _refused(what: str, folder: Path, e: OSError) -> NoWorkingFolder:
+    """The sentence for `folder` refusing a new `what`. Whether the working folder can be used is looked at
+    again the next time it is needed."""
+    _checked.clear()
+    return NoWorkingFolder(f"can't make a new {what} in {folder} ({e.strerror or e}); runs and model downloads need it")
+
+
+def new_dir(folder: Path, prefix: str) -> Path:
+    """A new folder in `folder`, named `prefix` and a part of its own; NoWorkingFolder when it is refused."""
+    path = folder / f"{prefix}{uuid.uuid4().hex[:12]}"
+    try:
+        path.mkdir()
+    except OSError as e:
+        raise _refused("folder", folder, e) from e
     return path
 
 
 def make_dir(prefix: str) -> Path:
     """A new folder in the working folder for one run, named `prefix` (one of PREFIXES) and its owner.
     The caller deletes it when the run ends."""
-    return Path(tempfile.mkdtemp(prefix=owned(prefix), dir=working_dir()))
+    return new_dir(working_dir(), owned(prefix))
+
+
+def _new_file(path: Path, flags: int = 0) -> BinaryIO:
+    return open(path, "x+b", opener=lambda name, mode: os.open(name, mode | flags))
+
+
+def new_file(prefix: str) -> BinaryIO:
+    """A new file in the working folder, open for writing and reading; Windows deletes it when it is closed,
+    also when the server process ends."""
+    folder = working_dir()
+    try:
+        return _new_file(folder / f"{prefix}{uuid.uuid4().hex[:12]}", getattr(os, "O_TEMPORARY", 0))
+    except OSError as e:
+        raise _refused("file", folder, e) from e
 
 
 def check_working_folder(path: str) -> Path:

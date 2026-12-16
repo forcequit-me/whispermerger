@@ -1210,7 +1210,8 @@ def export(source: str, out: Optional[str] = None, formats: list[str] = ["srt"],
 
     formats: srt, txt, csv, json. max_chars / max_lines: SRT subtitle limits (subtitle_limits turns
     them on or off). pad: seconds added to each line's start and end. name_on_change: in SRT, name
-    the speaker only when it changes.
+    the speaker only when it changes from the subtitle before. SRT subtitles are in the order of their own
+    start times, so another speaker's can come between two subtitles of one long line.
     txt_timestamps: start each TXT line with its start and end time (off, and show_speakers off: text alone).
     A TXT without timestamps opens in Edit Transcript as lines with no timing; keep a JSON to edit later.
     min_duration: shortest time an SRT subtitle stays on screen, in seconds (part of the subtitle limits).
@@ -1219,7 +1220,7 @@ def export(source: str, out: Optional[str] = None, formats: list[str] = ["srt"],
     With "Remove filler words" on, every format is written without the filler words (as get_transcript
     shows the lines), JSON's word timings included, and a line that held only filler words is left out.
     raw: write the stored text, filler words included, whatever the setting.
-    preview: write nothing; return, for each format, a few lines of the file as it would be written with these settings ("sample") and where they are from ("from": time and line numbers in the file). With two or more speakers, the lines are the first stretch where the speaker changes, twice if any stretch has that. A JSON sample stops after 60 lines of text. With safe_cut, the same "note" as when writing."""
+    preview: write nothing; return, for each format, a few lines of the file as it would be written with these settings ("sample") and where they are from ("from": time and line numbers in the file; for SRT subtitle numbers, and the sample has every subtitle from the first to the last of those lines). With two or more speakers, the lines are the first stretch where the speaker changes, twice if any stretch has that. A JSON sample stops after 60 lines of text. With safe_cut, the same "note" as when writing."""
     merged, name = _merged(source, project, file, frame_rate, timeline_start)
     opts = _export_options(max_chars, max_lines, pad, subtitle_limits, show_speakers, name_on_change,
                            txt_timestamps, min_duration, edited_timing, safe_cut)
@@ -1751,7 +1752,7 @@ def get_log(level: Optional[str] = None, search: Optional[str] = None, job: Opti
     """Read the server log: what the server did, for working out why a run failed, stalled or was
     slow. Errors with their full traceback, each run's steps and timings (audio extraction, each
     track's transcription and word timing, the merge, model loads, busy-card warnings, saved results
-    reused), the commands that came in from the CLI and MCP, warnings and errors of the libraries in use
+    reused), model downloads that failed (source "download"), the commands that came in from the CLI and MCP, warnings and errors of the libraries in use
     (source "library"; one that could hold transcript text has only who wrote it and where, and an error's
     type and traceback; Python warnings have the level info) and crashes of the server outside Python
     (source "crash", with what each thread was running; written at the next server start, so search for it

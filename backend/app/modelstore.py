@@ -20,7 +20,6 @@ import os
 import shutil
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 from contextlib import contextmanager
@@ -29,7 +28,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from . import NO_WINDOW, fetch, serverlog
-from .leftovers import NoWorkingFolder, working_dir
+from .leftovers import NoWorkingFolder, new_file
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 STALL_SECONDS = 90         # no new bytes for this long = dropped connection; restart and resume
@@ -741,6 +740,16 @@ class DownloadManager:
             if got:
                 self._slots.release()
 
+    def _fail(self, e: ModelEntry, d: Download, reason: str) -> None:
+        """End a download that failed: `reason` is what the Models page shows, and goes to the server log.
+        One canceled in the meantime is canceled."""
+        if d._cancel.is_set():
+            d.status = "canceled"
+            return
+        d.error = serverlog.without_query(reason)
+        serverlog.log("download", f"{e.id} failed: {d.error}", "error")
+        d.status = "error"
+
     def _wait_to_retry(self, d: Download, why: str, attempt: int) -> bool:
         """Show why attempt number `attempt` failed and wait for the next one. False: canceled."""
         d.note = f"{why}, retrying (attempt {attempt + 1})"
@@ -761,10 +770,9 @@ class DownloadManager:
                 spec, measure, d.total = _plan(e)
                 break
             except Exception as exc:
-                reason = serverlog.without_query(f"couldn't reach the download server: {exc}")
-                if not d._cancel.is_set() and (fetch.why(exc)[0] != fetch.RETRY or attempt >= MAX_STALLS):
-                    d.error = reason
-                    d.status = "error"
+                reason = serverlog.without_query(fetch.bad_certificate(exc) or f"couldn't reach the download server: {exc}")
+                if fetch.why(exc)[0] != fetch.RETRY or attempt >= MAX_STALLS:
+                    self._fail(e, d, reason)
                     return
             if not self._wait_to_retry(d, " ".join(reason.split())[:120], attempt):
                 return
@@ -774,8 +782,7 @@ class DownloadManager:
         if "unpack_bytes" in e.info:     # Phonon's package asks for the whole download, also when part of it is there
             need, what = d.total + e.info["unpack_bytes"], " (the download, the unpacked model and some to spare)"
         if need > free:
-            d.error = f"not enough disk space: needs {_fmt_mb(need)}{what}, {_fmt_mb(free)} free"
-            d.status = "error"
+            self._fail(e, d, f"not enough disk space: needs {_fmt_mb(need)}{what}, {_fmt_mb(free)} free")
             return
         # Classic HTTP download, not Xet: it grows a .incomplete file we can measure and resume,
         # where Xet assembles the file elsewhere and only drops it in place at the end.
@@ -784,7 +791,7 @@ class DownloadManager:
         while True:
             attempt += 1
             before = measure()
-            log = tempfile.TemporaryFile(prefix="wm_download_log_", dir=working_dir())   # deleted when closed
+            log = new_file("wm_download_log_")   # deleted when closed
             proc = subprocess.Popen([sys.executable, "-m", "app.fetch", json.dumps(spec)],
                                     cwd=str(BACKEND_DIR), env=env, stdout=subprocess.DEVNULL, stderr=log,
                                     stdin=subprocess.PIPE, creationflags=NO_WINDOW)   # closes when the server dies: fetch quits
@@ -826,8 +833,7 @@ class DownloadManager:
             permanent = proc.returncode == fetch.NO_RETRY or address_refused and refused_before and not gained
             reason = serverlog.without_query(reason)     # an address's access key is never shown (before any cut)
             if permanent or stalls >= MAX_STALLS:
-                d.error = reason or "the download stopped making progress"
-                d.status = "error"
+                self._fail(e, d, reason or "the download stopped making progress")
                 return
             why = f"no data for {STALL_SECONDS} s" if stalled or not reason else f"error: {reason[:120]}"
             if not self._wait_to_retry(d, why, attempt):

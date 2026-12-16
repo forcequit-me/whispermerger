@@ -1576,7 +1576,7 @@ function buildExportPanel(container, merged) {
   const pad = el("input", { type: "number", value: was.pad_seconds, step: 0.1, min: 0, title: "extend each segment start/end by N seconds (video-edit breathing room)" });
   const showSpk = el("input", { type: "checkbox", checked: was.show_speakers });
   const onChange = el("input", { type: "checkbox", checked: was.label_on_change,
-    title: "SRT: name the speaker on the first subtitle after a speaker change only" });
+    title: "SRT: name the speaker only on a subtitle that follows another speaker's" });
   const txtTimes = el("input", { type: "checkbox", checked: was.txt_timestamps,
     title: "TXT: start each line with its start and end time. Off, with Show speakers off too, gives the text alone." });
   const safeCut = el("input", { type: "checkbox", checked: was.safe_cut });
@@ -4618,6 +4618,7 @@ $("#bench-run").onclick = async () => {
   try { r = await fetch("/api/benchmark", { method: "POST" }); }
   catch { run.disabled = false; benchFail(failText("start the Benchmark", "the server didn't answer")); return; }
   if (!r.ok) { run.disabled = false; benchFail(failText("start the Benchmark", await errorText(r))); return; }
+  clearBenchRun();                    // an earlier run's table, or one opened from the History (it stays there)
   followBench((await r.json()).job_id);
 };
 // A failed or refused run's sentence shows in the error red; anything else in the usual grey.
@@ -4773,6 +4774,11 @@ function showBenchRun(data, old) {
   renderBench(data);
 }
 
+function clearBenchRun() {
+  benchShown = null;
+  $("#bench-results").style.display = $("#bench-shown").style.display = "none";
+}
+
 function renderBench(data) {
   const t = $("#bench-results");
   t.style.display = "";
@@ -4856,7 +4862,7 @@ async function refreshBenchHistory() {
         if (!r.ok) msg = failText("remove the run", await errorText(r));
       } catch (e) { msg = failText("remove the run", noAnswer(e)); }
       if (msg) { showError(remove, msg); return; }
-      if (benchShown?.id === run.id) { benchShown = null; $("#bench-results").style.display = "none"; $("#bench-shown").style.display = "none"; }
+      if (benchShown?.id === run.id) clearBenchRun();
       refreshBenchHistory();
     };
     const ended = { canceled: " (canceled)", error: " (failed)" }[run.status] || "";

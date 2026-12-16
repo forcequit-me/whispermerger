@@ -226,7 +226,8 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   in which the speaker changes twice, or once if no six has two changes. With a single speaker, they
   start at the top. Above the sample it says where the lines are from, such as *From 1:10 (lines 8-13)*, with the lines numbered as the
   file writes them; on the SRT tab it gives the subtitle numbers, such as *From 1:10 (subtitles 14-22)*,
-  since a long line splits into several subtitles. A JSON sample stops after 60 lines of text. The preview updates a moment after a
+  since a long line splits into several subtitles. The SRT sample runs from the first subtitle of those six lines to the last,
+  with any subtitle of another line that comes between them. A JSON sample stops after 60 lines of text. The preview updates a moment after a
   setting changes. *Don't show again* skips the pop-up, and Export then writes at once;
   **Show the Export pop-up again**, beside the Export button of every editor, brings it back. **Back** closes the
   pop-up without exporting but keeps any setting changed in it, and the filler-word box changes
@@ -265,13 +266,19 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   since every subtitle line holds at least one word. Export and Batch warn before writing when a
   name takes more than half a line (Batch asks for a second click, *Run anyway*); shorten it with
   *Rename globally* or the track's speaker name, as subtitlers do. **Name only on speaker change**
-  puts the name on the first subtitle after a speaker change instead of every subtitle.
+  puts the name on the first subtitle after a speaker change instead of every subtitle. The comparison
+  is with the subtitle before it in the file, so a speaker who goes on after someone else's subtitle is named again.
+  Where the name doesn't fit in *Chars/line* on a line's first subtitle, the line is split again with room for it there;
+  where it doesn't fit on a later one, the line is split as it is with a name on every subtitle.
   **Edited lines** sets how SRT times a line whose text you changed: *keep word timing* (unchanged
   words keep their exact times, changed ones are estimated from their neighbours; a heavy rewrite
   falls back to even spacing), *spread evenly*, or *one subtitle per line* (exact start/end, may
   exceed Max lines). Backchannels keep their parentheses in SRT.
   Speakers toggled off in the editor are dropped from whichever format you export. Every format
-  writes the lines in start order (ties by end), whatever their order in the editor. Files are named
+  writes the lines in start order (ties by end), whatever their order in the editor. SRT puts every
+  subtitle in the order of its own start time: when someone talks during another speaker's long line,
+  their subtitle comes between that line's subtitles. On equal starts the line that comes first goes first.
+  Subtitles that overlap in time still do. A line with no timing follows the last subtitle of the line before it. Files are named
   **`<name> Transcript (M-D-YYYY h-mm AMPM)`** so they're self-describing (batch auto-exports use it;
   the interactive Export filename is pre-filled with it and editable).
 - **Caching** — WhisperX output is cached by file hash + model + alignment + language, so re-runs
@@ -490,6 +497,10 @@ A reload opens the tab you were on (only the tab: recordings, transcripts and ru
   downloads then fail with that reason, and work again, with no restart, once the folder can be used.
   **Back to the default**, or saving an empty box, is refused, with the reason, while the default
   can't be used; the setting stays as it was.
+  A folder that stops taking new folders or files after it was checked ends a run that needs a new folder in it ("can't make
+  a new folder in …") or a download ("can't make a new file in …") at once, with the reason, and the next one looks at the
+  folder again. When only `wm_uploads` can't be made, or takes no new files, only previews, waveforms and Label Track fail,
+  with a reason of their own ("can't make …" or "can't write in …").
 
   Cleanup: each run's folder is deleted when the run ends, also when it is canceled or fails, and
   the previews are deleted when the app next starts. A starting app also deletes run folders left by
@@ -512,7 +523,7 @@ A reload opens the tab you were on (only the tab: recordings, transcripts and ru
   downloaded"), on the line of its Download all. **Download all** per section (with total size and free disk space first) and
   **Cancel all**; two download at a time, the rest wait as *queued*, with overall progress and time
   left. Each shows whether it's connecting, downloading or retrying (and why); errors no retry can fix
-  (a missing file, a server or proxy that refuses, a gated model on Hugging Face, a full disk, a folder the app can't write in,
+  (a missing file, a server or proxy that refuses, a server whose certificate can't be checked, a gated model on Hugging Face, a full disk, a folder the app can't write in,
   Hugging Face switched off with `HF_HUB_OFFLINE`)
   fail at once with the reason. A dropped connection or a busy server is retried, also at the first request, which asks for the
   model's size and files: the download waits 2 s, then 2 s longer each time up to 10 s, and gives up after 4 attempts in a
@@ -588,13 +599,14 @@ A reload opens the tab you were on (only the tab: recordings, transcripts and ru
   resume from the command line shows on the tab too, and the tab picks up a Benchmark that is
   already running when the page opens. The column the table is sorted by is remembered.
   While a Benchmark runs, its tab shows the percentage done, so it can be followed from the other
-  tabs. Switching tabs doesn't stop a Benchmark or a download. The Models page reopens on the tab that was open.
+  tabs. Starting one clears the table on the page, whether of an earlier run or opened from the History, where both stay.
+  Switching tabs doesn't stop a Benchmark or a download. The Models page reopens on the tab that was open.
 - **Log** — the server's log, for working out why a run failed, stalled or was slow, and for a bug
   report. Each entry has its time, its level (debug, info, warning or error), the part of the server
   that wrote it and, when it belongs to a run, the run's id. The log holds errors with their full
   traceback, each run's steps and timings (audio extraction, each track's transcription and word
   timing, the merge, model loads and reloads, busy-card warnings, a speech model ended for spilling
-  into system memory, saved results reused), the
+  into system memory, saved results reused), model downloads that failed, with the reason the Models page shows, the
   commands that came in from the command line and MCP (the command, its arguments and its result),
   warnings and errors of the libraries the app runs, and crashes outside Python.
   It never holds transcript text (no words, lines or speaker text from a transcript) or speaker
@@ -633,8 +645,8 @@ A reload opens the tab you were on (only the tab: recordings, transcripts and ru
   outside (Task Manager, a power cut), unless a library's native error came before it.
   The speech engines beside Whisper run in a process of their own: when one crashes, the run fails with
   "the speech engine stopped unexpectedly", and that is in the log. Model downloads have their own process
-  too; their messages don't reach the log, except that when a run fails because a download failed, its error
-  has the reason, often the last line the download wrote.
+  too; their messages don't reach the log, except the reason a download failed, often the last line it wrote. That is
+  in an entry of its own (source `download`) and, when a run fails because of it, in the run's error too.
   What a library prints in the server's process instead of logging, and what native code writes there
   itself, goes only to the server's console, which `backend\tmp\server.log` keeps. That file never gets a transcript's
   words either. When WhisperX can't time a line, its message there has the reason without the line's text.

@@ -52,17 +52,14 @@ def test_pipeline_cleans_temp_dirs(two_stream_file, monkeypatch):
     # The folders this run makes are recorded as it makes them: the system temp folder is shared
     # with every other run on the machine, so its contents say nothing about this one.
     import os
-    import tempfile
-    import threading
-    made, me, real_mkdtemp = [], threading.get_ident(), tempfile.mkdtemp
+    from app import pipeline
+    made, real_make_dir = [], pipeline.make_dir
 
-    def recording_mkdtemp(*a, **kw):
-        path = real_mkdtemp(*a, **kw)
-        if threading.get_ident() == me:         # this run's tmpdir (its subdirs sit inside it)
-            made.append(path)
-        return path
+    def recording_make_dir(prefix):
+        made.append(real_make_dir(prefix))      # this run's tmpdir (its subdirs sit inside it)
+        return made[-1]
 
-    monkeypatch.setattr(tempfile, "mkdtemp", recording_mkdtemp)
+    monkeypatch.setattr(pipeline, "make_dir", recording_make_dir)
     src = InputSource(filename="x.mkv", duration=2.0,
                       tracks=[Track(track_index=0, speaker="A"), Track(track_index=1, speaker="B")])
     run_merge_pipeline([PreparedSource(str(two_stream_file), src)], _stub_transcribe)

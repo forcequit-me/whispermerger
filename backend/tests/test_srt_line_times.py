@@ -243,12 +243,13 @@ def test_make_room_then_srt_has_no_overlapping_subtitles(tmp_path):
 
 # Untouched lines only (each starts at its first word and ends at its last): a short line with safe cut
 # times, a long one that splits, one whose text was edited (first word gone) and one rewritten, text
-# beyond ASCII, a line with no words, and two speakers for the speaker label.
+# beyond ASCII, a line with no words, and two speakers for the speaker label. No subtitle starts before
+# one of the line before it, with any option (those that do: test_srt_time_order.py).
 UNTOUCHED = {"segments": [
     _line(0.5, 2.0, "Olá, tudo bem?", words=[_w("Olá,", 0.5, 1.0), _w("tudo", 1.1, 1.5), _w("bem?", 1.6, 2.0)],
           safe_start=0.4, safe_end=2.1, flags=["unsafe_cut_end"]),
-    _line(2.2, 10.1, "This is a much longer line that will not fit on one subtitle and so it splits on word timing",
-          speaker="Bo", words=[_w(t, 2.2 + 0.4 * i, 2.5 + 0.4 * i) for i, t in enumerate(
+    _line(2.2, 2.5 + 0.38 * 19, "This is a much longer line that will not fit on one subtitle and so it splits on word timing",
+          speaker="Bo", words=[_w(t, 2.2 + 0.38 * i, 2.5 + 0.38 * i) for i, t in enumerate(
               "This is a much longer line that will not fit on one subtitle and so it splits on word timing".split())],
           safe_start=2.1, safe_end=10.2),
     _line(10.0, 12.0, "said something else", words=[_w("I", 10.0, 10.2), _w("said", 10.3, 10.6),
@@ -264,8 +265,9 @@ GRID = dict(pad_seconds=[0.0, 0.25], safe_cut=[False, True], min_duration=[1.0, 
             apply_limits=[True, False])
 
 # sha256 of the fixture's SRT for every combination in GRID, made with export.py as it was before
-# words_in_line_times (git main at bc83cb6)
-BEFORE = "996cd2ef31dc044a198a5338e97fb872a49f0ff2542678b9de3ae56f21b1da53"
+# words_in_line_times (git main at bc83cb6), and again before subtitles were ordered by their own start
+# (afeaa79)
+BEFORE = "d5762682ea254afbda1200ac499d2295a95b0c88b1fdbbbd15f9e5a775264a96"
 
 
 def test_an_untouched_transcript_gives_the_same_srt_as_before_for_every_option():

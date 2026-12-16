@@ -22,16 +22,18 @@ import json
 import os
 import re
 import shutil
+import ssl
 import sys
 import threading
 import traceback
 import urllib.error
 import urllib.request
 from pathlib import Path
+from typing import Optional
 from urllib.parse import urlsplit
 
 RETRY = 1                # the connection dropped, the server is busy, or an error we know nothing of
-NO_RETRY = 40            # refused, missing, disk full, folder blocked: a retry gets the same answer
+NO_RETRY = 40            # refused, missing, certificate, disk full, folder blocked: a retry gets the same answer
 NEW_ADDRESS = 41         # refused at a signed address, which may have expired: a retry gets a new one
 _PROXY_REFUSED = re.compile(r"Tunnel connection failed: 40[1347]\b")   # a proxy's answer is only in the text
 
@@ -111,10 +113,28 @@ def fetch_url(url: str, dest: str, size: int = 0) -> None:
     part.replace(dest_p)
 
 
+def _behind(exc: BaseException) -> Optional[BaseException]:
+    """The error behind `exc`, None when there is none."""
+    return exc.__cause__ or (None if exc.__suppress_context__ else exc.__context__)
+
+
+def bad_certificate(exc: BaseException) -> Optional[str]:
+    """The reason, when `exc` or an error behind it is a server's certificate that couldn't be checked, else None."""
+    e = exc
+    while e is not None:
+        if isinstance(e, ssl.SSLCertVerificationError):
+            return f"the download server's certificate couldn't be checked: {_one_line(e)}"
+        e = _behind(e)
+    return None
+
+
 def why(exc: BaseException) -> tuple[int, str]:
     """Whether a retry can help after `exc` (RETRY, NO_RETRY or NEW_ADDRESS), and the reason on one line.
     Looks at the error and the ones behind it: huggingface_hub raises LocalEntryNotFoundError ("check
     your connection") for a refusal too, and the fermion package ends the process on a full disk."""
+    certificate = bad_certificate(exc)
+    if certificate:
+        return NO_RETRY, certificate
     e = exc
     while e is not None:
         status = (e.code if isinstance(e, urllib.error.HTTPError)
@@ -133,7 +153,7 @@ def why(exc: BaseException) -> tuple[int, str]:
                 or type(e).__name__ == "OfflineModeIsEnabled"                          # HF_HUB_OFFLINE is set
                 or _PROXY_REFUSED.search(str(e))):
             return NO_RETRY, _one_line(e)
-        e = e.__cause__ or (None if e.__suppress_context__ else e.__context__)
+        e = _behind(e)
     if type(exc).__name__ == "LocalEntryNotFoundError" and exc.__cause__:
         exc = exc.__cause__
     lost = isinstance(exc, (ConnectionError, TimeoutError, urllib.error.URLError)) or any(

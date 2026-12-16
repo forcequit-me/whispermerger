@@ -13,11 +13,12 @@ and the models beside Whisper (modelstore.ENGINE_MODELS, named "speech:<key>") i
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
+import shutil
 import subprocess
-import tempfile
 import threading
 import time
 import unicodedata
@@ -27,7 +28,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from . import NO_WINDOW, engines, modelstore
-from .leftovers import owned, working_dir
+from .leftovers import make_dir
 from .transcribe import (BATCH_SIZE, COMPUTE_TYPE, DEVICE, _cut_pieces, _gpu_turn, _load_model, _load_vad,
                          _transcribe_counted, choose_language, chunk_progress, gpu_memory_mb, language_probs,
                          model_built, unload_models)
@@ -368,6 +369,16 @@ class _PeakMemory:
 
 # --- the run -----------------------------------------------------------------------------------
 
+@contextlib.contextmanager
+def _own_folder():
+    """A folder in the working folder for one Benchmark, deleted when it ends."""
+    tmp = make_dir("wm_bench_")
+    try:
+        yield tmp
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def run(progress: Callable[[float, str], None], names: Optional[list[str]] = None,
         results: Optional[list] = None, recording: Optional[dict] = None, info: Optional[dict] = None) -> list[dict]:
     """Benchmark each downloaded speech model (or `names`) on each test it can handle.
@@ -381,7 +392,7 @@ def run(progress: Callable[[float, str], None], names: Optional[list[str]] = Non
     info = {} if info is None else info
     notes = info.setdefault("notes", [])
     own = None
-    with tempfile.TemporaryDirectory(prefix=owned("wm_bench_"), dir=working_dir()) as tmp:
+    with _own_folder() as tmp:
         # Steps: the preparation and the warm-up have no share of the bar, so they start the first
         # model's step; each model is a step (a wait for another run holds the bar).
         first_end = 1 / max(len(names), 1)

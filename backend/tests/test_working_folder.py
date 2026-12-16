@@ -231,6 +231,37 @@ def test_the_app_starts_when_only_the_pages_folder_cant_be_made(api, default, mo
     assert client.post("/api/settings/working-folder", json={"value": None}).status_code == 200
 
 
+@pytest.mark.parametrize("what", ["WD,AD", "WD", "AD"])       # new files and folders, files only, folders only
+@pytest.mark.parametrize("used", [False, True])              # the page's folders in it aren't there yet, or are
+def test_a_pages_folder_that_takes_no_new_files_is_answered_with_the_reason(
+        api, default, monkeypatch, two_stream_file, read_only, what, used):
+    monkeypatch.delenv("WM_UPLOAD_DIR")
+    uploads = default / leftovers.UPLOADS
+    client = TestClient(create_app(), raise_server_exceptions=False)
+    fid = client.post("/api/add-path", json={"paths": [str(two_stream_file)]}).json()[0]["file_id"]
+    needs_it = [("GET", f"/api/audition/{fid}/0"), ("GET", f"/api/clip/{fid}?start=0&dur=1"), ("GET", f"/api/peaks/{fid}"),
+                ("GET", f"/api/track-audio/{fid}/1"), ("POST", f"/api/vad/{fid}/1"),
+                ("POST", "/api/combine")]
+    body = {"files": [{"file_id": fid, "track_index": 0}]}
+    if used:
+        for name in ("samples", "clips", "peaks", "diar", "combined"):
+            (uploads / name).mkdir()
+    read_only(uploads, f"OI)(CI)({what}")                    # for what is in it too, as a rule on a folder usually is
+    for method, url in needs_it:
+        r = client.request(method, url, json=body if "combine" in url else None)
+        if used and what == "AD":                            # its own folders are there, and take files
+            assert r.status_code == 200, (url, r.text)
+            continue
+        assert r.status_code == 503, (url, r.status_code, r.text)
+        said = r.json()["detail"]
+        assert said.startswith(f"can't write in {uploads} (") and "denied" in said
+        assert said.endswith("); the page's previews and Label Track need it")
+    read_only.allow(uploads)
+    for method, url in needs_it:
+        assert client.request(method, url, json=body if "combine" in url else None).status_code == 200, url
+    assert not [p for p in uploads.rglob("*") if p.name.startswith("wm_write_check_")]
+
+
 def test_back_to_a_default_that_cant_be_used_is_refused_and_nothing_changes(api, default, tmp_path, capsys):
     import asyncio
     import mcp_server
@@ -273,7 +304,7 @@ def read_only():
 
     deny.allow = allow
     yield deny
-    for folder in list(ruled):
+    for folder in filter(Path.exists, list(ruled)):      # a run may have deleted its own
         allow(folder)
 
 
@@ -498,6 +529,88 @@ def test_the_benchmarks_tests_go_in_the_working_folder(work, monkeypatch):
     with pytest.raises(RuntimeError, match="stop here"):
         benchmark.run(lambda f, m, *_: None, names=["tiny"])
     assert seen[0].parent == work and seen[0].name.startswith(leftovers.owned("wm_bench_"))
+    assert _made_in(work) == []
+
+
+# --- a folder that stops taking new files after its check -------------------------------------------
+
+def _within(seconds: float, do):
+    """What `do` returns or raises, on a thread of its own: a call that never ends fails the test instead."""
+    import threading
+    got = []
+
+    def run():
+        try:
+            got.append(("returned", do()))
+        except Exception as exc:
+            got.append(("raised", exc))
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    t.join(seconds)
+    assert got, f"still busy after {seconds} s"
+    return got[0]
+
+
+def _download():
+    """A download of a model that isn't there, as far as its log file."""
+    d = modelstore.downloads.start(modelstore.ModelEntry("whisper:standin", "whisper", "Stand-in", 1, repo="acme/tiny"))
+    while d.active:
+        time.sleep(0.02)
+    raise RuntimeError(d.error)
+
+
+@pytest.mark.parametrize("what", ["run", "label track", "benchmark", "download", "extracted_audio"])
+def test_a_folder_that_stops_taking_files_after_its_check_ends_a_run_with_the_reason(
+        api, default, tmp_path, monkeypatch, read_only, two_stream_file, what):
+    from app import extract
+    mine = tmp_path / "mine"
+    actions.set_working_folder(str(mine))                       # checked now, and remembered for CHECK_SECONDS
+    read_only(mine)
+    monkeypatch.setattr(modelstore, "is_installed", lambda e: False)
+    monkeypatch.setattr(modelstore, "_plan", lambda e: ({}, lambda: 0, 1))
+    monkeypatch.setattr(modelstore, "_free_bytes", lambda p: 10**12)
+    monkeypatch.setattr(modelstore, "downloads", modelstore.DownloadManager())
+    sf.write(str(tmp_path / "t.wav"), np.zeros(16000 * 10, dtype=np.float32), 16000, subtype="PCM_16")
+    src = InputSource(filename="x.mkv", duration=2.0, tracks=[Track(track_index=0, speaker="A")])
+
+    def extracted():
+        with extract.extracted_audio(two_stream_file, [0]):
+            pass
+    start = {"run": lambda: run_merge_pipeline([PreparedSource(str(two_stream_file), src)], lambda w: STUB),
+             "label track": lambda: transcribe_regions(str(tmp_path / "t.wav"), {"A": [(1, 3)]}, lambda w: STUB),
+             "benchmark": lambda: benchmark.run(lambda f, m, *_: None, names=["tiny"]),
+             "download": _download, "extracted_audio": extracted}[what]
+    how, exc = _within(10, start)
+    assert how == "raised"
+    said = str(exc).removeprefix("the download stopped on an error: ")
+    assert said.startswith(f"can't make a new {'file' if what == 'download' else 'folder'} in {mine} (") and "denied" in said
+    assert said.endswith("); runs and model downloads need it")
+    # the check is forgotten: the next run looks again, and uses the default folder
+    assert leftovers.working_dir() == default
+
+
+def test_a_runs_own_folder_that_stops_taking_files_ends_it_with_the_reason(work, two_stream_file, read_only, monkeypatch):
+    """The folder of a run takes no more folders for its later files."""
+    from app import pipeline
+    made = []
+
+    def locked(prefix):
+        made.append(leftovers.make_dir(prefix))
+        read_only(made[0])
+        return made[0]
+    monkeypatch.setattr(pipeline, "make_dir", locked)
+    src = InputSource(filename="x.mkv", duration=2.0, tracks=[Track(track_index=0, speaker="A")])
+    how, exc = _within(10, lambda: run_merge_pipeline([PreparedSource(str(two_stream_file), src)], lambda w: STUB))
+    assert how == "raised" and str(exc).startswith(f"can't make a new folder in {made[0]} (")
+
+
+def test_a_downloads_log_is_gone_once_it_is_closed(work):
+    work.mkdir()
+    with leftovers.new_file("wm_download_log_") as log:
+        assert [p.name.startswith("wm_download_log_") for p in work.iterdir()] == [True]
+        subprocess.run([sys.executable, "-c", "import sys; print('a reason', file=sys.stderr)"], stderr=log, check=True)
+        log.seek(0)
+        assert log.read().strip() == b"a reason"
     assert _made_in(work) == []
 
 
