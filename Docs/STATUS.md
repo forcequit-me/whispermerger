@@ -8793,6 +8793,28 @@ Full suite: 1124 passed, exit code 0, run on its own.
 **Not checked:** a run with a real model, because this work was to stay off the graphics card; a real download from
 Hugging Face that fails with a signed address.
 
+## A failed download's access key, on the page and in the command line (2026-12-16)
+
+A failed download could show its whole web address, access key included, on the page, in the command line and in MCP.
+A download runs in a process of its own, and `DownloadManager._run` (`backend\app\modelstore.py`) copied the last
+line of that process's errors into the download's error and retrying text as it was.
+
+- Both texts, and "couldn't reach the download server: …", now stop each web address at its `?`, with "…" for the
+  rest, by the server log's rule (`serverlog.without_query`). A run or command that fails because of the download
+  repeats the download's error, so it has the cut address too.
+- The address is cut before the retrying text shortens the reason to 120 characters.
+- Whether an error is one no retry can fix is still decided from the whole line.
+- Every model download goes through this code: Whisper, the models beside Whisper (Phonon included) and word timing.
+
+The entry on files with no ticked track and `server.log` says the page and the command line show a download's last
+line as it is. They now cut its addresses.
+
+**Checked:** two new tests in `test_modelstore.py` with stand-in downloads whose errors name an address with a key: the
+download's status and retrying text, the progress line and error of a run that needed the model, and "couldn't reach
+the download server". Both failed on the old code.
+
+**Not checked:** a real download from Hugging Face or PyTorch that fails with a signed address; the page in a browser.
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.
