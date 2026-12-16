@@ -741,8 +741,10 @@ follows.
 - **Cooperative matrix 2 off:** the worker turns off the engine's use of NVIDIA's cooperative matrix 2
   (`GGML_VK_DISABLE_COOPMAT2=1`). With it on, a worker took 0.2 to 4.6 GB more graphics memory after a
   few calls and kept it until it ended, for seven of the 11 models past what the app checks is free
-  at some batch sizes; with it off, every model stayed within that. Turning it off costs about 1% of a
-  whole transcription on a quiet PC, and Cohere Transcribe is about 13% slower (one card, batch 8).
+  at some batch sizes; with it off, every model stayed within that. Turning it off cost 0 to 3% of a
+  whole transcription, added up over the models measured at batch 8, 4 and 1 (one card). Cohere Transcribe
+  is the one model clearly slower: about 13% on 9 minutes of audio at batch 8 and 1 without word timing, and
+  6% on 40 minutes at batch 8 with it.
   Cards and drivers without the
   feature (AMD, Intel) aren't affected. To turn it back on, set `GGML_VK_DISABLE_COOPMAT2=0` in the
   environment the server starts from (a Windows user environment variable, which reaches programs
