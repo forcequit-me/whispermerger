@@ -485,7 +485,11 @@ A reload opens the tab you were on (only the tab: recordings, transcripts and ru
   there is refused with the same advice. A drive unplugged while the app runs is noticed at the next
   file the app writes or the next `models`, and the default takes over for new runs and the page's
   files alike. Once the drive is back, the saved folder is used again within 30 seconds, with no
-  restart.
+  restart. When the default is needed and the app can't make it or write in it, the app still starts
+  and the same two places say why. Runs, the page's previews and waveforms, Label Track and model
+  downloads then fail with that reason, and work again, with no restart, once the folder can be used.
+  **Back to the default** is refused, with the reason, while the default can't be used; the setting
+  stays as it was.
 
   Cleanup: each run's folder is deleted when the run ends, also when it is canceled or fails, and
   the previews are deleted when the app next starts. A starting app also deletes run folders left by
