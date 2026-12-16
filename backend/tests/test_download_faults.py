@@ -111,7 +111,7 @@ def hub(tmp_path, monkeypatch):
     hub = Hub()
     at, cache = f"http://127.0.0.1:{hub.server.server_port}", str(tmp_path / "hub")
     for k, v in {"HF_ENDPOINT": at, "HF_HUB_CACHE": cache, "HF_HOME": str(tmp_path), "HF_TOKEN": "",
-                 "HF_HUB_DISABLE_IMPLICIT_TOKEN": "1", "HF_HUB_DOWNLOAD_TIMEOUT": "1"}.items():
+                 "HF_HUB_DISABLE_IMPLICIT_TOKEN": "1", "HF_HUB_DOWNLOAD_TIMEOUT": "1", "HF_HUB_OFFLINE": "0"}.items():
         monkeypatch.setenv(k, v)
     monkeypatch.setattr(constants, "ENDPOINT", at)
     monkeypatch.setattr(file_download, "HUGGINGFACE_CO_URL_TEMPLATE", at + "/{repo_id}/resolve/{revision}/{filename}")
