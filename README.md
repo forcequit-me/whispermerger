@@ -594,7 +594,8 @@ A reload opens the tab you were on (only the tab: recordings, transcripts and ru
   resume from the command line shows on the tab too, and the tab picks up a Benchmark that is
   already running when the page opens. The column the table is sorted by is remembered.
   While a Benchmark runs, its tab shows the percentage done, so it can be followed from the other
-  tabs. Switching tabs doesn't stop a Benchmark or a download. The Models page reopens on the tab that was open.
+  tabs. Starting one clears the table on the page, whether of an earlier run or opened from the History, where both stay.
+  Switching tabs doesn't stop a Benchmark or a download. The Models page reopens on the tab that was open.
 - **Log** — the server's log, for working out why a run failed, stalled or was slow, and for a bug
   report. Each entry has its time, its level (debug, info, warning or error), the part of the server
   that wrote it and, when it belongs to a run, the run's id. The log holds errors with their full
