@@ -1752,7 +1752,7 @@ def get_log(level: Optional[str] = None, search: Optional[str] = None, job: Opti
     """Read the server log: what the server did, for working out why a run failed, stalled or was
     slow. Errors with their full traceback, each run's steps and timings (audio extraction, each
     track's transcription and word timing, the merge, model loads, busy-card warnings, saved results
-    reused), the commands that came in from the CLI and MCP, warnings and errors of the libraries in use
+    reused), model downloads that failed (source "download"), the commands that came in from the CLI and MCP, warnings and errors of the libraries in use
     (source "library"; one that could hold transcript text has only who wrote it and where, and an error's
     type and traceback; Python warnings have the level info) and crashes of the server outside Python
     (source "crash", with what each thread was running; written at the next server start, so search for it

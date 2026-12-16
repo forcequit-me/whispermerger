@@ -604,7 +604,7 @@ A reload opens the tab you were on (only the tab: recordings, transcripts and ru
   that wrote it and, when it belongs to a run, the run's id. The log holds errors with their full
   traceback, each run's steps and timings (audio extraction, each track's transcription and word
   timing, the merge, model loads and reloads, busy-card warnings, a speech model ended for spilling
-  into system memory, saved results reused), the
+  into system memory, saved results reused), model downloads that failed, with the reason the Models page shows, the
   commands that came in from the command line and MCP (the command, its arguments and its result),
   warnings and errors of the libraries the app runs, and crashes outside Python.
   It never holds transcript text (no words, lines or speaker text from a transcript) or speaker

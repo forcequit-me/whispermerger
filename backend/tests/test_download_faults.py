@@ -17,7 +17,7 @@ import requests
 from huggingface_hub import constants, file_download
 from huggingface_hub.utils import reset_sessions
 
-from app import fetch, modelstore as ms
+from app import fetch, modelstore as ms, serverlog
 
 MB = 1 << 20
 BLOB = bytes(range(256)) * 4096 * 21        # 21 MB, the stand-in model's model.bin
@@ -510,6 +510,66 @@ def test_a_helper_that_cant_start_ends_the_download(monkeypatch, what):
     assert d.status == "error" and r"X:\\work" in d.error and "cannot find the path" in d.error
     assert ended == [f"Download of Stand-in error: {d.error}"]
     assert mgr._slots.acquire(timeout=0)                               # the next one can start
+
+
+# --- what a failed download leaves in the server log ----------------------------------------
+
+@pytest.fixture
+def logged(tmp_path):
+    """The downloads' entries in the log files, as they are on disk."""
+    serverlog.start(tmp_path / "logs")
+    yield lambda: [(e["level"], e["message"]) for e in serverlog.read(folder=tmp_path / "logs")["entries"]
+                   if e["source"] == "download"]
+    serverlog.stop()
+
+
+def test_a_failed_download_is_one_error_in_the_log_with_the_pages_reason(hub, logged, monkeypatch):
+    def failed(d):
+        assert d.status == "error" and d.error and "KEY" not in d.error
+        return "error", f"{TINY.id} failed: {d.error}"
+    hub.answers["info"] = 404                                         # at the first request
+    want = [failed(_run()[0])]
+    assert logged() == want
+    hub.answers = {"blob": 403}                                       # by the storage, at a signed address
+    want.append(failed(_run()[0]))
+    assert "blob?…" in want[-1][1]
+    monkeypatch.setattr(ms, "_free_bytes", lambda p: 1)               # no room
+    want.append(failed(_run()[0]))
+    assert "not enough disk space" in want[-1][1] and logged() == want
+    monkeypatch.setattr(ms, "_free_bytes", lambda p: 10**12)
+    hub.answers = {}
+    d, _ = _run()                                                     # one that goes well adds nothing
+    assert d.status == "done" and logged() == want
+
+
+def test_an_error_of_the_apps_own_is_in_the_log_once(logged, monkeypatch):
+    def gone(*a, **k):
+        raise FileNotFoundError(3, "The system cannot find the path specified", r"X:\work")
+    monkeypatch.setattr(ms, "_plan", lambda e: ({}, lambda: 0, 1))
+    monkeypatch.setattr(ms, "is_installed", lambda e: False)
+    monkeypatch.setattr(ms, "new_file", gone)
+    d, _ = _run()
+    assert d.status == "error" and [level for level, _ in logged()] == ["error"]
+
+
+@pytest.mark.parametrize("when", ["while it waits to retry", "as it fails for good"])
+def test_a_canceled_download_is_not_a_failure_in_the_log(logged, monkeypatch, when):
+    """Also one canceled while the request whose failure would end it is still out."""
+    mgr = ms.DownloadManager()
+    for_good = when == "as it fails for good"
+
+    def ask(e):
+        if for_good:
+            mgr.cancel(e.id)
+        raise urllib.error.HTTPError("http://x/a.bin?sig=KEY", 404 if for_good else 503, "no", {}, None)
+    monkeypatch.setattr(ms, "is_installed", lambda e: False)
+    monkeypatch.setattr(ms, "_plan", ask)
+    d, end = mgr.start(TINY), time.time() + 10
+    while d.active and time.time() < end:
+        if d.status == "retrying":
+            mgr.cancel(TINY.id)
+        time.sleep(0.02)
+    assert (d.status, d.error, logged()) == ("canceled", "", [])
 
 
 def _helper(monkeypatch, code, measure=lambda: 0):
