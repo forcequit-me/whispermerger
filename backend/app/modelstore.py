@@ -20,7 +20,6 @@ import os
 import shutil
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 from contextlib import contextmanager
@@ -29,7 +28,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from . import NO_WINDOW, fetch, serverlog
-from .leftovers import NoWorkingFolder, working_dir
+from .leftovers import NoWorkingFolder, new_file
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 STALL_SECONDS = 90         # no new bytes for this long = dropped connection; restart and resume
@@ -761,7 +760,7 @@ class DownloadManager:
                 spec, measure, d.total = _plan(e)
                 break
             except Exception as exc:
-                reason = serverlog.without_query(f"couldn't reach the download server: {exc}")
+                reason = serverlog.without_query(fetch.bad_certificate(exc) or f"couldn't reach the download server: {exc}")
                 if not d._cancel.is_set() and (fetch.why(exc)[0] != fetch.RETRY or attempt >= MAX_STALLS):
                     d.error = reason
                     d.status = "error"
@@ -784,7 +783,7 @@ class DownloadManager:
         while True:
             attempt += 1
             before = measure()
-            log = tempfile.TemporaryFile(prefix="wm_download_log_", dir=working_dir())   # deleted when closed
+            log = new_file("wm_download_log_")   # deleted when closed
             proc = subprocess.Popen([sys.executable, "-m", "app.fetch", json.dumps(spec)],
                                     cwd=str(BACKEND_DIR), env=env, stdout=subprocess.DEVNULL, stderr=log,
                                     stdin=subprocess.PIPE, creationflags=NO_WINDOW)   # closes when the server dies: fetch quits

@@ -335,6 +335,76 @@ def test_a_lost_connection_says_so_first(exc):
     assert type(exc).__name__ in reason
 
 
+@pytest.fixture
+def untrusted(tmp_path):
+    """A server whose certificate nobody vouches for; its address is in `at`."""
+    import datetime
+    import ipaddress
+    import ssl
+    x509 = pytest.importorskip("cryptography.x509")
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "stand-in")])
+    now = datetime.datetime.now(datetime.timezone.utc)
+    cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
+            .serial_number(1).not_valid_before(now - datetime.timedelta(days=1)).not_valid_after(now + datetime.timedelta(days=1))
+            .add_extension(x509.SubjectAlternativeName([x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]), False).sign(key, hashes.SHA256()))
+    pem = tmp_path / "server.pem"
+    pem.write_bytes(cert.public_bytes(serialization.Encoding.PEM) + key.private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(pem)
+
+    class Server(ThreadingHTTPServer):
+        def get_request(self):
+            sock, at = super().get_request()
+            return context.wrap_socket(sock, server_side=True), at
+
+        def handle_error(self, *a):
+            pass
+    server = Server(("127.0.0.1", 0), BaseHTTPRequestHandler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    server.at = f"https://127.0.0.1:{server.server_port}"
+    yield server
+    server.shutdown()
+
+
+CERTIFICATE = "the download server's certificate couldn't be checked: "
+
+
+def test_a_certificate_that_cant_be_checked_is_not_retried(untrusted, monkeypatch):
+    from huggingface_hub import HfApi, hf_hub_download
+    monkeypatch.setattr(time, "sleep", lambda s: None)      # huggingface_hub looks a file up 5 times, waiting in between
+    asked = [lambda: urllib.request.urlopen(untrusted.at + "/a.pt?Signature=KEY", timeout=10),
+             lambda: requests.get(untrusted.at + "/a.pt?Signature=KEY", timeout=10),
+             lambda: HfApi(endpoint=untrusted.at).model_info("acme/tiny"),
+             lambda: hf_hub_download("acme/tiny", "config.json", endpoint=untrusted.at)]
+    for ask in asked:
+        code, reason = fetch.why(_raised(ask))
+        assert code == fetch.NO_RETRY and reason.startswith(CERTIFICATE) and "lost the connection" not in reason
+        assert "CERTIFICATE_VERIFY_FAILED" in reason and "self-signed certificate" in reason and "KEY" not in reason
+
+
+@pytest.mark.parametrize("step", ["the first request", "the files"])
+def test_a_download_ends_at_once_at_a_certificate_that_cant_be_checked(untrusted, tmp_path, monkeypatch, step):
+    monkeypatch.setattr("torch.hub.get_dir", lambda: str(tmp_path))
+    e = ms.ModelEntry("align:standin", "align", "Stand-in", 1, url=untrusted.at + "/a.pt")
+    if step == "the files":
+        spec = {"kind": "url", "url": e.url, "dest": str(e.dest), "size": 1}
+        monkeypatch.setattr(ms, "_plan", lambda e: (spec, lambda: 0, 1))
+    d, notes = _run(e)
+    assert d.status == "error" and notes == [] and d.error.startswith(CERTIFICATE) and "self-signed" in d.error
+
+
+def test_other_ssl_faults_are_still_a_lost_connection():
+    import ssl
+    for exc in (urllib.error.URLError(ssl.SSLEOFError(8, "EOF occurred in violation of protocol")),
+                requests.exceptions.SSLError("[SSL: WRONG_VERSION_NUMBER] wrong version number")):
+        code, reason = fetch.why(exc)
+        assert code == fetch.RETRY and reason.startswith("lost the connection to the download server: ")
+
+
 def test_a_full_disk_in_phonons_own_download_ends_it_with_the_reason(monkeypatch, capsys):
     """Its package prints several lines and ends the process: the disk is only in the error behind that."""
     cli = pytest.importorskip("fermion.cli")
@@ -419,7 +489,7 @@ def test_a_helper_that_cant_start_ends_the_download(monkeypatch, what):
         raise FileNotFoundError(3, "The system cannot find the path specified", r"X:\work")
 
     if what == "folder":
-        monkeypatch.setattr(ms, "working_dir", gone)
+        monkeypatch.setattr(ms, "new_file", gone)
     else:
         monkeypatch.setattr(ms.subprocess, "Popen", gone)
     mgr = ms.DownloadManager()

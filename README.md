@@ -496,6 +496,9 @@ A reload opens the tab you were on (only the tab: recordings, transcripts and ru
   downloads then fail with that reason, and work again, with no restart, once the folder can be used.
   **Back to the default**, or saving an empty box, is refused, with the reason, while the default
   can't be used; the setting stays as it was.
+  A folder that stops taking new files or folders after it was checked ends the run or the download at once, with that
+  reason ("can't make a new folder in …"), and the next one looks at the folder again. When only `wm_uploads` can't be
+  made, or takes no new files, only previews, waveforms and Label Track fail, with that reason.
 
   Cleanup: each run's folder is deleted when the run ends, also when it is canceled or fails, and
   the previews are deleted when the app next starts. A starting app also deletes run folders left by
@@ -518,7 +521,7 @@ A reload opens the tab you were on (only the tab: recordings, transcripts and ru
   downloaded"), on the line of its Download all. **Download all** per section (with total size and free disk space first) and
   **Cancel all**; two download at a time, the rest wait as *queued*, with overall progress and time
   left. Each shows whether it's connecting, downloading or retrying (and why); errors no retry can fix
-  (a missing file, a server or proxy that refuses, a gated model on Hugging Face, a full disk, a folder the app can't write in,
+  (a missing file, a server or proxy that refuses, a server whose certificate can't be checked, a gated model on Hugging Face, a full disk, a folder the app can't write in,
   Hugging Face switched off with `HF_HUB_OFFLINE`)
   fail at once with the reason. A dropped connection or a busy server is retried, also at the first request, which asks for the
   model's size and files: the download waits 2 s, then 2 s longer each time up to 10 s, and gives up after 4 attempts in a

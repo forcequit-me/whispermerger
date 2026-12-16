@@ -9,7 +9,6 @@ sequential file is offset by the cumulative duration of files before it (UC2).
 from __future__ import annotations
 
 import shutil
-import tempfile
 import threading
 import time
 from dataclasses import dataclass, field
@@ -18,7 +17,7 @@ from typing import Callable, Optional
 
 from . import modelstore, serverlog
 from .extract import ExtractionStopped, extract_ahead, extract_tracks, loudness_profile, no_track, span_rms
-from .leftovers import make_dir
+from .leftovers import make_dir, new_dir
 from .merge import MergeOptions, merge
 from .models import InputSource, MergedOutput
 from .silence import NUMBER_REACH, TrackSilence
@@ -94,7 +93,7 @@ def _extract_into(tmpdir: Path, p: "PreparedSource", stop: IsCancelled) -> dict:
     selected = [t for t in p.input.tracks if t.selected]
     if not selected:                     # a file with a transcript of its own (a joined one is left out before)
         raise RuntimeError(no_track([p.input.filename]))
-    dest = Path(tempfile.mkdtemp(prefix="src_", dir=tmpdir))
+    dest = new_dir(tmpdir, "src_")
     return extract_tracks(p.path, [t.track_index for t in selected], dest, stop=stop)
 
 

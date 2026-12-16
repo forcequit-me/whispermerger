@@ -10,7 +10,6 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import subprocess
-import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -18,7 +17,7 @@ from pathlib import Path
 from typing import Callable, Iterator, Optional
 
 from . import NO_WINDOW, serverlog
-from .leftovers import tie, working_dir
+from .leftovers import new_dir, tie, working_dir
 
 
 def unreadable(name: str) -> str:
@@ -337,7 +336,7 @@ def extracted_audio(src: str | Path, track_indices: list[int]) -> Iterator[list[
     Honors FR-IN-6 / NFR-3: temp audio is removed once the caller (transcription) is done.
     """
     src = Path(src)
-    tmpdir = Path(tempfile.mkdtemp(prefix="whispermerger_", dir=working_dir()))
+    tmpdir = new_dir(working_dir(), "whispermerger_")
     try:
         paths = [
             extract_track(src, ti, tmpdir / f"{src.stem}_track{ti}.wav")
