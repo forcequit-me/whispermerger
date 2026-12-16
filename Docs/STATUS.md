@@ -9117,12 +9117,97 @@ Full suite: 1186 passed, exit code 0, run on its own.
 
 **Not checked:** a disk that is really full, and a real Phonon download.
 
-**Found, not changed:**
+**Found, not changed** (all three fixed since: see the next entry)**:**
 - The server doesn't start while the default working folder is needed and can't be made: it makes its folder for the
   page's files as it starts.
 - **Back to the default** saves the setting and then answers with an error 500 when the default folder can't be made.
 - A default folder that is there but that the app can't write in isn't reported in the list; only a run, a download or
   a preview fails.
+
+## The default working folder can't be used, and downloads broken off for real (2026-12-16)
+
+This fixes the three faults the entry above lists under "Found, not changed", and four more.
+
+**The app starts when its default working folder can't be used.** It made its folder for the page's files as it
+started, and stopped when Windows refused. It now starts, writes the reason to the server log, and gives it as
+`working_folder_problem` as before. What needs the folder fails with that sentence and works again, in the same server,
+once the folder can be used:
+- A run ends as failed, and a download with "the download stopped on an error: can't use the default …".
+- The requests behind previews, waveforms and Label Track answer 503 with the sentence (`leftovers.NoWorkingFolder`,
+  handled in `main.create_app`). They answered 500. When only `wm_uploads` can't be made in a folder that is fine
+  otherwise, they say "can't make … (why); the page's previews and Label Track need it". `working_folder_problem` doesn't report
+  that case.
+- The page shows it beside the control that was pressed. The Play button of a track and of a line showed nothing when
+  the server refused the audio, whatever the reason, and Label Track showed only the status code: both now ask
+  the server why (`audioRefusal` in `frontend/app.js`). After a failure the next press of Play tries again; it took two
+  presses before.
+
+**Back to the default is refused while the default can't be used.** Nothing is saved, and the page, `set-working-folder`
+and MCP's `set_working_folder` say "can't use the default … (why), so the setting stays as it was".
+
+**A default folder the app can't write in is reported**, in the same words as one it can't make. The default is now
+checked each time it is needed: the app makes and removes a folder and a file in it.
+
+**The check of a folder that refuses new files never ended.** It used Python's `tempfile`, which on Windows takes a refusal for
+a name already in use and tries the next one, two billion times. Saving such a folder as the working folder, or having it
+saved, kept the request busy for good. The check now tries once.
+
+**A slow line never got a Hugging Face model.** huggingface_hub writes a file to disk 10 MB at a time, and the app restarts a
+download that brings nothing to disk for 90 s. Below about 115 KB/s no block was ever full in time, so each attempt
+started at the same place and the download gave up. `fetch.py` now has it write 1 MB at a time, as the app's own
+download of the torchaudio files does. A connection that breaks loses at most 1 MB instead of 10. The line must now
+bring 1 MB in 90 s, about 12 KB/s.
+
+**A lost connection says so in words first:** "lost the connection to the download server: …", then the library's own
+text, in the retrying text (which keeps the first 120 characters of the reason) and in the final reason. It was only the
+library's text. Time-outs and proxy, address lookup and certificate errors begin with the same words.
+
+**Checked, the working folder:** new tests in `test_working_folder.py`, which failed on the old code; the unwritable folders are real ones, with a
+Windows rule that denies new files, new folders or both. On a real server, port 8821, in Opera, with a file where the default
+folder belongs: the start, the Models page, `list-models`, a run, a download, Play on a track and on a line, the
+waveform and Label Track, and all of them again after the file was removed, without a restart. With the Windows rule on
+the default folder: the start, the Models page, `list-models`, and **Back to the default** on the page and in the command line.
+
+**Checked, real downloads:** from Hugging Face (Whisper tiny and base) and PyTorch (English word timing, 378 MB) into an
+empty cache, through a small pass-through proxy that was stopped partway, on the page in Opera:
+- A break of a few seconds: the row says "retrying (attempt 2)" with the reason, the bar stays where it was, and the
+  download goes on from the kept part.
+- A break that lasts: the PyTorch download gave up after about 40 s, the Hugging Face one after 2 min 45 s. The row shows the
+  reason in red with **Resume** and **Remove**, and `list-models` gives it as `download_error`.
+- **Cancel** while it waits to retry: "canceled" within half a second, with **Resume** and **Remove**.
+- **Resume** afterwards went on from the kept part each time, and the models were installed. The PyTorch file loads.
+- A line of 90 KB/s: "0% · no data for 90 s, retrying", three times, with the old code; steady progress with the new.
+
+**Checked, Cancel during a Benchmark:** on the page in Opera, with the graphics card and the built-in English test, on Whisper
+small, base and tiny and Canary 180M Flash, in that order:
+
+| Cancel pressed at | Usable again after | Status line | Bar | Table and History |
+|---|---|---|---|---|
+| "Warming up the GPU", the server's first model load | 4.3 s | "Canceled" | 0% | nothing timed, nothing kept |
+| "Benchmarking Whisper base (2/4)", while it loads | 0.7 s | "Canceled · the models timed before that:" | 25% | Whisper small |
+| "Benchmarking Canary 180M Flash (4/4)", as its process starts | 2.1 s | the same | 75% | the three Whisper models |
+
+- **Pause** and **Cancel** go grey at the press. At the end they disappear and **Benchmark downloaded models** can be pressed
+  again. Each next Benchmark started normally, and a whole run ended with "Done in 7s · 4 models timed".
+- A cancel waits for the load under way. The one at "Warming up the GPU" came before the model was on the card: it
+  loaded (710 MB), then went.
+- The memory goes back as the Benchmark ends: from a peak of 1,331 MB, the server held 358, 375 and 396 MB after the
+  three cancels and 396 MB after the whole run. Canary's process had 228 MB and was gone before the page said "Canceled".
+- Those 358 to 396 MB are the idle amount this file gives for a server that has used the card: about 0.3 GB, its CUDA
+  context and libraries, growing a little with each load. `release-gpu` then answers "no model was loaded; nothing to
+  release" and the amount stays. All of it went when the server stopped.
+
+**Not checked:** a real Phonon download; a Cancel in the middle of a long recording in a Benchmark.
+
+Full suite: 1198 passed, exit code 0, run on its own.
+
+**Found, not changed:**
+- A download that fails leaves nothing in the server log, except when the app itself had the error. Its reason is on the Models page and in
+  `list-models` until a new download of the model starts, the model is installed or removed, or the server restarts.
+- The speed and the time left come from the last second alone. On a line of a few MB/s or less they jump, and
+  disappear in a second that brought no full block.
+- The table of an earlier Benchmark stays under a new one while it runs, with no word that it is the earlier one's. From the
+  code, it also stays under "Canceled" when the new one had timed nothing.
 
 ## Not started / deferred
 

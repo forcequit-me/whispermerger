@@ -36,8 +36,17 @@ NEW_ADDRESS = 41         # refused at a signed address, which may have expired: 
 _PROXY_REFUSED = re.compile(r"Tunnel connection failed: 40[1347]\b")   # a proxy's answer is only in the text
 
 
+def _small_blocks() -> None:
+    """huggingface_hub writes a file to disk 10 MB at a time, and loses a block that isn't full when the
+    connection goes or the app restarts the download (no data on disk for modelstore.STALL_SECONDS): a line
+    slower than 10 MB in that time never got anywhere. 1 MB, as fetch_url."""
+    from huggingface_hub import constants
+    constants.DOWNLOAD_CHUNK_SIZE = 1 << 20
+
+
 def fetch_hf(repo: str, files: list[str], revision: str | None = None) -> None:
     from huggingface_hub import hf_hub_download
+    _small_blocks()
     for name in files:
         hf_hub_download(repo, name, revision=revision)
 
@@ -63,6 +72,7 @@ def fetch_phonon(cache: str, profile: str) -> None:
     os.environ["FERMION_SPEECH_FETCH_ANYWAY"] = "1"
     from fermion._catalog import SPEECH_PROFILES
     from fermion._speech import fetch
+    _small_blocks()
     pin = SPEECH_PROFILES[profile]
     said = _Kept(sys.stderr)
     try:
@@ -126,7 +136,10 @@ def why(exc: BaseException) -> tuple[int, str]:
         e = e.__cause__ or (None if e.__suppress_context__ else e.__context__)
     if type(exc).__name__ == "LocalEntryNotFoundError" and exc.__cause__:
         exc = exc.__cause__
-    return RETRY, _one_line(exc)
+    lost = isinstance(exc, (ConnectionError, TimeoutError, urllib.error.URLError)) or any(
+        c.__module__ == "requests.exceptions" and c.__name__ in ("ConnectionError", "Timeout", "ChunkedEncodingError")
+        for c in type(exc).__mro__)
+    return RETRY, ("lost the connection to the download server: " if lost else "") + _one_line(exc)
 
 
 def _one_line(exc: BaseException) -> str:

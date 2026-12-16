@@ -304,7 +304,7 @@ function initWave(fid, track) {
         if (shown === ws) ws.load(`/api/track-audio/${activeFileId}/${track}`);
         return;
       } catch (er) { why = window.failReason(er); }
-    }
+    } else why = await window.audioRefusal(`/api/track-audio/${activeFileId}/${track}`) || why;
     if (shown !== ws) return;                        // another waveform meanwhile
     busy(null); $("#label-files-err").textContent = window.failText("load the audio", why);
   });

@@ -5,6 +5,7 @@ modules and the job registry held on app.state.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import io
 import itertools
@@ -439,10 +440,12 @@ def _upload(app_state, file_id: str) -> dict:
 def _uploads(app_state) -> Path:
     """The page's working files: UPLOADS in the working folder in use, asked for each time, so a drive
     unplugged or plugged back in while the app runs is followed (leftovers.working_dir_in_use), with no
-    restart; WM_UPLOAD_DIR (tests) replaces it. Made if it isn't there; kept in app_state.upload_dir."""
-    if not os.environ.get("WM_UPLOAD_DIR"):
-        app_state.upload_dir = leftovers.working_dir() / leftovers.UPLOADS
-    app_state.upload_dir.mkdir(parents=True, exist_ok=True)
+    restart; WM_UPLOAD_DIR (tests) replaces it. Made if it isn't there; kept in app_state.upload_dir.
+    leftovers.NoWorkingFolder when no folder can be used: answered as a 503 with its reason (main)."""
+    if os.environ.get("WM_UPLOAD_DIR"):
+        app_state.upload_dir.mkdir(parents=True, exist_ok=True)
+    else:
+        app_state.upload_dir = leftovers.uploads_dir(leftovers.working_dir())
     return app_state.upload_dir
 
 
@@ -1433,23 +1436,25 @@ class WorkingFolderIn(BaseModel):
 @router.post("/settings/working-folder")
 def set_working_folder(request: Request, body: WorkingFolderIn) -> dict:
     """The folder the app keeps its working files in (saved across restarts); empty or None goes back
-    to the default. Refused while a run or a model download is in progress: their files are in the
-    folder in use. See app.leftovers."""
+    to the default, refused when that can't be used. Also refused while a run or a model download is in
+    progress: their files are in the folder in use. See app.leftovers."""
     state = request.app.state
     runs = _gpu_runs(state)
     if runs or any(d.active for d in list(modelstore.downloads.downloads.values())):
         what = "a model download" if not runs else "a Label Track run" if runs[0]["kind"] == "label_track" else f"a {runs[0]['kind']}"
         raise HTTPException(409, f"{what} is in progress and keeps its files in the working folder: "
                                  "change it once nothing is running")
-    if body.value and body.value.strip():
-        try:
+    try:
+        if body.value and body.value.strip():
             path = leftovers.check_working_folder(body.value)
-        except ValueError as e:
-            raise HTTPException(400, str(e))
-    else:
-        path = None
+        else:
+            path = None
+            leftovers.check_default_folder()
+    except ValueError as e:
+        raise HTTPException(400, str(e))
     modelstore.set_working_folder(path)
-    _uploads(state)                                  # the page's own working files go there from now on
+    with contextlib.suppress(leftovers.NoWorkingFolder):   # saved; a preview says what is wrong
+        _uploads(state)                              # the page's own working files go there from now on
     return {"working_folder": str(modelstore.working_folder())}
 
 
