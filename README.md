@@ -749,9 +749,11 @@ follows.
   and Y is the free memory 1 s after the worker has ended. Both leave the worker out, so Y never
   reads more than X.
 - **Cooperative matrix 2 off:** the worker turns off the engine's use of NVIDIA's cooperative matrix 2
-  (`GGML_VK_DISABLE_COOPMAT2=1`). With it on, a worker took 0.2 to 4.6 GB more graphics memory after a
+  (`GGML_VK_DISABLE_COOPMAT2=1`). With it on, a worker took 0.2 to about 5 GB more graphics memory after a
   few calls and kept it until it ended, for seven of the 11 models past what the app checks is free
-  at some batch sizes; with it off, every model stayed within that. Turning it off cost about 1% of a
+  at some batch sizes; with it off, every model stayed within that. On a card other programs had
+  nearly filled, Canary 1B v2 ran out of graphics memory and was stopped in every run with the feature on,
+  and finished every run with it off. Turning it off cost about 1% of a
   whole transcription at batch 8, added up over the 11 models (one card). Cohere Transcribe lost the most,
   about 13% on 9 minutes of audio without word timing and 6% on 40 minutes with it, then Canary-Qwen 2.5B,
   about 5% on 10 and on 40 minutes.
