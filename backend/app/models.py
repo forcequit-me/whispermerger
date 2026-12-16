@@ -115,3 +115,9 @@ class MergedOutput(BaseModel):
                  + ("" if t.word_timing else " (no word timing)")
                  for t in self.languages if t.confidence is not None or not t.word_timing]
         return ", ".join(dict.fromkeys(notes))
+
+    def left_out_note(self) -> str:
+        """For a status line: how many of the joined files were left out because none of their tracks
+        was ticked (pipeline.run_merge_pipeline). "" if none was."""
+        n = sum(1 for s in self.sources if s.tracks and not any(t.selected for t in s.tracks))
+        return f"{n} file{'' if n == 1 else 's'} left out (no track chosen)" if n else ""

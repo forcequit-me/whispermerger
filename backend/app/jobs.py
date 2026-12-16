@@ -233,6 +233,8 @@ class JobRegistry:
                 job.language = job.result.language_note() if isinstance(job.result, MergedOutput) else ""
                 job.message = ("reused saved result" if job.reused else f"done in {fmt_duration(job.elapsed)}") \
                     + (f" · {job.language}" if job.language else "")
+                if isinstance(job.result, MergedOutput) and (left_out := job.result.left_out_note()):
+                    job.message += f" · {left_out}"
                 end(JobStatus.DONE)
                 serverlog.log("run", f"{what}: {job.message}")
             except JobCancelled as exc:  # cooperative cancel at a stage boundary

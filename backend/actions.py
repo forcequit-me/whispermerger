@@ -236,6 +236,13 @@ def _selection(item: dict, names: Optional[list[str]], tracks: Optional[list[int
     return {"file_id": item["file_id"], "sequence": seq, "tracks": sel}
 
 
+def _left_out(items: list[dict], sources: list[dict]) -> list[str]:
+    """The joined files the run leaves out because `tracks` chose none of theirs; [] when it chose
+    none in any file (the run then fails and says so)."""
+    out = [it["source"]["filename"] for it, s in zip(items, sources) if not any(t["selected"] for t in s["tracks"])]
+    return out if len(out) < len(items) else []
+
+
 def _asked(run_id: str, question: dict) -> dict:
     """What a run that stopped to ask returns: the question, its choices and how to answer."""
     return {"status": "waiting for your answer", "question": question,
@@ -650,7 +657,7 @@ def transcribe(paths: list[str], names: Optional[list[str]] = None, tracks: Opti
 
     paths: files to transcribe; several are joined in that order on one timeline.
     names: speaker name for each audio track, in track order (default "Speaker 1", "Speaker 2", ...). Where two or more used tracks of one file have the same name (spaces around it and upper or lower case don't count), such as a raw and a processed recording of one microphone, each gets its track number on it in the transcript: "Host (track 2)", "Host (track 3)". They count as one voice, so they are not compared with each other for backchannels, overlaps and bleed, and a bleed_from between them does nothing. To keep only one of them, see edit_lines remove_speaker. The same name in different files is the same person across files and gets no number for that.
-    tracks: which tracks to use, numbered from 1 (default: all).
+    tracks: which tracks to use, numbered from 1 (default: all). A file with none of them is left out of the joined transcript and listed in "left_out"; its length still counts in the timeline. With none in any file, the job fails and there is no "left_out".
     bleed_from: which track's microphone also picks up another track's voice (bleed), each as TRACK:SOURCE with tracks numbered as in tracks, e.g. 2:1 when track 2 also hears track 1 (a person near that mic, or speakers playing that track's audio); several for several sources (3:1,3:2). Where the two give the same words at about the same time, the source track's line is then marked preferred whatever the loudness (bleed_prefer_ratio isn't used for that pair); both lines stay in the transcript, flagged as bleed. Two tracks that name each other, or none named (the default), are left to the loudness rule.
     language: language code such as "en", "pt-PT" or "pt-BR" (default: detect it).
     out: folder to write the transcript files to; implies waiting for the result. With "Remove filler words" on, the files leave out the filler words, as export does; export the job with raw for every word.
@@ -685,6 +692,8 @@ def transcribe(paths: list[str], names: Optional[list[str]] = None, tracks: Opti
                     {"sources": sources, "language": language, "options": options,
                      "word_timing": word_timing})["job_id"]
     result = {"job_id": job_id}
+    if left_out := _left_out(items, sources):
+        result["left_out"] = left_out
     if out or wait:
         p = _wait_job(job_id)
         if p.get("question"):
@@ -1249,7 +1258,7 @@ def run_batch(paths: list[str], out: Optional[str] = None, per_file: bool = True
     out: folder for the transcripts (default: next to each source file). With "Remove filler words" on, they leave out the filler words, as export does; export a result with raw for every word.
     per_file: one transcript per file; off joins everything into one transcript.
     names: speaker name for each audio track, in track order, used for every file. As in transcribe, two or more used tracks of one file with the same name get their track number on it in the transcript ("Host (track 2)").
-    tracks: which tracks to use, numbered from 1 (default: all).
+    tracks: which tracks to use, numbered from 1 (default: all). A file with none of them fails; with per_file off it is left out of the joined transcript, as in transcribe.
     bleed_from: which track picks up another track's voice (bleed), as TRACK:SOURCE (e.g. 2:1), for every file, as in transcribe; a file without one of those tracks is refused, so put files with another layout in a project of their own.
     projects: more projects for the same run. Each is an object with "paths" and, where it differs from what is given here, "name" (default "Project 2", ...), "names", "tracks", "bleed_from", "per_file", "formats" or any of the options below. On the command line: JSON text, or the path of a .json file holding the list.
     max_chars, max_lines, pad, subtitle_limits, show_speakers, name_on_change, txt_timestamps,
@@ -1257,20 +1266,23 @@ def run_batch(paths: list[str], out: Optional[str] = None, per_file: bool = True
     detect_conflicts, backchannel_render, backchannel_max_words, overlap_min_seconds,
     bleed_window_seconds, bleed_similarity, bleed_prefer_ratio: how the tracks are merged, as in transcribe.
     word_timing: time every word (the default). Off takes roughly half the time per file and needs no per-language word-timing model; the words are the same, but there are no word-level times and the lines are longer, so line times are coarser and SRT splits inside a line are estimated (see transcribe). A file's message then ends with "(no word timing)".
-    Returns the batch id; use get_batch to follow it. With no language given, the batch can stop to
+    Returns the batch id (and "left_out", the files left out of joined transcripts, when there are any);
+    use get_batch to follow it. With no language given, the batch can stop to
     ask before a big word-timing download (see answer); waiting then ends early with the question."""
     given = dict(locals())                     # every setting by name; a project's own values go over these
     own = set(given) - {"out", "language", "wait", "projects"}
-    batch, files = [], 0
+    batch, files, left_out = [], 0, []
     for n, spec in enumerate(([{"paths": paths, "name": name}] if paths else []) + (projects or []), 1):
         if not isinstance(spec, dict) or not spec.get("paths") or set(spec) - own:
             raise ActionError(f'project {n}: give an object with "paths" and any of {", ".join(sorted(own - {"paths"}))}')
         p = {**given, "name": f"Project {n}", **spec}
         items = _with_audio(_register(p["paths"]))
-        files += len(items)
+        sources = [_selection(it, p["names"], p["tracks"], k, _bleed_pairs(p["bleed_from"])) for k, it in enumerate(items)]
+        skipped = [] if p["per_file"] else _left_out(items, sources)
+        left_out += skipped
+        files += len(items) - len(skipped)
         batch.append({"name": p["name"], "per_file": p["per_file"], "formats": p["formats"],
-                      "sources": [_selection(it, p["names"], p["tracks"], k, _bleed_pairs(p["bleed_from"]))
-                                  for k, it in enumerate(items)],
+                      "sources": sources,
                       "export": _export_options(**{k: p[k] for k in _EXPORT_KEYS}),
                       "options": _merge_options(p), "word_timing": p["word_timing"]})
     if not batch:
@@ -1279,11 +1291,12 @@ def run_batch(paths: list[str], out: Optional[str] = None, per_file: bool = True
             "output_mode": "folder" if out else "source",
             "output_folder": str(Path(out).expanduser().resolve()) if out else None}
     batch_id = _start("/api/batch", body, timeout=120)["batch_id"]
+    skipped = {"left_out": left_out} if left_out else {}
     if not wait:
-        return {"batch_id": batch_id, "files": files}
+        return {"batch_id": batch_id, "files": files, **skipped}
     last, said = None, []
     while True:
-        b = get_batch(batch_id)
+        b = {**get_batch(batch_id), **skipped}
         _say_warning(b, said)
         msg = f"{b['percent']}% · {b['done']}/{b['files']} files"
         if msg != last:
@@ -1299,7 +1312,8 @@ def get_batch(batch_id: str) -> dict:
     went. Each item carries its project number and, in a one-transcript-per-file project, its file
     number: the numbers cancel, retry_batch, get_transcript, edit_lines and export take. "files",
     "done", "failed" and "canceled" count source files, as run_batch does: a project joined into one
-    transcript is one item that counts as every file in it. "failed" plus "canceled" is what a plain
+    transcript is one item that counts as every file in it, except those left out because none of their
+    tracks was chosen (its message says how many once it is done). "failed" plus "canceled" is what a plain
     retry_batch runs again. A canceled item that had finished some of its tracks says how
     many, e.g. "canceled · 1 of 2 tracks transcribed, kept for a retry": nothing of it is written,
     but retry_batch reuses them. A one-transcript-per-file project is "canceled" when all its files

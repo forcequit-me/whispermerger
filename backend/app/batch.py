@@ -101,7 +101,7 @@ class ProjectStatus:
     step_end: float = 0.0                        # where its step ends while it runs (see jobs.Job.step_end)
     message: str = ""
     weight: float = 0.0                          # total audio seconds × tracks (for batch weighting)
-    sources: int = 0                             # how many source files it has
+    sources: int = 0                             # how many source files it has (see _used)
     duration: float = 0.0                        # their total length, each counted once (not per track)
     tracks: int = 0                              # selected tracks over all its files
     transcribed: int = 0                         # tracks finished (and cached) in this run, joined projects
@@ -211,8 +211,14 @@ def _source_weight(prep: PreparedSource) -> float:
     return prep.input.duration * max(_selected_count(prep), 1)
 
 
+def _used(project: ProjectInput) -> list[PreparedSource]:
+    """The files a project's figures count: all of them, but in a joined project not those left out for
+    having no ticked track (run_merge_pipeline). With none ticked in any file the project fails, as all its files."""
+    return ([] if project.per_file else [p for p in project.prepared if _selected_count(p)]) or project.prepared
+
+
 def _project_weight(project: ProjectInput) -> float:
-    return sum(_source_weight(p) for p in project.prepared)
+    return sum(_source_weight(p) for p in _used(project))
 
 
 def _file_statuses(project: ProjectInput) -> list[FileStatus]:
@@ -325,10 +331,10 @@ def _guard(cb, is_cancelled: IsCancelled):
     return wrapped
 
 
-def _lang(merged: MergedOutput) -> str:
-    """" · English 97%" for a done line, when Auto-detect chose the language or word timing was skipped."""
-    note = merged.language_note()
-    return f" · {note}" if note else ""
+def _notes(merged: MergedOutput) -> str:
+    """" · English 97%" for a done line, when Auto-detect chose the language or word timing was skipped, and
+    how many of a joined project's files were left out."""
+    return "".join(f" · {note}" for note in (merged.language_note(), merged.left_out_note()) if note)
 
 
 def _download_reporter(ps: ProjectStatus, is_cancelled: IsCancelled) -> Callable[[str], None]:
@@ -511,7 +517,7 @@ def _process_project(
                 fs.finished_at = time.time()
                 fs.output_dir = str(dest)
                 reused = i in tally_at and reused_since(tally_at[i])
-                fs.message = ("reused saved result" if reused else f"done in {fmt_duration(fs.elapsed)}") + _lang(merged)
+                fs.message = ("reused saved result" if reused else f"done in {fmt_duration(fs.elapsed)}") + _notes(merged)
                 # Per-file timing split (also shown per-row in the UI): real read + ffmpeg time
                 # (everything before the GPU) vs the GPU transcription itself, so a run reveals read-
                 # vs GPU-bound files. Still printed to the console as a scrollback record.
@@ -580,7 +586,7 @@ def _process_project(
         if not project.per_file:                 # a per-file project's is its files' (_recalc_project)
             ps.progress = ps.step_end = 1.0
         ps.message = (_file_summary(ps) if project.per_file else
-                      ("reused saved result" if reused_since(tally) else f"done in {fmt_duration(ps.elapsed)}") + _lang(merged))
+                      ("reused saved result" if reused_since(tally) else f"done in {fmt_duration(ps.elapsed)}") + _notes(merged))
         ps.status = Status.DONE
     except Cancelled:
         ps.finished_at = time.time()
@@ -798,8 +804,8 @@ class BatchRegistry:
     def create(self, projects: list[ProjectInput]) -> BatchStatus:
         batch = BatchStatus(
             id=uuid.uuid4().hex,
-            projects=[ProjectStatus(name=p.name, weight=_project_weight(p), sources=len(p.prepared),
-                                    duration=sum(x.input.duration for x in p.prepared),
+            projects=[ProjectStatus(name=p.name, weight=_project_weight(p), sources=len(_used(p)),
+                                    duration=sum(x.input.duration for x in _used(p)),
                                     tracks=sum(_selected_count(x) for x in p.prepared),
                                     files=_file_statuses(p))
                       for p in projects])
