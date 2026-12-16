@@ -89,7 +89,7 @@ def current_run() -> Optional[str]:
 # --- web addresses without what follows their "?" -------------------------------------------
 
 # also one without its host, as a request's line and some libraries name it ("/models/a.bin?sig=..."), or one
-# Windows made a path of; not the "\\\\?\\" a long Windows path starts with
+# Windows made a path of; not the "\\?\" a long Windows path starts with
 _QUERY = re.compile(r"([/\\][^\s?]*)\?(?!\\)\S+")
 
 
