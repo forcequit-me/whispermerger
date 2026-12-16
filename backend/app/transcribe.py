@@ -530,12 +530,13 @@ VAD_OPTIONS = {"chunk_size": 30, "vad_onset": 0.500, "vad_offset": 0.363}
 def _print_without_text(*args, **kw) -> None:
     """`print` for whisperx.alignment, which prints the text of a line it can't time ('Failed to align
     segment ("..."): why'): the reason stays, the text goes, so the server's console and
-    backend/tmp/server.log never hold a transcript's words. A console that can't take it (closed) never
+    backend/tmp/server.log never hold a transcript's words. A web address goes without its query. A console that can't take it (closed) never
     fails the run."""
     said = " ".join(map(str, args))
     if said.startswith("Failed to align segment"):
         _, found, why = said.rpartition('"): ')          # the last one: the text may hold it too
         args = ("Failed to align segment" + (f": {why}" if found else ""),)
+    args = [serverlog.without_query(str(a)) for a in args]
     with suppress(OSError, ValueError):
         print(*args, **kw)
 

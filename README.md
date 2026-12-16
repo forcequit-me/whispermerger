@@ -50,9 +50,10 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   individually **or point at a folder** to pull in every audio/video file underneath (subfolders
   included). When files are joined into one transcript, here or on Transcribe & Merge, one with no ticked
   track is left out: none of its audio is read, and its length still counts, so the files after it keep their
-  times. The project's line then says, for example, "1 file left out (no track chosen)", and its file count
-  and audio length don't include it. With no track ticked in any file, the project or run fails and says so;
-  with one transcript per file, only that file fails. **Extraction is prefetched** — the next file's audio is pulled while the GPU transcribes
+  times. Once done, the project's line in Batch says, for example, "1 file left out (no track chosen)", and the
+  length of the recordings under the bar doesn't include it; Transcribe & Merge shows no such note. With no
+  track ticked in any file, the project or run fails and says so. With one transcript per file, a file with no
+  ticked track fails and the others go on. **Extraction is prefetched** — the next file's audio is pulled while the GPU transcribes
   the current one, so the card never idles between files. A per-project card shows live status +
   progress + elapsed; one-transcript-per-file projects expand to **a row per file** with its own
   status, **live track N/M progress** (for multi-track files), per-file elapsed plus a **read-vs-GPU
@@ -620,12 +621,13 @@ A reload opens the tab you were on (only the tab: recordings, transcripts and ru
   The speech engines beside Whisper run in a process of their own: when one crashes, the run fails with
   "the speech engine stopped unexpectedly", and that is in the log. Model downloads have their own process
   too; their messages don't reach the log, except that when a run fails because a download failed, its error
-  has the last line the download wrote.
+  has the reason, often the last line the download wrote.
   What a library prints in the server's process instead of logging, and what native code writes there
   itself, goes only to the server's console, which `backend\tmp\server.log` keeps. That file never gets a transcript's
   words either. When WhisperX can't time a line, its message there has the reason without the line's text.
   A library message or Python warning that could hold transcript text is printed with only who wrote it and
-  where. The other libraries' messages, and errors, are printed without the values they quote, both as in the log.
+  where. The other libraries' messages are printed without the values they quote, and so are errors (one about a
+  file or a connection keeps them), both as in the log.
   Each request has a line with its method, address and status. In `server.log` and in the log, a web address
   stops at its `?`, with "…" for the rest, so neither has what you type in the Log tab's **Search** or the
   access key of a model download. This doesn't cover what a library prints itself: PyTorch can print
@@ -633,7 +635,8 @@ A reload opens the tab you were on (only the tab: recordings, transcripts and ru
   `Startup.bat`, the command line or MCP adds to it, and one that finds it over 10 MB first renames it
   `server.old.log`, replacing the one before. Both files can still hold transcript lines written before
   2026-12-15, and searches and download addresses written before 2026-12-16, when each was fixed; to remove
-  them, delete the two files while the server is stopped.
+  them, delete the two files while the server is stopped. Log files written before 2026-12-16 can also hold
+  download addresses; they go by the 7-day / 50 MB rule.
 
 ## Speech models beside Whisper
 
@@ -990,7 +993,9 @@ except those left out. A joined file is left out when `--tracks` chooses none of
 with a file that has one track): `transcribe` and `run-batch` then list it under `left_out`, and the
 message of the finished job or item ends with, for example, "1 file left out (no track chosen)". Its
 length still counts in the joined timeline. When no track is chosen in any file, the job or project fails
-with "no track is chosen in any of the 3 files" (one file: "no track is chosen in" and its name).
+with "no track is chosen in any of the 3 files" (one file: "no track is chosen in" and its name); all its
+files then count as failed, and there is no `left_out`. With one transcript per file (the default of
+`run-batch`), each file with no chosen track fails with that message.
 `failed` plus `canceled` is what a plain `retry-batch` runs again, and what the app's Retry button
 counts ("Retry 2 files"). A file that is canceled while it is
 being transcribed is not written, whichever track it was on: that track stops at its next stretch of

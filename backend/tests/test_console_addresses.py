@@ -139,3 +139,24 @@ def test_a_failed_download_reaches_the_log_without_its_access_key(tmp_path, monk
     entry, = [json.loads(line) for line in _logs(folder).splitlines()]
     for text in (entry["message"], entry["traceback"], capfd.readouterr().err):
         assert "403 Client Error: Forbidden for url: https://cdn.example/b.bin?" in text and KEY not in text
+
+
+def test_an_address_given_to_a_command_as_a_path_is_logged_without_its_key(tmp_path, monkeypatch):
+    """The command's arguments, and its refusal, where Windows has made a path of the address."""
+    monkeypatch.setattr(serverlog, "_file", None)
+    monkeypatch.setattr(serverlog, "_dir", tmp_path)
+    url = f"https://cdn.example/a.bin?sig={KEY}&e=2"
+    serverlog.log("cli", rf"add_files: refused in 0.10 s: 404: not a file: C:\rec\https:\cdn.example\a.bin?sig={KEY}&e=2", "warning",
+                  details={"action": "add_files", "args": {"paths": [url], "projects": [{"paths": [url]}], "line": 3, "wait": True}})
+    serverlog.log("extract", r"\\?\C:\rec\a.mkv: 2 track(s)")              # a long Windows path is no address
+    asked, path = [json.loads(line) for line in _logs(tmp_path).splitlines()]
+    assert asked["message"].endswith(r"not a file: C:\rec\https:\cdn.example\a.bin?…")
+    cut = "https://cdn.example/a.bin?…"
+    assert asked["details"]["args"] == {"paths": [cut], "projects": [{"paths": [cut]}], "line": 3, "wait": True}
+    assert path["message"] == r"\\?\C:\rec\a.mkv: 2 track(s)"
+
+
+def test_an_address_whisperx_prints_goes_without_its_key(capsys):
+    from app.transcribe import _print_without_text
+    _print_without_text(OSError(f"403 Client Error for url: https://cdn.example/a.bin?sig={KEY}"))
+    assert capsys.readouterr().out == "403 Client Error for url: https://cdn.example/a.bin?…\n"

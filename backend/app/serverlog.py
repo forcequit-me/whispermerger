@@ -88,14 +88,24 @@ def current_run() -> Optional[str]:
 
 # --- web addresses without what follows their "?" -------------------------------------------
 
-# also one without its host, as a request's line and some libraries name it ("/models/a.bin?sig=...")
-_QUERY = re.compile(r"(/[^\s?]*)\?\S+")
+# also one without its host, as a request's line and some libraries name it ("/models/a.bin?sig=..."), or one
+# Windows made a path of; not the "\\\\?\\" a long Windows path starts with
+_QUERY = re.compile(r"([/\\][^\s?]*)\?(?!\\)\S+")
 
 
 def without_query(text: str) -> str:
     """`text` with "…" for what follows the "?" of each web address in it. That part can hold anything a page
     or a download sends (what is searched for, an access key), so all of it goes, whatever its names."""
     return _QUERY.sub(r"\1?…", text)
+
+
+def _details_without_query(value):
+    """without_query for every text in an entry's details (a command's arguments)."""
+    if isinstance(value, dict):
+        return {k: _details_without_query(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_details_without_query(v) for v in value]
+    return without_query(value) if isinstance(value, str) else value
 
 
 # --- error messages without the data they were given --------------------------------------
@@ -182,7 +192,7 @@ def log(source: str, message: str, level: str = "info", *, job: Optional[str] = 
     if tb:
         entry["traceback"] = tb
     if details:
-        entry["details"] = details
+        entry["details"] = _details_without_query(details)
     if console:
         try:
             print(f"[{source}] {message}", file=sys.stderr if console == "err" else sys.stdout, flush=True)

@@ -8660,22 +8660,25 @@ any audio from <file>": the run asked ffmpeg to extract no tracks from it, which
   audio from <file>" before. A ticked file that can't be read still fails with that.
 
 **Search text and download access keys stay out of `backend\tmp\server.log`.** One rule covers the web server's
-request lines, library messages, Python warnings, errors and the message of every log entry: a web address stops
-at its `?`, with "…" after it (`serverlog.without_query`).
+request lines, library messages, Python warnings, errors, and the message and details of every log entry: a web
+address stops at its `?`, with "…" after it (`serverlog.without_query`). It doesn't cover what a library prints itself,
+except WhisperX's word timing, whose `print` is the app's own. PyTorch prints the addresses of the models it downloads,
+which have no key.
 - The request lines keep the method, path and status. The Log tab's Search was the only private text in a request's
   address; transcript text, speaker names and filler words go in the body, which is never printed.
 - Messages of the libraries that never hold transcript words, printed whole before, are now printed without the
   values they quote, as in the log.
-- Two ways a key could get into the log files as well: an address without its host, as urllib3 writes it
-  ("/models/a.bin?..."), and an error that names an address (a failed download in a run, or a command's refusal).
-  The same rule covers both.
-- A model download runs in a process of its own. Its output goes to a temporary file in the working folder, not to
-  the console; the last line becomes the download's error, which the page and the command line show as it is.
+- Three ways a key could get into the log files as well: an address without its host, as urllib3 writes it
+  ("/models/a.bin?..."), an error that names an address (a failed download in a run, or a command's refusal), and
+  an address given to a command as a file path, in its arguments. The same rule covers all three.
+- A model download runs in a process of its own. Its errors go to a temporary file in the working folder and the rest of
+  its output nowhere, so none of it reaches the console. When the download gives up, the last line of that file, if any,
+  is its error, which the page and the command line show as it is.
 - `get-log` and MCP's `get_log` read the log files themselves and are never logged, so their search goes nowhere.
 
 **Checked:** `test_unticked_files.py` (first, middle, last and two of three files unticked, with and without the first pass;
 Batch; the routes the command line and MCP use) and `test_console_addresses.py` (a real server whose console
-goes to a file; library messages; a failed download). Each fault was seen to fail on the old code. In Opera,
+goes to a file; library messages; a failed download; an address given as a path). Each fault was seen to fail on the old code. In Opera,
 headless and muted, port 8812, with a transcription stand-in:
 - Batch with the second of three files unticked: "Done in 2s · 1 file left out (no track chosen)", 18 s of track
   audio, the third file's lines at 8.5 s. With nothing ticked: Failed, with the reason.
