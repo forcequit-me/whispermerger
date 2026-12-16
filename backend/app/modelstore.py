@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Optional
 
-from . import NO_WINDOW
+from . import NO_WINDOW, serverlog
 from .leftovers import working_dir
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
@@ -736,7 +736,7 @@ class DownloadManager:
         try:
             spec, measure, d.total = _plan(e)
         except Exception as exc:
-            d.status, d.error = "error", f"couldn't reach the download server: {exc}"
+            d.status, d.error = "error", serverlog.without_query(f"couldn't reach the download server: {exc}")
             return
         need, free = d.total - measure(), _free_bytes(_target_dir(e))
         if need > free:
@@ -780,7 +780,9 @@ class DownloadManager:
             log.seek(0)
             err = log.read().decode("utf-8", "replace").strip().splitlines()
             reason = err[-1].strip() if err else ""
-            if (reason and any(p in reason for p in _PERMANENT)) or stalls >= MAX_STALLS:
+            permanent = any(p in reason for p in _PERMANENT)
+            reason = serverlog.without_query(reason)     # an address's access key is never shown (before any cut)
+            if permanent or stalls >= MAX_STALLS:
                 d.status = "error"
                 d.error = reason or "the download stopped making progress"
                 return
