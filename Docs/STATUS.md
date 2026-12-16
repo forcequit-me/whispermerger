@@ -8788,6 +8788,8 @@ headless and muted, port 8812, with a transcription stand-in:
 - Text typed in the Log tab's Search: in neither `server.log` nor the log files.
 - `transcribe --wait`, `run-batch --wait` and MCP's `run_batch` with `tracks` 2 named the file they left out.
 
+Full suite: 1124 passed, exit code 0, run on its own.
+
 **Not checked:** a run with a real model, because this work was to stay off the graphics card; a real download from
 Hugging Face that fails with a signed address.
 
