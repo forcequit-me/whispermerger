@@ -131,6 +131,7 @@ def test_the_cli_and_mcp_name_the_file_left_out(api, two_stream_file, one_track_
     p = _ended(actions.get_batch, b["batch_id"])
     assert (p["files"], p["done"], p["items"][0]["status"]) == (1, 1, "done")
     assert p["items"][0]["message"].endswith(" · 1 file left out (no track chosen)")
-    assert "left_out" not in actions.transcribe(paths) and "left_out" not in actions.run_batch(paths, out=str(tmp_path / "out"))
+    assert "left_out" not in actions.transcribe(paths, wait=True)
+    assert "left_out" not in actions.run_batch(paths, out=str(tmp_path / "out"), wait=True)
     assert cli.main(["transcribe", *paths, "--tracks", "9", "--wait"]) == 1
     assert "no track is chosen in any of the 2 files" in capsys.readouterr().err

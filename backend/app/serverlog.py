@@ -20,6 +20,8 @@ server start (source "crash", watch_for_crash). An entry written with `console` 
 message still reaches the console its own way; ensure_server keeps the console in backend/tmp/server.log.
 The console never gets transcript text either: there too a message or error that could hold it goes
 without it (_watch_libraries), and WhisperX's own prints are handled in transcribe._print_without_text.
+NEVER, in the files or on the console, what follows the "?" of a web address: a request's holds what is
+typed in the Log view's Search, a download's its access key (without_query).
 Files are only written once start() has run (the server does that), so a script that imports the app's
 modules only prints.
 """
@@ -84,6 +86,18 @@ def current_run() -> Optional[str]:
     return _run.get()
 
 
+# --- web addresses without what follows their "?" -------------------------------------------
+
+# also one without its host, as a request's line and some libraries name it ("/models/a.bin?sig=...")
+_QUERY = re.compile(r"(/[^\s?]*)\?\S+")
+
+
+def without_query(text: str) -> str:
+    """`text` with "…" for what follows the "?" of each web address in it. That part can hold anything a page
+    or a download sends (what is searched for, an access key), so all of it goes, whatever its names."""
+    return _QUERY.sub(r"\1?…", text)
+
+
 # --- error messages without the data they were given --------------------------------------
 
 # a quoted value: its quote not part of a word (the "'" in "couldn't" opens none)
@@ -109,7 +123,7 @@ def error_text(exc: BaseException) -> str:
     validation error keeps where each problem is and what it is (without_input); an OSError keeps
     its own message (a file path is fine); any other message has its quoted values replaced by '…',
     file paths and operators such as '<' excepted (a message such as "could not convert string to
-    float: '...'" quotes what it was given)."""
+    float: '...'" quotes what it was given). Web addresses go without their query (without_query)."""
     errors = getattr(exc, "errors", None)
     if callable(errors) and type(exc).__name__ in ("ValidationError", "RequestValidationError"):
         try:
@@ -117,12 +131,17 @@ def error_text(exc: BaseException) -> str:
         except Exception:
             pass
     if isinstance(exc, OSError):
-        return str(exc)
-    return _without_quoted(str(exc))
+        return without_query(str(exc))
+    return _without_data(str(exc))
 
 
 def _without_quoted(text: str) -> str:
     return _QUOTED.sub(lambda m: m[0] if _PATH.match(m[0]) or not re.search(r"\w", m[0]) else "'…'", text)
+
+
+def _without_data(text: str) -> str:
+    """`text` without the values it quotes and the query of each web address."""
+    return without_query(_without_quoted(text))
 
 
 def _traceback(exc: BaseException, say: Callable[[BaseException], str] = error_text) -> str:
@@ -156,6 +175,7 @@ def log(source: str, message: str, level: str = "info", *, job: Optional[str] = 
     traceback on stderr. `trace`: a traceback that is text already, in place of `exc`."""
     if exc is True:
         exc = sys.exc_info()[1]
+    message = without_query(message)
     tb = _traceback(exc) if isinstance(exc, BaseException) else trace
     entry = {"time": datetime.now().astimezone().isoformat(timespec="milliseconds"), "level": level,
              "source": source, "job": job or _run.get(), "message": message}
@@ -263,14 +283,14 @@ def _library_place(path: str, line: int) -> tuple[str, bool]:
 
 def _from_library(path: str, line: int, what: str, text: Callable[[], str], level: str, exc=None) -> None:
     """Add a library's message, written at `path`:`line`. `what`: who and what kind. `text` gives the message;
-    it goes in, without the values it quotes and what follows the "?" of a web address (a download's access
-    key), for a library of _NO_WORDS only."""
+    it goes in, without the values it quotes and what follows the "?" of a web address (_without_data), for a
+    library of _NO_WORDS only."""
     n = _library_seen[path, line] = _library_seen.get((path, line), 0) + 1
     if n > LIBRARY_REPEATS and str(n).strip("0") != "1":
         return
     place, no_words = _library_place(path, line)
     if no_words:
-        said = re.sub(r"(https?://[^\s?]+)\?\S+", r"\1?…", _without_quoted(text().strip()))
+        said = _without_data(text().strip())
         said = f"{said[:LIBRARY_CHARS]}…" if len(said) > LIBRARY_CHARS else said
         trace = _traceback(exc) if exc else None
     else:
@@ -282,9 +302,10 @@ def _from_library(path: str, line: int, what: str, text: Callable[[], str], leve
 
 def _watch_libraries() -> None:
     """Take every warning or error a library gives to Python's logging, and every Python warning shown.
-    Both still go to the console: there one of a library that isn't in _NO_WORDS is without its text, and
-    an error uvicorn reports is without the values its message quotes, both as in the log. The records are taken where they are made, not by a handler on the
-    root logger: that one misses the libraries that keep their messages to themselves (transformers, lightning),
+    Both still go to the console, with the same left out there as in the log: one of a library that isn't in
+    _NO_WORDS has no text, any other none of the values it quotes or of a web address's query, and neither have
+    uvicorn's errors. uvicorn's line for each request has the address without its query. The records are
+    taken where they are made, not by a handler on the root logger: that one misses the libraries that keep their messages to themselves (transformers, lightning),
     and its being there would stop Python printing the others."""
     make, show = logging.getLogRecordFactory(), warnings.showwarning
 
@@ -292,27 +313,32 @@ def _watch_libraries() -> None:
         record = make(*a, **k)
         exc = record.exc_info[1] if record.exc_info else None
         if record.name.split(".")[0] == "uvicorn":    # the log has it from _Handler
+            if isinstance(record.args, tuple):        # a request's line: the address is one of these
+                record.args = tuple(without_query(a) if isinstance(a, str) else a for a in record.args)
             if exc:
                 with contextlib.suppress(Exception):
                     record.exc_text = _traceback(exc)     # what a console handler prints for exc_info
-        elif record.levelno >= logging.WARNING:
+            return record
+        left_out = False
+        if record.levelno >= logging.WARNING:
             with contextlib.suppress(Exception):      # never why the library's own call fails
                 _from_library(record.pathname, record.lineno, record.name, record.getMessage,
                               "warning" if record.levelno < logging.ERROR else "error", exc)
-            with contextlib.suppress(Exception):
-                place, no_words = _library_place(record.pathname, record.lineno)
-                if not no_words:
-                    record.msg, record.args = f"{record.name} ({place}): {_LEFT_OUT}", ()
-                    if exc:
-                        record.exc_text = _traceback(exc, lambda e: _LEFT_OUT)
+            place, no_words = _library_place(record.pathname, record.lineno)
+            left_out = not no_words
+        with contextlib.suppress(Exception):
+            said = f"{record.name} ({place}): {_LEFT_OUT}" if left_out else _without_data(record.getMessage())
+            if said != record.getMessage():
+                record.msg, record.args = said, ()
+            if exc:
+                record.exc_text = _traceback(exc, lambda e: _LEFT_OUT) if left_out else _traceback(exc)
         return record
 
     def shown(message, category, filename, lineno, file=None, line=None):
         with contextlib.suppress(Exception):
             # info: nearly all are about old or coming versions, each time the server starts
             _from_library(filename, lineno, f"Python warning {category.__name__}", lambda: str(message), "info")
-        if not _library_place(filename, lineno)[1]:
-            message = _LEFT_OUT
+        message = _without_data(str(message)) if _library_place(filename, lineno)[1] else _LEFT_OUT
         show(message, category, filename, lineno, file, line)
     logging.setLogRecordFactory(made)
     warnings.showwarning = shown
