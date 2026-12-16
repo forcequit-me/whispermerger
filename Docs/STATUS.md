@@ -9091,21 +9091,22 @@ under the **Working folder** box, and `list-models` and MCP's `list_models` give
   them".
 
 Nothing is made anywhere else. A run or a download that needs the folder still fails with Windows' reason. The other
-read-only answers never used the working folder (tried: `status`, the cache figures, the filler words, the Benchmark's
-history and recording, the log).
+read-only answers tried don't use the working folder: `status`, the cache figures, the filler words, the Benchmark's
+history and recording, the log. The page's previews and waveforms write files there, so they still fail.
 
 **Phonon without enough disk space fails at once, with the figures.** Its package (fermion-research 0.2.15) checks the
 disk before it fetches the model: it wants room for the whole download (156 MB), the unpacked model (178 MB) and 64 MiB
 to spare. If there is less, it prints the figures over several lines and ends the process without an error that names
 the disk.
 - The app's own check, before a download starts, counted only what was left to download. For Phonon it now counts what
-  the package asks for, 401 MB (`unpack_bytes` in `ENGINE_MODELS`; a test compares it with the package). The download
+  the package asks for, 401 MB (`unpack_bytes` in `ENGINE_MODELS`; a test compares it with the package; where the package's `.fsq` decoder doesn't load, it
+  fetches a 163 MB archive instead and asks for 408 MB, which only its own check covers). The download
   isn't started, and the message is "not enough disk space: needs 401 MB (the download, the unpacked model and some to
   spare), … free". The package asks for the whole download even when part of it is already there, so the app does too.
 - If the disk fills after that check, `fetch_phonon` reads the figures from the package's message: "not enough disk space:
   needs ~0.33 GB (0.16 GB download + 0.18 GB unpacked model) and some to spare, … free". It isn't retried.
 - A disk that fills during the download or the unpacking already ended the download at once. Its reason, for every
-  model, now reads "not enough disk space: No space left on device" in place of "OSError: [Errno 28] No space left on
+  model, now usually reads "not enough disk space: No space left on device" in place of "OSError: [Errno 28] No space left on
   device".
 
 **Checked:** new tests in `test_working_folder.py` and `test_download_faults.py`, which failed on the old code. One runs
@@ -9120,8 +9121,8 @@ Full suite: TESTCOUNT passed, exit code 0, run on its own.
 - The server doesn't start while the default working folder is needed and can't be made: it makes its folder for the
   page's files as it starts.
 - **Back to the default** saves the setting and then answers with an error 500 when the default folder can't be made.
-- A default folder that is there but that the app can't write in isn't reported in the list; only a run or a download
-  fails.
+- A default folder that is there but that the app can't write in isn't reported in the list; only a run, a download or
+  a preview fails.
 
 ## Not started / deferred
 

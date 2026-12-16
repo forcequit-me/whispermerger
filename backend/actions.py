@@ -1357,7 +1357,7 @@ def list_models(kind: str = "speech", installed_only: bool = False) -> dict:
     "auto_portuguese" (see set_auto_portuguese), "pt_model" (see set_pt_model), "pt_punctuation" (see set_pt_punctuation) and
     "working_folder" (see set_working_folder) and "working_folder_problem": null, or why the saved
     working folder can't be used (a drive that isn't there now) and that the default is in use until it can,
-    or why the default can't be used either: runs and model downloads then fail.
+    or why the default, when it is needed, can't be made: runs and model downloads then fail.
     "disk_free_mb" is the free space on the drive models download to. A model with "partial" has
     a stopped download on disk: download_model resumes it, remove_model deletes it.
     A model's "download" is the progress of a download queued or running, else null. "download_error" is
