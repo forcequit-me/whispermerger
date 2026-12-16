@@ -1413,7 +1413,7 @@ def _speech_fields(m: dict) -> dict:
 def download_model(model_id: str) -> dict:
     """Start downloading a model by id (from list_models, e.g. "whisper:medium", "speech:canary-1b-v2"
     or "align:nl"). Several queue up. This answers at once: list_models shows the progress ("download"),
-    and why it failed if it did ("download_error")."""
+    and why it failed if it did ("download_error"); for an align: model, with kind "word-timing" or "all"."""
     return _api("POST", f"/api/models/{urllib.parse.quote(model_id, safe='')}/download")
 
 

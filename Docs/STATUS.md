@@ -8953,7 +8953,8 @@ line of that process's errors into the download's error and retrying text as it 
   rest, by the server log's rule (`serverlog.without_query`). A run or command that fails because of the download
   repeats the download's error, so it has the cut address too.
 - The address is cut before the retrying text shortens the reason to 120 characters.
-- Whether an error is one no retry can fix is still decided from the whole line.
+- Whether an error is one no retry can fix is still decided from the whole line (since the next entry, without its
+  web addresses).
 - Every model download goes through this code: Whisper, the models beside Whisper (Phonon included) and word timing.
 
 The entry on files with no ticked track and `server.log` says the page and the command line show a download's last
@@ -8964,6 +8965,44 @@ download's status and retrying text, the progress line and error of a run that n
 the download server". Both failed on the old code. Full suite: 1126 passed, exit code 0.
 
 **Not checked:** a real download from Hugging Face or PyTorch that fails with a signed address; the page in a browser.
+
+## Model downloads: retries, and the reason of a failed one (2026-12-16)
+
+**A download no longer gives up because of digits in an address.** `DownloadManager._run` (`backend\app\modelstore.py`)
+took an error as one no retry can fix when its last line had "401", "403" or "404" anywhere, so a key, port, size or
+file name with those digits ended the download at once.
+- The codes now count only as an answer: "HTTP Error 404" (urllib), "404 Client Error" (requests, huggingface_hub)
+  and "Tunnel connection failed: 403" (a proxy's answer). The other texts of `_PERMANENT` ("Not Found",
+  "No space left" and so on) are as before.
+- Web addresses are taken out of the line before either is looked for, also an address without its host after "url: ".
+
+**The command line and MCP say why a download failed.** `list-models` and `list_models` have a new field for each
+model, `download_error`: the reason its last download failed, on one line, else null. It shows as long as the Models
+page shows the reason: until a new download of the model starts, the model is installed or removed, or the server
+restarts. `download` is still only the progress of a download queued or running. `download_model` answers as before,
+with the new download's state and an empty `error`. `status` lists only downloads queued or running, as before.
+
+**"error" never shows without its reason.** The status was set before the reason, so a run, the page or a command that
+read the download in between got "error" with no reason. The reason is now set first, in all three places.
+"retrying" had the same fault, and its reason was also emptied just before the status went back to "downloading".
+That reason is now set first and no longer emptied.
+Each download starts with an empty error, so a new one never shows the old reason.
+
+**Checked:** new tests in `test_modelstore.py` and `test_status_downloads.py`, those for the three faults seen to fail on the
+old code. The test of errors no retry can fix passes on both: it guards against the new rule missing one. Most of the
+error texts are made by the installed requests and huggingface_hub and by Python itself. The tests of the third fault
+look at the download after every single write to it, so they don't depend on timing. On a real server, port 8814, with the download server's address set to a closed
+port: `list-models` gave the reason, as text and with `--json`.
+
+**Not checked:** a download from Hugging Face or PyTorch that really fails.
+
+**Found, not changed:**
+- A lost connection, a 403, a 429 or a server error while a file is looked up on Hugging Face ends the download at
+  once. huggingface_hub then raises `LocalEntryNotFoundError`, and that name contains "EntryNotFound".
+- The first request of a download, for the model's size and file list, is never retried: any failure of it ends the
+  download with "couldn't reach the download server: …".
+- Only the last line of an error is looked at, and huggingface_hub often writes the code in an earlier one. So a gated
+  model whose file is refused, and a 403 on the file request itself, are retried until the download gives up.
 
 ## Not started / deferred
 
