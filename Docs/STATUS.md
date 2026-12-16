@@ -9160,7 +9160,8 @@ bring 1 MB in 90 s, about 12 KB/s.
 
 **A lost connection says so in words first:** "lost the connection to the download server: …", then the library's own
 text, in the retrying text (which keeps the first 120 characters of the reason) and in the final reason. It was only the
-library's text. Time-outs and proxy, address lookup and certificate errors begin with the same words.
+library's text. Time-outs and proxy, address lookup and certificate errors begin with the same words (certificate errors: changed
+the same day, next section).
 
 **Checked, the working folder:** new tests in `test_working_folder.py`, which failed on the old code; the unwritable folders are real ones, with a
 Windows rule that denies new files, new folders or both. On a real server, port 8821, in Opera, with a file where the default
@@ -9204,10 +9205,74 @@ Full suite: 1198 passed, exit code 0, run on its own.
 **Found, not changed:**
 - A download that fails leaves nothing in the server log, except when the app itself had the error. Its reason is on the Models page and in
   `list-models` until a new download of the model starts, the model is installed or removed, or the server restarts.
+  (Fixed the same day: next section.)
 - The speed and the time left come from the last second alone. On a line of a few MB/s or less they jump, and
   disappear in a second that brought no full block.
 - The table of an earlier Benchmark stays under a new one while it runs, with no word that it is the earlier one's. From the
-  code, it also stays under "Canceled" when the new one had timed nothing.
+  code, it also stays under "Canceled" when the new one had timed nothing. (Fixed the same day: next section.)
+
+## Subtitles in time order, the old Benchmark table, failed downloads in the log, and three rare faults (2026-12-16)
+
+**SRT subtitles were in the order of their lines, not of their own times.** A long line splits into several subtitles,
+and all of them were written before another speaker's that started in between: A 153.7, A 162.5, B 155.9. `to_srt` now
+puts every subtitle of the file in the order of its start time as written (after safe cut times, padding and minimum
+duration), and numbers them in that order: A 153.7, B 155.9, A 162.5. TXT, CSV and JSON still write line after line.
+- With a name on every subtitle (the default), no subtitle's start, end or words change, only the order. Subtitles that overlap in time still do.
+- Equal starts, in milliseconds as written: the line that comes first in the file's order of lines goes first. The
+  subtitles of one line keep their order, also where its word times run backwards. A line with no timing stays right
+  after the last subtitle of the line before it.
+- *Name only on speaker change* compares with the subtitle before it in the file, so a speaker who goes on after an
+  interruption is named again.
+- That name takes room in *Chars/line*, which can change how the line splits, so when its subtitles start, so who is
+  named. The rule (`srt_subtitles` in `export.py`): lines are split without a name first. When a name doesn't fit on a
+  line's first subtitle, the line is split again with room for it there, as before. When it doesn't fit on a later one,
+  the line is split exactly as with a name on every subtitle, though only those after another speaker show it. This
+  repeats until every name fits; a line never loses its room again, so it ends. 6,000 generated lines of three speakers
+  talking over one another took 4 to 6 rounds, 1 s at most.
+- Every way to an SRT uses `to_srt`, so all give the same file.
+- The Export pop-up's preview cut the SRT sample by writing the file from its first lines only, which works only while a
+  line's subtitles stand together. It now takes the finished file's subtitles from the first to the last of its
+  six lines, with any subtitle of another line between them (`srt_excerpt`).
+
+**Starting a Benchmark clears the table on the page**, with its notes, also one opened from the History. It goes once the
+server has started the new run; when the start is refused or the server doesn't answer, it stays. The earlier runs stay
+in the History, and one can be opened there while a run is going. It then says "Run of …" above it, until the new run's
+table takes its place.
+
+**A model download that fails is in the server log:** one entry of level error, source `download`, with the model's id and
+the reason the Models page shows. An error of the app's own still has its one entry, with the traceback. A canceled
+download has none. A cancel that arrived as the last attempt failed used to end as a failure, and now ends as canceled.
+
+**The three rare faults were all real** and are fixed:
+- *A run could hang on a saved working folder that stopped taking new files within 30 s of its check.* Runs, Label
+  Track, the Benchmark and downloads made their folders and the download's log with Python's `tempfile`, which on
+  Windows tries a refusal again about two billion times. `leftovers.new_dir` and `new_file` try once, and nothing in the
+  working folder uses `tempfile` any more. The run fails at once: "can't make a new folder in … (Access is denied); runs and model
+  downloads need it". The next one checks the folder again, so it uses the default folder.
+- *A server's certificate that can't be checked* was called a lost connection and retried. The download now ends at once
+  with "the download server's certificate couldn't be checked: …", then the library's text, also at the first request.
+  Other connection faults are as they were.
+- *A `wm_uploads` that is there but takes no new files or folders* answered 500. Play, waveforms and Label Track now
+  answer 503 with "can't write in … (Access is denied); the page's previews and Label Track need it".
+
+**Checked:** new tests for each, which failed on the old code, among them generated files of three speakers talking over one
+another, with seven sets of export settings, where no start is earlier than the one before. The folders that refuse files are real ones, with
+a Windows rule; the certificate is one nobody vouches for, on a local server. On a real server, port 8822, in Opera:
+- The Export pop-up's preview of a line with an interruption, with the name on every subtitle and only on a change.
+- The Benchmark, with a stand-in for the timing: a second run started under a table, canceled with nothing timed, a
+  refused start, a run started under a table from the History, one opened there during a run, and a reload during a run.
+- A download from the server with the bad certificate: the reason on the Models page, in `list-models`, on the Log tab and in `get-log`, there also
+  after a restart.
+
+**Not checked:** a Benchmark on the graphics card (nothing in its timing changed, only how its folder is made and deleted); a
+download from a real server with a bad certificate.
+
+Full suite: 1295 passed, exit code 0, run on its own.
+
+**Found, not changed:**
+- huggingface_hub itself looks a file up five times, waiting longer each time, before it reports a bad certificate. The app's
+  first request doesn't go through that, so a download ends at once there; a certificate that goes bad between that request and
+  the files takes the library up to about half a minute more.
 
 ## Not started / deferred
 
