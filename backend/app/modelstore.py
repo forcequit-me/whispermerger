@@ -747,7 +747,7 @@ class DownloadManager:
             d.status = "canceled"
             return
         d.error = serverlog.without_query(reason)
-        serverlog.log("download", f"{e.id} failed: {d.error}", "error", console="err")
+        serverlog.log("download", f"{e.id} failed: {d.error}", "error")
         d.status = "error"
 
     def _wait_to_retry(self, d: Download, why: str, attempt: int) -> bool:

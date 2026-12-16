@@ -119,7 +119,8 @@ serverlog.log("cli", f"download_model: refused in 1.00 s: 502: {{url}}", "warnin
 
 
 def test_a_failed_download_reaches_the_log_without_its_access_key(tmp_path, monkeypatch, capfd):
-    """A download runs in a process of its own; its last line becomes the download's error, and so the run's."""
+    """A download runs in a process of its own; its last line becomes the download's error, and so the run's:
+    one entry each."""
     folder = tmp_path / "logs"
     monkeypatch.setattr(serverlog, "_file", None)
     monkeypatch.setattr(serverlog, "_dir", folder)
@@ -136,8 +137,9 @@ def test_a_failed_download_reaches_the_log_without_its_access_key(tmp_path, monk
     console = capfd.readouterr()
     assert console.out == console.err == ""            # nothing of its own on the server's console
     serverlog.log("run", f"it failed: {serverlog.error_text(failed.value)}", "error", exc=failed.value, console="err")
-    entry, = [json.loads(line) for line in _logs(folder).splitlines()]
-    for text in (entry["message"], entry["traceback"], capfd.readouterr().err):
+    download, entry = [json.loads(line) for line in _logs(folder).splitlines()]
+    assert download["message"].startswith("whisper:tiny failed: ") and entry["message"].startswith("it failed: ")
+    for text in (download["message"], entry["message"], entry["traceback"], capfd.readouterr().err):
         assert "403 Client Error: Forbidden for url: https://cdn.example/b.bin?" in text and KEY not in text
 
 
