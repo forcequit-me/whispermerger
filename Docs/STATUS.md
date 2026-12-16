@@ -8648,10 +8648,11 @@ timed were produced with stand-in models. A Benchmark canceled in the browser.
 A timed measurement only; no code changed. It covers two cases the speed entry of 2026-12-09 left open:
 batch 4 and 1, and a long recording with word timing on. Only Cohere Transcribe is clearly slower with the
 switch (`GGML_VK_DISABLE_COOPMAT2=1`, the worker's default): 6% on a 40-minute track with word timing, and
-13% on 9 minutes at batch 1. At batch 4 its job time is the same within the spread. For the other four
-models every job difference is inside the spread between runs. Added up over the models, the jobs take 1%
-longer with the switch on the long track, the same at batch 4, and 3% longer at batch 1. Word timing takes
-the same time either way. The default can stay.
+13% on 9 minutes at batch 1 (two runs of each kind). At batch 4 its job is 2% slower, inside the spread
+between runs. For the other four models every job difference is inside the spread. Added up over the models,
+the jobs take 1% longer with the switch on the long track (three models), the same at batch 4 (five), and 3%
+longer at batch 1 (five), nearly all of it Cohere Transcribe. Word timing takes the same time either way.
+The default can stay.
 
 **How it was measured.** The method is the one of 12-09: a separate checkout of `main` (7cd5872) with its
 own server, port, settings file, cache, working folder and temp folder, Hugging Face offline, and the same
@@ -8670,12 +8671,14 @@ CLI's `transcribe --wait`. The card was in use for 24.5 minutes.
 - **Order:** switch, on, on, switch, with the cache emptied and the GPU released before each run. Each
   model had one 30-second warm-up that isn't counted, and its file was read into Windows' file cache
   first.
-- **Background load:** the PC was not fully quiet. Before the first run the card held 956 to 960 MiB at 0%
-  use, and the processor was at 4 to 19%. During the runs other programs used 1 to 30% of the processor
+- **Background load:** the PC was not fully quiet. Before the first run the card held 956 to 990 MiB at 0
+  to 3% use, and the processor was at 1 to 19%. During the runs other programs used 1 to 30% of the processor
   (the average of each run; the middle run had 9%), with one peak of 78%. Most of it came from processes whose
   time Windows doesn't show to other programs.
 - **Repeats:** that load had fallen unevenly on some runs, so six groups were run again whole, in the
   opposite order (on, switch, switch, on). They have four runs of each kind below, and no run was left out.
+  Cohere Transcribe at batch 4 was uneven too, but wasn't run again: other programs used 8 and 14% of the
+  processor in its "on" runs and under 2% in its "switch" runs, so its row may show too small a cost.
 - "Job", "Calls", "Per call" (the median full call after the first) and the percentages are as on 12-09:
   plus is slower with the switch. "Spread" is the slowest minus the fastest job of each kind. "(inside)"
   means the two kinds overlap, so the difference isn't shown to be real. With two runs of each kind, not
@@ -8695,18 +8698,18 @@ Batch 4 and 1, word timing off:
 |---|---|---|---|---|---|---|---|---|---|---|
 | 4 | Parakeet Ultra | 4.7, 4.6, 5.3, 5.3 | 5.0, 6.2, 5.0, 4.7 | -5% (inside) | 0.8 / 1.5 | 2.58, 2.42, 3.04, 2.98 | 2.77, 3.54, 2.92, 2.50 | -6% (inside) | 0.43 / 0.46 | 1,222 / 1,277 |
 | 4 | Canary 1B v2 | 5.9, 6.0, 6.0, 6.4 | 6.4, 6.3, 6.1, 6.3 | -3% (inside) | 0.4 / 0.3 | 3.52, 3.56, 3.54, 3.68 | 3.66, 3.60, 3.58, 3.72 | -2% (inside) | 0.60 / 0.58 | 2,004 / 6,432 |
-| 4 | Qwen3-ASR 0.6B | 6.5, 6.6, 6.2, 6.0 | 6.1, 6.0, 6.3, 6.2 | +3% (inside) | 0.6 / 0.3 | 3.96, 4.08, 3.84, 3.83 | 3.75, 3.76, 3.84, 3.78 | +4% (inside) | 0.59 / 0.57 | 2,097 / 3,124 |
+| 4 | Qwen3-ASR 0.6B | 6.5, 6.6, 6.2, 6.0 | 6.1, 6.1, 6.3, 6.2 | +3% (inside) | 0.6 / 0.3 | 3.96, 4.08, 3.84, 3.83 | 3.75, 3.76, 3.84, 3.78 | +4% (inside) | 0.59 / 0.57 | 2,097 / 3,124 |
 | 4 | Cohere Transcribe | 8.0, 7.9 | 7.7, 7.9 | +2% (inside) | 0.1 / 0.2 | 4.63, 4.61 | 4.38, 4.28 | +7% | 0.72 / 0.67 | 3,023 / 4,538 |
 | 4 | Voxtral Mini 3B | 14.1, 14.4 | 14.5, 14.0 | 0% (inside) | 0.3 / 0.5 | 8.70, 8.88 | 9.07, 8.90 | -2% | 1.36 / 1.41 | 6,091 / 6,460 |
 | 1 | Parakeet Ultra | 5.2, 5.2, 6.1, 6.0 | 5.4, 6.1, 5.3, 5.3 | +3% (inside) | 0.9 / 0.8 | 3.12, 3.06, 3.90, 3.55 | 3.27, 3.76, 3.17, 3.14 | +2% (inside) | 0.14 / 0.13 | 1,044 / 4,837 |
 | 1 | Canary 1B v2 | 8.4, 8.5 | 8.4, 7.9 | +3% (inside) | 0.2 / 0.5 | 5.93, 6.13 | 5.74, 5.52 | +7% | 0.23 / 0.23 | 1,874 / 5,109 |
 | 1 | Qwen3-ASR 0.6B | 9.7, 9.5 | 9.8, 9.6 | -1% (inside) | 0.2 / 0.1 | 7.26, 7.28 | 7.52, 7.14 | -1% (inside) | 0.29 / 0.29 | 1,519 / 2,815 |
-| 1 | Cohere Transcribe | 11.3, 10.5 | 9.3, 9.9 | +13% | 0.7 / 0.6 | 7.45, 7.18 | 6.03, 6.18 | +20% | 0.28 / 0.25 | 2,914 / 4,407 |
+| 1 | Cohere Transcribe | 11.3, 10.5 | 9.3, 9.9 | +13% | 0.7 / 0.5 | 7.45, 7.18 | 6.03, 6.18 | +20% | 0.28 / 0.25 | 2,914 / 4,407 |
 | 1 | Voxtral Mini 3B | 22.7, 22.5 | 22.8, 22.7 | -1% (inside) | 0.2 / 0.1 | 17.20, 17.42 | 17.30, 17.37 | 0% (inside) | 0.74 / 0.74 | 5,539 / 5,683 |
 
 **What it means.**
 - **Cohere Transcribe** is the one model whose calls are slower with the switch in every case: 24% on the
-  long track, 7% at batch 4 and 20% at batch 1 (19% at batch 8 on 12-09). On the long track that is 2.3 s of a
+  long track, 7% at batch 4 and 20% at batch 1 (19% at batch 8 on 12-09). On the long track that is 2.1 s of a
   41 s job. Word timing takes 24 s of that job and doesn't change, which is why the job's difference is
   smaller than the 13% of 12-09.
 - **Canary 1B v2** had calls 6% slower with the switch on the long track and 7% slower at batch 1, but 2%
@@ -8718,23 +8721,24 @@ Batch 4 and 1, word timing off:
   with the 78% processor peak.
 - **Word timing** took 23.8 to 25.5 s of the long track's jobs, 60 to 72% of each job on average, loading
   its model included. The two kinds are within 0.4 s of each other for every model.
-- **As the run goes on** there is no common drift. With the switch, Cohere Transcribe's first four calls were
+- **As the run goes on** there is no common drift (these figures compare the median run of each kind). With the switch, Cohere Transcribe's first four calls were
   29% slower and its last five 14%. At batch 1 it was the other way round: 11% for the first 12 calls, 28% for the
   other 13. Canary 1B v2 went from 2% faster to 14% slower on the long track, and from equal to 14% slower at
   batch 1.
-- Part of that comes from slow stretches that only the switch's runs had, at the same calls each time. For
-  Cohere Transcribe these were calls 3 and 4 of the long track (1.27 to 1.97 s against 1.00 to 1.08 s) and calls 12
-  to 18 at batch 1. The cause isn't known.
+- For Cohere Transcribe, part of that comes from slow stretches that only the switch's runs had, at the same
+  calls each time: calls 3 and 4 of the long track (1.27 to 1.97 s against 1.00 to 1.08 s) and calls 13 to 18 at
+  batch 1 (call 12 too in one run). The cause isn't known.
 - **The memory step** came with the feature on at call 2 (three runs) or 6 (one run) for Cohere Transcribe,
-  at call 3 for Canary 1B v2, and at call 8 in one of Parakeet Ultra's four long runs. It didn't change the
-  speed of the calls: Cohere Transcribe's calls 3 to 5 took the same time in the run that hadn't stepped yet
-  as in those that had. No run spilled (at most 118 MiB of shared memory).
+  at call 3 for Canary 1B v2, and at call 8 in one of Parakeet Ultra's four long runs. For Cohere
+  Transcribe it didn't change the speed of the calls: calls 3 to 5 took the same time in the run that hadn't
+  stepped yet as in those that had. For the other two the runs can't show it. No run spilled (at most 118 MiB of shared memory).
 - **Memory:** the switch's worker peaked lower in every case, by 55 MiB to 4.4 GB. The largest gap was Canary
   1B v2 at batch 4 (2,004 against 6,432 MiB). Parakeet Ultra at batch 1 reached 4,837 MiB with the feature on,
   against 1,044.
 
 **Still not checked:**
-- The other six card models at batch 4 and 1, and on a long recording.
+- The other six card models at batch 4 and 1, and the other eight (Qwen3-ASR 0.6B and Voxtral Mini 3B among
+  them) on a long recording.
 - Batch 4 and 1 on a card that other programs fill, which is when the app picks them. Here the
   rest of the card was free.
 - A long recording at batch 4 or 1, and one with several tracks.
