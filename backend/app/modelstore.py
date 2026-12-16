@@ -759,7 +759,7 @@ class DownloadManager:
                 break
             except Exception as exc:
                 reason = serverlog.without_query(f"couldn't reach the download server: {exc}")
-                if fetch.why(exc)[0] != fetch.RETRY or attempt >= MAX_STALLS:
+                if not d._cancel.is_set() and (fetch.why(exc)[0] != fetch.RETRY or attempt >= MAX_STALLS):
                     d.error = reason
                     d.status = "error"
                     return
@@ -792,7 +792,11 @@ class DownloadManager:
                     proc.wait()
                     d.status = "canceled"
                     return
-                now_b, now_t = measure(), time.time()
+                try:
+                    now_b = measure()
+                except OSError:          # a file was renamed or deleted between two steps of it: the next look has it
+                    now_b = last_bytes
+                now_t = time.time()
                 d.done = now_b
                 d.speed = max(0.0, (now_b - prev[0]) / max(now_t - prev[1], 1e-6))
                 prev = (now_b, now_t)

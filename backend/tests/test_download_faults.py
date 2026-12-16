@@ -234,6 +234,21 @@ def test_a_run_shows_why_the_first_request_is_retried_and_cancel_ends_the_wait(m
     assert d.status == "canceled" and time.time() - start < 2           # the wait alone is 2 s
 
 
+def test_a_cancel_during_the_first_request_isnt_shown_as_its_failure(monkeypatch):
+    def refused(e):
+        mgr.cancel(TINY.id)
+        raise urllib.error.HTTPError("https://cdn.example/m.pt", 404, "Not Found", {}, None)
+
+    monkeypatch.setattr(ms, "is_installed", lambda e: False)
+    monkeypatch.setattr(ms, "_plan", refused)
+    mgr = ms.DownloadManager()
+    d = mgr.start(TINY)
+    end = time.time() + 5
+    while d.active and time.time() < end:
+        time.sleep(0.02)
+    assert (d.status, d.error) == ("canceled", "")
+
+
 # --- refusals ------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("request_, status", [("look", 401), ("look", 403), ("file", 403)])
@@ -385,15 +400,29 @@ def test_a_helper_that_dies_without_a_word_is_retried(monkeypatch):
     assert notes == ["no data for 90 s, retrying (attempt 2)"]
 
 
+def test_a_file_renamed_while_its_size_is_looked_at_doesnt_end_the_download(monkeypatch):
+    """The helper renames the finished file (or deletes Phonon's archive) while the app measures once a second."""
+    def measure(calls=[]):
+        calls.append(1)
+        if len(calls) == 3:
+            raise FileNotFoundError(2, "gone")
+        return 0
+
+    _helper(monkeypatch, "import time; time.sleep(2.5)", measure)
+    monkeypatch.setattr(ms, "is_installed", lambda e, calls=[]: bool(calls) or calls.append(1))   # not at first
+    d, _ = _run(timeout=15)
+    assert (d.status, d.error) == ("done", "")
+
+
 def test_an_error_while_the_helper_runs_ends_both(monkeypatch):
     """Left running, it would write the same file as the next download."""
     def measure(calls=[]):
         calls.append(1)
         if len(calls) > 2:
-            raise FileNotFoundError(2, "gone")
+            raise RuntimeError("gone")
         return 0
 
     _helper(monkeypatch, "import time; time.sleep(60)", measure)
     d, _ = _run(timeout=15)
-    assert (d.status, d.error) == ("error", "the download stopped on an error: FileNotFoundError: [Errno 2] gone")
+    assert (d.status, d.error) == ("error", "the download stopped on an error: RuntimeError: gone")
     assert d._proc.poll() is not None
