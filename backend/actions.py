@@ -1359,6 +1359,9 @@ def list_models(kind: str = "speech", installed_only: bool = False) -> dict:
     working folder can't be used (a drive that isn't there now) and that the default is in use until it can.
     "disk_free_mb" is the free space on the drive models download to. A model with "partial" has
     a stopped download on disk: download_model resumes it, remove_model deletes it.
+    A model's "download" is the progress of a download queued or running, else null. "download_error" is
+    why its last download failed, else null; it goes when a new download of the model starts or the
+    model is installed or removed, and when the server restarts.
     Speech models are the Whisper models ("whisper:large-v3") and the models beside Whisper, run
     by another engine ("speech:parakeet-ultra"). Each speech model also has "engine"
     ("faster-whisper", "transcribe.cpp" or "phonon"), "languages" (the language codes it is offered
@@ -1384,8 +1387,15 @@ def list_models(kind: str = "speech", installed_only: bool = False) -> dict:
             "models": [{"id": m["id"], "name": m["name"], "size_mb": m["size_mb"], "installed": m["installed"],
                         "partial": m["partial"],
                         "download": (m["download"] or {}).get("text") if (m["download"] or {}).get("active") else None,
+                        "download_error": _download_error(m),
                         **_speech_fields(m)}
                        for m in models]}
+
+
+def _download_error(m: dict) -> Optional[str]:
+    """Why a model's last download failed, while the Models page shows it; on one line, as each model is in the CLI."""
+    d = m["download"] or {}
+    return " ".join(d["error"].split()) if d.get("status") == "error" and not m["installed"] else None
 
 
 def _speech_fields(m: dict) -> dict:
@@ -1402,7 +1412,8 @@ def _speech_fields(m: dict) -> dict:
 
 def download_model(model_id: str) -> dict:
     """Start downloading a model by id (from list_models, e.g. "whisper:medium", "speech:canary-1b-v2"
-    or "align:nl"). Several queue up."""
+    or "align:nl"). Several queue up. This answers at once: list_models shows the progress ("download"),
+    and why it failed if it did ("download_error")."""
     return _api("POST", f"/api/models/{urllib.parse.quote(model_id, safe='')}/download")
 
 
