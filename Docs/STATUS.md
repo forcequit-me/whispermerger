@@ -8811,7 +8811,7 @@ line as it is. They now cut its addresses.
 
 **Checked:** two new tests in `test_modelstore.py` with stand-in downloads whose errors name an address with a key: the
 download's status and retrying text, the progress line and error of a run that needed the model, and "couldn't reach
-the download server". Both failed on the old code.
+the download server". Both failed on the old code. Full suite: 1126 passed, exit code 0.
 
 **Not checked:** a real download from Hugging Face or PyTorch that fails with a signed address; the page in a browser.
 
