@@ -9176,6 +9176,27 @@ empty cache, through a small pass-through proxy that was stopped partway, on the
 - **Resume** afterwards went on from the kept part each time, and the models were installed. The PyTorch file loads.
 - A line of 90 KB/s: "0% · no data for 90 s, retrying", three times, with the old code; steady progress with the new.
 
+**Checked, Cancel during a Benchmark:** on the page in Opera, with the graphics card and the built-in English test, on Whisper
+small, base and tiny and Canary 180M Flash, in that order:
+
+| Cancel pressed at | Usable again after | Status line | Bar | Table and History |
+|---|---|---|---|---|
+| "Warming up the GPU", the server's first model load | 4.3 s | "Canceled" | 0% | nothing timed, nothing kept |
+| "Benchmarking Whisper base (2/4)", while it loads | 0.7 s | "Canceled · the models timed before that:" | 25% | Whisper small |
+| "Benchmarking Canary 180M Flash (4/4)", as its process starts | 2.1 s | the same | 75% | the three Whisper models |
+
+- **Pause** and **Cancel** go grey at the press. At the end they disappear and **Benchmark downloaded models** can be pressed
+  again. Each next Benchmark started normally, and a whole run ended with "Done in 7s · 4 models timed".
+- A cancel waits for the load under way. The one at "Warming up the GPU" came before the model was on the card: it
+  loaded (710 MB), then went.
+- The memory goes back as the Benchmark ends: from a peak of 1,331 MB, the server held 358, 375 and 396 MB after the
+  three cancels and 396 MB after the whole run. Canary's process had 228 MB and was gone before the page said "Canceled".
+- Those 358 to 396 MB are the idle amount this file gives for a server that has used the card: about 0.3 GB, its CUDA
+  context and libraries, growing a little with each load. `release-gpu` then answers "no model was loaded; nothing to
+  release" and the amount stays. All of it went when the server stopped.
+
+**Not checked:** a real Phonon download; a Cancel in the middle of a long recording in a Benchmark.
+
 Full suite: 1198 passed, exit code 0, run on its own.
 
 **Found, not changed:**
@@ -9183,6 +9204,8 @@ Full suite: 1198 passed, exit code 0, run on its own.
   `list-models` until the server restarts.
 - The speed and the time left come from the last second alone. On a line of a few MB/s or less they jump, and
   disappear in a second that brought no full block.
+- The table of an earlier Benchmark stays under a new one while it runs, with no word that it is the earlier one's. From the
+  code, it also stays under "Canceled" when the new one had timed nothing.
 
 ## Not started / deferred
 
