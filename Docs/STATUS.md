@@ -9176,6 +9176,8 @@ empty cache, through a small pass-through proxy that was stopped partway, on the
 - **Resume** afterwards went on from the kept part each time, and the models were installed. The PyTorch file loads.
 - A line of 90 KB/s: "0% · no data for 90 s, retrying", three times, with the old code; steady progress with the new.
 
+Full suite: 1198 passed, exit code 0, run on its own.
+
 **Found, not changed:**
 - A download that fails leaves nothing in the server log, except when the app itself had the error. Its reason is on the Models page and in
   `list-models` until the server restarts.
