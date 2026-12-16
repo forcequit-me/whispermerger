@@ -236,6 +236,13 @@ def _selection(item: dict, names: Optional[list[str]], tracks: Optional[list[int
     return {"file_id": item["file_id"], "sequence": seq, "tracks": sel}
 
 
+def _left_out(items: list[dict], sources: list[dict]) -> list[str]:
+    """The joined files the run leaves out because `tracks` chose none of theirs; [] when it chose
+    none in any file (the run then fails and says so)."""
+    out = [it["source"]["filename"] for it, s in zip(items, sources) if not any(t["selected"] for t in s["tracks"])]
+    return out if len(out) < len(items) else []
+
+
 def _asked(run_id: str, question: dict) -> dict:
     """What a run that stopped to ask returns: the question, its choices and how to answer."""
     return {"status": "waiting for your answer", "question": question,
@@ -685,6 +692,8 @@ def transcribe(paths: list[str], names: Optional[list[str]] = None, tracks: Opti
                     {"sources": sources, "language": language, "options": options,
                      "word_timing": word_timing})["job_id"]
     result = {"job_id": job_id}
+    if left_out := _left_out(items, sources):
+        result["left_out"] = left_out
     if out or wait:
         p = _wait_job(job_id)
         if p.get("question"):
@@ -1261,16 +1270,18 @@ def run_batch(paths: list[str], out: Optional[str] = None, per_file: bool = True
     ask before a big word-timing download (see answer); waiting then ends early with the question."""
     given = dict(locals())                     # every setting by name; a project's own values go over these
     own = set(given) - {"out", "language", "wait", "projects"}
-    batch, files = [], 0
+    batch, files, left_out = [], 0, []
     for n, spec in enumerate(([{"paths": paths, "name": name}] if paths else []) + (projects or []), 1):
         if not isinstance(spec, dict) or not spec.get("paths") or set(spec) - own:
             raise ActionError(f'project {n}: give an object with "paths" and any of {", ".join(sorted(own - {"paths"}))}')
         p = {**given, "name": f"Project {n}", **spec}
         items = _with_audio(_register(p["paths"]))
-        files += len(items)
+        sources = [_selection(it, p["names"], p["tracks"], k, _bleed_pairs(p["bleed_from"])) for k, it in enumerate(items)]
+        skipped = [] if p["per_file"] else _left_out(items, sources)
+        left_out += skipped
+        files += len(items) - len(skipped)
         batch.append({"name": p["name"], "per_file": p["per_file"], "formats": p["formats"],
-                      "sources": [_selection(it, p["names"], p["tracks"], k, _bleed_pairs(p["bleed_from"]))
-                                  for k, it in enumerate(items)],
+                      "sources": sources,
                       "export": _export_options(**{k: p[k] for k in _EXPORT_KEYS}),
                       "options": _merge_options(p), "word_timing": p["word_timing"]})
     if not batch:
@@ -1279,11 +1290,12 @@ def run_batch(paths: list[str], out: Optional[str] = None, per_file: bool = True
             "output_mode": "folder" if out else "source",
             "output_folder": str(Path(out).expanduser().resolve()) if out else None}
     batch_id = _start("/api/batch", body, timeout=120)["batch_id"]
+    skipped = {"left_out": left_out} if left_out else {}
     if not wait:
-        return {"batch_id": batch_id, "files": files}
+        return {"batch_id": batch_id, "files": files, **skipped}
     last, said = None, []
     while True:
-        b = get_batch(batch_id)
+        b = {**get_batch(batch_id), **skipped}
         _say_warning(b, said)
         msg = f"{b['percent']}% · {b['done']}/{b['files']} files"
         if msg != last:

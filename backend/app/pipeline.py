@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from . import modelstore, serverlog
-from .extract import ExtractionStopped, extract_ahead, extract_tracks, loudness_profile, span_rms
+from .extract import ExtractionStopped, extract_ahead, extract_tracks, loudness_profile, no_track, span_rms
 from .leftovers import make_dir
 from .merge import MergeOptions, merge
 from .models import InputSource, MergedOutput
@@ -92,6 +92,8 @@ def _extract_into(tmpdir: Path, p: "PreparedSource", stop: IsCancelled) -> dict:
     A unique subdir per file keeps prefetched files (which coexist on disk) from colliding on
     the shared `track_<n>.wav` names. `stop()` true ends the extraction at once (ExtractionStopped)."""
     selected = [t for t in p.input.tracks if t.selected]
+    if not selected:                     # a file with a transcript of its own (a joined one is left out before)
+        raise RuntimeError(no_track([p.input.filename]))
     dest = Path(tempfile.mkdtemp(prefix="src_", dir=tmpdir))
     return extract_tracks(p.path, [t.track_index for t in selected], dest, stop=stop)
 
@@ -164,8 +166,18 @@ def run_merge_pipeline(
 ) -> MergedOutput:
     """`cancel_pending`: whether a cancel was asked, without stopping for a pause. An extraction
     (prefetched or not) asks it as it runs and stops at once; the cancel then takes effect at the
-    progress checkpoint, as at any other (progress_cb raises the caller's cancel)."""
+    progress checkpoint, as at any other (progress_cb raises the caller's cancel).
+    A file with no ticked track is left out: nothing of it is extracted, and its length still counts
+    in the joined timeline. With no ticked track in any file, the run fails and says so (no_track)."""
     prepared = sorted(prepared, key=lambda p: p.input.sequence)
+    used = [p for p in prepared if any(t.selected for t in p.input.tracks)]
+    if prepared and not used:
+        raise RuntimeError(no_track([p.input.filename for p in prepared]))
+    starts: dict[int, float] = {}              # where each file starts in the joined timeline, by id()
+    base = 0.0
+    for p in prepared:
+        starts[id(p)] = base
+        base += p.input.duration
     total = sum(1 for p in prepared for t in p.input.tracks if t.selected) or 1
     # Progress is weighted by audio length × tracks (a track-pass takes ~the file's duration), so
     # the bar tracks real time remaining instead of just counting tracks.
@@ -175,7 +187,7 @@ def run_merge_pipeline(
     outputs: list[dict] = []
     labels: list[str] = []
     offsets: list[float] = []
-    sources: list[InputSource] = []
+    sources = [p.input for p in prepared]
 
     def report(frac: float, msg: str, step_end: Optional[float] = None) -> None:
         """`step_end`: where the step under way ends (the bar glides up to it between reports);
@@ -186,7 +198,6 @@ def run_merge_pipeline(
     # Prefetch: while the GPU transcribes file N, file N+1's audio extracts in the background, so
     # the GPU never waits on ffmpeg/disk between files (the main idle we're removing). Each file's
     # tracks come out in one ffmpeg pass; each temp wav is deleted right after it transcribes.
-    base = 0.0
     done = 0
     done_weight = 0.0
     profiles: list = []                        # per-track loudness, for the bleed `preferred` pick
@@ -227,18 +238,16 @@ def run_merge_pipeline(
         return True
 
     ahead = _stopped_is_cancel(
-        _first_pass(extract_ahead(prepared, lambda src: _extract_into(tmpdir, src, stop), is_cancelled=is_cancelled),
+        _first_pass(extract_ahead(used, lambda src: _extract_into(tmpdir, src, stop), is_cancelled=is_cancelled),
                     lambda src: src, first_track, lambda: bool(is_cancelled and is_cancelled())),
         report, lambda: done_weight / total_weight)
     try:
-        if prepared:
+        if used:
             # The extraction and the model's loading have no share of the bar: they are the start of
             # the first step, the first track's first pass or its transcription.
-            first = next((q for q in prepared if any(t.selected for t in q.input.tracks)), prepared[0])
-            report(0.0, f"Extracting audio · {first.input.filename}",
-                   (1 - share if share < 1 else 0.9) * first.input.duration / total_weight)
+            report(0.0, f"Extracting audio · {used[0].input.filename}",
+                   (1 - share if share < 1 else 0.9) * used[0].input.duration / total_weight)
         for p, wavs in ahead:
-            sources.append(p.input)
             for track in (t for t in p.input.tracks if t.selected):
                 n = done + 1
                 label = f"Transcribing track {n}/{total} · {track.speaker}"
@@ -263,10 +272,9 @@ def run_merge_pipeline(
                 silences.append(TrackSilence.from_wav(wavs[track.track_index]))
                 wavs[track.track_index].unlink(missing_ok=True)   # free it right away
                 labels.append(track.speaker)
-                offsets.append(base)
+                offsets.append(starts[id(p)])
                 done += 1
                 done_weight += share * p.input.duration
-            base += p.input.duration
 
         if progress_cb:
             progress_cb(MERGE_AT, "Merging tracks…", 1.0)
