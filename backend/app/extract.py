@@ -27,6 +27,11 @@ def unreadable(name: str) -> str:
     return f"couldn't read any audio from {name}"
 
 
+def no_track(names: list[str]) -> str:
+    """What a run says when none of its files (`names`) has a ticked track, so there is nothing to transcribe."""
+    return f"no track is chosen in {names[0] if len(names) == 1 else f'any of the {len(names)} files'}"
+
+
 class ExtractionStopped(Exception):
     """An extraction was stopped part-way by a cancel (or Shutdown): its ffmpeg has ended and the
     part of the audio it had written is deleted, so nothing of it is used or kept."""
