@@ -8643,6 +8643,10 @@ Full suite: 1105 passed, exit code 0, run on its own.
 **Not checked:** a real run on the card, because this work was to stay off it. Real WhisperX lines that can't be
 timed were produced with stand-in models. A Benchmark canceled in the browser.
 
+## Files with no ticked track in a joined run, and private text in server.log (2026-12-16)
+
+In progress.
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.
