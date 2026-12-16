@@ -10,8 +10,9 @@ import os
 import shutil
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from .batch import BatchRegistry
@@ -31,16 +32,16 @@ CACHE_DIR = BACKEND_DIR / "tmp" / "cache"
 def upload_dir() -> Path:
     """The page's working files (UPLOADS in the working folder in use; WM_UPLOAD_DIR, for tests,
     replaces it), made if it isn't there. A saved working folder that can't be used (a drive that
-    isn't there now) gives way to the default one (leftovers.working_dir_in_use), and the log says so."""
+    isn't there now) gives way to the default one (leftovers.working_dir_in_use), and the log says so.
+    leftovers.NoWorkingFolder when that can't be used either."""
     if os.environ.get("WM_UPLOAD_DIR"):
         path = Path(os.environ["WM_UPLOAD_DIR"])
-    else:
-        folder, problem = leftovers.working_dir_in_use()
-        if problem:
-            serverlog.log("startup", problem, "warning", console="err")
-        path = folder / leftovers.UPLOADS
-    path.mkdir(parents=True, exist_ok=True)
-    return path
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+    folder, problem = leftovers.working_dir_in_use()
+    if problem:
+        serverlog.log("startup", problem, "warning", console="err")
+    return leftovers.uploads_dir(folder)
 
 
 def _clear_working_dir(path: Path) -> None:
@@ -76,9 +77,14 @@ def create_app() -> FastAPI:
     )
 
     serverlog.start()                 # the log files first, so what follows is in them
-    uploads = upload_dir()
+    try:
+        uploads = upload_dir()
+    except leftovers.NoWorkingFolder as e:     # it starts all the same; what needs the folder says why (below)
+        serverlog.log("startup", str(e), "warning", console="err")
+        uploads = None
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    _clear_working_dir(uploads)   # drop last session's temp audio; keep the cache
+    if uploads:
+        _clear_working_dir(uploads)   # drop last session's temp audio; keep the cache
     if not (os.environ.get("WM_UPLOAD_DIR") or os.environ.get("WM_WORK_DIR")):   # never in a test run
         shutil.rmtree(OLD_UPLOAD_DIR, ignore_errors=True)
     leftovers.clear_left_over_soon()  # and the working folders of servers no longer running
@@ -90,9 +96,13 @@ def create_app() -> FastAPI:
     app.state.uploads = {}          # file_id -> {"path": str, "source": InputSource}
     app.state.combined = {}         # combo key -> combined file_id (Label Track sequencing)
     app.state.benchmarks = {}       # job_id -> the Benchmark's results and tests so far (kept on cancel or error); None once removed from the history
-    app.state.upload_dir = uploads
+    app.state.upload_dir = uploads  # None: no folder for them; asked again when one is needed (api._uploads)
     app.state.export_folders = {}   # id -> a folder this server wrote an export into (Open folder)
     app.state.stopping = False      # set by Shutdown; from then on every API request is refused
+
+    @app.exception_handler(leftovers.NoWorkingFolder)
+    def no_working_folder(request: Request, exc: leftovers.NoWorkingFolder) -> JSONResponse:
+        return JSONResponse({"detail": str(exc)}, status_code=503)
 
     app.include_router(api_router, prefix="/api")
 

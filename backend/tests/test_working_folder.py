@@ -4,6 +4,7 @@ removes what was left in it, in the system temp folder and in a folder used befo
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -176,6 +177,136 @@ def test_the_models_are_listed_when_the_default_folder_cant_be_made(api, default
     assert default.is_dir() and (problem is None if not saved else "is in use" in problem)
 
 
+# --- the default folder can't be used ---------------------------------------------------------------
+
+FILE_THERE = "Cannot create a file when that file already exists" if os.name == "nt" else "File exists"
+
+
+def test_the_app_starts_and_works_again_without_a_restart(api, default, monkeypatch, capsys, two_stream_file):
+    """With a file where the default folder belongs the server starts, what needs the folder is refused
+    with the reason, and once the folder can be made everything works in the same server."""
+    from app import main
+    monkeypatch.delenv("WM_UPLOAD_DIR")            # as the app runs
+    shutil.rmtree(default)
+    default.write_text("x")
+    said = f"can't use the default {default} ({FILE_THERE}); runs and model downloads need it"
+    client = TestClient(create_app(), raise_server_exceptions=False)
+    assert f"[startup] {said}" in capsys.readouterr().err
+    assert client.get("/").status_code == 200
+    assert client.get("/api/models").json()["working_folder_problem"] == said
+    fid = client.post("/api/add-path", json={"paths": [str(two_stream_file)]}).json()[0]["file_id"]
+    needs_it = [("GET", f"/api/audition/{fid}/0"), ("GET", f"/api/clip/{fid}?start=0&dur=1"), ("GET", f"/api/peaks/{fid}"),
+                ("GET", f"/api/peaks/{fid}?track=1"), ("GET", f"/api/track-audio/{fid}/1"), ("POST", f"/api/vad/{fid}/1")]
+    for method, url in needs_it:
+        r = client.request(method, url)
+        assert (r.status_code, r.json()) == (503, {"detail": said}), url
+    run = client.post("/api/transcribe", json={"sources": [{"file_id": fid, "tracks": [{"track_index": 0, "speaker": "A"}]}]})
+    assert _ended(client, run.json()["job_id"])["error"] == said
+
+    default.unlink()
+    assert client.get("/api/models").json()["working_folder_problem"] is None
+    for method, url in needs_it:
+        assert client.request(method, url).status_code == 200, url
+    assert main.upload_dir() == default / leftovers.UPLOADS and list((default / leftovers.UPLOADS / "clips").iterdir())
+
+
+def _ended(client, job_id) -> dict:
+    for _ in range(200):
+        p = client.get(f"/api/progress/{job_id}").json()
+        if p["status"] in ("done", "error", "canceled"):
+            return p
+        time.sleep(0.05)
+    raise AssertionError(f"still running: {p}")
+
+
+def test_the_app_starts_when_only_the_pages_folder_cant_be_made(api, default, monkeypatch, two_stream_file):
+    monkeypatch.delenv("WM_UPLOAD_DIR")
+    uploads = default / leftovers.UPLOADS
+    uploads.write_text("x")
+    client = TestClient(create_app(), raise_server_exceptions=False)
+    fid = client.post("/api/add-path", json={"paths": [str(two_stream_file)]}).json()[0]["file_id"]
+    r = client.get(f"/api/audition/{fid}/0")
+    assert (r.status_code, r.json()["detail"]) == (503, f"can't make {uploads} ({FILE_THERE}); the page's previews and Label Track need it")
+    # a folder that can be used but for that is saved, and answers so
+    assert client.post("/api/settings/working-folder", json={"value": None}).status_code == 200
+
+
+def test_back_to_a_default_that_cant_be_used_is_refused_and_nothing_changes(api, default, tmp_path, capsys):
+    import asyncio
+    import mcp_server
+    mine = tmp_path / "mine"
+    actions.set_working_folder(str(mine))
+    shutil.rmtree(default)
+    default.write_text("x")
+    before = modelstore.SETTINGS_FILE.read_text("utf-8")
+    said = f"can't use the default {default} ({FILE_THERE}), so the setting stays as it was"
+    for value in (None, "", "  "):
+        r = api.post("/api/settings/working-folder", json={"value": value})
+        assert (r.status_code, r.json()["detail"]) == (400, said)
+    assert cli.main(["set-working-folder"]) == 1 and said in capsys.readouterr().err
+    with pytest.raises(Exception, match="so the setting stays as it was"):
+        asyncio.run(mcp_server.server.call_tool("set_working_folder", {}))
+    assert modelstore.SETTINGS_FILE.read_text("utf-8") == before
+    assert leftovers.working_dir() == mine
+
+    default.unlink()
+    assert actions.set_working_folder() == {"working_folder": str(default)}
+
+
+@pytest.fixture
+def read_only():
+    """Makes a folder one that nothing can be made in, with a real Windows rule, taken off again at the end."""
+    if os.name != "nt":
+        pytest.skip("a Windows access rule")
+    ruled = []
+
+    def rule(folder: Path, *args):
+        subprocess.run(["icacls", str(folder), *args], check=True, capture_output=True, creationflags=NO_WINDOW)
+
+    def deny(folder: Path, what: str = "WD,AD"):
+        rule(folder, "/deny", f"*S-1-1-0:({what})")
+        ruled.append(folder)
+
+    def allow(folder: Path):
+        rule(folder, "/remove:d", "*S-1-1-0")
+        ruled.remove(folder)
+
+    deny.allow = allow
+    yield deny
+    for folder in list(ruled):
+        allow(folder)
+
+
+@pytest.mark.parametrize("what", ["WD,AD", "WD", "AD"])       # new files and folders, files only, folders only
+def test_a_default_folder_it_cant_write_in_is_reported(api, default, tmp_path, capsys, read_only, what):
+    import asyncio
+    import mcp_server
+    default.mkdir(exist_ok=True)
+    read_only(default, what)
+    problem = api.get("/api/models").json()["working_folder_problem"]
+    assert problem.startswith(f"can't use the default {default} (") and "denied" in problem
+    assert problem.endswith("); runs and model downloads need it")
+    assert cli.main(["models"]) == 0 and f"working_folder_problem: {problem}" in capsys.readouterr().out
+    got = asyncio.run(mcp_server.server.call_tool("list_models", {}))
+    assert json.loads(got.content[0].text)["working_folder_problem"] == problem
+    with pytest.raises(OSError) as e:
+        leftovers.make_dir("wm_pipe_")
+    assert str(e.value) == problem
+
+    (tmp_path / "unplugged").write_text("x")       # and beside a saved folder that can't be used
+    modelstore.set_working_folder(tmp_path / "unplugged" / "work")
+    both = actions.list_models()["working_folder_problem"]
+    assert f", nor the default {default} (" in both and both.endswith("; runs and model downloads need one of them")
+    with pytest.raises(actions.ActionError, match="400: can't use the default .*denied.*so the setting stays as it was"):
+        actions.set_working_folder()
+    with pytest.raises(actions.ActionError, match="can't make or write in .*denied"):
+        actions.set_working_folder(str(default))   # named as the folder to use: refused too
+
+    read_only.allow(default)
+    assert leftovers.working_dir() == default and "is in use" in actions.list_models()["working_folder_problem"]
+    assert [p.name for p in default.iterdir() if p.name != leftovers.UPLOADS] == []      # the check left nothing
+
+
 def test_the_page_uses_the_new_folder_for_its_own_files_at_once(api, tmp_path, monkeypatch):
     monkeypatch.delenv("WM_UPLOAD_DIR")                 # as the app runs (the app above was made with it)
     actions.set_working_folder(str(tmp_path / "w"))
@@ -301,11 +432,10 @@ def test_a_folder_it_cant_use_is_refused_and_nothing_changes(api, default, tmp_p
         modelstore.SETTINGS_FILE.read_text("utf-8") if modelstore.SETTINGS_FILE.exists() else "{}")
 
 
-def test_a_folder_it_cant_write_in_is_refused(api, default, tmp_path, monkeypatch):
-    def refuse(*a, **kw):
-        raise PermissionError(13, "Access is denied")
-    monkeypatch.setattr(leftovers.tempfile, "mkstemp", refuse)
-    with pytest.raises(actions.ActionError, match="can't make or write in .*Access is denied"):
+def test_a_folder_it_cant_write_in_is_refused(api, default, tmp_path, read_only):
+    (tmp_path / "locked").mkdir()
+    read_only(tmp_path / "locked")                 # the check tries once: it used to try without end
+    with pytest.raises(actions.ActionError, match="can't make or write in .*denied"):
         actions.set_working_folder(str(tmp_path / "locked"))
     assert modelstore.working_folder() == default
 

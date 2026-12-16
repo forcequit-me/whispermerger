@@ -31,6 +31,7 @@ import shutil
 import tempfile
 import threading
 import time
+import uuid
 from pathlib import Path
 from typing import Optional
 
@@ -122,6 +123,10 @@ CHECK_SECONDS = 30          # how long whether the saved working folder can be u
 _checked: dict[Path, tuple[float, Optional[str]]] = {}
 
 
+class NoWorkingFolder(OSError):
+    """No working folder can be used; its text says why, as a sentence for the user."""
+
+
 NO_DRIVE = "its drive isn't there. Plug the drive in or choose another folder"
 
 
@@ -131,12 +136,15 @@ def _no_drive(path: Path) -> bool:
 
 
 def _write_problem(path: Path) -> Optional[str]:
-    """Why the app can't make `path` or write in it, None when it can (it is made if it isn't there)."""
+    """Why the app can't make `path`, or folders and files in it, None when it can (it is made if it isn't
+    there). Tried once, not with tempfile: on Windows that retries a refusal without end."""
+    probe = path / f"wm_write_check_{uuid.uuid4().hex}"
     try:
         path.mkdir(parents=True, exist_ok=True)
-        handle, probe = tempfile.mkstemp(prefix="wm_write_check_", dir=path)
-        os.close(handle)
-        os.remove(probe)
+        probe.mkdir()
+        probe.rmdir()
+        os.close(os.open(probe, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+        probe.unlink()
     except OSError as e:
         return e.strerror or str(e)
     return None
@@ -146,7 +154,8 @@ def working_dir_in_use() -> tuple[Path, Optional[str]]:
     """The working folder in use, and why the saved one isn't (None when it is). A saved folder the
     app can't make or write in (a drive that isn't there now) gives way to the default one; the setting
     is kept, and the saved folder is used again once it can be. Checked at most every CHECK_SECONDS,
-    and at once when a folder that could be used is gone (its drive unplugged while the app runs)."""
+    and at once when a folder that could be used is gone (its drive unplugged while the app runs).
+    The default is checked each time it is needed; NoWorkingFolder when it can't be used either."""
     from . import modelstore
     saved, default = modelstore.working_folder(), modelstore.default_working_folder()
     if saved != default:
@@ -156,33 +165,42 @@ def working_dir_in_use() -> tuple[Path, Optional[str]]:
             _checked[saved] = (time.monotonic(), why)
         if why is None:
             return saved, None
-        default.mkdir(parents=True, exist_ok=True)
+        no = _write_problem(default)
+        if no:
+            first = NO_DRIVE if _no_drive(saved) else why
+            raise NoWorkingFolder(f"can't use {saved} ({first}), nor the default {default} ({no}); "
+                                  "runs and model downloads need one of them")
         if _no_drive(saved):
             return default, (f"can't use {saved}: {NO_DRIVE}; until then the default {default} is in use")
         return default, f"can't use {saved} ({why}): the default {default} is in use until it can be"
-    default.mkdir(parents=True, exist_ok=True)
+    no = _write_problem(default)
+    if no:
+        raise NoWorkingFolder(f"can't use the default {default} ({no}); runs and model downloads need it")
     return default, None
 
 
 def working_folder_problem() -> Optional[str]:
     """Why the saved working folder isn't in use, None when it is. For what only shows the settings: it also
-    answers when the default is needed and can't be made, where working_dir_in_use raises."""
-    from . import modelstore
+    answers when the default is needed and can't be used, where working_dir_in_use raises."""
     try:
         return working_dir_in_use()[1]
-    except OSError as e:
-        saved, default = modelstore.working_folder(), modelstore.default_working_folder()
-        why = e.strerror or str(e)
-        if saved == default:
-            return f"can't use the default {default} ({why}); runs and model downloads need it"
-        first = NO_DRIVE if _no_drive(saved) else _checked[saved][1]
-        return (f"can't use {saved} ({first}), nor the default {default} ({why}); "
-                "runs and model downloads need one of them")
+    except NoWorkingFolder as e:
+        return str(e)
 
 
 def working_dir() -> Path:
     """The working folder in use (see working_dir_in_use), made if it isn't there."""
     return working_dir_in_use()[0]
+
+
+def uploads_dir(folder: Path) -> Path:
+    """The page's working files (UPLOADS) in the working folder `folder`, made if it isn't there."""
+    path = folder / UPLOADS
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        raise NoWorkingFolder(f"can't make {path} ({e.strerror or e}); the page's previews and Label Track need it") from e
+    return path
 
 
 def make_dir(prefix: str) -> Path:
@@ -211,6 +229,16 @@ def check_working_folder(path: str) -> Path:
         raise ValueError(f"can't use {p}: {NO_DRIVE}" if _no_drive(p) else f"the app can't make or write in {p}: {why}")
     _checked[p] = (time.monotonic(), None)
     return p
+
+
+def check_default_folder() -> None:
+    """ValueError, with the reason, when the default working folder can't be used: what going back to it
+    asks before anything is saved."""
+    from . import modelstore
+    default = modelstore.default_working_folder()
+    why = _write_problem(default)
+    if why:
+        raise ValueError(f"can't use the default {default} ({why}), so the setting stays as it was")
 
 
 def _newest_and_size(path: str) -> tuple[float, int]:
@@ -261,10 +289,14 @@ def clear_left_over(root: Optional[str | Path] = None, now: Optional[float] = No
 
 
 def _to_clear() -> tuple[Path, list[str]]:
-    """The working folder in use, and the ones used before (none when WM_WORK_DIR sets it: a test run
-    or a dev run leaves the app's own folders alone)."""
+    """The working folder in use (the default when none can be used), and the ones used before (none when
+    WM_WORK_DIR sets it: a test run or a dev run leaves the app's own folders alone)."""
     from . import modelstore
-    return working_dir(), [] if os.environ.get("WM_WORK_DIR") else modelstore.working_folders_before()
+    try:
+        current = working_dir()
+    except NoWorkingFolder:
+        current = modelstore.default_working_folder()
+    return current, [] if os.environ.get("WM_WORK_DIR") else modelstore.working_folders_before()
 
 
 def clear_all_left_over(current: Optional[Path] = None, before: Optional[list[str]] = None) -> None:

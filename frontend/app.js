@@ -210,6 +210,16 @@ window.Refusal = Refusal;
 const fileName = (h) => h.name || h.filename || h.source?.filename || "this file";
 const failReason = (e) => (e instanceof Refusal ? e.message : noAnswer(e));
 window.failReason = failReason;
+// Why the server refuses the audio at `url`, "" when it doesn't: a player only says that it can't load.
+async function audioRefusal(url) {
+  try {
+    const r = await fetch(url);
+    if (!r.ok) return await errorText(r);
+    r.body?.cancel();
+    return "";
+  } catch (e) { return noAnswer(e); }
+}
+window.audioRefusal = audioRefusal;
 // The new id of the file at holder.path, registered again.
 async function registerAgain(holder) {
   if (!holder.path) throw new Refusal(`the server no longer has ${fileName(holder)} open, probably because it restarted; add it again`);
@@ -431,7 +441,11 @@ function playClip(file, start, dur, track, say) {
     try { await renewFile(file); } catch (er) { if (audio === previewAudio) say?.(failText("play", failReason(er))); return; }
     if (audio !== previewAudio) return;            // another clip was asked for meanwhile
     audio.src = url();
-    audio.play().catch(() => {});
+    audio.play().catch(async (e) => {
+      if (e.name !== "NotSupportedError") return;
+      const why = await audioRefusal(url());
+      if (audio === previewAudio) say?.(failText("play", why));
+    });
   });
   wmTransport.set(htmlPlayer(audio));
 }
@@ -2023,7 +2037,9 @@ function auditionBtn(item, trackIndex) {
     if (e.name !== "NotSupportedError") return;
     try { await renewFile(item); } catch (er) { showError(btn, failText("play the track", failReason(er))); return; }
     audio.src = url();
-    if (currentAudio === audio) audio.play().catch(() => {});
+    if (currentAudio === audio) audio.play().catch(async (e) => {
+      if (e.name === "NotSupportedError") showError(btn, failText("play the track", await audioRefusal(url())));
+    });
   });
   btn.onclick = () => {
     showError(btn, "");

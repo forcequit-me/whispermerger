@@ -1357,7 +1357,8 @@ def list_models(kind: str = "speech", installed_only: bool = False) -> dict:
     "auto_portuguese" (see set_auto_portuguese), "pt_model" (see set_pt_model), "pt_punctuation" (see set_pt_punctuation) and
     "working_folder" (see set_working_folder) and "working_folder_problem": null, or why the saved
     working folder can't be used (a drive that isn't there now) and that the default is in use until it can,
-    or why the default, when it is needed, can't be made: runs and model downloads then fail.
+    or why the default, when it is needed, can't be made or written in: runs, the page's previews and
+    model downloads then fail with that reason, until it can be.
     "disk_free_mb" is the free space on the drive models download to. A model with "partial" has
     a stopped download on disk: download_model resumes it, remove_model deletes it.
     A model's "download" is the progress of a download queued or running, else null. "download_error" is
@@ -1640,7 +1641,7 @@ def set_working_folder(path: Optional[str] = None) -> dict:
     Refused, with the reason, while a run (queued or paused included) or a model download is in
     progress, for a relative path or one starting with ~ and a name (~name), for a folder inside a
     .test-tmp folder, for a folder on a drive that isn't there, and for a folder the app can't make
-    or write in. A saved folder whose drive is unplugged later gives way to the default until the
+    or write in (the default too, when going back to it). A saved folder whose drive is unplugged later gives way to the default until the
     drive is back (list_models' working_folder_problem says so).
 
     path: the folder, as a full path (~ alone stands for the user's folder, as in ~\\work; made if it isn't there); leaving it out goes back to the default.
