@@ -4,7 +4,6 @@ import subprocess
 import sys
 import threading
 import time
-import traceback
 import urllib.error
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -13,7 +12,7 @@ import requests
 import torch.hub
 from huggingface_hub.utils import hf_raise_for_status
 
-from app import modelstore as ms
+from app import fetch, modelstore as ms
 from app.jobs import JobRegistry, JobStatus
 
 PAYLOAD = bytes(range(256)) * 8192          # 2 MB
@@ -318,14 +317,14 @@ KEY = "SECRET-KEY-123"
 
 def test_an_unreachable_download_server_is_named_without_the_access_key(monkeypatch):
     def no_server(e):
-        raise OSError(f"403 Client Error for url: https://cdn.example/model.bin?sig={KEY}")
+        raise _answer(_requests, 403, "Forbidden", f"https://cdn.example/model.bin?sig={KEY}")
 
     monkeypatch.setattr(ms, "is_installed", lambda e: False)
     monkeypatch.setattr(ms, "_plan", no_server)
     d = ms.DownloadManager().start(ms.get("whisper:tiny"))
     _wait(lambda: d.status == "error")
     assert d.to_dict()["error"] == ("couldn't reach the download server: "
-                                    "403 Client Error for url: https://cdn.example/model.bin?…")
+                                    "403 Client Error: Forbidden for url: https://cdn.example/model.bin?…")
 
 
 def test_a_failing_download_and_the_run_waiting_on_it_name_its_address_without_the_access_key(monkeypatch):
@@ -359,16 +358,18 @@ def test_a_failing_download_and_the_run_waiting_on_it_name_its_address_without_t
 # --- which errors no retry can fix, and what a reader sees while a download fails -----------
 
 
-def _failing(monkeypatch, text):
-    """A download whose fetch process fails at once with `text`: no process is started, nothing fetched."""
+def _failing(monkeypatch, exc):
+    """A download whose fetch process `exc` ends at once: no process is started, nothing fetched."""
+    code, reason = fetch.why(exc)
+
     class _Fails:
-        returncode = 1
+        returncode = code
 
         def __init__(self, args, stderr, **k):
-            stderr.write(text.encode("utf-8"))
+            stderr.write(reason.encode("utf-8"))
 
         def poll(self):
-            return 1
+            return code
 
     monkeypatch.setattr(ms, "is_installed", lambda e: False)
     monkeypatch.setattr(ms, "_free_bytes", lambda p: 10**12)
@@ -376,8 +377,8 @@ def _failing(monkeypatch, text):
     monkeypatch.setattr(ms.subprocess, "Popen", _Fails)
 
 
-def _after_one_failure(monkeypatch, text) -> str:
-    _failing(monkeypatch, text)
+def _after_one_failure(monkeypatch, exc) -> str:
+    _failing(monkeypatch, exc)
     mgr = ms.DownloadManager()
     d = mgr.start(ms.get("whisper:tiny"))
     _wait(lambda: d.status in ("retrying", "error"))
@@ -386,12 +387,7 @@ def _after_one_failure(monkeypatch, text) -> str:
     return status
 
 
-def _log(exc) -> str:
-    """What a fetch process that `exc` ended leaves in its log."""
-    return "".join(traceback.format_exception(exc))
-
-
-def _answer(check, status, reason, url="https://cdn.example/model.bin", **headers):
+def _answer(check, status, reason, url="https://huggingface.co/acme/tiny/resolve/main/model.bin", **headers):
     """The error `check` (requests' own or huggingface_hub's) raises for a server's answer."""
     r = requests.Response()
     r.status_code, r.reason, r.url, r._content = status, reason, url, b""
@@ -423,27 +419,27 @@ def _urllib(status, reason):
     lambda: _answer(hf_raise_for_status, 404, "Not Found", X_Error_Code="RevisionNotFound"),
     lambda: OSError(28, "No space left on device"),
     lambda: PermissionError(13, "Permission denied", "model.bin"),
-    lambda: OSError("[WinError 5] Access is denied: 'model.bin'"),
+    lambda: OSError(None, "Access is denied", "model.bin", 5),                               # as Windows gives it
 ])
 def test_an_error_no_retry_can_fix_fails_at_once(monkeypatch, make):
-    assert _after_one_failure(monkeypatch, _log(make())) == "error"
+    assert _after_one_failure(monkeypatch, make()) == "error"
 
 
-@pytest.mark.parametrize("text", [
+@pytest.mark.parametrize("make", [
     # in an address: its port, folder, file name or key, with and without its host; a request id
-    lambda: _log(_answer(_requests, 503, "Service Unavailable", "https://cdn.example:4040/404/model-401.bin?sig=a403b")),
-    lambda: _log(_answer(hf_raise_for_status, 500, "Internal Server Error",
-                         "https://cdn.example/EntryNotFound/GatedRepo.bin", x_request_id="1-404-403")),
-    lambda: "requests.exceptions.ConnectionError: HTTPSConnectionPool(host='cdn.example', port=404): Max retries "
-            "exceeded with url: /RepositoryNotFound/model.bin?sig=PermissionError401 (Caused by "
-            "NewConnectionError('Failed to establish a new connection: [WinError 10060]'))",
-    lambda: "ConnectionError: no answer from /models/m.bin?sig=EntryNotFound-404 (timed out)",
+    lambda: _answer(_requests, 503, "Service Unavailable", "https://cdn.example:4040/404/model-401.bin?sig=a403b"),
+    lambda: _answer(hf_raise_for_status, 500, "Internal Server Error",
+                    "https://cdn.example/EntryNotFound/GatedRepo.bin", x_request_id="1-404-403"),
+    lambda: requests.ConnectionError(
+        "HTTPSConnectionPool(host='cdn.example', port=404): Max retries exceeded with url: "
+        "/RepositoryNotFound/model.bin?sig=PermissionError401 (Caused by NewConnectionError("
+        "'Failed to establish a new connection: [WinError 10060]'))"),
     # in a size or a file name
-    lambda: "urllib3.exceptions.IncompleteRead: IncompleteRead(14040404 bytes read, 403 more expected)",
-    lambda: "OSError: Consistency check failed: file should be of size 4040 but has size 401 (model-404.bin).",
+    lambda: requests.exceptions.ChunkedEncodingError("IncompleteRead(14040404 bytes read, 403 more expected)"),
+    lambda: OSError("Consistency check failed: file should be of size 4040 but has size 401 (model-404.bin)."),
 ])
-def test_the_same_digits_or_words_elsewhere_are_retried(monkeypatch, text):
-    assert _after_one_failure(monkeypatch, text()) == "retrying"
+def test_the_same_digits_or_words_elsewhere_are_retried(monkeypatch, make):
+    assert _after_one_failure(monkeypatch, make()) == "retrying"
 
 
 def _every_state(monkeypatch) -> list:
@@ -462,8 +458,9 @@ def _every_state(monkeypatch) -> list:
 
 @pytest.mark.parametrize("cause", ["server", "disk", "fetch"])
 def test_a_download_never_reads_error_without_its_reason(monkeypatch, cause):
-    _failing(monkeypatch, "urllib.error.HTTPError: HTTP Error 404: Not Found")
+    _failing(monkeypatch, _urllib(404, "Not Found"))
     if cause == "server":
+        monkeypatch.setattr(ms, "MAX_STALLS", 1)                   # no retries
         def no_server(e):
             raise OSError("timed out")
         monkeypatch.setattr(ms, "_plan", no_server)
@@ -478,7 +475,7 @@ def test_a_download_never_reads_error_without_its_reason(monkeypatch, cause):
 
 def test_a_download_never_reads_retrying_without_why(monkeypatch):
     """Also at the moment data comes in again, when the old reason stops applying."""
-    _failing(monkeypatch, "OSError: timed out")
+    _failing(monkeypatch, OSError("timed out"))
     got, starts = [0], []
     monkeypatch.setattr(ms, "_plan", lambda e: ({}, lambda: got[0], 100))
 

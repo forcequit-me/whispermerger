@@ -508,9 +508,12 @@ A reload opens the tab you were on (only the tab: recordings, transcripts and ru
   downloaded"), on the line of its Download all. **Download all** per section (with total size and free disk space first) and
   **Cancel all**; two download at a time, the rest wait as *queued*, with overall progress and time
   left. Each shows whether it's connecting, downloading or retrying (and why); errors no retry can fix
-  (missing file, no access, disk full) fail at once with the reason. The digits 401, 403 and 404 count as such an
-  error only as a server's or proxy's answer, not in a web address, a size or a file name. Some refusals by Hugging Face
-  (a gated model's file, for example) don't have the code in the line the app reads, and are retried first. In a download's error and retrying text, a web
+  (a missing file, a server or proxy that refuses, a gated model on Hugging Face, a full disk, a folder the app can't write in,
+  Hugging Face switched off with `HF_HUB_OFFLINE`)
+  fail at once with the reason. A dropped connection or a busy server is retried, also at the first request, which asks for the
+  model's size and files: the download waits 2 s, then 2 s longer each time up to 10 s, and gives up after 4 attempts in a
+  row that bring nothing new. With no network when it starts, it gives up after about 12 s. Hugging Face sends a download on to its storage, at an
+  address that expires: when the storage refuses it, the download asks for a new address, and fails if that is refused too. In a download's error and retrying text, a web
   address stops at its `?`, with "…" for the rest, so the page, the command line and MCP don't show the
   access key the address may hold. A run that needs a missing model
   downloads it as a visible step, ahead of the queue; Pause and Cancel work during it. Language dropdowns note which languages still need a download.

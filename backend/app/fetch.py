@@ -8,17 +8,30 @@ Usage: python -m app.fetch '<json spec>'
   {"kind": "hf", "repo": "...", "files": ["config.json", ...], "revision": "<commit>"}   (revision optional)
   {"kind": "url", "url": "...", "dest": "C:/.../file.pt", "size": 377664473}   (size optional)
   {"kind": "phonon", "cache": "C:/.../fermion", "profile": "five-value-25"}
+
+It ends with 0 when the files are in, else with what `why` says of the error (NO_RETRY, NEW_ADDRESS,
+or 1 when a retry may help), the reason the last line on stderr.
 """
 
 from __future__ import annotations
 
+import errno
 import json
 import os
+import re
 import shutil
 import sys
 import threading
+import traceback
+import urllib.error
 import urllib.request
 from pathlib import Path
+from urllib.parse import urlsplit
+
+RETRY = 1                # the connection dropped, the server is busy, or an error we know nothing of
+NO_RETRY = 40            # refused, missing, disk full, folder blocked: a retry gets the same answer
+NEW_ADDRESS = 41         # refused at a signed address, which may have expired: a retry gets a new one
+_PROXY_REFUSED = re.compile(r"Tunnel connection failed: 40[1347]\b")   # a proxy's answer is only in the text
 
 
 def fetch_hf(repo: str, files: list[str], revision: str | None = None) -> None:
@@ -63,6 +76,45 @@ def fetch_url(url: str, dest: str, size: int = 0) -> None:
     part.replace(dest_p)
 
 
+def why(exc: BaseException) -> tuple[int, str]:
+    """Whether a retry can help after `exc` (RETRY, NO_RETRY or NEW_ADDRESS), and the reason on one line.
+    Looks at the error and the ones behind it: huggingface_hub raises LocalEntryNotFoundError ("check
+    your connection") for a refusal too, and the fermion package ends the process on a full disk."""
+    e = exc
+    while e is not None:
+        status = (e.code if isinstance(e, urllib.error.HTTPError)
+                  else getattr(getattr(e, "response", None), "status_code", None))     # requests, huggingface_hub
+        if status and 400 <= status < 500 and status not in (408, 425, 429):           # these three: try later
+            said = ("the download server doesn't have this file" if status == 404
+                    else "the download server refused access" if status in (401, 403)
+                    else "the download server refused the request")
+            return NEW_ADDRESS if _signed_address(e) else NO_RETRY, f"{said}: {' '.join(str(e).split())}"
+        if status:
+            return RETRY, _one_line(e)
+        if (getattr(e, "errno", None) == errno.ENOSPC
+                or isinstance(e, PermissionError) and e.filename is not None          # none: a firewall's, on a socket
+                or type(e).__name__ == "OfflineModeIsEnabled"                          # HF_HUB_OFFLINE is set
+                or _PROXY_REFUSED.search(str(e))):
+            return NO_RETRY, _one_line(e)
+        e = e.__cause__ or (None if e.__suppress_context__ else e.__context__)
+    if type(exc).__name__ == "LocalEntryNotFoundError" and exc.__cause__:
+        exc = exc.__cause__
+    return RETRY, _one_line(exc)
+
+
+def _one_line(exc: BaseException) -> str:
+    return " ".join("".join(traceback.format_exception_only(exc)).split())
+
+
+def _signed_address(exc: BaseException) -> bool:
+    """Whether a Hugging Face download was refused by the storage the Hub sends it to: an address on
+    another host is a signed one, good for a limited time (huggingface_hub tells them apart the same way)."""
+    if isinstance(exc, urllib.error.HTTPError):
+        return False
+    from huggingface_hub import constants
+    return urlsplit(exc.response.url).netloc != urlsplit(constants.ENDPOINT).netloc
+
+
 def _exit_with_parent() -> None:
     """The server holds our stdin open. If it dies (Shutdown, closed window, crash), stdin hits EOF
     and we stop too: otherwise a restarted server's download and this one write the same file."""
@@ -73,9 +125,16 @@ def _exit_with_parent() -> None:
 if __name__ == "__main__":
     threading.Thread(target=_exit_with_parent, daemon=True).start()
     spec = json.loads(sys.argv[1])
-    if spec["kind"] == "hf":
-        fetch_hf(spec["repo"], spec["files"], spec.get("revision"))
-    elif spec["kind"] == "phonon":
-        fetch_phonon(spec["cache"], spec["profile"])
-    else:
-        fetch_url(spec["url"], spec["dest"], spec.get("size", 0))
+    try:
+        if spec["kind"] == "hf":
+            fetch_hf(spec["repo"], spec["files"], spec.get("revision"))
+        elif spec["kind"] == "phonon":
+            fetch_phonon(spec["cache"], spec["profile"])
+        else:
+            fetch_url(spec["url"], spec["dest"], spec.get("size", 0))
+    except BaseException as exc:
+        code, reason = why(exc)
+        if code != RETRY or not isinstance(exc, SystemExit):      # a package that ends the process has said why
+            sys.stderr.reconfigure(encoding="utf-8")
+            print(reason, file=sys.stderr)
+        sys.exit(code)

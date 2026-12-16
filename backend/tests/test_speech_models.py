@@ -121,7 +121,7 @@ def test_plan_pins_the_revision_and_takes_one_file(hf_cache, monkeypatch):
     import huggingface_hub
     asked = []
 
-    def model_info(self, repo, revision=None, files_metadata=False):
+    def model_info(self, repo, revision=None, files_metadata=False, timeout=None):
         asked.append((repo, revision))
         return _siblings(("canary-180m-flash-Q8_0.gguf", 218_447_648, "aa"), ("README.md", 10, "bb"),
                          ("canary-180m-flash-F16.gguf", 400_000_000, "cc"))
@@ -139,7 +139,7 @@ def test_plan_pins_the_revision_and_takes_one_file(hf_cache, monkeypatch):
 
 def test_whisper_plan_is_unchanged(hf_cache, monkeypatch):
     import huggingface_hub
-    monkeypatch.setattr(huggingface_hub.HfApi, "model_info", lambda self, repo, revision=None, files_metadata=False:
+    monkeypatch.setattr(huggingface_hub.HfApi, "model_info", lambda self, repo, revision=None, files_metadata=False, timeout=None:
                         _siblings(("config.json", 1, "a"), ("model.bin", 2, "b"), ("x.txt", 3, "c")))
     spec, _, total = ms._plan(ms.get("whisper:tiny"))
     assert spec == {"kind": "hf", "repo": ms.get("whisper:tiny").repo, "files": ["config.json", "model.bin"]}
@@ -148,7 +148,7 @@ def test_whisper_plan_is_unchanged(hf_cache, monkeypatch):
 
 def test_phonon_plan_runs_the_package_in_the_fermion_folder(hf_cache, monkeypatch):
     import huggingface_hub
-    monkeypatch.setattr(huggingface_hub.HfApi, "model_info", lambda self, repo, revision=None, files_metadata=False:
+    monkeypatch.setattr(huggingface_hub.HfApi, "model_info", lambda self, repo, revision=None, files_metadata=False, timeout=None:
                         _siblings(("phonon-2.5.fsq", 156_181_652, "f"), ("phonon-2.5.bps.tar.zst", 162_587_031, "z")))
     e = ms.get("speech:phonon-2.5")
     spec, measure, total = ms._plan(e)
