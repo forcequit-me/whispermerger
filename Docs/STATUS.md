@@ -9215,8 +9215,7 @@ Full suite: 1198 passed, exit code 0, run on its own.
 
 **SRT subtitles were in the order of their lines, not of their own times.** A long line splits into several subtitles,
 and all of them were written before another speaker's that started in between: A 153.7, A 162.5, B 155.9. `to_srt` now
-puts every subtitle of the file in the order of its start time as written (after safe cut times, padding and minimum
-duration), and numbers them in that order: A 153.7, B 155.9, A 162.5. TXT, CSV and JSON still write line after line.
+puts every subtitle of the file in the order of its start time as written (after safe cut times and padding), and numbers them in that order: A 153.7, B 155.9, A 162.5. TXT, CSV and JSON still write line after line.
 - With a name on every subtitle (the default), no subtitle's start, end or words change, only the order. Subtitles that overlap in time still do.
 - Equal starts, in milliseconds as written: the line that comes first in the file's order of lines goes first. The
   subtitles of one line keep their order, also where its word times run backwards. A line with no timing stays right
@@ -9227,7 +9226,7 @@ duration), and numbers them in that order: A 153.7, B 155.9, A 162.5. TXT, CSV a
   named. The rule (`srt_subtitles` in `export.py`): lines are split without a name first. When a name doesn't fit on a
   line's first subtitle, the line is split again with room for it there, as before. When it doesn't fit on a later one,
   the line is split exactly as with a name on every subtitle, though only those after another speaker show it. This
-  repeats until every name fits; a line never loses its room again, so it ends. 6,000 generated lines of three speakers
+  repeats until every name fits or has its room already (a name can be longer than the line); a line never loses its room again, so it ends. 6,000 generated lines of three speakers
   talking over one another took 4 to 6 rounds, 1 s at most.
 - Every way to an SRT uses `to_srt`, so all give the same file.
 - The Export pop-up's preview cut the SRT sample by writing the file from its first lines only, which works only while a
@@ -9248,7 +9247,7 @@ download has none. A cancel that arrived as the last attempt failed used to end 
   Track, the Benchmark and downloads made their folders and the download's log with Python's `tempfile`, which on
   Windows tries a refusal again about two billion times. `leftovers.new_dir` and `new_file` try once, and nothing in the
   working folder uses `tempfile` any more. The run fails at once: "can't make a new folder in … (Access is denied); runs and model
-  downloads need it". The next one checks the folder again, so it uses the default folder.
+  downloads need it" (a download: "can't make a new file in …"). The next one checks the folder again, so it uses the default folder.
 - *A server's certificate that can't be checked* was called a lost connection and retried. The download now ends at once
   with "the download server's certificate couldn't be checked: …", then the library's text, also at the first request.
   Other connection faults are as they were.
@@ -9270,7 +9269,7 @@ download from a real server with a bad certificate.
 Full suite: 1295 passed, exit code 0, run on its own.
 
 **Found, not changed:**
-- huggingface_hub itself looks a file up five times, waiting longer each time, before it reports a bad certificate. The app's
+- huggingface_hub itself looks a file up again five times, after waits of 1 to 8 s, before it reports a bad certificate. The app's
   first request doesn't go through that, so a download ends at once there; a certificate that goes bad between that request and
   the files takes the library up to about half a minute more.
 

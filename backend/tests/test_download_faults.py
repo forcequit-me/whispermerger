@@ -375,7 +375,7 @@ CERTIFICATE = "the download server's certificate couldn't be checked: "
 
 def test_a_certificate_that_cant_be_checked_is_not_retried(untrusted, monkeypatch):
     from huggingface_hub import HfApi, hf_hub_download
-    monkeypatch.setattr(time, "sleep", lambda s: None)      # huggingface_hub looks a file up 5 times, waiting in between
+    monkeypatch.setattr(time, "sleep", lambda s: None)      # huggingface_hub looks a file up again 5 times, waiting in between
     asked = [lambda: urllib.request.urlopen(untrusted.at + "/a.pt?Signature=KEY", timeout=10),
              lambda: requests.get(untrusted.at + "/a.pt?Signature=KEY", timeout=10),
              lambda: HfApi(endpoint=untrusted.at).model_info("acme/tiny"),

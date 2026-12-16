@@ -154,7 +154,8 @@ def working_dir_in_use() -> tuple[Path, Optional[str]]:
     """The working folder in use, and why the saved one isn't (None when it is). A saved folder the
     app can't make or write in (a drive that isn't there now) gives way to the default one; the setting
     is kept, and the saved folder is used again once it can be. Checked at most every CHECK_SECONDS,
-    and at once when a folder that could be used is gone (its drive unplugged while the app runs).
+    and at once when a folder that could be used is gone (its drive unplugged while the app runs) or has
+    refused a new folder or file (_refused).
     The default is checked each time it is needed; NoWorkingFolder when it can't be used either."""
     from . import modelstore
     saved, default = modelstore.working_folder(), modelstore.default_working_folder()

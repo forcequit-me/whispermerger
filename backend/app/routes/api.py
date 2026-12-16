@@ -584,7 +584,7 @@ _CLIP_KEEP = 200   # preview clips are a replay cache; ~1 MB each, so this caps 
 
 
 def _prune_oldest(folder: Path, keep: int) -> None:
-    """Delete all but the `keep` newest files in `folder`."""
+    """Delete all but the `keep` newest .wav files in `folder`."""
     files = sorted(folder.glob("*.wav"), key=lambda p: p.stat().st_mtime)
     for p in files[:-keep]:
         try:

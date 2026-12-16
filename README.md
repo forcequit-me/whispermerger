@@ -268,7 +268,8 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   *Rename globally* or the track's speaker name, as subtitlers do. **Name only on speaker change**
   puts the name on the first subtitle after a speaker change instead of every subtitle. The comparison
   is with the subtitle before it in the file, so a speaker who goes on after someone else's subtitle is named again.
-  Where that name doesn't fit in *Chars/line*, the line is split as it is with a name on every subtitle.
+  Where the name doesn't fit in *Chars/line* on a line's first subtitle, the line is split again with room for it there;
+  where it doesn't fit on a later one, the line is split as it is with a name on every subtitle.
   **Edited lines** sets how SRT times a line whose text you changed: *keep word timing* (unchanged
   words keep their exact times, changed ones are estimated from their neighbours; a heavy rewrite
   falls back to even spacing), *spread evenly*, or *one subtitle per line* (exact start/end, may
@@ -496,9 +497,10 @@ A reload opens the tab you were on (only the tab: recordings, transcripts and ru
   downloads then fail with that reason, and work again, with no restart, once the folder can be used.
   **Back to the default**, or saving an empty box, is refused, with the reason, while the default
   can't be used; the setting stays as it was.
-  A folder that stops taking new files or folders after it was checked ends the run or the download at once, with that
-  reason ("can't make a new folder in …"), and the next one looks at the folder again. When only `wm_uploads` can't be
-  made, or takes no new files, only previews, waveforms and Label Track fail, with that reason.
+  A folder that stops taking new folders or files after it was checked ends a run that needs a new folder in it ("can't make
+  a new folder in …") or a download ("can't make a new file in …") at once, with the reason, and the next one looks at the
+  folder again. When only `wm_uploads` can't be made, or takes no new files, only previews, waveforms and Label Track fail,
+  with a reason of their own ("can't make …" or "can't write in …").
 
   Cleanup: each run's folder is deleted when the run ends, also when it is canceled or fails, and
   the previews are deleted when the app next starts. A starting app also deletes run folders left by
@@ -643,8 +645,8 @@ A reload opens the tab you were on (only the tab: recordings, transcripts and ru
   outside (Task Manager, a power cut), unless a library's native error came before it.
   The speech engines beside Whisper run in a process of their own: when one crashes, the run fails with
   "the speech engine stopped unexpectedly", and that is in the log. Model downloads have their own process
-  too; their messages don't reach the log, except that when a run fails because a download failed, its error
-  has the reason, often the last line the download wrote.
+  too; their messages don't reach the log, except the reason a download failed, often the last line it wrote. That is
+  in an entry of its own (source `download`) and, when a run fails because of it, in the run's error too.
   What a library prints in the server's process instead of logging, and what native code writes there
   itself, goes only to the server's console, which `backend\tmp\server.log` keeps. That file never gets a transcript's
   words either. When WhisperX can't time a line, its message there has the reason without the line's text.

@@ -280,7 +280,8 @@ def srt_subtitles(merged: MergedOutput, opts: ExportOptions) -> list[tuple[int, 
     name takes room, which changes how the line splits, which can change the order and so who is named. So
     the lines are split without a name first, and a line where a name doesn't fit is split again: with room
     on its first subtitle (FIRST), or, when a later one needs it, on every one, exactly as with a name on
-    each (EVERY). That repeats until every name fits; a line never gets room taken back, so it ends."""
+    each (EVERY). That repeats until every name fits or has its room already (one longer than the line never
+    fits); a line never gets room taken back, so it ends."""
     segs = merged.segments
     names = [f"{seg.speaker}: " if opts.show_speakers else "" for seg in segs]
     room = [NO_ROOM if opts.label_on_change else EVERY] * len(segs)
