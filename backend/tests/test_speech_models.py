@@ -283,7 +283,7 @@ def test_list_models_shape_keeps_ingests_fields(api, monkeypatch):
     assert m["pt_model"] == "large-v3"                                                     # the default
     n = len(ms.WHISPER_MODELS) + 12
     assert len(m["models"]) == n and m["downloaded"] == f"2 of {n}"
-    old = {"id", "name", "size_mb", "installed", "partial", "download"}
+    old = {"id", "name", "size_mb", "installed", "partial", "download", "download_error"}
     new = {"engine", "languages", "english_only", "needs_language", "credit"}
     assert all(set(x) == old | new for x in m["models"])
     by_id = {x["id"]: x for x in m["models"]}

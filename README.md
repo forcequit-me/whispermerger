@@ -508,7 +508,9 @@ A reload opens the tab you were on (only the tab: recordings, transcripts and ru
   downloaded"), on the line of its Download all. **Download all** per section (with total size and free disk space first) and
   **Cancel all**; two download at a time, the rest wait as *queued*, with overall progress and time
   left. Each shows whether it's connecting, downloading or retrying (and why); errors no retry can fix
-  (missing file, no access, disk full) fail at once with the reason. In a download's error and retrying text, a web
+  (missing file, no access, disk full) fail at once with the reason. The digits 401, 403 and 404 count as such an
+  error only as a server's or proxy's answer, not in a web address, a size or a file name. Some refusals by Hugging Face
+  (a gated model's file, for example) don't have the code in the line the app reads, and are retried first. In a download's error and retrying text, a web
   address stops at its `?`, with "…" for the rest, so the page, the command line and MCP don't show the
   access key the address may hold. A run that needs a missing model
   downloads it as a visible step, ahead of the queue; Pause and Cancel work during it. Language dropdowns note which languages still need a download.
@@ -648,7 +650,11 @@ engines. Each can be downloaded, removed and put in use like a Whisper model: on
 only"), from the CLI (`download-model speech:<key>`, `use-model speech:<key>`, `remove-model
 speech:<key>`; `use-model whisper:large-v3` goes back) or through MCP (`download_model`, `use_model`,
 `remove_model`). `list-models` (MCP `list_models`) gives each one's `engine`, `languages`,
-`english_only`, `needs_language` and `credit`. The model in use is saved across restarts. All 12
+`english_only`, `needs_language` and `credit`. For every model, word timing included
+(`--kind word-timing` or `--kind all`; MCP: `kind`), it also gives
+`download` (the progress of a download queued or running, else null) and `download_error` (why the
+model's last download failed, else null). `download_error` goes when a new download of the model
+starts, when the model is installed or removed, and when the server restarts. The model in use is saved across restarts. All 12
 together take about 23.5 GB; **Download all** on the Speech models tab covers them with the Whisper
 models ("N of 29 downloaded") and gives the total size and the free disk space first. Each download
 is one file at a pinned revision, the one the app was tested with. Phonon-2.5 comes through its own
@@ -1022,7 +1028,7 @@ server within about half a second (it waits that long for the connection only, s
 still reads as running). While the server runs it also gives `busy` (true while anything is in
 progress that `shutdown` would cut off: a run, as in `gpu_busy`, or a model download),
 `downloading` (each download queued or running: `model` id, `state` and `progress`, e.g.
-`40% of 78 MB`; a download uses no GPU, so it never counts in `gpu_busy`), `gpu_busy` (true while
+`40% of 78 MB`; a failed one is not listed: `list-models` gives its reason, with `--kind all` for a word-timing model too; a download uses no GPU, so it never counts in `gpu_busy`), `gpu_busy` (true while
 any transcription, Label Track run, batch or Benchmark is running, queued, pausing, paused or
 waiting for an answer; `busy_with` lists each one's kind, id and state, the kind being
 `transcription`, `label_track`, `batch` or `benchmark`),

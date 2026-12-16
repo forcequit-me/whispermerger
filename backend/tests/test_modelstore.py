@@ -4,10 +4,14 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
+import urllib.error
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
+import requests
 import torch.hub
+from huggingface_hub.utils import hf_raise_for_status
 
 from app import modelstore as ms
 from app.jobs import JobRegistry, JobStatus
@@ -350,3 +354,156 @@ def test_a_failing_download_and_the_run_waiting_on_it_name_its_address_without_t
     _wait(lambda: job.status is JobStatus.ERROR)
     assert d.to_dict()["error"] == cut
     assert job.error == f"Download of {e.name} error: {cut}"
+
+
+# --- which errors no retry can fix, and what a reader sees while a download fails -----------
+
+
+def _failing(monkeypatch, text):
+    """A download whose fetch process fails at once with `text`: no process is started, nothing fetched."""
+    class _Fails:
+        returncode = 1
+
+        def __init__(self, args, stderr, **k):
+            stderr.write(text.encode("utf-8"))
+
+        def poll(self):
+            return 1
+
+    monkeypatch.setattr(ms, "is_installed", lambda e: False)
+    monkeypatch.setattr(ms, "_free_bytes", lambda p: 10**12)
+    monkeypatch.setattr(ms, "_plan", lambda e: ({}, lambda: 0, 1))
+    monkeypatch.setattr(ms.subprocess, "Popen", _Fails)
+
+
+def _after_one_failure(monkeypatch, text) -> str:
+    _failing(monkeypatch, text)
+    mgr = ms.DownloadManager()
+    d = mgr.start(ms.get("whisper:tiny"))
+    _wait(lambda: d.status in ("retrying", "error"))
+    status = d.status
+    mgr.cancel(d.id)
+    return status
+
+
+def _log(exc) -> str:
+    """What a fetch process that `exc` ended leaves in its log."""
+    return "".join(traceback.format_exception(exc))
+
+
+def _answer(check, status, reason, url="https://cdn.example/model.bin", **headers):
+    """The error `check` (requests' own or huggingface_hub's) raises for a server's answer."""
+    r = requests.Response()
+    r.status_code, r.reason, r.url, r._content = status, reason, url, b""
+    r.headers.update({k.replace("_", "-"): v for k, v in headers.items()})
+    r.request = requests.Request("GET", url).prepare()
+    with pytest.raises(requests.HTTPError) as e:
+        check(r)
+    return e.value
+
+
+_requests = requests.Response.raise_for_status
+
+
+def _urllib(status, reason):
+    return urllib.error.HTTPError("https://cdn.example/m.pt", status, reason, {}, None)
+
+
+@pytest.mark.parametrize("make", [
+    lambda: _urllib(404, "Not Found"),
+    lambda: _urllib(404, "File missing"),
+    lambda: _urllib(403, "Forbidden"),
+    lambda: _urllib(401, "Unauthorized"),
+    lambda: urllib.error.URLError(OSError("Tunnel connection failed: 403 Blocked")),       # a proxy's answer
+    lambda: _answer(_requests, 401, "Unauthorized"),
+    lambda: _answer(_requests, 403, "Forbidden"),
+    lambda: _answer(_requests, 404, ""),
+    lambda: _answer(hf_raise_for_status, 404, ""),
+    lambda: _answer(hf_raise_for_status, 404, "Not Found", X_Error_Code="EntryNotFound"),
+    lambda: _answer(hf_raise_for_status, 404, "Not Found", X_Error_Code="RevisionNotFound"),
+    lambda: OSError(28, "No space left on device"),
+    lambda: PermissionError(13, "Permission denied", "model.bin"),
+    lambda: OSError("[WinError 5] Access is denied: 'model.bin'"),
+])
+def test_an_error_no_retry_can_fix_fails_at_once(monkeypatch, make):
+    assert _after_one_failure(monkeypatch, _log(make())) == "error"
+
+
+@pytest.mark.parametrize("text", [
+    # in an address: its port, folder, file name or key, with and without its host; a request id
+    lambda: _log(_answer(_requests, 503, "Service Unavailable", "https://cdn.example:4040/404/model-401.bin?sig=a403b")),
+    lambda: _log(_answer(hf_raise_for_status, 500, "Internal Server Error",
+                         "https://cdn.example/EntryNotFound/GatedRepo.bin", x_request_id="1-404-403")),
+    lambda: "requests.exceptions.ConnectionError: HTTPSConnectionPool(host='cdn.example', port=404): Max retries "
+            "exceeded with url: /RepositoryNotFound/model.bin?sig=PermissionError401 (Caused by "
+            "NewConnectionError('Failed to establish a new connection: [WinError 10060]'))",
+    lambda: "ConnectionError: no answer from /models/m.bin?sig=EntryNotFound-404 (timed out)",
+    # in a size or a file name
+    lambda: "urllib3.exceptions.IncompleteRead: IncompleteRead(14040404 bytes read, 403 more expected)",
+    lambda: "OSError: Consistency check failed: file should be of size 4040 but has size 401 (model-404.bin).",
+])
+def test_the_same_digits_or_words_elsewhere_are_retried(monkeypatch, text):
+    assert _after_one_failure(monkeypatch, text()) == "retrying"
+
+
+def _every_state(monkeypatch) -> list:
+    """What readers can get at any moment: the download as it stands after each single write to it."""
+    seen = []
+
+    class _Watched(ms.Download):
+        def __setattr__(self, name, value):
+            super().__setattr__(name, value)
+            if hasattr(self, "_cancel"):                   # its last field: it is complete
+                seen.append(self.to_dict())
+
+    monkeypatch.setattr(ms, "Download", _Watched)
+    return seen
+
+
+@pytest.mark.parametrize("cause", ["server", "disk", "fetch"])
+def test_a_download_never_reads_error_without_its_reason(monkeypatch, cause):
+    _failing(monkeypatch, "urllib.error.HTTPError: HTTP Error 404: Not Found")
+    if cause == "server":
+        def no_server(e):
+            raise OSError("timed out")
+        monkeypatch.setattr(ms, "_plan", no_server)
+    if cause == "disk":
+        monkeypatch.setattr(ms, "_free_bytes", lambda p: 0)
+    seen = _every_state(monkeypatch)
+    d = ms.DownloadManager().start(ms.get("whisper:tiny"))
+    _wait(lambda: d.status == "error" and d.error)
+    failed = [s["error"] for s in seen if s["status"] == "error"]
+    assert failed and all(failed)
+
+
+def test_a_download_never_reads_retrying_without_why(monkeypatch):
+    """Also at the moment data comes in again, when the old reason stops applying."""
+    _failing(monkeypatch, "OSError: timed out")
+    got, starts = [0], []
+    monkeypatch.setattr(ms, "_plan", lambda e: ({}, lambda: got[0], 100))
+
+    class _SecondGoesOn(ms.subprocess.Popen):
+        def __init__(self, args, **k):
+            super().__init__(args, **k)
+            starts.append(1)
+
+        def poll(self):
+            if len(starts) < 2:
+                return 1
+            got[0] += 10
+            return None
+
+        def kill(self):
+            pass
+
+        wait = kill
+
+    monkeypatch.setattr(ms.subprocess, "Popen", _SecondGoesOn)
+    seen = _every_state(monkeypatch)
+    mgr = ms.DownloadManager()
+    d = mgr.start(ms.get("whisper:tiny"))
+    _wait(lambda: d.status == "downloading")
+    mgr.cancel(d.id)
+    _wait(lambda: d.status == "canceled")
+    retrying = [s["text"] for s in seen if s["status"] == "retrying"]
+    assert retrying and all(t.endswith("error: OSError: timed out, retrying (attempt 2)") for t in retrying)
