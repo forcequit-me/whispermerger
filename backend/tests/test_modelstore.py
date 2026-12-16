@@ -304,7 +304,7 @@ def test_download_cut_short_is_retried_and_resumed_not_marked_done(tmp_path, mon
             notes.append(d.note)
         time.sleep(0.02)
     assert d.status == "done", d.error
-    assert notes and notes[0].startswith("error: ConnectionError") and notes[0].endswith("retrying (attempt 2)")
+    assert notes and notes[0].startswith("error: lost the connection to the download server: ConnectionError") and notes[0].endswith("retrying (attempt 2)")
     assert _CutsShort.seen == [0, 524288]                 # resumed from the kept part, not from 0
     assert e.dest.read_bytes() == PAYLOAD
     server.shutdown()

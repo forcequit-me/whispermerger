@@ -136,7 +136,10 @@ def why(exc: BaseException) -> tuple[int, str]:
         e = e.__cause__ or (None if e.__suppress_context__ else e.__context__)
     if type(exc).__name__ == "LocalEntryNotFoundError" and exc.__cause__:
         exc = exc.__cause__
-    return RETRY, _one_line(exc)
+    lost = isinstance(exc, (ConnectionError, TimeoutError, urllib.error.URLError)) or any(
+        c.__module__ == "requests.exceptions" and c.__name__ in ("ConnectionError", "Timeout", "ChunkedEncodingError")
+        for c in type(exc).__mro__)
+    return RETRY, ("lost the connection to the download server: " if lost else "") + _one_line(exc)
 
 
 def _one_line(exc: BaseException) -> str:

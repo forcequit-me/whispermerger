@@ -325,6 +325,16 @@ def test_a_blocked_folder_ends_the_download_but_a_blocked_connection_is_retried(
     assert fetch.why(urllib.error.URLError(blocked))[0] == fetch.RETRY
 
 
+@pytest.mark.parametrize("exc", [
+    requests.exceptions.ChunkedEncodingError("Connection broken: IncompleteRead(5 bytes read, 9 more expected)"),
+    requests.exceptions.ProxyError("Max retries exceeded"), requests.exceptions.ReadTimeout("Read timed out."),
+    urllib.error.URLError(OSError(11001, "getaddrinfo failed")), TimeoutError("timed out"), ConnectionResetError(10054, "reset")])
+def test_a_lost_connection_says_so_first(exc):
+    code, reason = fetch.why(exc)
+    assert code == fetch.RETRY and reason.startswith("lost the connection to the download server: ")
+    assert type(exc).__name__ in reason
+
+
 def test_a_full_disk_in_phonons_own_download_ends_it_with_the_reason(monkeypatch, capsys):
     """Its package prints several lines and ends the process: the disk is only in the error behind that."""
     cli = pytest.importorskip("fermion.cli")
