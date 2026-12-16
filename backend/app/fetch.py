@@ -15,7 +15,9 @@ or 1 when a retry may help), the reason the last line on stderr.
 
 from __future__ import annotations
 
+import contextlib
 import errno
+import io
 import json
 import os
 import re
@@ -40,6 +42,18 @@ def fetch_hf(repo: str, files: list[str], revision: str | None = None) -> None:
         hf_hub_download(repo, name, revision=revision)
 
 
+class _Kept(io.StringIO):
+    """Keeps what is written to it, and passes it on to `out`."""
+
+    def __init__(self, out):
+        super().__init__()
+        self.out = out
+
+    def write(self, text: str) -> int:
+        self.out.write(text)
+        return super().write(text)
+
+
 def fetch_phonon(cache: str, profile: str) -> None:
     """Phonon through its own package (fermion-research): download, check against the package's
     pinned SHA-256, unpack into `cache`/speech. Then the download itself goes: the unpacked folder
@@ -50,7 +64,18 @@ def fetch_phonon(cache: str, profile: str) -> None:
     from fermion._catalog import SPEECH_PROFILES
     from fermion._speech import fetch
     pin = SPEECH_PROFILES[profile]
-    fetch.ensure(pin["repo"], profile, pin, quiet=True)
+    said = _Kept(sys.stderr)
+    try:
+        with contextlib.redirect_stderr(said):
+            fetch.ensure(pin["repo"], profile, pin, quiet=True)
+    except SystemExit as exc:
+        # Too little room to download and unpack: the package prints the figures over several lines (fermion.cli
+        # _preflight_space) and ends the process. It asks for 64 MiB more than the figure it prints.
+        short = re.search(r"ERROR: not enough disk space.*?space needed\s*: (.+?)\n.*?space free\s*: (.+?)\n",
+                          said.getvalue(), re.S)
+        if short:
+            raise OSError(errno.ENOSPC, f"needs {short[1]} and some to spare, {short[2]} free") from exc
+        raise
     shutil.rmtree(Path(cache) / f"models--{pin['repo'].replace('/', '--')}", ignore_errors=True)
 
 
@@ -91,8 +116,10 @@ def why(exc: BaseException) -> tuple[int, str]:
             return NEW_ADDRESS if _signed_address(e) else NO_RETRY, f"{said}: {' '.join(str(e).split())}"
         if status:
             return RETRY, _one_line(e)
-        if (getattr(e, "errno", None) == errno.ENOSPC
-                or isinstance(e, PermissionError) and e.filename is not None          # none: a firewall's, on a socket
+        if getattr(e, "errno", None) == errno.ENOSPC:
+            said = re.sub(r"^\[.*?\] ", "", " ".join(str(e).split()))                    # without "[Errno 28]"
+            return NO_RETRY, f"not enough disk space: {said}"
+        if (isinstance(e, PermissionError) and e.filename is not None          # none: a firewall's, on a socket
                 or type(e).__name__ == "OfflineModeIsEnabled"                          # HF_HUB_OFFLINE is set
                 or _PROXY_REFUSED.search(str(e))):
             return NO_RETRY, _one_line(e)

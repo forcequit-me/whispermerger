@@ -144,7 +144,9 @@ ENGINE_MODELS = {
                                "re-trained for 25 languages and compressed by Fermion Research"),
                        device="processor",
                        # the package's own names for it: profile key, and the folder it unpacks to
-                       profile="five-value-25", unpack_dir="model_phonon25_f25x1_48k_int6"),
+                       profile="five-value-25", unpack_dir="model_phonon25_f25x1_48k_int6",
+                       # the room it asks for beside the download: the unpacked model, and 64 MiB to spare
+                       unpack_bytes=177_871_642 + (64 << 20)),
     # English only
     "canary-qwen-2.5b": _gguf("Canary-Qwen 2.5B", "canary-qwen-2.5b-gguf", "canary-qwen-2.5b-Q8_0.gguf",
                               "a4480da236b7d99d7a12186868de021ef4ff5ced", 2798, ["en"], False,
@@ -767,9 +769,11 @@ class DownloadManager:
                 return
             attempt += 1
         d.status = "connecting"
-        need, free = d.total - measure(), _free_bytes(_target_dir(e))
+        need, free, what = d.total - measure(), _free_bytes(_target_dir(e)), ""
+        if "unpack_bytes" in e.info:     # Phonon's package asks for the whole download, also when part of it is there
+            need, what = d.total + e.info["unpack_bytes"], " (the download, the unpacked model and some to spare)"
         if need > free:
-            d.error = f"not enough disk space: needs {_fmt_mb(need)}, {_fmt_mb(free)} free"
+            d.error = f"not enough disk space: needs {_fmt_mb(need)}{what}, {_fmt_mb(free)} free"
             d.status = "error"
             return
         # Classic HTTP download, not Xet: it grows a .incomplete file we can measure and resume,

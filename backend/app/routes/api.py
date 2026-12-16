@@ -1370,7 +1370,7 @@ def list_models() -> dict:
             "pt_model": modelstore.pt_model(),
             "working_folder": str(modelstore.working_folder()),
             "working_folder_default": str(modelstore.default_working_folder()),
-            "working_folder_problem": leftovers.working_dir_in_use()[1],
+            "working_folder_problem": leftovers.working_folder_problem(),
             "disk_free": modelstore.disk_free(),     # bytes, for the Download all warning
             # what each dropdown variant needs on disk, so the dropdowns can show the download size
             "variants": {"pt-PT": ["align:pt", f"whisper:{modelstore.portugal_model()}"]

@@ -145,6 +145,37 @@ def test_a_saved_folder_it_cant_use_gives_way_to_the_default_and_says_why(api, d
     assert leftovers.working_dir() == gone and actions.list_models()["working_folder_problem"] is None
 
 
+@pytest.mark.parametrize("saved", [None, "blocked", "no drive"])
+def test_the_models_are_listed_when_the_default_folder_cant_be_made(api, default, tmp_path, capsys, saved):
+    import asyncio
+    import mcp_server
+    default.rmdir()                                # the starting app made it
+    default.write_text("x")                        # no folder can be made where a file is
+    why = "Cannot create a file when that file already exists" if os.name == "nt" else "File exists"
+    said = f"can't use the default {default} ({why}); runs and model downloads need it"
+    if saved:
+        (tmp_path / "unplugged").write_text("x")
+        gone = tmp_path / "unplugged" / "work" if saved == "blocked" else Path(_missing_drive())
+        modelstore.set_working_folder(gone)
+        said = f", nor the default {default} ({why}); runs and model downloads need one of them"
+    m = actions.list_models()
+    assert m["models"] and m["working_folder_problem"].endswith(said)
+    if saved:
+        first = leftovers.NO_DRIVE if saved == "no drive" else leftovers._checked[gone][1]
+        assert m["working_folder_problem"] == f"can't use {gone} ({first}){said}"
+    assert cli.main(["models"]) == 0 and m["working_folder_problem"] in capsys.readouterr().out
+    got = asyncio.run(mcp_server.server.call_tool("list_models", {}))
+    assert json.loads(got.content[0].text)["working_folder_problem"] == m["working_folder_problem"]
+    for url in ("gpu", "cache/stats", "settings/fillers", "benchmarks", "benchmark/recording", "log", "log/runs"):
+        assert api.get(f"/api/{url}").status_code == 200, url
+    with pytest.raises(OSError):                   # what needs the folder still fails
+        leftovers.make_dir("wm_pipe_")
+
+    default.unlink()                               # it can be made again
+    problem = actions.list_models()["working_folder_problem"]
+    assert default.is_dir() and (problem is None if not saved else "is in use" in problem)
+
+
 def test_the_page_uses_the_new_folder_for_its_own_files_at_once(api, tmp_path, monkeypatch):
     monkeypatch.delenv("WM_UPLOAD_DIR")                 # as the app runs (the app above was made with it)
     actions.set_working_folder(str(tmp_path / "w"))
