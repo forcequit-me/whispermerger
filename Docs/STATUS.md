@@ -8997,13 +8997,77 @@ Full suite: 1151 passed, exit code 0, run on its own.
 
 **Not checked:** a download from Hugging Face or PyTorch that really fails.
 
-**Found, not changed:**
+**Found, not changed** (all three fixed since: see "Model downloads: the remaining faults", the next entry)**:**
 - A lost connection, a 403, a 429 or a server error while a file is looked up on Hugging Face ends the download at
   once. huggingface_hub then raises `LocalEntryNotFoundError`, and that name contains "EntryNotFound".
 - The first request of a download, for the model's size and file list, is never retried: any failure of it ends the
   download with "couldn't reach the download server: …".
 - Only the last line of an error is looked at, and huggingface_hub often writes the code in an earlier one. So a gated
   model whose file is refused, and a 403 on the file request itself, are retried until the download gives up.
+
+## Model downloads: the remaining faults (2026-12-16)
+
+This fixes the three faults the entry above lists under "Found, not changed", and a fourth. The fetch process
+(`backend\app\fetch.py`) has the real error, so it now says whether a retry can help. The app no longer searches the
+error's text: `_PERMANENT`, `_PERMANENT_STATUS`, `_ADDRESS` and `_no_retry_helps` are gone from
+`backend\app\modelstore.py`.
+
+**How it decides.** `fetch.why` looks at the error and at the errors behind it. The process ends with its answer as the
+exit code, and the reason is the last line of its error output:
+- 40 (`NO_RETRY`), the download fails at once: a server's answer from 400 to 499 except 408, 425 and 429; a proxy's
+  refusal (401, 403, 404 or 407); a full disk; a file or folder Windows blocks; `HF_HUB_OFFLINE` set.
+- 41 (`NEW_ADDRESS`): the same server answers when they come from another host than Hugging Face's own.
+- 1 (`RETRY`): everything else, as before. A process that dies without a word is retried too.
+
+**A dropped connection while a file is looked up is retried.** huggingface_hub raises `LocalEntryNotFoundError` for a
+lost connection, a 429 and a server error, and the app took that name for a missing file. The reason shown is now the
+error behind it, where huggingface_hub says "check your connection". A file that isn't there still fails at once.
+
+**The first request is retried.** `_plan` asks for the model's size and file list. A passing failure is retried with
+the limit and waits of the rest of the download (`MAX_STALLS` = 4 attempts; 2, 4 and 6 s). It shows as "retrying", with
+the reason in the progress text after "connecting…". Cancel ends a wait at once. When it gives up, the message is
+"couldn't reach the download server: …", as before. A refusal or a missing model still fails at once.
+- The request now waits at most 10 s for each address of the server (`_ASK_SECONDS`). The limit was 30 s for a
+  torchaudio file, and there was none for Hugging Face, so a server that accepted the connection and never answered
+  held a download on "connecting".
+- How long a run without a connection takes to fail, before and now: 0.5 s and 12.5 s without a network (the server's
+  name isn't found); 2.5 s and 20.5 s when the connection is refused; 21 s and 52 s for each address the server has when
+  the network drops everything without an answer (measured with one address).
+
+**A refusal fails at once, and says so.** A gated file was retried until the download gave up, because the code and the
+word "gated" were in earlier lines than the one the app read. The reason now begins with "the download server refused
+access" (401 or 403), "the download server doesn't have this file" (404) or "the download server refused the request",
+followed by the server's whole message on one line.
+
+**An expired address doesn't end a long download.** Hugging Face sends a file's download on to its storage, at a signed
+address that is good for a limited time. Each attempt asks Hugging Face for a new one. Within an attempt, huggingface_hub
+keeps the old one after a dropped connection, and gets a 403 once it has expired. So a refusal by the storage is retried
+with a new address, from the kept part of the file. Only a second refusal in a row, with nothing gained, ends the download.
+
+**A download always ends.** An unexpected error in the download's thread (no working folder for the process's log, a
+process that can't be started) left the download on "connecting" for good, and a run that waited for the model waited
+for good too. The download now ends as "error" with "the download stopped on an error: …", its place in the queue is
+freed, the fetch process is stopped if it runs, and the error goes in the server log (source `download`).
+
+**Checked:** `test_download_faults.py` is new. Its Hugging Face cases run the installed huggingface_hub, most of them in
+the real fetch process, against a stand-in for Hugging Face and its storage on this machine. The tests for the four faults
+failed on the old code. On a real server, port 8815, with the stand-in: `list-models` (text), and MCP's `list_models` and
+`status`, for a gated file, a missing model, a cancel while it waits, no working folder, and passing failures that end in
+an installed model.
+Full suite: TESTCOUNT passed, exit code 0, run on its own.
+
+**Not checked:** a real download from Hugging Face or PyTorch that fails or whose address expires; the page in a browser
+(its code didn't change, and its texts come from the server).
+
+**Found, not changed:**
+- The Models list (and `list-models`) answers with an error 500 while the app's default working folder can't be made.
+- Phonon's package prints several lines when the disk has too little room to unpack the model. The app reads the last
+  one, a hint about a setting of the package, and retries until it gives up.
+- A torchaudio file that was fully fetched but not yet renamed when the server stopped (its `.part` is complete) can't be
+  resumed: the next request asks for the part after its end, which a server answers with 416. Remove deletes it, and the
+  next download starts over. This is read from the code, not tried.
+- Each second the app looks at how large the files are. If huggingface_hub renames a finished file in the middle of that
+  look, the download now ends as "error" (before, it stayed as it was for good). Downloading it again finishes it.
 
 ## Not started / deferred
 
