@@ -3,16 +3,24 @@ The Hugging Face cases run the installed huggingface_hub, in the app and in the 
 against a stand-in Hub on this machine: its error classes and wording are what matters here."""
 
 import json
+import subprocess
+import sys
 import threading
 import time
+import types
+import urllib.error
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
-from huggingface_hub import constants
+import requests
+from huggingface_hub import constants, file_download
+from huggingface_hub.utils import reset_sessions
 
-from app import modelstore as ms
+from app import fetch, modelstore as ms
 
-BLOB = bytes(range(256)) * 4096             # 1 MB, the stand-in model's model.bin
+MB = 1 << 20
+BLOB = bytes(range(256)) * 4096 * 21        # 21 MB, the stand-in model's model.bin (huggingface_hub writes 10 MB at a time)
 FILES = {"config.json": b"{}", "model.bin": BLOB}
 COMMIT = "c" * 40
 GATED = {"X-Error-Code": "GatedRepo", "X-Error-Message": "Access to model acme/tiny is restricted. "
@@ -28,7 +36,7 @@ class Hub:
 
     def __init__(self):
         self.answers, self.seen, self.signed = {}, [], 0
-        self.stalls = False                 # the first blob request sends half and goes silent, and its address expires
+        self.stalls = False                 # the first blob request sends 11 MB and goes silent, and its address expires
         hub = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -80,7 +88,7 @@ class Hub:
                     self.send_response(200)
                     self.send_header("Content-Length", str(len(BLOB)))
                     self.end_headers()
-                    self.wfile.write(BLOB[:len(BLOB) // 2])
+                    self.wfile.write(BLOB[:11 * MB])
                     self.wfile.flush()
                     time.sleep(4)
                     self.close_connection = True
@@ -106,6 +114,7 @@ def hub(tmp_path, monkeypatch):
                  "HF_HUB_DISABLE_IMPLICIT_TOKEN": "1", "HF_HUB_DOWNLOAD_TIMEOUT": "1"}.items():
         monkeypatch.setenv(k, v)
     monkeypatch.setattr(constants, "ENDPOINT", at)
+    monkeypatch.setattr(file_download, "HUGGINGFACE_CO_URL_TEMPLATE", at + "/{repo_id}/resolve/{revision}/{filename}")
     monkeypatch.setattr(constants, "HF_HUB_CACHE", cache)
     monkeypatch.setattr(constants, "HF_HUB_DISABLE_IMPLICIT_TOKEN", True)
     yield hub
@@ -114,6 +123,8 @@ def hub(tmp_path, monkeypatch):
 
 
 TINY = ms.ModelEntry("whisper:standin", "whisper", "Stand-in", 1, repo="acme/tiny")
+ONE_FILE = ms.ModelEntry("speech:standin", "speech", "Stand-in", 21, repo="acme/tiny", file="model.bin",
+                         info={"engine": "standin"})
 
 
 def _run(e=TINY, timeout=60):
@@ -138,6 +149,19 @@ def test_a_busy_server_while_a_file_is_looked_up_is_retried(hub):
     assert ms.is_installed(TINY)
 
 
+@pytest.mark.parametrize("answer, said", [("drop", "Connection aborted"), (503, "503 Server Error")])
+def test_a_lost_connection_while_a_file_is_looked_up_can_be_retried(hub, monkeypatch, answer, said):
+    """huggingface_hub's own error for both names a missing file; the reason is the one behind it."""
+    from huggingface_hub.utils import _http
+    monkeypatch.setattr(_http, "time", types.SimpleNamespace(sleep=lambda s: None))   # its own retries take 23 s
+    hub.answers["look"] = answer
+    with pytest.raises(Exception) as e:
+        fetch.fetch_hf("acme/tiny", ["config.json"])
+    assert type(e.value).__name__ == "LocalEntryNotFoundError"
+    code, reason = fetch.why(e.value)
+    assert code == fetch.RETRY and said in reason and "check your connection" not in reason
+
+
 def test_a_file_that_isnt_there_ends_the_download_at_once(hub):
     hub.answers["look"] = (404, {"X-Error-Code": "EntryNotFound", "X-Repo-Commit": COMMIT})
     d, notes = _run()
@@ -148,7 +172,7 @@ def test_a_file_that_isnt_there_ends_the_download_at_once(hub):
 # --- the first request: the model's size and file list -------------------------------------
 
 @pytest.mark.parametrize("answer, said", [
-    (429, "429 Client Error"), (503, "503 Server Error"), ("drop", "ConnectionError")])
+    (429, "429 Client Error"), (503, "503 Server Error"), ("drop", "Connection aborted")])
 def test_a_passing_failure_of_the_first_request_is_retried(hub, answer, said):
     hub.answers["info"] = [answer]
     d, notes = _run()
@@ -163,6 +187,51 @@ def test_a_refused_or_missing_model_ends_at_the_first_request(hub, answer):
     d, notes = _run()
     assert d.status == "error" and d.error.startswith(f"couldn't reach the download server: {answer[0]} Client Error.")
     assert not notes and hub.seen == ["info"]
+
+
+def test_the_first_request_gives_up_after_the_same_tries_as_the_download(monkeypatch):
+    asked = []
+
+    def offline(e):
+        asked.append(1)
+        raise urllib.error.URLError(OSError(11001, "getaddrinfo failed"))
+
+    monkeypatch.setattr(ms, "is_installed", lambda e: False)
+    monkeypatch.setattr(ms, "_plan", offline)
+    waits = []
+    mgr, d = ms.DownloadManager(), ms.Download("x")
+    monkeypatch.setattr(d._cancel, "wait", lambda s: bool(waits.append(s)))
+    mgr._run(TINY, d)
+    assert (d.status, d.error) == ("error", "couldn't reach the download server: "
+                                            "<urlopen error [Errno 11001] getaddrinfo failed>")
+    assert len(asked) == ms.MAX_STALLS == 4 and waits == [2, 4, 6]
+
+
+def test_a_run_shows_why_the_first_request_is_retried_and_cancel_ends_the_wait(monkeypatch):
+    def busy(e):
+        raise requests.ConnectionError("no answer from https://hub.example/api?sig=KEY (timed out)")
+
+    monkeypatch.setattr(ms, "is_installed", lambda e: False)
+    monkeypatch.setattr(ms, "_plan", busy)
+    mgr = ms.DownloadManager()
+    monkeypatch.setattr(ms, "downloads", mgr)
+
+    class Canceled(Exception):
+        pass
+
+    def progress(msg):
+        if "retrying" in msg:
+            assert msg == ("Downloading Stand-in · connecting… · couldn't reach the download server: no answer from "
+                           "https://hub.example/api?… (timed out), retrying (attempt 2)")
+            raise Canceled
+
+    start = time.time()
+    with ms.reporting(progress), pytest.raises(Canceled):
+        ms.ensure(TINY)
+    d = mgr.downloads[TINY.id]
+    while d.active and time.time() < start + 5:
+        time.sleep(0.02)
+    assert d.status == "canceled" and time.time() - start < 2           # the wait alone is 2 s
 
 
 # --- refusals ------------------------------------------------------------------------------
@@ -185,11 +254,11 @@ def test_a_plain_refusal_while_a_file_is_looked_up_ends_at_once(hub):
     assert d.error.startswith("the download server refused access: 403 Forbidden")
 
 
-def test_a_storage_address_refused_before_any_byte_ends_the_download(hub):
-    """Each attempt gets a new address, so one refused from the start hasn't expired. config.json came in
-    this attempt, so there is one more; model.bin alone is refused then, and the key isn't shown."""
+@pytest.mark.parametrize("e", [TINY, ONE_FILE], ids=lambda e: e.kind)
+def test_a_file_its_storage_refuses_ends_after_one_more_try_at_a_new_address(hub, e):
     hub.answers["blob"] = 403
-    d, notes = _run()
+    d, notes = _run(e)
+    assert hub.signed == 2
     assert d.status == "error" and len(notes) == 1
     assert d.error.startswith("the download server refused access: 403 Forbidden")
     assert "/blob?…" in d.error and "KEY" not in d.error + notes[0]
@@ -197,10 +266,70 @@ def test_a_storage_address_refused_before_any_byte_ends_the_download(hub):
 
 def test_an_address_that_expired_part_way_doesnt_end_the_download(hub):
     hub.stalls = True
-    d, notes = _run()
+    d, notes = _run(ONE_FILE)
     assert d.status == "done", d.error
     assert len(notes) == 1 and "refused access" in notes[0]
-    assert hub.signed == 2 and hub.resumed_from == len(BLOB) // 2      # a new address, the kept half
+    assert hub.signed == 2 and hub.resumed_from == 10 * MB             # a new address, from the kept part on
+
+
+@pytest.fixture
+def refusing_proxy():
+    class Handler(BaseHTTPRequestHandler):
+        def do_CONNECT(self):
+            self.send_error(403, "Blocked")
+
+        def log_message(self, *a):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield {"https": f"http://127.0.0.1:{server.server_port}"}
+    server.shutdown()
+
+
+def _raised(do) -> BaseException:
+    with pytest.raises(BaseException) as e:
+        do()
+    return e.value
+
+
+def test_a_proxy_that_refuses_is_not_asked_again(refusing_proxy):
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler(refusing_proxy))
+    for ask in (lambda: opener.open("https://hub.invalid/m.pt", timeout=5),
+                lambda: requests.get("https://hub.invalid/m.pt", proxies=refusing_proxy, timeout=5)):
+        code, reason = fetch.why(_raised(ask))
+        assert code == fetch.NO_RETRY and "Tunnel connection failed: 403" in reason
+
+
+def test_a_blocked_folder_ends_the_download_but_a_blocked_connection_is_retried(tmp_path):
+    code, reason = fetch.why(_raised(lambda: open(tmp_path, "wb")))
+    assert code == fetch.NO_RETRY and reason.startswith("PermissionError: ")
+    blocked = PermissionError(13, "An attempt was made to access a socket in a way forbidden", None, 10013)
+    assert fetch.why(urllib.error.URLError(blocked))[0] == fetch.RETRY
+
+
+def test_a_full_disk_in_phonons_own_download_ends_it_with_the_reason(monkeypatch, capsys):
+    """Its package prints several lines and ends the process: the disk is only in the error behind that."""
+    cli = pytest.importorskip("fermion.cli")
+    import huggingface_hub
+
+    def full(**k):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", full)
+    ended = _raised(lambda: cli._snapshot("downloading the model", repo_id="acme/tiny"))
+    assert isinstance(ended, SystemExit)
+    assert fetch.why(ended) == (fetch.NO_RETRY, "OSError: [Errno 28] No space left on device")
+
+
+def test_hugging_face_switched_off_is_not_retried(hub, monkeypatch):
+    monkeypatch.setattr(constants, "HF_HUB_OFFLINE", True)
+    reset_sessions()                                                   # it reads the switch when it starts one
+    try:
+        code, reason = fetch.why(_raised(lambda: ms._plan(TINY)))
+    finally:
+        reset_sessions()
+    assert code == fetch.NO_RETRY and "HF_HUB_OFFLINE" in reason and not hub.seen
 
 
 # --- a download whose thread meets an error of its own -------------------------------------
@@ -237,3 +366,34 @@ def test_a_helper_that_cant_start_ends_the_download(monkeypatch, what):
     assert d.status == "error" and r"X:\\work" in d.error and "cannot find the path" in d.error
     assert ended == [f"Download of Stand-in error: {d.error}"]
     assert mgr._slots.acquire(timeout=0)                               # the next one can start
+
+
+def _helper(monkeypatch, code, measure=lambda: 0):
+    """A download whose helper process runs `code`."""
+    monkeypatch.setattr(ms, "is_installed", lambda e: False)
+    monkeypatch.setattr(ms, "_free_bytes", lambda p: 10**12)
+    monkeypatch.setattr(ms, "_plan", lambda e: ({}, measure, 1))
+    start = subprocess.Popen
+    monkeypatch.setattr(ms.subprocess, "Popen", lambda args, **k: start([sys.executable, "-c", code], **k))
+
+
+def test_a_helper_that_dies_without_a_word_is_retried(monkeypatch):
+    monkeypatch.setattr(ms, "MAX_STALLS", 2)
+    _helper(monkeypatch, "import os; os._exit(3)")
+    d, notes = _run()
+    assert (d.status, d.error) == ("error", "the download stopped making progress")
+    assert notes == ["no data for 90 s, retrying (attempt 2)"]
+
+
+def test_an_error_while_the_helper_runs_ends_both(monkeypatch):
+    """Left running, it would write the same file as the next download."""
+    def measure(calls=[]):
+        calls.append(1)
+        if len(calls) > 2:
+            raise FileNotFoundError(2, "gone")
+        return 0
+
+    _helper(monkeypatch, "import time; time.sleep(60)", measure)
+    d, _ = _run(timeout=15)
+    assert (d.status, d.error) == ("error", "the download stopped on an error: FileNotFoundError: [Errno 2] gone")
+    assert d._proc.poll() is not None

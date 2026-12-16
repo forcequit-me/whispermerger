@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -29,20 +28,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Optional
 
-from . import NO_WINDOW, serverlog
+from . import NO_WINDOW, fetch, serverlog
 from .leftovers import working_dir
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 STALL_SECONDS = 90         # no new bytes for this long = dropped connection; restart and resume
-MAX_STALLS = 4             # give up after this many restarts in a row that gained nothing
+MAX_STALLS = 4             # give up after this many attempts in a row that gained nothing
 MAX_PARALLEL = 2           # downloads at once; the rest wait as "queued" so each gets real bandwidth
-# Errors no retry will fix: fail at once with the real reason instead of "retrying" for minutes.
-_PERMANENT = ("Not Found", "RepositoryNotFound", "EntryNotFound", "GatedRepo",
-              "No space left", "Errno 28", "PermissionError", "Access is denied")
-# 401, 403 and 404 only as a server's or proxy's answer, as urllib, http.client, and requests and
-# huggingface_hub write it: the same digits can be in a size, a port or a file name.
-_PERMANENT_STATUS = re.compile(r"(?:HTTP Error|Tunnel connection failed:) 40[134]\b|\b40[134] Client Error\b")
-_ADDRESS = re.compile(r"\w+://\S+|\burl: /\S+")      # "url: /model.bin": as urllib3 names one, without its host
+_ASK_SECONDS = 10          # for an answer to the first request (huggingface_hub sets no limit on it), per server address
 
 # Word-timing models for languages WhisperX has no default for (wav2vec2 CTC, character vocab).
 EXTRA_ALIGN_MODELS = {
@@ -597,6 +590,7 @@ class Download:
     error: str = ""
     skip_queue: bool = False     # a run is waiting on this model: don't wait for a free slot
     _cancel: threading.Event = field(default_factory=threading.Event, repr=False)
+    _proc: Optional[subprocess.Popen] = field(default=None, repr=False)     # the last fetch process
 
     @property
     def active(self) -> bool:
@@ -606,7 +600,8 @@ class Download:
         if self.status == "queued":
             return "queued"
         if not self.total:
-            return "connecting…" if self.active else self.status
+            return (self.status if not self.active else
+                    f"connecting… · {self.note}" if self.status == "retrying" else "connecting…")
         pct = int(100 * self.done / self.total)
         head = f"{pct}% of {_fmt_mb(self.total)}"
         if self.status == "connecting":
@@ -641,7 +636,7 @@ def _plan(e: ModelEntry) -> tuple[dict, Callable[[], int], int]:
     """What the fetch subprocess should get, how to measure bytes on disk, and the total size."""
     if e.url:
         import urllib.request
-        with urllib.request.urlopen(urllib.request.Request(e.url, method="HEAD"), timeout=30) as r:
+        with urllib.request.urlopen(urllib.request.Request(e.url, method="HEAD"), timeout=_ASK_SECONDS) as r:
             total = int(r.headers.get("Content-Length") or 0)
         part = e.dest.with_name(e.dest.name + ".part")
         measure = lambda: (e.dest.stat().st_size if e.dest.exists()
@@ -650,7 +645,8 @@ def _plan(e: ModelEntry) -> tuple[dict, Callable[[], int], int]:
 
     import fnmatch
     from huggingface_hub import HfApi
-    sib = HfApi().model_info(e.repo, revision=e.revision or None, files_metadata=True).siblings
+    sib = HfApi().model_info(e.repo, revision=e.revision or None, files_metadata=True,
+                             timeout=_ASK_SECONDS).siblings
     names = {s.rfilename for s in sib}
     if e.kind == "speech":
         want = {e.file}
@@ -696,12 +692,6 @@ def _plan(e: ModelEntry) -> tuple[dict, Callable[[], int], int]:
     return spec, measure, sum(size for _, size in sized)
 
 
-def _no_retry_helps(reason: str) -> bool:
-    """Whether a fetch's last error line is one a retry can't fix, whatever the addresses in it hold."""
-    said = _ADDRESS.sub("", serverlog.without_query(reason))
-    return bool(_PERMANENT_STATUS.search(said)) or any(p in said for p in _PERMANENT)
-
-
 class DownloadManager:
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -736,21 +726,47 @@ class DownloadManager:
                 return
         try:
             self._run(e, d)
+        except Exception as exc:         # e.g. no working folder for the log: it ends, with its reason
+            if d._proc and d._proc.poll() is None:
+                d._proc.kill()
+                d._proc.wait()
+            serverlog.log("download", f"{e.id} stopped on an error: {serverlog.error_text(exc)}", "error",
+                          exc=exc, console="err")
+            d.error = serverlog.without_query(f"the download stopped on an error: {fetch.why(exc)[1]}")
+            d.status = "error"
         finally:
             if got:
                 self._slots.release()
+
+    def _wait_to_retry(self, d: Download, why: str, attempt: int) -> bool:
+        """Show why attempt number `attempt` failed and wait for the next one. False: canceled."""
+        d.note = f"{why}, retrying (attempt {attempt + 1})"
+        d.status, d.speed = "retrying", 0.0
+        if d._cancel.wait(min(2 * attempt, 10)):
+            d.status = "canceled"
+            return False
+        return True
 
     def _run(self, e: ModelEntry, d: Download) -> None:
         if is_installed(e):              # e.g. a run fetched it while this one sat in the queue
             d.status = "done"
             return
         d.status = "connecting"
-        try:
-            spec, measure, d.total = _plan(e)
-        except Exception as exc:
-            d.error = serverlog.without_query(f"couldn't reach the download server: {exc}")
-            d.status = "error"
-            return
+        attempt = 1
+        while True:
+            try:
+                spec, measure, d.total = _plan(e)
+                break
+            except Exception as exc:
+                reason = serverlog.without_query(f"couldn't reach the download server: {exc}")
+                if fetch.why(exc)[0] != fetch.RETRY or attempt >= MAX_STALLS:
+                    d.error = reason
+                    d.status = "error"
+                    return
+            if not self._wait_to_retry(d, " ".join(reason.split())[:120], attempt):
+                return
+            attempt += 1
+        d.status = "connecting"
         need, free = d.total - measure(), _free_bytes(_target_dir(e))
         if need > free:
             d.error = f"not enough disk space: needs {_fmt_mb(need)}, {_fmt_mb(free)} free"
@@ -759,7 +775,7 @@ class DownloadManager:
         # Classic HTTP download, not Xet: it grows a .incomplete file we can measure and resume,
         # where Xet assembles the file elsewhere and only drops it in place at the end.
         env = {**os.environ, "HF_HUB_DISABLE_PROGRESS_BARS": "1", "HF_HUB_DISABLE_XET": "1"}
-        stalls, attempt = 0, 0
+        stalls, attempt, address_refused = 0, 0, False
         while True:
             attempt += 1
             before = measure()
@@ -767,6 +783,7 @@ class DownloadManager:
             proc = subprocess.Popen([sys.executable, "-m", "app.fetch", json.dumps(spec)],
                                     cwd=str(BACKEND_DIR), env=env, stdout=subprocess.DEVNULL, stderr=log,
                                     stdin=subprocess.PIPE, creationflags=NO_WINDOW)   # closes when the server dies: fetch quits
+            d._proc = proc
             last_bytes, last_t, prev = before, time.time(), (before, time.time())
             stalled = False
             while proc.poll() is None:
@@ -789,21 +806,22 @@ class DownloadManager:
             if proc.returncode == 0 and is_installed(e):
                 d.done, d.speed, d.status = d.total, 0.0, "done"
                 return
-            stalls = 0 if measure() > before else stalls + 1
+            gained = measure() > before
+            stalls = 0 if gained else stalls + 1
             log.seek(0)
             err = log.read().decode("utf-8", "replace").strip().splitlines()
             reason = err[-1].strip() if err else ""
-            permanent = _no_retry_helps(reason)
+            # A refused storage address may have expired (a long download, a computer that slept): the next
+            # attempt gets a new one, and if that is refused too, with nothing gained, the file is refused.
+            refused_before, address_refused = address_refused, proc.returncode == fetch.NEW_ADDRESS
+            permanent = proc.returncode == fetch.NO_RETRY or address_refused and refused_before and not gained
             reason = serverlog.without_query(reason)     # an address's access key is never shown (before any cut)
             if permanent or stalls >= MAX_STALLS:
                 d.error = reason or "the download stopped making progress"
                 d.status = "error"
                 return
             why = f"no data for {STALL_SECONDS} s" if stalled or not reason else f"error: {reason[:120]}"
-            d.note = f"{why}, retrying (attempt {attempt + 1})"
-            d.status, d.speed = "retrying", 0.0
-            if d._cancel.wait(min(2 * attempt, 10)):
-                d.status = "canceled"
+            if not self._wait_to_retry(d, why, attempt):
                 return
 
 
