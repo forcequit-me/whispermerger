@@ -8745,6 +8745,10 @@ Batch 4 and 1, word timing off:
 - Why some calls are slower with the switch.
 - Other NVIDIA cards and drivers.
 
+## Cooperative matrix 2 switch: speed for the remaining models, on a filled card and on two tracks (2026-12-16)
+
+Measurement in progress.
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.
