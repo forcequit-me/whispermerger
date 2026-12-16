@@ -33,7 +33,8 @@ class ExportOptions:
     #   "whole" one subtitle for the whole line, exact start/end (may exceed max_lines)
     edited_timing: str = "align"
     # SRT: name the speaker only on the first subtitle after a speaker change, as subtitlers do,
-    # instead of on every subtitle (TXT/CSV always name every line).
+    # instead of on every subtitle (TXT/CSV always name every line). The change is from the subtitle
+    # before it in the file, so a speaker who goes on after an interruption is named again.
     label_on_change: bool = False
     # TXT: start each line with "[start --> end]". Off, with show_speakers off too, leaves the text alone.
     txt_timestamps: bool = True
@@ -216,7 +217,8 @@ def _line_at(text: str, part: str, fmt: str) -> int:
 def excerpt(text: str, before: str, through: str, fmt: str) -> tuple[str, bool]:
     """The part of the written file `text` that holds a stretch of lines, cut from `text` itself:
     `before` is the file written from only the lines before the stretch, `through` from those up to
-    its end. JSON stops after PREVIEW_JSON_LINES lines. Returns the part and whether it was cut short."""
+    its end. JSON stops after PREVIEW_JSON_LINES lines. Returns the part and whether it was cut short.
+    TXT, CSV and JSON, which write line after line; for SRT, srt_excerpt."""
     part = text[_line_at(text, before, fmt):_line_at(text, through, fmt)].rstrip("\r\n")
     if fmt == "json":
         part = part.removesuffix(",")
@@ -224,6 +226,15 @@ def excerpt(text: str, before: str, through: str, fmt: str) -> tuple[str, bool]:
         if len(lines) > PREVIEW_JSON_LINES:
             return "\n".join(lines[:PREVIEW_JSON_LINES]), True
     return part, False
+
+
+def srt_excerpt(merged: MergedOutput, opts: "ExportOptions", first: int, end: int) -> tuple[str, int, int]:
+    """The part of the SRT file that holds the lines first..end-1: from the first of their subtitles to the
+    last, with any subtitle of another line that comes between them. Returns the part and the numbers of
+    its first and last subtitle."""
+    subs = srt_subtitles(merged, opts)
+    at = [n for n, (i, _) in enumerate(subs) if first <= i < end]
+    return "\n".join(text for _, text in subs[at[0]:at[-1] + 1]).rstrip("\n"), at[0] + 1, at[-1] + 1
 
 
 def export_all(merged: MergedOutput, out_dir: Path, basename: str,
@@ -253,52 +264,88 @@ def export_all(merged: MergedOutput, out_dir: Path, basename: str,
 
 # --- SRT with word-level line splitting ------------------------------------------------
 
+NO_ROOM, FIRST, EVERY = 0, 1, 2   # which of a line's subtitles are split to leave room for the speaker name
+
+
 def to_srt(merged: MergedOutput, opts: ExportOptions | None = None) -> str:
-    opts = opts or ExportOptions()
-    blocks: list[str] = []
-    index = 1
-    prev = None
-    for seg in merged.segments:
-        label = not opts.label_on_change or seg.speaker != prev
-        prev = seg.speaker
-        for start, end, text in _segment_cues(seg, opts, label):
-            blocks.append(
-                f"{index}\n{_timecode(start)} --> {_timecode(end)}\n{text}\n"
-            )
-            index += 1
-    return "\n".join(blocks)
+    return "\n".join(text for _, text in srt_subtitles(merged, opts or ExportOptions()))
 
 
-def _segment_cues(seg: Segment, opts: ExportOptions, label: bool = True):
-    """Yield (start, end, text) cues for a segment, splitting on real word timing.
+def srt_subtitles(merged: MergedOutput, opts: ExportOptions) -> list[tuple[int, str]]:
+    """The file's subtitles in the order they are written, each as (index of the line it is from, its text
+    with number and times). Order: by start time (see _by_start), so a line another speaker talks into has
+    the other's subtitles between its own.
+
+    With label_on_change a subtitle is named when the one before it in the file is another speaker's. The
+    name takes room, which changes how the line splits, which can change the order and so who is named. So
+    the lines are split without a name first, and a line where a name doesn't fit is split again: with room
+    on its first subtitle (FIRST), or, when a later one needs it, on every one, exactly as with a name on
+    each (EVERY). That repeats until every name fits; a line never gets room taken back, so it ends."""
+    segs = merged.segments
+    names = [f"{seg.speaker}: " if opts.show_speakers else "" for seg in segs]
+    room = [NO_ROOM if opts.label_on_change else EVERY] * len(segs)
+    cuts = [list(_segment_cues(seg, opts, r)) for seg, r in zip(segs, room)]
+    while True:
+        order, named, more = _by_start(segs, cuts), [], {}
+        for n, (i, k) in enumerate(order):
+            named.append(not opts.label_on_change or n == 0 or segs[order[n - 1][0]].speaker != segs[i].speaker)
+            need = EVERY if k else FIRST
+            if named[-1] and room[i] < need and len(names[i] + cuts[i][k][2].split("\n", 1)[0]) > opts.chars_per_line:
+                more[i] = need
+        if not more:
+            break
+        for i, need in more.items():
+            room[i], cuts[i] = need, list(_segment_cues(segs[i], opts, need))
+    out = []
+    for n, (i, k) in enumerate(order):
+        start, end, text = cuts[i][k]
+        out.append((i, f"{n + 1}\n{_timecode(start)} --> {_timecode(end)}\n{names[i] if named[n] else ''}{text}\n"))
+    return out
+
+
+def _by_start(segs: list[Segment], cuts: list[list[tuple]]) -> list[tuple[int, int]]:
+    """Every subtitle, as (line, number within the line), by start time in the milliseconds written. On equal
+    starts the line that comes first in `segs` goes first. A line's own subtitles keep their order, and a
+    line with no timing stays right after the last subtitle of the line before it (as in in_start_order)."""
+    keys, last = [], float("-inf")
+    for i, seg in enumerate(segs):
+        at = last if "no_timing" in seg.flags else float("-inf")
+        for k, (start, _, _) in enumerate(cuts[i]):
+            if "no_timing" not in seg.flags:
+                at = max(at, _ms(start))
+            keys.append((at, i, k))
+        last = at
+    return [(i, k) for _, i, k in sorted(keys)]
+
+
+def _segment_cues(seg: Segment, opts: ExportOptions, room: int):
+    """Yield (start, end, text without the speaker name) cues for a segment, splitting on real word timing.
 
     With word data, words are packed into lines (<= CPL) and grouped into cues of <=
     max_lines lines; each cue's timing comes from its first/last word. Without word data,
-    the text is wrapped and time is interpolated across the segment span.
+    the text is wrapped and time is interpolated across the segment span. `room`: which cues'
+    first lines are kept short enough for the name to go before them (NO_ROOM, FIRST, EVERY).
     """
-    speaker = f"{seg.speaker}: " if opts.show_speakers and label else ""
-    # Which cues carry the name: every cue's first line, or (label_on_change) only the segment's
-    # first. `span` is how often a line gets the label's width taken off (huge = only line 0).
-    every = not opts.label_on_change
-    span = opts.max_lines if every else 10**9
-    tag = lambda k: speaker if (k == 0 or every) else ""
+    lead = len(f"{seg.speaker}: ") if opts.show_speakers and room else 0
+    # How often a line gets the name's width taken off (huge = only line 0).
+    span = opts.max_lines if room == EVERY else 10**9
 
     # Limits off: one cue per segment, whole text, segment timing — no splitting.
     if not opts.apply_limits:
-        yield seg.start, seg.end, _prefix(speaker, seg.text)
+        yield seg.start, seg.end, seg.text
         return
 
     words = seg.words
     if words and " ".join(w.word.strip() for w in words) != seg.text.strip():
         # The text was edited (or decorated) after transcription, so the words no longer match it.
         if opts.edited_timing == "whole":
-            lines = _wrap_text(seg.text, opts.chars_per_line, len(speaker), span)
-            yield seg.start, _enforce_min(seg.start, seg.end, opts.min_duration), _prefix(speaker, "\n".join(lines))
+            lines = _wrap_text(seg.text, opts.chars_per_line, lead, span)
+            yield seg.start, _enforce_min(seg.start, seg.end, opts.min_duration), "\n".join(lines)
             return
         words = _retime(words, seg.text) if opts.edited_timing == "align" else None
 
     if words:
-        line_groups = _pack_words(words, opts.chars_per_line, len(speaker), span)
+        line_groups = _pack_words(words, opts.chars_per_line, lead, span)
         cues = _group_lines(line_groups, opts.max_lines)
         for k, words_per_cue in enumerate(cues):
             flat = [w for line in words_per_cue for w in line]
@@ -315,17 +362,17 @@ def _segment_cues(seg: Segment, opts: ExportOptions, label: bool = True):
                     end = seg.safe_end
                 end += opts.pad_seconds
             text = "\n".join(" ".join(w.word.strip() for w in line) for line in words_per_cue)
-            yield start, _enforce_min(start, end, opts.min_duration), _prefix(tag(k), text)
+            yield start, _enforce_min(start, end, opts.min_duration), text
         return
 
     # Fallback: no word timings — wrap text, interpolate time evenly.
-    text_lines = _wrap_text(seg.text, opts.chars_per_line, len(speaker), span)
+    text_lines = _wrap_text(seg.text, opts.chars_per_line, lead, span)
     cues = _chunk(text_lines, opts.max_lines)
     span = (seg.end - seg.start) / max(len(cues), 1)
     for i, cue_lines in enumerate(cues):
         start = seg.start + i * span
         end = _enforce_min(start, start + span, opts.min_duration)
-        yield start, end, _prefix(tag(i), "\n".join(cue_lines))
+        yield start, end, "\n".join(cue_lines)
 
 
 def _norm(token: str) -> str:
@@ -360,14 +407,6 @@ def _retime(words: list[Word], text: str, min_match: float = 0.5) -> list[Word] 
         step = max(t1 - t0, 0.0) / (j2 - j1)
         out += [Word(word=new[j1 + k], start=t0 + k * step, end=t0 + (k + 1) * step) for k in range(j2 - j1)]
     return out
-
-
-def _prefix(speaker: str, text: str) -> str:
-    """Attach the speaker label to the first line only."""
-    if not speaker:
-        return text
-    first, _, rest = text.partition("\n")
-    return f"{speaker}{first}" + (f"\n{rest}" if rest else "")
 
 
 def _width(cpl: int, lead: int, max_lines: int, line_index: int) -> int:
@@ -425,10 +464,12 @@ def _enforce_min(start: float, end: float, min_duration: float) -> float:
     return end if (end - start) >= min_duration else start + min_duration
 
 
+def _ms(seconds: float) -> int:
+    return round(max(seconds, 0.0) * 1000)
+
+
 def _timecode(seconds: float) -> str:
-    if seconds < 0:
-        seconds = 0.0
-    ms = round(seconds * 1000)
+    ms = _ms(seconds)
     h, ms = divmod(ms, 3_600_000)
     m, ms = divmod(ms, 60_000)
     s, ms = divmod(ms, 1000)

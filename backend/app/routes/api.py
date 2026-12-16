@@ -28,8 +28,8 @@ from pydantic import BaseModel
 from .. import NO_WINDOW, benchmark, fillers, leftovers, modelstore, serverlog
 from ..batch import STOPPING, ProjectInput, Status, _RunSpec, canceling, run_batch, source_counts, stopping
 from ..diarize import detect_speech, transcribe_regions
-from ..export import (ExportOptions, excerpt, export_times, preview_stretch, to_csv, to_json, to_srt, to_txt,
-                      without_fillers)
+from ..export import (ExportOptions, excerpt, export_times, preview_stretch, srt_excerpt, to_csv, to_json, to_srt,
+                      to_txt, without_fillers)
 from ..extract import (compute_peaks, concat_wavs, extract_clip, extract_sample, extract_track,
                        fine_peaks, peaks_window, stop_all as stop_extractions)
 from ..jobs import WAITING_ANSWER, JobCancelled, JobStatus, canceled_message
@@ -960,22 +960,22 @@ def _clock(seconds: float) -> str:
 def _preview(timed: MergedOutput, fmt: str, opts: ExportOptions, first: int, end: int) -> dict:
     """The lines first..end-1 as the file of `fmt` writes them: cut out of the whole file, written by
     the code that writes it, so the preview can't differ from the file."""
-    whole = _body(timed, fmt, opts)
     if first == end:   # no lines to write
-        return {"format": fmt, "sample": whole, "start": None, "first_line": 0, "last_line": 0,
+        return {"format": fmt, "sample": _body(timed, fmt, opts), "start": None, "first_line": 0, "last_line": 0,
                 "lines": 0, "cut_short": False, "from": "No lines to write"}
-    upto = lambda k: _body(timed.model_copy(update={"segments": timed.segments[:k]}), fmt, opts)
-    text = whole
-    if fmt == "json" and end == len(timed.segments):
-        # A stretch that ends on the last line: the file written with that line once more agrees with
-        # the whole file only up to that line's end, so the cut stops there, before the "languages".
-        text = _body(timed.model_copy(update={"segments": timed.segments + timed.segments[-1:]}), fmt, opts)
-    sample, cut = excerpt(text, upto(first), upto(end), fmt)
     start = timed.segments[first].start
-    lines = f"line {first + 1}" if end - first == 1 else f"lines {first + 1}-{end}"
     if fmt == "srt":   # an SRT file numbers subtitles, and a long line splits into several
-        nums = [b.split("\n", 1)[0] for b in sample.split("\n\n") if b.strip()]
-        lines = f"subtitle {nums[0]}" if len(nums) == 1 else f"subtitles {nums[0]}-{nums[-1]}"
+        sample, a, b = srt_excerpt(timed, opts, first, end)
+        cut, lines = False, f"subtitle {a}" if a == b else f"subtitles {a}-{b}"
+    else:
+        upto = lambda k: _body(timed.model_copy(update={"segments": timed.segments[:k]}), fmt, opts)
+        text = _body(timed, fmt, opts)
+        if fmt == "json" and end == len(timed.segments):
+            # A stretch that ends on the last line: the file written with that line once more agrees with
+            # the whole file only up to that line's end, so the cut stops there, before the "languages".
+            text = _body(timed.model_copy(update={"segments": timed.segments + timed.segments[-1:]}), fmt, opts)
+        sample, cut = excerpt(text, upto(first), upto(end), fmt)
+        lines = f"line {first + 1}" if end - first == 1 else f"lines {first + 1}-{end}"
     return {"format": fmt, "sample": sample, "start": start, "first_line": first + 1, "last_line": end,
             "lines": len(timed.segments), "cut_short": cut,
             "from": f"From {_clock(start)} ({lines}" + (", the first part of their JSON)" if cut else ")")}

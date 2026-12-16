@@ -226,7 +226,8 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   in which the speaker changes twice, or once if no six has two changes. With a single speaker, they
   start at the top. Above the sample it says where the lines are from, such as *From 1:10 (lines 8-13)*, with the lines numbered as the
   file writes them; on the SRT tab it gives the subtitle numbers, such as *From 1:10 (subtitles 14-22)*,
-  since a long line splits into several subtitles. A JSON sample stops after 60 lines of text. The preview updates a moment after a
+  since a long line splits into several subtitles. The SRT sample runs from the first subtitle of those six lines to the last,
+  with any subtitle of another line that comes between them. A JSON sample stops after 60 lines of text. The preview updates a moment after a
   setting changes. *Don't show again* skips the pop-up, and Export then writes at once;
   **Show the Export pop-up again**, beside the Export button of every editor, brings it back. **Back** closes the
   pop-up without exporting but keeps any setting changed in it, and the filler-word box changes
@@ -265,13 +266,18 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   since every subtitle line holds at least one word. Export and Batch warn before writing when a
   name takes more than half a line (Batch asks for a second click, *Run anyway*); shorten it with
   *Rename globally* or the track's speaker name, as subtitlers do. **Name only on speaker change**
-  puts the name on the first subtitle after a speaker change instead of every subtitle.
+  puts the name on the first subtitle after a speaker change instead of every subtitle. The comparison
+  is with the subtitle before it in the file, so a speaker who goes on after someone else's subtitle is named again.
+  Where that name doesn't fit in *Chars/line*, the line is split as it is with a name on every subtitle.
   **Edited lines** sets how SRT times a line whose text you changed: *keep word timing* (unchanged
   words keep their exact times, changed ones are estimated from their neighbours; a heavy rewrite
   falls back to even spacing), *spread evenly*, or *one subtitle per line* (exact start/end, may
   exceed Max lines). Backchannels keep their parentheses in SRT.
   Speakers toggled off in the editor are dropped from whichever format you export. Every format
-  writes the lines in start order (ties by end), whatever their order in the editor. Files are named
+  writes the lines in start order (ties by end), whatever their order in the editor. SRT puts every
+  subtitle in the order of its own start time: when someone talks during another speaker's long line,
+  their subtitle comes between that line's subtitles. On equal starts the line that comes first goes first.
+  Subtitles that overlap in time still do. A line with no timing follows the last subtitle of the line before it. Files are named
   **`<name> Transcript (M-D-YYYY h-mm AMPM)`** so they're self-describing (batch auto-exports use it;
   the interactive Export filename is pre-filled with it and editable).
 - **Caching** — WhisperX output is cached by file hash + model + alignment + language, so re-runs

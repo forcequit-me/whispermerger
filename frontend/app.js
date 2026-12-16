@@ -1576,7 +1576,7 @@ function buildExportPanel(container, merged) {
   const pad = el("input", { type: "number", value: was.pad_seconds, step: 0.1, min: 0, title: "extend each segment start/end by N seconds (video-edit breathing room)" });
   const showSpk = el("input", { type: "checkbox", checked: was.show_speakers });
   const onChange = el("input", { type: "checkbox", checked: was.label_on_change,
-    title: "SRT: name the speaker on the first subtitle after a speaker change only" });
+    title: "SRT: name the speaker only on a subtitle that follows another speaker's" });
   const txtTimes = el("input", { type: "checkbox", checked: was.txt_timestamps,
     title: "TXT: start each line with its start and end time. Off, with Show speakers off too, gives the text alone." });
   const safeCut = el("input", { type: "checkbox", checked: was.safe_cut });
