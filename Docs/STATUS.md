@@ -8736,7 +8736,8 @@ Batch 4 and 1, word timing off:
   1B v2 at batch 4 (2,004 against 6,432 MiB). Parakeet Ultra at batch 1 reached 4,837 MiB with the feature on,
   against 1,044.
 
-**Still not checked** (the next entry, also of 2026-12-16, measures all of these but the last two):
+**Still not checked** (the next entry, also of 2026-12-16, measures most of these, some of them
+for a few models only):
 - The other six card models at batch 4 and 1, and the other eight (Qwen3-ASR 0.6B and Voxtral Mini 3B among
   them) on a long recording.
 - Batch 4 and 1 on a card that other programs fill, which is when the app picks them. Here the
@@ -8752,7 +8753,8 @@ A timed measurement only; no code changed. It fills most of the gaps the entry a
 filled: there, Canary 1B v2 with the feature on grew past the free memory, and the app's spill watch ended
 all eight of its runs. With the switch all eight finished. On a free card the switch costs 1% over the 11
 card models on the 40-minute track (464 against 458 s, the entry above included). Cohere Transcribe and
-Canary-Qwen 2.5B lose the most, about 5 to 8% of a job here. The default can stay.
+Canary-Qwen 2.5B lose the most, 5 to 9% of a job here, some of it inside the spread between runs. The
+default can stay.
 
 **The app never picks some of these batches.** The batch comes from each model's highest measured memory at
 that size or a smaller one (`engines.need_gb`), and Cohere Transcribe, Qwen3-ASR 1.7B and Qwen3-ASR 0.6B
@@ -8776,8 +8778,8 @@ try of 2 minutes was stopped and isn't counted, because the PC was in use.
 - **Background load:** nobody used the PC during the runs (no keyboard or mouse input). Other programs used
   1 to 24% of the processor (the average of each run; the middle run had 8%), with a peak of 44%. The card
   held 1,239 MiB before the first session, 1,256 before the second and 989 before the third, because other
-  programs let go of some. One of them was closed during the second Granite run on the long track (feature
-  on), whose sixth call was slow, so that run may be too long.
+  programs let go of some. One of them was closed during calls 8 and 9 of the first Granite run with the
+  feature on (long track); those calls took about as long as in its twin.
 - **Repeats:** groups with uneven load were run again whole in the opposite order, chosen by the load alone:
   the two kinds 4 points or more apart, or a run averaging 16% or more. They have four runs of each kind
   below. No run was left out.
@@ -8838,37 +8840,59 @@ warning:
   with 5.35 GB free; with the feature on it filled the card to 11,795 of 12,288 MiB without spilling.
 - **The busy-card warning** showed in every run at batch 4 and 1, the ended ones included. It didn't show
   for Cohere Transcribe, which got the same batch 8 as on a free card.
-- **Cohere Transcribe** was slower with the switch again: 8% on two tracks, and 10% in its calls on the
-  filled card.
-- **Canary-Qwen 2.5B** is the second model with a clear cost: its calls took 19% longer on the long track
-  and 14% at batch 4, after 7% on 12-09. Its job took 5% longer on the long track, as on 12-09.
+- **Cohere Transcribe** was slower with the switch again. On two tracks its job took 8% longer and its calls
+  30% (19% without the slow calls described below). On the filled card its calls took 10% longer, its job
+  5%, inside the spread.
+- **Canary-Qwen 2.5B** is the second model with a steady cost in its calls: 19% on the long track and 14% at
+  batch 4, after 7% on 12-09. One slow call in each raises the first two; without it they are 11% and 8%.
+  Its job took 5% longer on the long track (two runs of each kind), as on 12-09, and 9% at batch 4, inside
+  the spread.
 - **Granite Speech 4.1 2B and Qwen3-ASR 1.7B** had calls 12% slower on the long track, after 8% and 7% on
-  12-09, and 3% longer jobs. Qwen3-ASR 0.6B's calls were 9% slower, its job the same within the spread.
-- **Voxtral Mini 3B** is 1 to 4% faster with the switch or the same, as before. **Voxtral Realtime 4B** is
-  at most 2% slower. **Parakeet Unified English 0.6B and Canary 180M Flash** show no steady difference:
-  their calls were faster with the switch on the long track and slower on the short input.
-- **Canary 1B v2** had calls 7 to 11% slower on 20 minutes of one track (2% of the job), and the same on two
-  tracks.
+  12-09, and 3% longer jobs. With two runs of each kind, and Granite's only 0.06 s apart, the job
+  differences aren't shown to be real. Qwen3-ASR 0.6B's calls were 9% slower, its job the same within the
+  spread.
+- **Voxtral Mini 3B** is up to 4% faster with the switch or the same, after up to 7% on 12-09. **Voxtral
+  Realtime 4B** is at most 2% slower. **Parakeet Unified English 0.6B and Canary 180M Flash** show no steady
+  difference: their calls were 6 to 8% faster with the switch on the long track and 2 to 4% slower on the
+  short input, mostly inside the spread.
+- **Canary 1B v2** had calls 7 to 11% slower on 20 minutes of one track, nearly all of it from the slow
+  calls described below: without them it is 1%. Its job was 2% longer, too little to call real with two runs
+  of each kind. On two tracks both were the same within the spread.
+- **The memory step** showed on the long track for Canary 180M Flash too, which hadn't reached it in the
+  short runs of 12-09: with the feature on its worker went from about 915 MiB to a peak of 2,444 and 3,398
+  MiB, from call 6 on, against 1,144 with the switch. Canary 1B v2 had the largest gap, 6,843 against 1,882
+  MiB at batch 1 on 20 minutes.
 - **Word timing** took the same time either way, within 0.4 s on average for every model.
 - **Two tracks:** the worker stayed loaded from one track to the next, and the second track's calls cost no
   more than the first's, apart from the slow calls below.
 
-**Cohere Transcribe's slow calls** (calls 3 and 4 of the long track in the entry above): the cause is still
+**The slow calls** (calls 3 and 4 of Cohere Transcribe's long track in the entry above): the cause is still
 unknown.
-- They don't follow the pieces. The second of the two tracks starts with the long track's pieces in the same
-  groups of 8, so its calls 6 to 9 are the long track's calls 1 to 4. The pieces of the slow call 3 (1.53 to
-  1.97 s) took 1.19 s in one run here and 1.70 s in the other. Those of call 4 (1.27 to 1.49 s) took 1.15
-  and 1.17 s. The length of the pieces and the number of words written were the same, so they don't explain
-  it either.
-- They don't follow the call number: in one run calls 6, 7 and 8 were slow, in the other none of these.
-- They aren't special to Cohere Transcribe. Counting calls more than 25% slower than usual for their place,
-  25 of 560 were slow with the switch and 7 of 560 with the feature on. Canary 1B v2 had 15 of the 25. The
-  card's clock didn't drop during them.
+- For Cohere Transcribe they don't always follow the pieces. The second of the two tracks starts with the
+  long track's pieces in the same groups of 8, so its calls 6 to 9 are the long track's calls 1 to 4. The
+  pieces of the slow call 3 (1.53 to 1.97 s) took 1.19 s in one run here and 1.70 s in the other. Those of
+  call 4 (1.27 to 1.49 s) took 1.15 and 1.17 s. So the length of the pieces and the number of words written
+  don't explain it alone.
+- They don't follow its call number either: in one run calls 6, 7 and 8 were slow, in the other none of
+  these.
+- Two other models had slow calls at the same place in both runs with the switch: Canary 1B v2 on 20 minutes
+  of one track at call 9 of 10 (batch 4: 0.67 and 0.89 s against 0.45 and 0.46 s) and around calls 22 to 27
+  of 37 (batch 1), and Canary-Qwen 2.5B on the long track at call 4 (2.39 and 1.85 s against 1.13 and 1.18
+  s). These came about 4 to 5 s after the run's first call.
+- They come mostly with the switch: 25 of 560 calls, against 7 of 560 with the feature on. A call counts as
+  slow when it took over 25% longer than the fastest run of the same call, after allowing for the usual
+  difference of its kind. Calls under 0.1 s and the runs the app ended are left out. Another way of counting
+  gives other numbers but the same direction. Canary 1B v2 had 15 of the 25, Cohere Transcribe 4.
+- The card's clock was no lower than in other calls, where there was a reading. In Granite's slow call 6
+  (2.67 s with the switch, 2.11 s with the feature on, 1.57 s at best) the card was idle for about half a
+  second.
 
 **Still not checked:**
-- Why those calls are slow.
+- Why those calls are slow. That some come at the same place in every run is the best lead.
 - A filled card with word timing on, and for the other eight models. Canary 1B v2 ran there with one amount
   of free memory per batch.
+- A long recording at batch 4 and 1 for models other than Canary 1B v2, and several tracks for models other
+  than Canary 1B v2 and Cohere Transcribe.
 - Other NVIDIA cards and drivers. There is none here.
 
 ## Not started / deferred

@@ -744,7 +744,7 @@ follows.
   at some batch sizes; with it off, every model stayed within that. Turning it off cost about 1% of a
   whole transcription at batch 8, added up over the 11 models (one card). Cohere Transcribe lost the most,
   about 13% on 9 minutes of audio without word timing and 6% on 40 minutes with it, then Canary-Qwen 2.5B,
-  about 5% on both lengths.
+  about 5% on 10 and on 40 minutes.
   Cards and drivers without the
   feature (AMD, Intel) aren't affected. To turn it back on, set `GGML_VK_DISABLE_COOPMAT2=0` in the
   environment the server starts from (a Windows user environment variable, which reaches programs
