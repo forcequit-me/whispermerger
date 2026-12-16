@@ -1,5 +1,7 @@
 """Model downloads — cancel, resume, and run integration against a slow local server (no internet)."""
 
+import subprocess
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -8,6 +10,7 @@ import pytest
 import torch.hub
 
 from app import modelstore as ms
+from app.jobs import JobRegistry, JobStatus
 
 PAYLOAD = bytes(range(256)) * 8192          # 2 MB
 
@@ -302,3 +305,48 @@ def test_download_cut_short_is_retried_and_resumed_not_marked_done(tmp_path, mon
     assert _CutsShort.seen == [0, 524288]                 # resumed from the kept part, not from 0
     assert e.dest.read_bytes() == PAYLOAD
     server.shutdown()
+
+
+# --- a failed download's texts: no address with its access key ------------------------------
+
+KEY = "SECRET-KEY-123"
+
+
+def test_an_unreachable_download_server_is_named_without_the_access_key(monkeypatch):
+    def no_server(e):
+        raise OSError(f"403 Client Error for url: https://cdn.example/model.bin?sig={KEY}")
+
+    monkeypatch.setattr(ms, "is_installed", lambda e: False)
+    monkeypatch.setattr(ms, "_plan", no_server)
+    d = ms.DownloadManager().start(ms.get("whisper:tiny"))
+    _wait(lambda: d.status == "error")
+    assert d.to_dict()["error"] == ("couldn't reach the download server: "
+                                    "403 Client Error for url: https://cdn.example/model.bin?…")
+
+
+def test_a_failing_download_and_the_run_waiting_on_it_name_its_address_without_the_access_key(monkeypatch):
+    # a long key: cut to 120 characters before the key goes, the reason would lose "(timed out)"
+    said = f"OSError: no answer from https://cdn.example/model.bin?sig={KEY * 10} (timed out)"
+    cut = "OSError: no answer from https://cdn.example/model.bin?… (timed out)"
+    monkeypatch.setattr(ms, "is_installed", lambda e: False)
+    monkeypatch.setattr(ms, "_free_bytes", lambda p: 10**12)
+    monkeypatch.setattr(ms, "_plan", lambda e: ({}, lambda: 0, 1))
+    monkeypatch.setattr(ms, "MAX_STALLS", 2)                   # one retry, then it gives up
+    start = subprocess.Popen                                   # as the app starts it, but failing with `said`
+    monkeypatch.setattr(ms.subprocess, "Popen", lambda args, **k: start(
+        [sys.executable, "-c", f"raise SystemExit({said!r})"], **k))
+    mgr = ms.DownloadManager()
+    monkeypatch.setattr(ms, "downloads", mgr)
+    e = ms.get("whisper:tiny")
+    jobs = JobRegistry()
+    job = jobs.create()
+    jobs.run(job, lambda progress: ms.ensure(e))               # a run that needs the model
+
+    _wait(lambda: e.id in mgr.downloads and mgr.downloads[e.id].status == "retrying")
+    d = mgr.downloads[e.id]
+    retrying = f"0% of 0 MB · error: {cut}, retrying (attempt 2)"
+    assert d.to_dict()["text"] == retrying
+    _wait(lambda: job.message == f"Downloading {e.name} · {retrying}")
+    _wait(lambda: job.status is JobStatus.ERROR)
+    assert d.to_dict()["error"] == cut
+    assert job.error == f"Download of {e.name} error: {cut}"

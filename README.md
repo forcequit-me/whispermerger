@@ -508,7 +508,9 @@ A reload opens the tab you were on (only the tab: recordings, transcripts and ru
   downloaded"), on the line of its Download all. **Download all** per section (with total size and free disk space first) and
   **Cancel all**; two download at a time, the rest wait as *queued*, with overall progress and time
   left. Each shows whether it's connecting, downloading or retrying (and why); errors no retry can fix
-  (missing file, no access, disk full) fail at once with the reason. A run that needs a missing model
+  (missing file, no access, disk full) fail at once with the reason. In a download's error and retrying text, a web
+  address stops at its `?`, with "…" for the rest, so the page, the command line and MCP don't show the
+  access key the address may hold. A run that needs a missing model
   downloads it as a visible step, ahead of the queue; Pause and Cancel work during it. Language dropdowns note which languages still need a download.
   **Languages I use** (under the speech models) tells Auto-detect which languages to expect, and
   which ones may download a big word-timing model without asking first (see Language above).
