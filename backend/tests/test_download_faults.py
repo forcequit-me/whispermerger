@@ -20,7 +20,7 @@ from huggingface_hub.utils import reset_sessions
 from app import fetch, modelstore as ms
 
 MB = 1 << 20
-BLOB = bytes(range(256)) * 4096 * 21        # 21 MB, the stand-in model's model.bin (huggingface_hub writes 10 MB at a time)
+BLOB = bytes(range(256)) * 4096 * 21        # 21 MB, the stand-in model's model.bin
 FILES = {"config.json": b"{}", "model.bin": BLOB}
 COMMIT = "c" * 40
 GATED = {"X-Error-Code": "GatedRepo", "X-Error-Message": "Access to model acme/tiny is restricted. "
@@ -36,7 +36,7 @@ class Hub:
 
     def __init__(self):
         self.answers, self.seen, self.signed = {}, [], 0
-        self.stalls = False                 # the first blob request sends 11 MB and goes silent, and its address expires
+        self.stalls = False                 # the first blob request sends 3 MB and goes silent, and its address expires
         hub = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -88,7 +88,7 @@ class Hub:
                     self.send_response(200)
                     self.send_header("Content-Length", str(len(BLOB)))
                     self.end_headers()
-                    self.wfile.write(BLOB[:11 * MB])
+                    self.wfile.write(BLOB[:3 * MB])
                     self.wfile.flush()
                     time.sleep(4)
                     self.close_connection = True
@@ -284,7 +284,9 @@ def test_an_address_that_expired_part_way_doesnt_end_the_download(hub):
     d, notes = _run(ONE_FILE)
     assert d.status == "done", d.error
     assert len(notes) == 1 and "refused access" in notes[0]
-    assert hub.signed == 2 and hub.resumed_from == 10 * MB             # a new address, from the kept part on
+    # A new address, from the kept part on: all that came. huggingface_hub's own blocks of 10 MB kept nothing of
+    # less than that, so a line too slow for 10 MB before the app's 90 s without data never got further.
+    assert hub.signed == 2 and hub.resumed_from == 3 * MB
 
 
 @pytest.fixture
