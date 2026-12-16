@@ -9113,7 +9113,7 @@ the disk.
 the installed package in the real fetch process, with stand-ins for the free space and the model's description. On a
 real server, port 8816, with a file where the default folder belongs: `list-models`, `status`, `cache-stats`, the
 Models page in Opera, and a run and a download, which failed with the reason.
-Full suite: TESTCOUNT passed, exit code 0, run on its own.
+Full suite: 1186 passed, exit code 0, run on its own.
 
 **Not checked:** a disk that is really full, and a real Phonon download.
 
