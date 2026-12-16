@@ -438,13 +438,12 @@ function playClip(file, start, dur, track, say) {
   // again and play once more.
   audio.play().catch(async (e) => {
     if (e.name !== "NotSupportedError") return;
-    try { await renewFile(file); } catch (er) { if (audio === previewAudio) say?.(failText("play", failReason(er))); return; }
+    const fail = (why) => { if (audio === previewAudio) { audio.pause(); say?.(failText("play", why)); } };   // paused: the next press tries again
+    try { await renewFile(file); } catch (er) { fail(failReason(er)); return; }
     if (audio !== previewAudio) return;            // another clip was asked for meanwhile
     audio.src = url();
     audio.play().catch(async (e) => {
-      if (e.name !== "NotSupportedError") return;
-      const why = await audioRefusal(url());
-      if (audio === previewAudio) say?.(failText("play", why));
+      if (e.name === "NotSupportedError") fail(await audioRefusal(url()));
     });
   });
   wmTransport.set(htmlPlayer(audio));
@@ -2035,10 +2034,11 @@ function auditionBtn(item, trackIndex) {
   // again and play once more.
   const play = () => audio.play().catch(async (e) => {
     if (e.name !== "NotSupportedError") return;
-    try { await renewFile(item); } catch (er) { showError(btn, failText("play the track", failReason(er))); return; }
+    const fail = (why) => { audio.pause(); showError(btn, failText("play the track", why)); };   // paused: the next press tries again
+    try { await renewFile(item); } catch (er) { fail(failReason(er)); return; }
     audio.src = url();
     if (currentAudio === audio) audio.play().catch(async (e) => {
-      if (e.name === "NotSupportedError") showError(btn, failText("play the track", await audioRefusal(url())));
+      if (e.name === "NotSupportedError") fail(await audioRefusal(url()));
     });
   });
   btn.onclick = () => {

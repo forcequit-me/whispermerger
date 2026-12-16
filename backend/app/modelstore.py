@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from . import NO_WINDOW, fetch, serverlog
-from .leftovers import working_dir
+from .leftovers import NoWorkingFolder, working_dir
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 STALL_SECONDS = 90         # no new bytes for this long = dropped connection; restart and resume
@@ -734,7 +734,8 @@ class DownloadManager:
                 d._proc.wait()
             serverlog.log("download", f"{e.id} stopped on an error: {serverlog.error_text(exc)}", "error",
                           exc=exc, console="err")
-            d.error = serverlog.without_query(f"the download stopped on an error: {fetch.why(exc)[1]}")
+            reason = str(exc) if isinstance(exc, NoWorkingFolder) else fetch.why(exc)[1]
+            d.error = serverlog.without_query(f"the download stopped on an error: {reason}")
             d.status = "error"
         finally:
             if got:
