@@ -8993,6 +8993,7 @@ old code. The test of errors no retry can fix passes on both: it guards against 
 error texts are made by the installed requests and huggingface_hub and by Python itself. The tests of the third fault
 look at the download after every single write to it, so they don't depend on timing. On a real server, port 8814, with the download server's address set to a closed
 port: `list-models` gave the reason, as text and with `--json`.
+Full suite: 1151 passed, exit code 0, run on its own.
 
 **Not checked:** a download from Hugging Face or PyTorch that really fails.
 
