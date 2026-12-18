@@ -120,6 +120,9 @@ def test_engine_fit_without_word_timing_room():
 
 def test_engine_worker_fitted_without_the_room_starts_again_when_word_timing_comes_on(model_file, monkeypatch):
     monkeypatch.setattr(engines, "_card_free_gb", lambda: 3.0)
+    said, log = [], engines.serverlog.log
+    monkeypatch.setattr(engines.serverlog, "log", lambda source, message, *a, **k: (
+        said.append(message) if "loading again" in message else None, log(source, message, *a, **k)))
     try:
         plain = engines.load_model("parakeet-ultra", str(model_file), engine=STANDIN, reserve_gb=0)
         assert plain.batch == 8
@@ -127,8 +130,10 @@ def test_engine_worker_fitted_without_the_room_starts_again_when_word_timing_com
         words = engines.load_model("parakeet-ultra", str(model_file), engine=STANDIN, reserve_gb=1.3)
         assert words is not plain and words.batch == 1 and words.alive
         assert _gone(plain.pid)
+        assert said == ["parakeet-ultra: loading again with room for word timing (batch size 8 was fitted without it)"]
         # off again: the worker stays as it is
         assert engines.load_model("parakeet-ultra", str(model_file), engine=STANDIN, reserve_gb=0) is words
+        assert len(said) == 1
     finally:
         engines.unload()
 

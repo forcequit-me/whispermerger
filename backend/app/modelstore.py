@@ -22,6 +22,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections import deque
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -33,6 +34,7 @@ from .leftovers import NoWorkingFolder, new_file
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 STALL_SECONDS = 90         # no new bytes for this long = dropped connection; restart and resume
 MAX_STALLS = 4             # give up after this many attempts in a row that gained nothing
+SPEED_SECONDS = 20         # the speed shown is the average over this long: a slow line brings 1 MB at a time
 MAX_PARALLEL = 2           # downloads at once; the rest wait as "queued" so each gets real bandwidth
 _ASK_SECONDS = 10          # for an answer to the first request (huggingface_hub sets no limit on it), per server address
 
@@ -731,6 +733,9 @@ class DownloadManager:
             if d._proc and d._proc.poll() is None:
                 d._proc.kill()
                 d._proc.wait()
+            if d._cancel.is_set():       # canceled meanwhile: that is what it is, as in _fail
+                d.status = "canceled"
+                return
             serverlog.log("download", f"{e.id} stopped on an error: {serverlog.error_text(exc)}", "error",
                           exc=exc, console="err")
             reason = str(exc) if isinstance(exc, NoWorkingFolder) else fetch.why(exc)[1]
@@ -796,7 +801,8 @@ class DownloadManager:
                                     cwd=str(BACKEND_DIR), env=env, stdout=subprocess.DEVNULL, stderr=log,
                                     stdin=subprocess.PIPE, creationflags=NO_WINDOW)   # closes when the server dies: fetch quits
             d._proc = proc
-            last_bytes, last_t, prev = before, time.time(), (before, time.time())
+            last_bytes, last_t = before, time.time()
+            seen = deque([(before, last_t)])     # (bytes, time) of the last SPEED_SECONDS, for the speed
             stalled = False
             while proc.poll() is None:
                 if d._cancel.wait(1.0):
@@ -810,8 +816,10 @@ class DownloadManager:
                     now_b = last_bytes
                 now_t = time.time()
                 d.done = now_b
-                d.speed = max(0.0, (now_b - prev[0]) / max(now_t - prev[1], 1e-6))
-                prev = (now_b, now_t)
+                seen.append((now_b, now_t))
+                while len(seen) > 2 and now_t - seen[1][1] >= SPEED_SECONDS:
+                    seen.popleft()
+                d.speed = max(0.0, (now_b - seen[0][0]) / max(now_t - seen[0][1], 1e-6))
                 if now_b > last_bytes:
                     last_bytes, last_t, d.status = now_b, now_t, "downloading"
                 elif now_t - last_t > STALL_SECONDS:      # dropped connection: restart, resume

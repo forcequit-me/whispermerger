@@ -26,7 +26,9 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   bleed between them, *Picks up bleed from* between them does nothing, and each of them is compared with
   the other tracks as usual. **Remove speaker** then takes out the one you don't want. When that leaves
   only one of them, its name becomes plain `Host` again, unless another ticked track of the file has that
-  name by then. Where the number stays (the other track had no lines to remove, for example), *Rename
+  name by then. A typed name that already ends in a track number works the same way: two tracks typed
+  `Host (track 2)` become `Host (track 2) (track 2)` and `Host (track 2) (track 3)`, and the one left gets
+  `Host (track 2)` back. Where the number stays (the other track had no lines to remove, for example), *Rename
   globally* takes it off. On Transcribe & Merge, changing a track's name box after a run renames that
   track in the transcript and leaves the other tracks of the file alone; if one of them already has the
   new name there, the renamed track gets its track number on it. If a speaker of another joined file, or
@@ -522,7 +524,7 @@ A reload opens the tab you were on (only the tab: recordings, transcripts and ru
   dropped connection). Each of the two tabs says how many of its models are downloaded ("7 of 40
   downloaded"), on the line of its Download all. **Download all** per section (with total size and free disk space first) and
   **Cancel all**; two download at a time, the rest wait as *queued*, with overall progress and time
-  left. Each shows whether it's connecting, downloading or retrying (and why); errors no retry can fix
+  left (the speed and time left are averages over the last 20 seconds, so they hold steady on a slow line). Each shows whether it's connecting, downloading or retrying (and why); errors no retry can fix
   (a missing file, a server or proxy that refuses, a server whose certificate can't be checked, a gated model on Hugging Face, a full disk, a folder the app can't write in,
   Hugging Face switched off with `HF_HUB_OFFLINE`)
   fail at once with the reason. A dropped connection or a busy server is retried, also at the first request, which asks for the
