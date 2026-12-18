@@ -615,3 +615,49 @@ def test_an_error_while_the_helper_runs_ends_both(monkeypatch):
     d, _ = _run(timeout=15)
     assert (d.status, d.error) == ("error", "the download stopped on an error: RuntimeError: gone")
     assert d._proc.poll() is not None
+
+
+def test_a_download_canceled_as_the_app_has_an_error_is_canceled(monkeypatch, logged):
+    """Cancel pressed at the moment the app itself has an error: canceled, not failed, and nothing in the log."""
+    got = []
+
+    def measure(calls=[]):
+        calls.append(1)
+        if len(calls) > 2:
+            got[0].cancel(TINY.id)
+            raise RuntimeError("gone")
+        return 0
+
+    _helper(monkeypatch, "import time; time.sleep(60)", measure)
+    got.append(ms.DownloadManager())
+    d = got[0].start(TINY)
+    end = time.time() + 15
+    while d.active and time.time() < end:
+        time.sleep(0.02)
+    assert (d.status, d.error) == ("canceled", "")
+    assert d._proc.poll() is not None
+    assert logged() == []
+
+
+def test_the_speed_on_a_slow_line_is_steady(monkeypatch):
+    """A slow line brings a whole block now and then: the speed is the average over SPEED_SECONDS, not the
+    last second's, so it doesn't jump between nothing and the block's size."""
+    monkeypatch.setattr(ms, "SPEED_SECONDS", 2)
+    got, speeds = [], []
+
+    def measure(calls=[]):
+        calls.append(1)
+        if got and len(calls) > 4:
+            speeds.append(got[0].speed)
+        return len(calls) // 2 * MB                     # one block every second look, about 0.5 MB/s
+
+    _helper(monkeypatch, "import time; time.sleep(60)", measure)
+    m = ms.DownloadManager()
+    got.append(d := m.start(TINY))
+    end = time.time() + 15
+    while len(speeds) < 4 and time.time() < end:
+        time.sleep(0.05)
+    m.cancel(TINY.id)
+    while d.active:
+        time.sleep(0.02)
+    assert len(speeds) >= 4 and all(0.3 * MB < s < 0.7 * MB for s in speeds), [s / MB for s in speeds]

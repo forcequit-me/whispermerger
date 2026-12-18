@@ -2139,26 +2139,31 @@ function noteSameNames(box, source) {
   check();
 }
 
-// The name a label was made from, or null when `name` isn't one (as _without_number in speaker_names.py):
-// in a transcript that records its files, the number must be that of a ticked track with this name.
+// The names a label can have been made from, longest first, or [] when `name` isn't one (as _plain_names
+// in speaker_names.py): in a transcript that records its files, the number must be that of a ticked track
+// with this name. "Host (track 2) (track 2)" can have been made from "Host (track 2)" or from "Host".
 const tickedTracks = (src) => (src.tracks || []).filter((t) => t.selected !== false);
-function withoutNumber(name, sources) {
+function plainNames(name, sources) {
   const m = /^(.+?)( \(track ([0-9]+)\))\2*$/s.exec(name);
   if (!m || (sources.length && !sources.some((src) => tickedTracks(src)
-    .some((t) => t.speaker === name && t.track_index === +m[3] - 1)))) return null;
-  return m[1];
+    .some((t) => t.speaker === name && t.track_index === +m[3] - 1)))) return [];
+  const out = [], tail = m[2];
+  while (name.endsWith(tail) && name.length > tail.length) out.push(name = name.slice(0, -tail.length));
+  return out;
 }
 // Once the lines of speaker `removed` are gone: [the one label left of those that shared its name, that
 // name, which it can have again], or null (as dropped_label in speaker_names.py): `removed` had no label,
 // two or more are left or none is, or another track has the name by now.
 function droppedLabel(merged, removed) {
-  const sources = merged.sources || [], name = withoutNumber(removed, sources);
-  if (name === null) return null;
-  const names = distinctSpeakers(merged);
-  const left = names.map((n) => [n, withoutNumber(n, sources)])
-    .filter(([, plain]) => plain !== null && nameKey(plain) === nameKey(name));
-  if (left.length !== 1) return null;
-  const [label, plain] = left[0];
+  const sources = merged.sources || [], names = distinctSpeakers(merged);
+  // Each name `removed` can have been made from; the one label left with that name too.
+  const left = new Map();
+  for (const want of plainNames(removed, sources))
+    for (const n of names)
+      for (const plain of plainNames(n, sources))
+        if (nameKey(plain) === nameKey(want)) left.set(`${n}\n${plain}`, [n, plain]);
+  if (left.size !== 1) return null;
+  const [label, plain] = [...left.values()][0];
   const others = sources.length ? sources.map(tickedTracks).filter((ts) => ts.some((t) => t.speaker === label))
     .flat().map((t) => t.speaker || "") : names;
   return others.some((n) => nameKey(n) === nameKey(plain)) ? null : [label, plain];
@@ -2227,9 +2232,9 @@ async function renameTrackInResult(item, t, was) {
   const track = src && tickedTracks(src).find((o) => o.track_index === t.track_index);
   const speaking = merged ? distinctSpeakers(merged) : [];
   if (!track || !name || !speaking.includes(track.speaker)) return true;
-  if (![track.speaker, withoutNumber(track.speaker, merged.sources) ?? ""].some((n) => nameKey(n) === nameKey(was))) return true;
+  if (![track.speaker, ...plainNames(track.speaker, merged.sources || [])].some((n) => nameKey(n) === nameKey(was))) return true;
   const taken = tickedTracks(src).filter((o) => o !== track && speaking.includes(o.speaker))
-    .flatMap((o) => [o.speaker, withoutNumber(o.speaker, merged.sources) ?? o.speaker]).map(nameKey);
+    .flatMap((o) => [o.speaker, ...plainNames(o.speaker, merged.sources || [])]).map(nameKey);
   let newName = name;
   while (taken.includes(nameKey(newName))) newName += ` (track ${t.track_index + 1})`;
   if (newName === track.speaker) return true;

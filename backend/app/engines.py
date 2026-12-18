@@ -415,6 +415,9 @@ def load_model(key: str, file: Optional[str] = None, engine: Optional[str] = Non
         if _current is not None and _current.key == key and _current.alive and _current.fits_with(reserve_gb):
             return _current
         if _current is not None:
+            if _current.key == key and _current.alive:      # its batch doesn't fit with the room kept
+                serverlog.log("engine", f"{key}: loading again with room for word timing (batch size "
+                                        f"{_current.batch} was fitted without it)", console="out")
             _current.close()
             _current = None
         # Known from the start, so status counts the worker's memory while the model loads (seconds)

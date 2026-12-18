@@ -75,6 +75,8 @@ NAMED = [   # (name, ticked) of tracks 1, 2, ... -> the names their lines get
     ([("Host (track 2)", False), ("Host", True), ("Host", True)],
      ["Host (track 2)", "Host (track 2)", "Host (track 3)"]),
     ([("", True), (" ", True)], ["(track 1)", "(track 2)"]),
+    ([("Guest", True), ("Host (track 2)", True), ("Host (track 2)", True)],
+     ["Guest", "Host (track 2) (track 2)", "Host (track 2) (track 3)"]),
 ]
 
 
@@ -112,6 +114,13 @@ DROPS = [   # (transcript, the speaker removed, what that renames)
     (_merged(["Host (track 2)", "Host (track 2) (track 2)", "Host (track 3)"]), "Host (track 3)",
      ["Host (track 2) (track 2)", "Host"]),
     (_merged(["Host (track 2)", "Host (track 2) (track 2)", "Host (track 3)"]), "Host (track 2)", None),
+    (_merged(["Host (track 2)", "Host (track 2) (track 2)", "Host (track 3)"]), "Host (track 2) (track 2)",
+     ["Host (track 3)", "Host"]),
+    # two tracks both typed as a label, one of them the track of that number: their typed name comes back
+    (_merged(["Guest", "Host (track 2) (track 2)", "Host (track 2) (track 3)"]), "Host (track 2) (track 3)",
+     ["Host (track 2) (track 2)", "Host (track 2)"]),
+    (_merged(["Guest", "Host (track 2) (track 2)", "Host (track 2) (track 3)"]), "Host (track 2) (track 2)",
+     ["Host (track 2) (track 3)", "Host (track 2)"]),
     # another track of the file has the plain name by now; an unticked one doesn't count
     (_merged(["Host", "Host (track 2)", "Host (track 3)"]), "Host (track 3)", None),
     (_merged([None, "Host (track 2)", "Host (track 3)"]), "Host (track 3)", ["Host (track 2)", "Host"]),
@@ -313,7 +322,7 @@ def _page() -> str:
         src = APP_JS.read_text("utf-8").replace("\r\n", "\n")
         a = src.index("const trackOf = ")
         PAGE = "\n".join([line("const nameKey ="), line("const tickedTracks ="), src[a:src.index(";\n", a) + 1]]
-                         + [_page_fn(n) for n in ("trackNames", "withoutNumber", "droppedLabel", "distinctSpeakers",
+                         + [_page_fn(n) for n in ("trackNames", "plainNames", "droppedLabel", "distinctSpeakers",
                                                   "renameSpeaker", "renameInEditor", "otherSpeaker", "askToRename",
                                                   "renameTrackInResult", "speakerInput")]) + """
 const asked = []; let answer = true;                        // the confirm box's questions, and what is answered
@@ -388,6 +397,17 @@ renameTrackInResult({{}}, {{ track_index: 1, speaker: "X" }}, "Ana"); out.push(s
     assert lines[3] == ["Guest", "HOST (track 2)", "Host (track 3)"]
     assert lines[4] == lines[5] == ["Guest", "HOST"]
     assert lines[6] == lines[7] == ["Guest", "Ana"] and out[6]["map"]["Ana"] == 1
+
+
+@needs_node
+def test_a_name_box_renames_a_track_typed_with_its_own_number():
+    """Tracks 2 and 3 both typed "Host (track 2)": track 2's lines are "Host (track 2) (track 2)", and its box,
+    which says "Host (track 2)", renames them."""
+    m = _merged(["Guest", "Host (track 2) (track 2)", "Host (track 2) (track 3)"])
+    out = _js(f"""
+const item = {{}}; load({json.dumps(m)}, item);
+renameTrackInResult(item, {{ track_index: 1, speaker: "Ana" }}, "Host (track 2)"); out.push(state().lines);""")
+    assert out == [["Guest", "Ana", "Host (track 2) (track 3)"]]
 
 
 @needs_node

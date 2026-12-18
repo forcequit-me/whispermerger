@@ -9273,6 +9273,34 @@ Full suite: 1295 passed, exit code 0, run on its own.
   first request doesn't go through that, so a download ends at once there; a certificate that goes bad between that request and
   the files takes the library up to about half a minute more.
 
+## Four small faults: download speed, a cancel during an app error, a typed label, Parakeet's restart (2026-12-18)
+
+**The download speed and time left jumped on a slow line.** They came from the last second alone, and a slow line brings
+1 MB at a time, so the speed swung between the block's size and nothing, and disappeared in a second without a block. It is
+now the average over the last 20 seconds (`SPEED_SECONDS` in `modelstore.py`), on the Models page, in `list-models` and in a
+run's download message alike. A stalled download reads 0 once 20 seconds have brought nothing.
+
+**A download canceled at the moment the app itself had an error** was marked failed and logged as an error. `_queued` now
+checks the cancel first, as `_fail` already did: it reads "canceled", with no error and no log entry.
+
+**Two tracks both typed "Host (track 2)", one of them track 2.** Their labels are `Host (track 2) (track 2)` and
+`Host (track 2) (track 3)` (unchanged). The first was read back as made from `Host`, so:
+- **Remove speaker** of either gave the other no plain name back. Now the one left gets `Host (track 2)`.
+- On Transcribe & Merge, track 2's name box, which says `Host (track 2)`, didn't rename its lines after a run. Now it does.
+The read-back (`_plain_names` in `speaker_names.py`, `plainNames` in app.js) gives every name a label can have been made
+from; Remove speaker takes the one match, and no answer when there are more. The page, `edit_lines` (CLI, MCP) and the API
+all use it.
+
+**Parakeet's log didn't say why it restarted** when a run with word timing needed room its batch didn't keep. It now logs
+"parakeet-ultra: loading again with room for word timing (batch size 8 was fitted without it)", as Whisper does. Any model
+beside Whisper gets the same line.
+
+**Checked:** a new test for each, which failed on the old code (the old speed read 1.0, 0, 1.0, 0 MB/s where the new one
+holds at about 0.5). Full suite: 1302 passed, exit code 0, run on its own. `app.js?v=121`.
+
+**Not checked:** a real slow download in the browser, and a real Parakeet run with word timing on a squeezed card (the
+restart itself is unchanged; only the log line is new).
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.

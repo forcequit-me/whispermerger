@@ -46,14 +46,20 @@ def track_names(tracks: Iterable[tuple[int, str, bool]]) -> list[str]:
 _LABEL = re.compile(r"(.+?)( \(track ([0-9]+)\))\2*", re.S)
 
 
-def _without_number(name: str, sources: list[dict]) -> Optional[str]:
-    """The name a label was made from, or None when `name` isn't one: in a transcript that records its
-    files, the number must be that of a ticked track with this name."""
+def _plain_names(name: str, sources: list[dict]) -> list[str]:
+    """The names a label can have been made from, longest first, or [] when `name` isn't one: in a
+    transcript that records its files, the number must be that of a ticked track with this name. A label
+    with its number more than once has more than one: "Host (track 2) (track 2)" was made from "Host (track
+    2)" when two tracks are typed that way, or from "Host" when another track is typed "Host (track 2)"."""
     m = _LABEL.fullmatch(name)
     if not m or (sources and not any(t.get("speaker") == name and t.get("track_index") == int(m[3]) - 1
                                      for src in sources for t in _ticked(src))):
-        return None
-    return m[1]
+        return []
+    out, tail = [], m[2]
+    while name.endswith(tail) and len(name) > len(tail):
+        name = name[:-len(tail)]
+        out.append(name)
+    return out
 
 
 def _ticked(source: dict) -> list[dict]:
@@ -66,15 +72,14 @@ def dropped_label(merged: dict, removed: str) -> Optional[tuple[str, str]]:
     labels of that name are left or none is, or when another track has the name by now (one of the same
     file; in a transcript that records no files, any line)."""
     sources = merged.get("sources") or []
-    name = _without_number(removed, sources)
-    if name is None:
-        return None
     names = {s["speaker"] for s in merged["segments"]}
-    left = [(n, plain) for n in names if (plain := _without_number(n, sources)) is not None
-            and name_key(plain) == name_key(name)]
+    # Each name `removed` can have been made from; the one label left with that name too. Two or more
+    # left, or a match for more than one of the names: no answer.
+    left = {(n, plain) for want in _plain_names(removed, sources) for n in names
+            for plain in _plain_names(n, sources) if name_key(plain) == name_key(want)}
     if len(left) != 1:
         return None
-    label, plain = left[0]
+    label, plain = left.pop()
     others = ([t.get("speaker") or "" for src in sources if any(t.get("speaker") == label for t in _ticked(src))
                for t in _ticked(src)] if sources else names)
     return None if name_key(plain) in map(name_key, others) else (label, plain)
