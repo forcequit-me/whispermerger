@@ -9387,7 +9387,11 @@ valid. The page faults were reproduced and rechecked in Opera, muted, with stand
 from another website and one under another host name were refused, and the page's own worked. Full suite: 1408 passed, all parts exit code 0.
 `app.js?v=123`, `labeltrack.js?v=35`, `styles.css?v=64`.
 
-**Not checked:** a real run on the graphics card, and the real file and folder windows.
+**Real run on the graphics card** (large-v3 with word timing, short English clips, not timed): a track starting 8 s late in an `.mkv` gave the same lines at the same
+times as the same track with 8 s of silence in front; two Batch projects of one name kept both transcripts; two recordings joined on
+Label Track were transcribed at full length; no errors in the log.
+
+**Not checked:** the real file and folder windows.
 
 ## Not started / deferred
 
