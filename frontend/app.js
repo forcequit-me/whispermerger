@@ -1521,9 +1521,14 @@ function autoGrow(...tas) {
   const laidOut = tas.map((ta) => ta.scrollHeight > 0);
   tas.forEach((ta, i) => { if (laidOut[i]) delete ta.dataset.grow; else ta.dataset.grow = "1"; });
   tas = tas.filter((ta, i) => laidOut[i]);
+  const fit = () => {
+    const heights = tas.map((ta) => ta.scrollHeight);
+    tas.forEach((ta, i) => { ta.style.height = heights[i] + "px"; });
+  };
   tas.forEach((ta) => { ta.style.height = "auto"; });
-  const heights = tas.map((ta) => ta.scrollHeight);
-  tas.forEach((ta, i) => { ta.style.height = heights[i] + "px"; });
+  const width = tas[0]?.clientWidth;
+  fit();
+  if (tas[0]?.clientWidth !== width) fit();   // the page got its scrollbar only now: narrower boxes, so some wrap once more
 }
 // The ones under `root` that were hidden when they were to be sized.
 function growWaiting(root) { autoGrow(...root.querySelectorAll("textarea[data-grow]")); }
