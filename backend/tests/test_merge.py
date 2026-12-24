@@ -3,6 +3,8 @@
 GPU-independent: no model load. This is the verification anchor for the merge contract.
 """
 
+import pytest
+
 from app.merge import BackchannelRender, MergeOptions, merge
 
 
@@ -79,6 +81,25 @@ def test_long_contained_segment_is_not_backchannel():
 
 
 # FR-MG-3 -------------------------------------------------------------------------------
+@pytest.mark.parametrize("text, words, backchannel", [
+    ("\u305d\u308c\u306f\u660e\u65e5\u307e\u3067\u306b\u9001\u308a\u307e\u3059\u3002", 12, False),            # Japanese, a whole sentence
+    ("\u306f\u3044\u3002", 2, True),                                                        # "yes"
+    ("\u6211\u4eec\u660e\u5929\u518d\u8ba8\u8bba\u8fd9\u4e2a\u95ee\u9898\u3002", 11, False),                   # Chinese
+    ("\u5bf9\u3002", 1, True),
+    ("\u0e1e\u0e23\u0e38\u0e48\u0e07\u0e19\u0e35\u0e49\u0e40\u0e23\u0e32\u0e08\u0e30\u0e1b\u0e23\u0e30\u0e0a\u0e38\u0e21\u0e01\u0e31\u0e19", 16, False),  # Thai
+    ("\u0e43\u0e0a\u0e48", 2, True),
+    ("Zoom \u3067\u4f1a\u3046, OK!", 5, False),                                               # with words of another script
+    ("yeah, right \u2014 sure", 4, False), ("yeah right", 2, True),                          # spaced text counts as before
+])
+def test_an_untimed_line_without_spaces_counts_its_characters(text, words, backchannel):
+    from app.merge import _word_count
+    out = merge([wx(seg(0, 10, "a long explanation of the whole thing")), wx(seg(4, 6, text, words=[]))], ["A", "B"])
+    line = next(s for s in out.segments if s.speaker == "B")
+    assert ("backchannel" in line.flags) is backchannel
+    line.text = text                                  # a backchannel's is in brackets by now
+    assert _word_count(line) == words
+
+
 def test_genuine_overlap_flags_both():
     a = wx(seg(0.0, 5.0, "so the plan here is to ship it"))
     b = wx(seg(2.0, 7.0, "but I think we should wait a bit"))  # ~3s simultaneous
@@ -109,6 +130,27 @@ def test_bleed_flagged_on_similar_text():
     out = merge([a, b], ["Speaker 1", "Speaker 2"])
     assert all("bleed_suspected" in s.flags for s in out.segments)
     assert all("overlap" not in s.flags for s in out.segments)  # bleed wins precedence
+
+
+LONG = ("so what we did last week was move the whole recording setup over to the other room and then we found "
+        "that the second microphone was still picking up everything from the first one which nobody had noticed "
+        "until the edit so this time we put a blanket between them and it sounds a great deal better already")
+
+
+def test_bleed_is_found_on_long_lines():
+    """The same words with the small differences a second microphone gives, over 200 characters."""
+    heard = LONG.replace("last week", "last weekend").replace("found that", "saw").replace("blanket", "basket")
+    assert len(LONG) > 200
+    out = merge([wx(seg(0, 20, LONG)), wx(seg(0.3, 20, heard))], ["A", "B"])
+    assert all("bleed_suspected" in s.flags for s in out.segments)
+
+
+def test_two_different_long_lines_are_no_bleed():
+    other = ("I would rather talk about the budget first because the numbers for October came in yesterday and they "
+             "are higher than anyone expected mostly travel and equipment hire so before we plan another shoot let "
+             "us agree who signs off on costs and whether the studio in Leeds is still worth paying for each month")
+    out = merge([wx(seg(0, 20, LONG)), wx(seg(0.3, 20, other))], ["A", "B"])
+    assert all(s.flags == ["overlap"] for s in out.segments)
 
 
 def test_bleed_window_defaults_to_two_seconds():

@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from . import NO_WINDOW, fetch, serverlog
+from .cache import read_whole, write_whole
 from .leftovers import NoWorkingFolder, new_file
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
@@ -180,11 +181,29 @@ for _key, _m in ENGINE_MODELS.items():
 SETTINGS_FILE = BACKEND_DIR / "tmp" / "settings.json"
 
 
+_saving = threading.Lock()
+
+
 def _settings() -> dict:
     try:
-        return json.loads(SETTINGS_FILE.read_text("utf-8"))
+        return json.loads(read_whole(SETTINGS_FILE))
     except (OSError, ValueError):
         return {}
+
+
+@contextmanager
+def _changing():
+    """The settings, to change inside the block; saved when it ends. One change at a time, from reading
+    them to saving them: two saved at the same moment would lose one of the two. A file that is there but
+    can't be opened is an error here, not empty settings that would then replace it."""
+    with _saving:
+        try:
+            settings = json.loads(read_whole(SETTINGS_FILE))
+        except (FileNotFoundError, ValueError):
+            settings = {}
+        yield settings
+        SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
+        write_whole(SETTINGS_FILE, json.dumps(settings, indent=2, ensure_ascii=False))
 
 
 def active_whisper() -> str:
@@ -197,9 +216,8 @@ def set_active_whisper(name: str) -> None:
     """Choose a Whisper model; this also clears a chosen model beside Whisper (speech_model)."""
     if name not in WHISPER_MODELS or "for_language" in WHISPER_MODELS[name]:
         raise ValueError(f"{name} can't be the app-wide speech model")
-    SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
-    SETTINGS_FILE.write_text(json.dumps({**_settings(), "whisper_model": name, "speech_model": None}, indent=2),
-                             "utf-8")
+    with _changing() as settings:
+        settings.update(whisper_model=name, speech_model=None)
 
 
 def active_speech() -> str:
@@ -216,8 +234,8 @@ def set_active_speech(model_id: str) -> None:
     kind, _, key = model_id.partition(":")
     if kind != "speech" or key not in ENGINE_MODELS:
         raise ValueError(f"{model_id} isn't a speech model beside Whisper")
-    SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
-    SETTINGS_FILE.write_text(json.dumps({**_settings(), "speech_model": model_id}, indent=2), "utf-8")
+    with _changing() as settings:
+        settings["speech_model"] = model_id
 
 
 # Dropdown language codes that Whisper itself doesn't have: variant -> Whisper's code. Results are
@@ -240,8 +258,8 @@ def pt_model() -> str:
 def set_pt_model(value: str) -> None:
     if value not in PT_MODELS:
         raise ValueError(f"the Portugal model is {' or '.join(PT_MODELS)}, not {value}")
-    SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
-    SETTINGS_FILE.write_text(json.dumps({**_settings(), "pt_model": value}, indent=2), "utf-8")
+    with _changing() as settings:
+        settings["pt_model"] = value
 
 
 def camoes_model() -> str:
@@ -268,8 +286,8 @@ def pt_default() -> Optional[str]:
 def set_pt_default(value: Optional[str]) -> None:
     if value is not None and value not in LANGUAGE_VARIANTS:
         raise ValueError(f"unknown Portuguese variant {value}")
-    SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
-    SETTINGS_FILE.write_text(json.dumps({**_settings(), "auto_portuguese": value}, indent=2), "utf-8")
+    with _changing() as settings:
+        settings["auto_portuguese"] = value
 
 
 def my_languages() -> list[str]:
@@ -281,8 +299,8 @@ def my_languages() -> list[str]:
 
 
 def set_my_languages(codes: list[str]) -> None:
-    SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
-    SETTINGS_FILE.write_text(json.dumps({**_settings(), "my_languages": sorted(set(codes))}, indent=2), "utf-8")
+    with _changing() as settings:
+        settings["my_languages"] = sorted(set(codes))
 
 
 def pt_punctuation() -> bool:
@@ -299,8 +317,8 @@ def punctuation_pass() -> bool:
 
 
 def set_pt_punctuation(on: bool) -> None:
-    SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
-    SETTINGS_FILE.write_text(json.dumps({**_settings(), "pt_punctuation": bool(on)}, indent=2), "utf-8")
+    with _changing() as settings:
+        settings["pt_punctuation"] = bool(on)
 
 
 def default_working_folder() -> Path:
@@ -326,21 +344,19 @@ def working_folders_before() -> list[str]:
 def set_working_folder(path: Optional[Path]) -> None:
     """Use `path` as the working folder (None: the default). The one used until now is remembered
     in working_folders_before."""
-    old, new = str(working_folder()), str(path or default_working_folder())
-    before = [p for p in working_folders_before() if p != new] + ([old] if old != new else [])
-    settings = {**_settings(), "working_folders_before": sorted(set(before))}
-    if path is None:
-        settings.pop("working_folder", None)
-    else:
-        settings["working_folder"] = str(path)
-    SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
-    SETTINGS_FILE.write_text(json.dumps(settings, indent=2, ensure_ascii=False), "utf-8")
+    with _changing() as settings:
+        old, new = str(working_folder()), str(path or default_working_folder())
+        before = [p for p in working_folders_before() if p != new] + ([old] if old != new else [])
+        settings["working_folders_before"] = sorted(set(before))
+        if path is None:
+            settings.pop("working_folder", None)
+        else:
+            settings["working_folder"] = str(path)
 
 
 def forget_working_folder_before(path: str) -> None:
-    settings = {**_settings(), "working_folders_before": [p for p in working_folders_before() if p != path]}
-    SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
-    SETTINGS_FILE.write_text(json.dumps(settings, indent=2, ensure_ascii=False), "utf-8")
+    with _changing() as settings:
+        settings["working_folders_before"] = [p for p in working_folders_before() if p != path]
 
 
 def remove_fillers() -> bool:
@@ -350,8 +366,8 @@ def remove_fillers() -> bool:
 
 
 def set_remove_fillers(on: bool) -> None:
-    SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
-    SETTINGS_FILE.write_text(json.dumps({**_settings(), "remove_fillers": bool(on)}, indent=2), "utf-8")
+    with _changing() as settings:
+        settings["remove_fillers"] = bool(on)
 
 
 def filler_words() -> dict:
@@ -362,11 +378,11 @@ def filler_words() -> dict:
 
 def set_filler_words(language: str, words: Optional[list[str]]) -> None:
     """Replace one language's filler word list; None puts back its default list."""
-    stored = {k: v for k, v in filler_words().items() if k != language}
-    if words is not None:
-        stored[language] = sorted(set(words))
-    SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
-    SETTINGS_FILE.write_text(json.dumps({**_settings(), "filler_words": stored}, indent=2, ensure_ascii=False), "utf-8")
+    with _changing() as settings:
+        stored = {k: v for k, v in filler_words().items() if k != language}
+        if words is not None:
+            stored[language] = sorted(set(words))
+        settings["filler_words"] = stored
 
 
 def bench_recording() -> Optional[dict]:
@@ -383,13 +399,11 @@ def bench_recording() -> Optional[dict]:
 
 def set_bench_recording(value: Optional[dict]) -> None:
     """Remember the Benchmark's own recording (see bench_recording), or forget it with None."""
-    settings = _settings()
-    if value is None:
-        settings.pop("benchmark_recording", None)
-    else:
-        settings["benchmark_recording"] = {k: value.get(k) for k in ("path", "track", "language", "text")}
-    SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
-    SETTINGS_FILE.write_text(json.dumps(settings, indent=2, ensure_ascii=False), "utf-8")
+    with _changing() as settings:
+        if value is None:
+            settings.pop("benchmark_recording", None)
+        else:
+            settings["benchmark_recording"] = {k: value.get(k) for k in ("path", "track", "language", "text")}
 
 
 def english_only(name: str) -> bool:
@@ -422,7 +436,24 @@ LANG_NAMES = {
     "pt": "Portuguese", "ro": "Romanian", "ru": "Russian", "sk": "Slovak", "sl": "Slovenian",
     "sv": "Swedish", "te": "Telugu", "tl": "Tagalog", "tr": "Turkish", "uk": "Ukrainian",
     "ur": "Urdu", "vi": "Vietnamese", "zh": "Chinese",
+    # Whisper's other languages: not offered, but it can hear them.
+    "af": "Afrikaans", "am": "Amharic", "as": "Assamese", "az": "Azerbaijani", "ba": "Bashkir",
+    "be": "Belarusian", "bg": "Bulgarian", "bn": "Bengali", "bo": "Tibetan", "br": "Breton",
+    "bs": "Bosnian", "cy": "Welsh", "et": "Estonian", "fo": "Faroese", "gu": "Gujarati", "ha": "Hausa",
+    "haw": "Hawaiian", "ht": "Haitian Creole", "hy": "Armenian", "id": "Indonesian", "is": "Icelandic",
+    "jw": "Javanese", "kk": "Kazakh", "km": "Khmer", "kn": "Kannada", "la": "Latin",
+    "lb": "Luxembourgish", "ln": "Lingala", "lo": "Lao", "lt": "Lithuanian", "mg": "Malagasy",
+    "mi": "Maori", "mk": "Macedonian", "mn": "Mongolian", "mr": "Marathi", "ms": "Malay",
+    "mt": "Maltese", "my": "Burmese", "ne": "Nepali", "oc": "Occitan", "pa": "Punjabi", "ps": "Pashto",
+    "sa": "Sanskrit", "sd": "Sindhi", "si": "Sinhala", "sn": "Shona", "so": "Somali", "sq": "Albanian",
+    "sr": "Serbian", "su": "Sundanese", "sw": "Swahili", "ta": "Tamil", "tg": "Tajik", "th": "Thai",
+    "tk": "Turkmen", "tt": "Tatar", "uz": "Uzbek", "yi": "Yiddish", "yo": "Yoruba", "yue": "Cantonese",
 }
+_VARIANT_NAMES = {"pt-PT": "Portuguese (Portugal)", "pt-BR": "Portuguese (Brazil)"}
+
+
+def language_name(code: Optional[str]) -> Optional[str]:
+    return _VARIANT_NAMES.get(code) or LANG_NAMES.get(code, code) if code else None
 
 
 @dataclass
@@ -534,7 +565,9 @@ def is_installed(e: ModelEntry) -> bool:
             return (d / "config.json").is_file() and (d / "packed_manifest.json").is_file()
         return _cached(e.repo, e.file, e.revision)
     if e.kind == "whisper":
-        return _cached(e.repo, "config.json") and _cached(e.repo, "model.bin")
+        # Every conversion has one of the two vocabulary files, and none loads without it.
+        return (_cached(e.repo, "config.json") and _cached(e.repo, "model.bin")
+                and (_cached(e.repo, "vocabulary.txt") or _cached(e.repo, "vocabulary.json")))
     return (_cached(e.repo, "config.json") and _cached(e.repo, "vocab.json")
             and (_cached(e.repo, "model.safetensors") or _cached(e.repo, "pytorch_model.bin")))
 
@@ -689,7 +722,8 @@ def _plan(e: ModelEntry) -> tuple[dict, Callable[[], int], int]:
                     break
         return got
 
-    spec = {"kind": "hf", "repo": e.repo, "files": sorted(want)}
+    # model.bin last: a download that stops early must not leave what looks like a whole model.
+    spec = {"kind": "hf", "repo": e.repo, "files": sorted(want, key=lambda n: (n == "model.bin", n))}
     if e.revision:
         spec["revision"] = e.revision
     return spec, measure, sum(size for _, size in sized)

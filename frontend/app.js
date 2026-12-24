@@ -541,14 +541,26 @@ const segTrack = new WeakMap();
 const trackOf = (merged) => Object.fromEntries((((merged.sources || [])[0] || {}).tracks || [])
   .filter((t) => t.selected !== false).map((t) => [t.speaker, t.track_index]));
 
-// The run's language_warning again, for a finished transcript, from its recorded languages: `heard` is what a
-// track sounded like where that isn't the language chosen for it. "" when there is none.
+// The run's language_warning again, for a finished transcript, from its recorded languages and in the same words
+// (of_transcript in language_check.py): `heard` is what a track sounded like where that isn't the language
+// chosen for it. "" when there is none.
 function heardWarning(merged) {
-  const pairs = (merged.languages || []).map((x) => [fillerBase(x?.heard), fillerBase(x?.language)])
-    .filter(([heard, set]) => heard && set && heard !== set);
-  if (!pairs.length) return "";
-  const names = (i) => [...new Set(pairs.map((p) => langName(p[i])))].join(" and ");
-  return `This sounds like ${names(0)}, but Language is set to ${names(1)}.`;
+  const speaking = new Set(merged.segments.map((s) => s.speaker)), who = new Map();   // heard language -> its speakers
+  let chosen = null;
+  for (const t of merged.languages || []) {
+    if (!t?.heard || !t.language || !speaking.has(t.speaker)) continue;
+    chosen = chosen || t.language;
+    const name = langName(t.heard);
+    who.set(name, (who.get(name) || new Set()).add(t.speaker));
+  }
+  if (!chosen) return "";
+  const list = (names) => {
+    if (names.length > 3) names = [...names.slice(0, 2), `${names.length - 2} others`];
+    return names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0];
+  };
+  const sounds = speaking.size === 1 ? `This sounds like ${list([...who.keys()])}`
+    : [...who].map(([name, set], k) => `${list([...set])}${k ? "" : set.size === 1 ? " sounds" : " sound"} like ${name}`).join(", ");
+  return `${sounds}, but Language is set to ${{ "pt-PT": "Portuguese (Portugal)", "pt-BR": "Portuguese (Brazil)" }[chosen] || langName(chosen)}.`;
 }
 
 function renderEditor(container, merged, preview) {

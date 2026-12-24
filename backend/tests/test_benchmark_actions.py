@@ -123,6 +123,28 @@ def test_a_run_on_a_recording_given_for_once_through_cli_and_mcp(api, models, mo
             actions.run_benchmark(**kw)
 
 
+def test_no_speech_model_is_removed_while_a_benchmark_waits_or_runs(api, models, monkeypatch, capsys):  # noqa: F811
+    from app.jobs import JobStatus
+    removed = []
+    monkeypatch.setattr(modelstore, "remove", lambda e: removed.append(e.id))
+    state = api.app.state
+    job = state.jobs.create()
+    assert actions.remove_model("whisper:small.en") == {"removed": True}      # another kind of run holds nothing back
+    state.benchmarks[job.id] = {"results": [], "info": {}}
+    for status in (JobStatus.PENDING, JobStatus.RUNNING):
+        job.status = status
+        for name in ("whisper:small", "speech:parakeet-ultra"):
+            with pytest.raises(actions.ActionError, match="409: a Benchmark is in progress"):
+                actions.remove_model(name)
+    assert cli.main(["remove-model", "whisper:small"]) == 1 and "a Benchmark is in progress" in capsys.readouterr().err
+    with pytest.raises(Exception, match="409: a Benchmark is in progress"):
+        _mcp("remove_model", {"model_id": "whisper:small"})
+    assert actions.remove_model("align:nl") == {"removed": True}              # a Benchmark times no words
+    job.status = JobStatus.DONE
+    assert actions.remove_model("whisper:small") == {"removed": True}
+    assert removed == ["whisper:small.en", "align:nl", "whisper:small"]
+
+
 def test_the_history_lists_reads_after_a_restart_and_removes_runs(api, models, monkeypatch, two_stream_file, capsys):  # noqa: F811
     first = actions.run_benchmark(wait=True)["id"]
     second = actions.run_benchmark(wait=True, recording=str(two_stream_file), text="Peter Piper picked a peck",

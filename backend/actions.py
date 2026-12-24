@@ -30,7 +30,7 @@ from typing import Callable, Optional
 
 BACKEND = Path(__file__).resolve().parent
 sys.path.insert(0, str(BACKEND))
-from app import fillers, modelstore, serverlog  # noqa: E402  (settings, the filler word rules, the log; stdlib only)
+from app import fillers, language_check, modelstore, serverlog  # noqa: E402  (settings, the filler word rules, the log; stdlib only)
 from app.outfolder import check_folder  # noqa: E402  (stdlib only)
 from app.speaker_names import dropped_label, other_speaker  # noqa: E402  (stdlib only)
 
@@ -290,19 +290,23 @@ def _paused(p: dict, step: str) -> str:
 
 
 def _card(p: dict) -> dict:
-    """A run's busy-card fields, as get_progress and get_batch give them: only when there is something
-    to say, so a run on a card with room answers as before."""
+    """A run's warnings (busy card, wrong language), as get_progress and get_batch give them: only when
+    there is something to say, so a run without them answers as before."""
     out = {"gpu_warning": p["gpu_warning"]} if p.get("gpu_warning") else {}
     if p.get("gpu_released_at_end"):
         out["gpu_released_at_end"] = True
+    if p.get("language_warning"):
+        out["language_warning"] = p["language_warning"]
     return out
 
 
 def _say_warning(p: dict, said: list) -> None:
-    """Say the run's busy-card warning on the terminal once, when it first appears."""
-    if p.get("gpu_warning") and p["gpu_warning"] not in said:
-        said.append(p["gpu_warning"])
-        _say(f"warning: {p['gpu_warning']}")
+    """Say the run's warnings (busy card, wrong language) on the terminal once, when they first appear."""
+    for text in (p.get("gpu_warning"), p.get("language_warning"),
+                 *(f"{x['name']}: {x['language_warning']}" for x in p.get("items", []) if x.get("language_warning"))):
+        if text and text not in said:
+            said.append(text)
+            _say(f"warning: {text}")
 
 
 def _wait_job(job_id: str) -> dict:
@@ -737,7 +741,7 @@ def transcribe(paths: list[str], names: Optional[list[str]] = None, tracks: Opti
     wait: wait until it's done (long files take minutes) and return {job_id, status, elapsed}.
     detect_conflicts: flag backchannels, overlaps and microphone bleed between speakers; off only orders the lines by time.
     backchannel_render: a short reaction ("mm-hm") inside someone else's line is written "parenthetical" (its own line, in brackets), "separate" (its own line, as said) or "skip" (left out).
-    backchannel_max_words: a reaction counts as a backchannel when it has fewer words than this.
+    backchannel_max_words: a reaction counts as a backchannel when it has fewer words than this. Japanese, Chinese, Thai and other text written without spaces counts one word per character.
     overlap_min_seconds: two speakers talking at once for at least this long are flagged as an overlap.
     bleed_window_seconds: bleed is one voice picked up by two microphones; lines that start within this many seconds of each other are compared for it.
     bleed_similarity: how alike two such lines must read to count as bleed, from 0 to 1.
@@ -756,7 +760,8 @@ def transcribe(paths: list[str], names: Optional[list[str]] = None, tracks: Opti
     (with an English-only model, any language but English) is written by large-v3. A missing
     large-v3 is downloaded first (about 3 GB): the run waits for the download, shown in get_progress. A European Portuguese (pt-PT) track is
     written by the Portugal model (set_pt_model: large-v3 by default, or CAMÕES) and cached under it, whatever model is in use.
-    Waiting also returns "gpu_warning" and "gpu_released_at_end" when there are, as get_progress does."""
+    Waiting also returns "gpu_warning", "gpu_released_at_end" and "language_warning" when there are, as
+    get_progress does."""
     options = _merge_options(locals())
     if out:
         _known_formats(formats)                  # now, not once it is all transcribed
@@ -814,7 +819,13 @@ def get_progress(job_id: str) -> dict:
     card with room. While it runs, "step_end_percent" is where the step under way ends (a track's
     first pass or transcription, its word timing, or the merge; for Label Track a speaker, for
     Benchmark a model; the same as "percent" while it waits for another run or a download): the
-    percent can reach it before the next step starts, never pass it."""
+    percent can reach it before the next step starts, never pass it.
+    "language_warning" is there when a language was chosen but a track clearly sounds like another one,
+    e.g. "This sounds like English, but Language is set to Portuguese.": Whisper then writes a rough
+    translation into the chosen language. The run goes on all the same; cancel it, and run it with the
+    right language or none. Only a multilingual Whisper model that writes a track's text listens for
+    this (not a model beside Whisper, an English-only one or CAMÕES), and it needs at least 10 s of
+    speech; languages easily taken for each other, such as Portuguese and Galician, don't count."""
     p = _api("GET", f"/api/progress/{job_id}")
     out = {"status": p["status"], "percent": round(p["progress"] * 100), "message": p["message"],
            "elapsed": round(p["elapsed"], 1), "error": p["error"], **_step_end(p)}
@@ -921,6 +932,8 @@ def get_transcript(source: str, full: bool = False, project: Optional[int] = Non
     or a neighbouring line in the way), the line has the flag unsafe_cut_start or unsafe_cut_end:
     a cut at that end chops a sound. Lines edited by hand, added lines and older or imported
     transcripts have neither safe cut times nor these flags.
+    language_warning is there when the language was chosen but a speaker clearly sounded like another
+    one (see get_progress).
 
     full: the complete transcript including word-level timings.
     project: with a batch id: the project's number in get_batch.
@@ -940,9 +953,10 @@ def get_transcript(source: str, full: bool = False, project: Optional[int] = Non
     merged, _ = _merged(source, project, file, frame_rate, timeline_start)
     if not raw:
         merged = _shown(merged)
+    warning = {"language_warning": w} if (w := language_check.of_transcript(merged)) else {}
     if full:
-        return merged
-    return {"speakers": sorted({s["speaker"] for s in merged["segments"]}),
+        return {**merged, **warning}
+    return {**warning, "speakers": sorted({s["speaker"] for s in merged["segments"]}),
             "lines": [{"line": i, "start": round(s["start"], 2), "end": round(s["end"], 2),
                        **{k: round(s[k], 2) for k in _SAFE_CUT if s.get(k) is not None},
                        "speaker": s["speaker"], "text": s["text"], "flags": s.get("flags", [])}
@@ -1440,7 +1454,9 @@ def get_batch(batch_id: str) -> dict:
     of its word timing, and an audio extraction at once (an item not started yet reads "canceled" at once).
     "gpu_warning" and "gpu_released_at_end" are the batch's, as in get_progress; the models are unloaded
     when the whole batch ends, never between its files. While the batch or an item runs, its
-    "step_end_percent" is where the step under way ends, as in get_progress."""
+    "step_end_percent" is where the step under way ends, as in get_progress. An item has
+    "language_warning" when it clearly sounds like another language than the one chosen, as in
+    get_progress."""
     b = _api("GET", f"/api/batch/{batch_id}")
     files, total, done, failed, canceled = [], 0, 0, 0, 0
     for n, p in enumerate(b["projects"], 1):
@@ -1448,7 +1464,8 @@ def get_batch(batch_id: str) -> dict:
         files += [{**{k: f[k] for k in ("project", "file") if k in f},
                    "name": f["name"], "status": f["status"], "percent": round(f["progress"] * 100),
                    **_step_end(f), "message": f["message"], "output_dir": f.get("output_dir"), "error": f.get("error"),
-                   **({"canceling": True} if f.get("canceling") else {})}
+                   **({"canceling": True} if f.get("canceling") else {}),
+                   **({"language_warning": f["language_warning"]} if f.get("language_warning") else {})}
                   for f in rows]
         each = 1 if p.get("files") else p["sources"]      # source files behind each of its rows
         total += each * len(rows)
@@ -1557,7 +1574,8 @@ def cancel_download(model_id: str) -> dict:
 def remove_model(model_id: str) -> dict:
     """DESTRUCTIVE: delete a model's files from disk, a partial download included (e.g.
     "whisper:medium" or "speech:qwen3-asr-0.6b"). Refused for the speech model in use (choose
-    another with use_model first) and for a model that is downloading (cancel_download first)."""
+    another with use_model first), for a model that is downloading (cancel_download first) and for
+    any speech model while a Benchmark waits, runs or is paused (cancel it or let it finish)."""
     return _api("DELETE", f"/api/models/{urllib.parse.quote(model_id, safe='')}")
 
 
@@ -1603,7 +1621,7 @@ def run_benchmark(wait: bool = False, recording: Optional[str] = None, text: Opt
     recording: the path of a recording of your own to test as well, this run only (set_benchmark_recording remembers one for every run). Without it, the remembered one is tested, if any; one that is no longer there is left out and the results' notes say so.
     text: exactly what is said in the recording.
     text_file: a UTF-8 text file holding exactly what is said in it, instead of text.
-    language: the recording's language code, such as en or pt-PT (default: detect it, once per run, with a Whisper model that is neither English-only nor made for one language, such as CAMÕES; without one, it counts as English). English-only models, and models beside Whisper that don't list the language, are left out for another language.
+    language: the recording's language code, such as en or pt-PT (default: detect it, once per run, with a Whisper model that is neither English-only nor made for one language, such as CAMÕES; when that model doesn't fit on the graphics card, the next such model does it, and when none fits, the recording is left out and `notes` says so; without such a model downloaded, it counts as English). English-only models, and models beside Whisper that don't list the language, are left out for another language.
     track: which of the recording's audio tracks to use, numbered from 1.
     Returns {job_id} at once otherwise; follow it with get_progress, then read get_benchmark."""
     if recording is None and (text is not None or text_file is not None or language is not None or track != 1):

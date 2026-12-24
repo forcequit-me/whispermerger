@@ -5,6 +5,7 @@ The page's own code, run in Node."""
 
 import json
 
+from app.language_check import of_transcript
 from tests.test_fillers import APP_JS, _node
 from tests.test_page_keeps_work import PAGE, POLL, _between, _fn
 from tests.test_same_speaker_name import _merged, needs_node
@@ -251,20 +252,31 @@ ask = true; await start(); await end({json.dumps(_merged(["Ana", "Host"]))}); ou
 SAID = "This sounds like English, but Language is set to Portuguese."
 
 
+def _heard(*tracks, lines=None):
+    """A transcript with a line of each speaker (or of `lines`), its tracks given as (speaker, language, heard)."""
+    return {"segments": [{"speaker": name} for name in (lines or [t[0] for t in tracks])],
+            "languages": [{"speaker": who, "language": language, **({"heard": heard, "heard_confidence": 0.98} if heard else {})}
+                          for who, language, heard in tracks]}
+
+
 @needs_node
 def test_the_editor_says_over_a_transcript_that_it_was_in_another_language():
-    out = _js("""
-const box = node("div"), told = (languages) => { renderEditor(box, { segments: [], languages }, null);
-  return box.children[0].has("warn") ? box.children[0].textContent : ""; };
-out.push(told([{ language: "pt-PT", heard: "en", heard_confidence: 0.98 }, { language: "pt-PT" }, { language: "pt-PT", heard: "en" }]),
-  told([{ language: "pt", heard: "en" }, { language: "pt", heard: "de" }]),
-  told([{ language: "pt-BR", heard: "pt" }]), told([{ language: "en", heard: null }]), told(undefined), told([null]));""",
+    """In the words the server uses for the run, the CLI and MCP."""
+    transcripts = [_heard(("Ann", "pt", "en")), _heard(("Ann", "pt-PT", "en")),
+                   _heard(("Ann", "pt", "en"), ("Bob", "pt", None)), _heard(("Ann", "pt", "en"), ("Bob", "pt", "en")),
+                   _heard(("Ann", "pt", "en"), ("Bob", "pt", "fr")), _heard(*[(f"S{n}", "pt", "en") for n in range(5)]),
+                   _heard(("Ann", "pt", "en"), ("Ann", "pt", "de")),
+                   _heard(("Ann", "pt", "en"), ("Bob", "pt", None), lines=["Bob"]),       # Ann's lines are all removed
+                   _heard(("Ann", "en", None)), {"segments": []}]
+    out = _js(f"""
+const box = node("div");
+for (const merged of {json.dumps(transcripts)}) {{ renderEditor(box, merged, null); out.push(box.children[0].has("warn") ? box.children[0].textContent : ""); }}""",
               DOM, "const buildToolbar = () => node('div'), buildSpeakerBar = buildToolbar, buildExportPanel = buildToolbar, "
               'langNames = {}, displayNames = new Intl.DisplayNames(["en"], { type: "language" }), '
               "buildTable = buildToolbar, setShow = () => {}, requestAnimationFrame = () => {};",
-              next(ln for ln in APP_JS.read_text("utf-8").splitlines() if ln.startswith("const fillerBase")), _fn("langName"),
-              _between(APP_JS, "const segTrack = ", "// Per-line ▶ on a multi-track file"))
-    assert out == [SAID, "This sounds like English and German, but Language is set to Portuguese.", "", "", "", ""]
+              _fn("langName"), _between(APP_JS, "const segTrack = ", "// Per-line ▶ on a multi-track file"))
+    assert out[0] == SAID and out[2] == "Ann sounds like English, but Language is set to Portuguese."
+    assert out == [of_transcript(t) or "" for t in transcripts]
 
 
 @needs_node

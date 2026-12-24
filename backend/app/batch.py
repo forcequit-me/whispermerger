@@ -24,7 +24,8 @@ from .models import MergedOutput
 from .outfolder import check_folder
 from .pipeline import FIRST_PASS, WAITING, WORD_TIMING, PreparedSource, run_merge_pipeline, run_per_file_pipeline
 from .jobs import WAITING_ANSWER, canceled_message, fmt_duration
-from .transcribe import asking, cache_tally, card_warnings, holding_gpu_turn, reused_since
+from .language_check import sentence
+from .transcribe import asking, cache_tally, card_warnings, hearing, holding_gpu_turn, reused_since
 
 TranscribeFn = Callable[[str], dict]
 
@@ -88,6 +89,11 @@ class FileStatus:
     # read it back from the written JSON if a huge library ever strains RAM.
     result: Optional[MergedOutput] = field(default=None, repr=False)
     source_path: Optional[str] = None
+    heard: list[dict] = field(default_factory=list, repr=False)   # what transcribe.hearing reported in this run
+
+    @property
+    def language_warning(self) -> Optional[str]:
+        return _language_warning(self)
 
     @property
     def elapsed(self) -> float:
@@ -117,6 +123,11 @@ class ProjectStatus:
     files: list[FileStatus] = field(default_factory=list)   # per-file rows (per-file projects only)
     result: Optional[MergedOutput] = field(default=None, repr=False)   # merged project's transcript
     source_path: Optional[str] = None            # its source, when it has exactly one (playback)
+    heard: list[dict] = field(default_factory=list, repr=False)   # as FileStatus.heard; joined projects only
+
+    @property
+    def language_warning(self) -> Optional[str]:
+        return _language_warning(self)
 
     @property
     def elapsed(self) -> float:
@@ -170,6 +181,11 @@ class BatchStatus:
     @property
     def elapsed(self) -> float:
         return _live_elapsed(self.started_at, self.finished_at, self.paused_total, self.pause_started)
+
+
+def _language_warning(row) -> Optional[str]:
+    """A row's wrong-language warning, as a job's (see jobs.Job.language_warning)."""
+    return row.result.language_warning() if row.status is Status.DONE and row.result else sentence(row.heard)
 
 
 def _weighted_end(rows: list, progress: float) -> float:
@@ -347,13 +363,18 @@ def _gate(batch: "BatchStatus") -> bool:
     return batch.cancelled
 
 
+def _running_row(ps: "ProjectStatus"):
+    """The row a run in this project is about: the file in progress, or the joined project itself."""
+    return next((f for f in ps.files if f.status is Status.RUNNING), ps)
+
+
 def _asker(batch: "BatchStatus", ps: "ProjectStatus") -> Callable[[dict], tuple]:
     """How a run in this project asks the user something (see transcribe.asking): the question
     shows on the batch and on the row it is about, and the worker waits as if paused until it is
     answered, or the batch, the project or that file is canceled. Later tracks of the same file
     (or merged project) with the same detected language reuse the answer."""
     def ask(question: dict) -> tuple:
-        row = next((f for f in ps.files if f.status is Status.RUNNING), ps)
+        row = _running_row(ps)
         key = (id(row), question["language"])
         if key not in batch.answers:
             before = row.message
@@ -715,7 +736,8 @@ def _run_projects(
 
         try:
             with modelstore.reporting(_download_reporter(ps, proj_cancelled)), \
-                    asking(_asker(batch, ps) if batch else None):
+                    asking(_asker(batch, ps) if batch else None), \
+                    hearing(lambda track, ps=ps: _running_row(ps).heard.append(track)):
                 _process_project(project, ps, transcribe_fn, output_mode=output_mode,
                                  output_folder=output_folder, options=options,
                                  is_cancelled=proj_cancelled, cancel_pending=cancel_pending)
@@ -995,6 +1017,7 @@ class BatchRegistry:
         ps.paused_total = 0.0
         ps.pause_started = 0.0
         ps.transcribed, ps.transcribed_share = 0, 0.0
+        ps.heard = []
         failed = [fs for fs in ps.files if fs.status in (Status.ERROR, Status.CANCELED)]
         for fs in failed or ps.files:
             BatchRegistry._reset_fs(fs)
@@ -1014,6 +1037,7 @@ class BatchRegistry:
         fs.cancel_requested = False
         fs.paused_total = 0.0
         fs.pause_started = 0.0
+        fs.heard = []
 
     def _run_indices(self, batch: BatchStatus, spec: _RunSpec, indices: list[int]) -> None:
         pairs = [(spec.projects[i], batch.projects[i]) for i in indices]

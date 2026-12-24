@@ -4,7 +4,7 @@ the ffmpeg it started.
 Working folder. The app keeps its working files (audio extracted for a run, Label Track's speaker
 clips, the Benchmark's tests, a download's log, the page's previews in UPLOADS) in one folder:
 .app-tmp in the app's folder, or the "Working folder" setting (modelstore.working_folder). A run's
-folder is deleted when the run ends; UPLOADS is emptied when a server starts.
+folder is deleted when the run ends, UPLOADS by the first server that starts after this one ended.
 
 Left-over folders. Each folder the app makes there names its owner: the process id and the moment
 that process started (`owned`). Windows reuses process ids, but not an id together with its start
@@ -37,8 +37,8 @@ from typing import BinaryIO, Optional
 
 from . import serverlog
 
-PREFIXES = ("wm_pipe_", "wm_perfile_", "wm_bench_", "wm_diar_")   # the app's folders in the working folder
-UPLOADS = "wm_uploads"      # the page's working files, in the working folder (main.upload_dir)
+PAGE = "wm_uploads"         # the page's working files (UPLOADS), whichever server's
+PREFIXES = ("wm_pipe_", "wm_perfile_", "wm_bench_", "wm_diar_", f"{PAGE}_")   # the app's folders in the working folder
 TEST_TMP = ".test-tmp"      # the test runs' scratch folder, emptied by every run: never the working folder
 UNOWNED_HOURS = 72          # a folder that names no owner is removed once unchanged this long
 
@@ -111,13 +111,16 @@ def _running(pid: int, started: int) -> bool:
 
 
 _OWNER = f"o{os.getpid()}-{(_started(_k32.GetCurrentProcess()) if os.name == 'nt' else 0) or 0}"
-_NAME = re.compile(r"^(?:%s)(?:o(\d+)-(\d+)_)?[a-z0-9_]+$" % "|".join(map(re.escape, PREFIXES)))
+# PAGE alone: the page's folder before it named its owner.
+_NAME = re.compile(r"^(?:(?:%s)(?:o(\d+)-(\d+)_)?[a-z0-9_]+|%s)$" % ("|".join(map(re.escape, PREFIXES)), PAGE))
 
 
 def owned(prefix: str) -> str:
     """`prefix` (one of PREFIXES) with this process named as the owner."""
     return f"{prefix}{_OWNER}_"
 
+
+UPLOADS = owned(f"{PAGE}_") + "files"     # this server's: the page's working files, in the working folder (main.upload_dir)
 
 CHECK_SECONDS = 30          # how long whether the saved working folder can be used is remembered
 _checked: dict[Path, tuple[float, Optional[str]]] = {}
@@ -301,8 +304,9 @@ def _newest_and_size(path: str) -> tuple[float, int]:
 
 def clear_left_over(root: Optional[str | Path] = None, now: Optional[float] = None) -> list[str]:
     """Remove the app's folders in `root` (default: the system temp folder) that are nobody's: their owner no
-    longer runs, or they name no owner and haven't changed for UNOWNED_HOURS. What it removed, and
-    what it couldn't (a file in it still open), goes to the server log. Returns the removed names."""
+    longer runs, or they name no owner and haven't changed for UNOWNED_HOURS. What it removed (but not
+    the page's files, which every server leaves), and what it couldn't (a file in it still open), goes to
+    the server log. Returns the removed names."""
     root = Path(root or tempfile.gettempdir())
     now = time.time() if now is None else now
     removed, stuck, freed = [], [], 0
@@ -325,10 +329,11 @@ def clear_left_over(root: Optional[str | Path] = None, now: Optional[float] = No
             stuck.append(entry.name)
         else:
             removed.append(entry.name)
-            freed += size
-    if removed:
-        serverlog.log("startup", f"removed {len(removed)} temp folder(s) left by servers no longer running "
-                                 f"({freed / 1e9:.2f} GB) from {root}: {', '.join(removed)}", console="err")
+            freed += 0 if entry.name.startswith(PAGE) else size
+    runs = [name for name in removed if not name.startswith(PAGE)]
+    if runs:
+        serverlog.log("startup", f"removed {len(runs)} temp folder(s) left by servers no longer running "
+                                 f"({freed / 1e9:.2f} GB) from {root}: {', '.join(runs)}", console="err")
     if stuck:
         serverlog.log("startup", f"couldn't remove all of {len(stuck)} left-over temp folder(s) in {root} "
                                  f"(a file in it is still open): {', '.join(stuck)}", "warning", console="err")
@@ -348,10 +353,10 @@ def _to_clear() -> tuple[Path, list[str]]:
 
 def clear_all_left_over(current: Optional[Path] = None, before: Optional[list[str]] = None) -> None:
     """clear_left_over in the working folder (`current`), the system temp folder (copies of the app
-    from before the working folder made their folders there) and the working folders used before the
-    setting changed (`before`). Those, and the default folder while another is in use (it was used
-    while the saved one couldn't be), also lose their UPLOADS; the ones before are forgotten once
-    nothing of the app's is left in them. Both default to _to_clear()."""
+    from before the working folder made their folders there), the working folders used before the
+    setting changed (`before`), and the default folder while another is in use (it was used while the
+    saved one couldn't be); the ones before are forgotten once nothing of the app's is left in them.
+    Both default to _to_clear()."""
     from . import modelstore
     if current is None:
         current, before = _to_clear()
@@ -365,11 +370,10 @@ def clear_all_left_over(current: Optional[Path] = None, before: Optional[list[st
             continue
         if p.is_dir():
             clear_left_over(p)
-            shutil.rmtree(p / UPLOADS, ignore_errors=True)
         if old not in (before or []):        # the default, while a saved folder is in use: never forgotten
             continue
         try:
-            left = any(e.name == UPLOADS or _NAME.match(e.name) for e in os.scandir(p))
+            left = any(_NAME.match(e.name) for e in os.scandir(p))
         except OSError:                      # gone; kept while its drive isn't there (unplugged)
             left = not os.path.exists(p.anchor)
         if not left:

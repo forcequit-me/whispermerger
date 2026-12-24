@@ -1,5 +1,6 @@
 """Model downloads — cancel, resume, and run integration against a slow local server (no internet)."""
 
+import json
 import subprocess
 import sys
 import threading
@@ -504,3 +505,42 @@ def test_a_download_never_reads_retrying_without_why(monkeypatch):
     _wait(lambda: d.status == "canceled")
     retrying = [s["text"] for s in seen if s["status"] == "retrying"]
     assert retrying and all(t.endswith("error: OSError: timed out, retrying (attempt 2)") for t in retrying)
+
+
+def test_settings_saved_at_the_same_moment_are_all_kept():
+    """Each save read the settings, changed its own and wrote them all back: of two at once, one was lost.
+    What reads them meanwhile finds the settings before or after a save, never an empty file."""
+    ms.set_pt_default("pt-PT")
+    saves = [lambda k: ms.set_my_languages(["en", f"x{k}"]), lambda k: ms.set_filler_words("en", [f"um{k}"]),
+             lambda k: ms.set_filler_words("de", [f"äh{k}"]), lambda k: ms.set_bench_recording({"path": f"{k}.wav", "track": 0}),
+             lambda k: ms.forget_working_folder_before(f"D:/{k}")]
+    seen, ended = [], threading.Event()
+
+    def read():
+        while not ended.is_set():
+            seen.append(ms.pt_default())
+
+    reader = threading.Thread(target=read)
+    reader.start()
+    try:
+        for k in range(20):
+            together = threading.Barrier(len(saves))
+            threads = [threading.Thread(target=lambda s=s: (together.wait(), s(k))) for s in saves]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+            assert ms.my_languages() == ["en", f"x{k}"] and ms.bench_recording()["path"] == f"{k}.wav"
+            assert ms.filler_words() == {"en": [f"um{k}"], "de": [f"äh{k}"]}
+    finally:
+        ended.set()
+        reader.join()
+    assert set(seen) == {"pt-PT"}
+
+
+def test_a_settings_file_that_cant_be_opened_is_not_replaced_by_empty_settings(monkeypatch):
+    ms.set_my_languages(["en"])
+    monkeypatch.setattr(ms, "read_whole", lambda path: (_ for _ in ()).throw(PermissionError(13, "Permission denied")))
+    with pytest.raises(PermissionError):
+        ms.set_remove_fillers(True)
+    assert json.loads(ms.SETTINGS_FILE.read_text("utf-8")) == {"my_languages": ["en"]}

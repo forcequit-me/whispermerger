@@ -14,7 +14,8 @@ from enum import Enum
 from typing import Callable, Optional
 
 from . import modelstore, serverlog
-from .transcribe import asking, cache_tally, card_warnings, holding_gpu_turn, reused_since
+from .language_check import sentence
+from .transcribe import asking, cache_tally, card_warnings, hearing, holding_gpu_turn, reused_since
 from .models import MergedOutput
 
 
@@ -77,6 +78,7 @@ class Job:
     gpu_freed: bool = False                       # the GPU has actually been released (worker parked)
     paused_total: float = 0.0                     # total wall time spent paused (excluded from elapsed)
     pause_started: float = 0.0                    # start of the current pause, 0 when running
+    heard: list[dict] = field(default_factory=list, repr=False)   # what transcribe.hearing reported so far
     _thread: Optional[threading.Thread] = field(default=None, repr=False)
     _cancel: threading.Event = field(default_factory=threading.Event, repr=False)
     _wake: threading.Event = field(default_factory=threading.Event, repr=False)
@@ -161,6 +163,12 @@ class Job:
         self.message = message
 
     @property
+    def language_warning(self) -> Optional[str]:
+        """The wrong-language warning, from the first track that sounds like another language on; once
+        done, the transcript's own (it follows renamed and removed speakers)."""
+        return self.result.language_warning() if isinstance(self.result, MergedOutput) else sentence(self.heard)
+
+    @property
     def elapsed(self) -> float:
         """Total wall time across all stages (extraction + transcription + merge), minus any time
         spent paused (the GPU is idle then, so it would otherwise inflate the reported duration)."""
@@ -224,7 +232,7 @@ class JobRegistry:
                 # call is the pause/cancel checkpoint, so Cancel also stops the download.
                 # A download is a step of its own with no share of the bar: the bar holds while it runs.
                 with modelstore.reporting(lambda msg: job._set_progress(job.progress, msg, job.progress)), \
-                        asking(job.ask), \
+                        asking(job.ask), hearing(job.heard.append), \
                         card_warnings(lambda w: setattr(job, "gpu_warning", w)):
                     job.result = work(job._set_progress)
                 job.finished_at = time.time()
