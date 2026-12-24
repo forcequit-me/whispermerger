@@ -191,7 +191,10 @@ def main(argv=None) -> int:
         print(json.dumps(result, indent=2, ensure_ascii=False))
     else:
         _human(result)
-    return 0
+    # run-batch --wait whose batch ended with nothing written and a file failed (without --wait, or with a
+    # question to answer first, it hasn't ended)
+    return int(fn is actions.run_batch and result.get("status") in ("done", "canceled")
+               and not result["done"] and result["failed"] > 0)
 
 
 if __name__ == "__main__":

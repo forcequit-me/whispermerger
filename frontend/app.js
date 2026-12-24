@@ -34,8 +34,24 @@ const el = (tag, props = {}, ...kids) => {
 // Each tab's settings survive a reload or restart (FR-UI-9), in this browser only: the fields below,
 // Batch's merge + subtitle settings, each tab's Export panel, the folder last exported into and the
 // tab that was open (and the Models page's sub-tab). Not files, names or zoom.
-const SAVED = (() => { try { return JSON.parse(localStorage.getItem("wm-settings")) || {}; } catch { return {}; } })();
-function saveSettings() { try { localStorage.setItem("wm-settings", JSON.stringify(SAVED)); } catch {} }
+const storedSettings = () => { try { return JSON.parse(localStorage.getItem("wm-settings")) || {}; } catch { return {}; } };
+const SAVED = storedSettings();
+// Another browser tab of the app stores its settings in the same place, so a save changes there only what was
+// changed in this one since its last save (savedWas). What the other tab changed shows here after a reload:
+// a language or a limit must not change under a run being set up.
+let savedWas = structuredClone(SAVED);
+function saveSettings() {
+  const isObject = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+  const carry = (was, now, stored) => {
+    for (const k of new Set([...Object.keys(was), ...Object.keys(now)])) {
+      if (isObject(now[k])) carry(isObject(was[k]) ? was[k] : {}, now[k], isObject(stored[k]) ? stored[k] : (stored[k] = {}));
+      else if (JSON.stringify(was[k]) !== JSON.stringify(now[k])) stored[k] = now[k];   // undefined isn't written: removed
+    }
+    return stored;
+  };
+  try { localStorage.setItem("wm-settings", JSON.stringify(carry(savedWas, SAVED, storedSettings()))); } catch { return; }
+  savedWas = structuredClone(SAVED);
+}
 for (const id of ["batch-language", "batch-perfile", "batch-word-timing", "opt-detect", "opt-word-timing", "opt-language",
                   "opt-backchannel", "opt-bc-words", "opt-overlap", "opt-bleed-win", "opt-bleed-sim", "opt-bleed-ratio",
                   "label-pad", "label-language", "label-bridge"]) {
@@ -82,7 +98,7 @@ window.uiIcon = icon;   // labeltrack.js (module) reuses these
 // --- spacebar transport ----------------------------------------------------------------
 // Tracks the single "currently active" player (an <Audio> or the WaveSurfer instance). The
 // most recently played thing wins. Spacebar toggles it — unless focus is in a text field or
-// on a button, where space must keep its normal meaning.
+// on a button or a foldable heading, where space must keep its normal meaning.
 const wmTransport = {
   active: null,
   set(player) { this.active = player; },
@@ -95,7 +111,7 @@ document.addEventListener("keydown", (e) => {
   if (e.key !== " " && e.code !== "Space") return;
   const t = e.target, tag = (t.tagName || "").toLowerCase();
   if (tag === "input" || tag === "textarea" || tag === "select" || t.isContentEditable) return;
-  if (tag === "button" || (t.getAttribute && t.getAttribute("role") === "button")) return;
+  if (tag === "button" || tag === "summary" || (t.getAttribute && t.getAttribute("role") === "button")) return;
   if (wmTransport.toggle()) e.preventDefault();                   // we handled it — don't scroll the page
 });
 const fmtTime = (s) => {
@@ -2914,7 +2930,8 @@ async function resetEdit() {
 }
 
 async function attachEditAudio() {
-  if (!editMerged) return;
+  const merged = editMerged;
+  if (!merged) return;
   const btn = $("#edit-attach");
   showError(btn, "");
   let res;
@@ -2922,6 +2939,7 @@ async function attachEditAudio() {
   catch { showError(btn, failText("open the file picker", "the server didn't answer")); return; }
   if (!res.ok) { showError(btn, failText("open the file picker", await errorText(res))); return; }
   const { items, refused } = withAudio(await res.json());
+  if (editMerged !== merged) return;                   // Load another, or another transcript, meanwhile
   showError(btn, refused);
   if (!items.length) return;
   const it = items[0];
@@ -3063,21 +3081,29 @@ function parseTxt(text) {
   return speakerLines(rows);
 }
 
-// Minimal RFC-4180 reader (handles quoted fields with commas/newlines/"" escapes).
+// Minimal RFC-4180 reader (handles quoted fields with commas/newlines/"" escapes). A stray quote is text, so
+// it can't take the rows after it into its field: one inside a field, or one that opens a field and isn't
+// closed on its line, nor at the end of a field on a later one. Mirrored by _csv_rows in backend/actions.py.
 function parseCsvRows(text) {
-  const rows = [], s = text.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
-  let row = [], field = "", inQ = false;
-  for (let i = 0; i < s.length; i++) {
-    const c = s[i];
-    if (inQ) {
-      if (c === '"') { if (s[i + 1] === '"') { field += '"'; i++; } else inQ = false; }
-      else field += c;
-    } else if (c === '"') inQ = true;
-    else if (c === ",") { row.push(field); field = ""; }
-    else if (c === "\n") { row.push(field); rows.push(row); row = []; field = ""; }
-    else field += c;
+  const rows = [], s = text.replace(/\r\n?/g, "\n");
+  const quoted = /"([^"]*(?:""[^"]*)*)"(?!")/y, plain = /[^,\n]*/y;
+  let row = [];
+  for (let i = 0; i < s.length; i++) {                 // one field a time; i ends on the "," or line break after it
+    let field = "";
+    quoted.lastIndex = i;
+    const q = quoted.exec(s), after = q && s[quoted.lastIndex];
+    if (q && (!q[1].includes("\n") || after === undefined || after === "," || after === "\n")) {
+      field = q[1].replace(/""/g, '"');
+      i = quoted.lastIndex;
+    }
+    plain.lastIndex = i;
+    field += plain.exec(s)[0];
+    i = plain.lastIndex;
+    row.push(field);
+    if (s[i] === ",") { if (i === s.length - 1) row.push(""); }
+    else { rows.push(row); row = []; }
   }
-  if (field !== "" || row.length) { row.push(field); rows.push(row); }
+  if (row.length) rows.push(row);
   return rows;
 }
 
@@ -3951,24 +3977,31 @@ function openResultBtn(url) {
   return b;
 }
 
+let batchOpening = 0;   // counts the transcripts opened from Batch: only the last one asked for goes in the editor
 async function openBatchResult(url, b) {
+  const mine = ++batchOpening;
   b.disabled = true;
   rowError(b, "");
   try {
     const r = await fetchTO(url, {}, 30000);
     if (!r.ok) throw new Error((await errorText(r)) || r.statusText);
     const { merged, source_path, output_dir } = await r.json();
+    if (mine !== batchOpening) { b.disabled = false; return; }
     if (!(await mayDrop("Replace the transcript in Edit Transcript?", "Replace", unexported($("#editor-edit"))))) {
       b.disabled = false;
       b.focus();
       return;
     }
+    const before = editMerged;
     loadEdit(JSON.stringify(merged), "result.json", output_dir);
-    if (source_path) {
+    const opened = editMerged;                         // still `before` when the transcript couldn't be read
+    if (source_path && opened !== before) {
       const a = await fetchTO("/api/add-path", { method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ paths: [source_path] }) }, 60000);
-      if (a.ok) {
-        const it = (await a.json())[0];
+      const items = a.ok ? await a.json() : [];
+      if (editMerged !== opened) { b.disabled = false; return; }   // another transcript is in the editor by now
+      if (items.length) {
+        const it = items[0];
         editPreview = { file_id: it.file_id, path: it.path, name: it.source.filename, duration: it.source.duration,
           trackOf: trackOf(merged) };
         $("#edit-attach-name").textContent = it.source.filename;
