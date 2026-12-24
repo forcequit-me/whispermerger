@@ -6,7 +6,6 @@ modules and the job registry held on app.state.
 from __future__ import annotations
 
 import contextlib
-import hashlib
 import io
 import itertools
 import os
@@ -30,7 +29,7 @@ from ..batch import STOPPING, ProjectInput, Status, _RunSpec, canceling, run_bat
 from ..diarize import detect_speech, transcribe_regions
 from ..export import (ExportOptions, excerpt, export_times, preview_stretch, srt_excerpt, to_csv, to_json, to_srt,
                       to_txt, without_fillers)
-from ..extract import (compute_peaks, concat_wavs, extract_clip, extract_sample, extract_track,
+from ..extract import (ExtractionStopped, compute_peaks, concat_wavs, extract_clip, extract_sample, extract_track,
                        fine_peaks, peaks_window, stop_all as stop_extractions)
 from ..jobs import WAITING_ANSWER, JobCancelled, JobStatus, canceled_message
 from ..merge import BackchannelRender, MergeOptions
@@ -567,14 +566,39 @@ def add_folder(request: Request, body: AddFolderRequest | None = None) -> list[U
 
 # --- audition (FR-TK-3) ----------------------------------------------------------------
 
+@contextlib.contextmanager
+def _whole_file(dest: Path):
+    """A path to write `dest` under until it is finished: it gets its own name when the block ends, so
+    a file that is there is always a whole one. An error leaves nothing."""
+    part = dest.with_name(f"{uuid.uuid4().hex}.part")
+    try:
+        yield part
+        os.replace(part, dest)
+    finally:
+        part.unlink(missing_ok=True)
+
+
+def _made_once(entry: dict, dest: Path, make, released=lambda: False) -> Path:
+    """`dest`, a file kept for the registered file `entry`; `make(path)` writes it when it isn't there.
+    A request for one being made waits for it. `released()`: the file was let go of meanwhile, so what
+    was made is deleted again (ExtractionStopped)."""
+    with entry.setdefault("making", {}).setdefault(str(dest), threading.Lock()):
+        if not dest.exists():
+            with _whole_file(dest) as part:
+                make(part)
+            if released():
+                dest.unlink(missing_ok=True)
+                raise ExtractionStopped()
+    return dest
+
+
 @router.get("/audition/{file_id}/{track_index}")
 def audition(request: Request, file_id: str, track_index: int) -> FileResponse:
     """Serve a short sample of one track so the user can confirm its label."""
     entry = _upload(request.app.state, file_id)
     samples = _uploads(request.app.state, "samples")
     dest = samples / f"{file_id}_t{track_index}.wav"
-    if not dest.exists():
-        extract_sample(entry["path"], track_index, dest)
+    _made_once(entry, dest, lambda part: extract_sample(entry["path"], track_index, part))
     return FileResponse(dest, media_type="audio/wav")
 
 
@@ -588,9 +612,11 @@ def clip(request: Request, file_id: str, start: float = 0.0, dur: float = 5.0,
     dur = max(0.5, min(dur, 120.0))  # cap clip length
     clips = _uploads(request.app.state, "clips")
     dest = clips / f"{file_id}_{start:.2f}_{dur:.2f}_{track}.wav"
-    if not dest.exists():
-        extract_clip(entry["path"], dest, start, dur, len(entry["source"].tracks), track=track)
-        _prune_oldest(clips, _CLIP_KEEP)
+
+    def make(part: Path) -> None:
+        extract_clip(entry["path"], part, start, dur, len(entry["source"].tracks), track=track)
+        _prune_oldest(clips, _CLIP_KEEP - 1)     # this one makes it _CLIP_KEEP
+    _made_once(entry, dest, make)
     return FileResponse(dest, media_type="audio/wav")
 
 
@@ -683,14 +709,19 @@ def peaks(request: Request, file_id: str, buckets: int = 2000, track: int | None
 def _track_wav(app_state, file_id: str, track_index: int) -> Path:
     """Extract one track to a cached mono/16k wav (the whole track — VAD/diarize need it).
     Kept until Label Track releases the file (/release) or the server restarts. A combined
-    recording is already mono/16k, so it's used as-is rather than copied again."""
+    recording is already mono/16k, so it's used as-is rather than copied again. A release while it is
+    being extracted ends the extraction, and nothing of it is kept."""
     entry = _upload(app_state, file_id)
     if "boundaries" in entry:                # combined recording (see /combine)
         return Path(entry["path"])
     out_dir = _uploads(app_state, "diar")
     dest = out_dir / f"{file_id}_t{track_index}.wav"
-    if not dest.exists():
-        extract_track(entry["path"], track_index, dest)
+    before = entry.get("releases", 0)
+    released = lambda: entry.get("releases", 0) != before
+    try:
+        _made_once(entry, dest, lambda part: extract_track(entry["path"], track_index, part, released), released)
+    except ExtractionStopped:
+        raise HTTPException(409, "the file was removed from Label Track while its audio was being read")
     return dest
 
 
@@ -700,8 +731,10 @@ def release(request: Request, file_id: str) -> dict:
     recording, the combined wav and its registration). Unknown ids are a no-op. Cleanup follows
     what the user removes, so nothing still in use is ever deleted."""
     state = request.app.state
-    paths = list((_uploads(state) / "diar").glob(f"{file_id}_t*.wav"))
     entry = state.uploads.get(file_id)
+    if entry:
+        entry["releases"] = entry.get("releases", 0) + 1     # first: ends an extraction still running (_track_wav)
+    paths = list((_uploads(state) / "diar").glob(f"{file_id}_t*.wav"))
     if entry and "boundaries" in entry:
         paths.append(Path(entry["path"]))
         del state.uploads[file_id]
@@ -745,10 +778,11 @@ def combine(request: Request, body: CombineRequest) -> CombineResult:
 
     wavs = [_track_wav(state, f.file_id, f.track_index) for f in body.files]
     out_dir = _uploads(state, "combined")
-    dest = out_dir / f"{hashlib.sha256(combo_key.encode()).hexdigest()[:16]}.wav"
-    total, boundaries = concat_wavs(wavs, dest)
+    file_id = uuid.uuid4().hex               # its own file too, so two requests at once can't write into one
+    dest = out_dir / f"{file_id}.wav"
+    with _whole_file(dest) as part:
+        total, boundaries = concat_wavs(wavs, part)
 
-    file_id = uuid.uuid4().hex
     source = InputSource(filename=f"Combined ({len(body.files)} files)", duration=total,
                          tracks=[Track(track_index=0, speaker="Speaker 1")])
     state.uploads[file_id] = {"path": str(dest), "source": source, "boundaries": boundaries}
