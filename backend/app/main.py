@@ -7,13 +7,14 @@ from __future__ import annotations
 
 import contextlib
 import os
+import re
 import shutil
 from pathlib import Path
 
 from fastapi import FastAPI, Request
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.datastructures import Headers
 
 from .batch import BatchRegistry
 from .cache import Cache
@@ -67,14 +68,32 @@ async def _lifespan(app: FastAPI):
     serverlog.ended()
 
 
+_THIS_MACHINE = re.compile(r"(localhost|127\.0\.0\.1|\[::1\])(:\d+)?", re.I)
+
+
+class OwnPageOnly:
+    """Refuses what another website open in the browser asks of this server. A browser says which site a
+    request comes from (Origin): only the page this server gave it may ask. And the address asked for
+    (Host) must be this machine's own, since a website can point a name of its own at 127.0.0.1.
+    Programs on this machine (the CLI, MCP, curl) send no Origin."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] == "http":
+            headers = Headers(scope=scope)
+            host, origin = headers.get("host", ""), headers.get("origin")
+            if not _THIS_MACHINE.fullmatch(host) or (origin and origin.lower() != f"http://{host}".lower()):
+                refusal = JSONResponse({"detail": "only WhisperMerger's own page and programs on this machine "
+                                                  "can use this server"}, status_code=403)
+                return await refusal(scope, receive, send)
+        await self.app(scope, receive, send)
+
+
 def create_app() -> FastAPI:
     app = FastAPI(title="WhisperMerger", lifespan=_lifespan)
-
-    # Local single-user app; allow the browser frontend on localhost.
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=["*"], allow_methods=["*"], allow_headers=["*"],
-    )
+    app.add_middleware(OwnPageOnly)
 
     serverlog.start()                 # the log files first, so what follows is in them
     try:
