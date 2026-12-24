@@ -137,8 +137,8 @@ def test_on_the_command_line_and_as_an_mcp_tool(api, tmp_path, capsys):
         assert (tmp_path / "cli" / name).read_bytes() == (tmp_path / "mcp" / name).read_bytes()
     got = json.loads((tmp_path / "cli" / "talk.json").read_text("utf-8"))
     assert {s["speaker"] for s in got["segments"]} == {"Ana"}
-    # as in the page's JSON, the tracks and recorded languages still name everyone
-    assert [t["speaker"] for t in got["sources"][0]["tracks"]] == [x["speaker"] for x in got["languages"]] == ["Ana", "Bruno", "Carla"]
+    assert [t["speaker"] for t in got["sources"][0]["tracks"]] == ["Ana", "", ""]      # see test_json_names.py
+    assert [x["speaker"] for x in got["languages"]] == ["Ana"]
     capsys.readouterr()
     assert cli.main(["export", str(src), "--leave-out-speakers", "Nobody"]) == 1
     assert capsys.readouterr().err == "error: no speaker 'Nobody' (speakers: Ana, Bruno, Carla)\n"

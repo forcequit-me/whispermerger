@@ -9590,7 +9590,7 @@ was `edit_lines remove_speaker`, which deletes the lines for good.
   batch's project or file and a transcript file, in every format and in `preview`. The transcript and the saved results stay as they are.
 - It does what the page does (`exportState` in `app.js`): it takes out the lines of those speakers and sends the rest to the same server
   routes. Lines and subtitles are numbered without them. The other lines keep their flags, also "overlap" with a line that is left out. A
-  JSON still names the speaker in its list of tracks (`sources`) and in its recorded languages (`languages`).
+  JSON doesn't name the speaker anywhere (see the next section).
 - Names are matched as in `remove_speaker`: exactly, upper and lower case included. A name no line has is refused with the names there are, and
   leaving out every speaker is refused, as on the page. Both come before anything is written.
 - The server log shows the names as "(left out)".
@@ -9600,6 +9600,29 @@ was `edit_lines remove_speaker`, which deletes the lines for good.
 in Node and compare each written file, byte for byte, and each preview with what the server gives for it.
 
 **Not checked:** the page's Export in a browser beside the command.
+
+## A JSON file names only speakers who have lines in it (2026-12-24)
+
+A speaker left out of an export, or removed for good, was still named in the JSON's list of tracks (`sources`) and recorded languages
+(`languages`). So was someone who was recorded but has no line.
+
+- The track now stays in its file's list with an empty name, so the other tracks keep their numbers, and its entry in `languages` goes. The rule
+  is `only_speaking` in `speaker_names.py`. Names count exactly as the lines have them. File names stay as they are.
+- `export_times` applies it, which every file and preview goes through: the page's Export, `export`, `transcribe --out` and Batch's own files. It
+  can't be in `to_json`: a preview writes the file from only its first lines, and speakers who come later would have lost their names there.
+- The copy `edit_lines` writes goes the same way. A `language_warning` in it (from a saved `get-transcript --full --json`) is dropped, since that
+  sentence has names; it is worked out again when the copy is read.
+- The transcript on the page and in the saved results stays complete, and so does what `get_transcript` returns, also with `full`.
+- Filler words, page and server: tracks and languages were paired one to one by count, so a file with a nameless track would have lost each
+  speaker's own list. Nameless tracks are now skipped. A speaker given only to single lines has no language of their own; when the file also has a
+  nameless ticked track, "Languages I use" count beside the languages it records, and with none set nothing is hidden on those lines.
+- A transcript from an older version, whose recorded languages still have a speaker's name from before a rename, gets the new name there.
+- Opening such a file, playing its lines, Rename, Remove speaker with "Host (track 2)" labels and the language warning needed no change. A
+  file opened in Edit Transcript has no track map: a line plays all tracks mixed, as before.
+
+**Checked:** 12 new tests (`test_json_names.py`); 11 fail on the old code, and the preview one guards against the fault described above.
+
+**Not checked:** the page in a browser. Its code for filler words, renames and removals ran in Node.
 
 ## Not started / deferred
 
