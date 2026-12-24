@@ -153,7 +153,6 @@ def rank(row: dict) -> tuple:
 # as english.wav, .flac, .mp3, .m4a, .ogg or .opus. Until both are there, the Windows voice reads SENTENCE.
 RECORDING_DIR = Path(__file__).resolve().parent / "benchmark_recording"
 RECORDING_FORMATS = (".wav", ".flac", ".mp3", ".m4a", ".ogg", ".opus")
-_VARIANT_NAMES = {"pt-PT": "Portuguese (Portugal)", "pt-BR": "Portuguese (Brazil)"}
 
 
 def builtin_recording() -> Optional[tuple[Path, str]]:
@@ -165,10 +164,6 @@ def builtin_recording() -> Optional[tuple[Path, str]]:
         return None
     audio = next((p for p in (RECORDING_DIR / f"english{x}" for x in RECORDING_FORMATS) if p.is_file()), None)
     return (audio, said) if audio and said else None
-
-
-def language_name(code: Optional[str]) -> Optional[str]:
-    return _VARIANT_NAMES.get(code) or modelstore.LANG_NAMES.get(code, code) if code else None
 
 
 def _engine(name: str) -> Optional[dict]:
@@ -218,7 +213,7 @@ def _test(label: str, source: str, said: str, audio, code: Optional[str], models
 def _set_language(t: dict, code: Optional[str], models: Optional[list[str]], names: list[str] = (), **note) -> None:
     whisper = modelstore.LANGUAGE_VARIANTS.get(code, code)
     t.update(lang=whisper, models=models, ref=tidy(t["about"]["said"], whisper) if code else None)
-    t["about"].update(language=code, language_name=language_name(code), **note)
+    t["about"].update(language=code, language_name=modelstore.language_name(code), **note)
     if models is not None and names:
         t["about"]["left_out"] = [n for n in names if n not in models]
 

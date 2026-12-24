@@ -119,6 +119,8 @@ def _human(x, pad: str = "") -> None:
         for ln in x["lines"]:
             flags = f"  ({', '.join(ln['flags'])})" if ln.get("flags") else ""
             print(f"{ln['line']:>4}  [{actions._fmt_time(ln['start'])}] {ln['speaker']}: {ln['text']}{flags}")
+        if x.get("language_warning"):
+            print(f"warning: {x['language_warning']}", file=sys.stderr)
         return
     if isinstance(x, dict):
         for k, v in x.items():

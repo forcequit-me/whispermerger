@@ -436,7 +436,24 @@ LANG_NAMES = {
     "pt": "Portuguese", "ro": "Romanian", "ru": "Russian", "sk": "Slovak", "sl": "Slovenian",
     "sv": "Swedish", "te": "Telugu", "tl": "Tagalog", "tr": "Turkish", "uk": "Ukrainian",
     "ur": "Urdu", "vi": "Vietnamese", "zh": "Chinese",
+    # Whisper's other languages: not offered, but it can hear them.
+    "af": "Afrikaans", "am": "Amharic", "as": "Assamese", "az": "Azerbaijani", "ba": "Bashkir",
+    "be": "Belarusian", "bg": "Bulgarian", "bn": "Bengali", "bo": "Tibetan", "br": "Breton",
+    "bs": "Bosnian", "cy": "Welsh", "et": "Estonian", "fo": "Faroese", "gu": "Gujarati", "ha": "Hausa",
+    "haw": "Hawaiian", "ht": "Haitian Creole", "hy": "Armenian", "id": "Indonesian", "is": "Icelandic",
+    "jw": "Javanese", "kk": "Kazakh", "km": "Khmer", "kn": "Kannada", "la": "Latin",
+    "lb": "Luxembourgish", "ln": "Lingala", "lo": "Lao", "lt": "Lithuanian", "mg": "Malagasy",
+    "mi": "Maori", "mk": "Macedonian", "mn": "Mongolian", "mr": "Marathi", "ms": "Malay",
+    "mt": "Maltese", "my": "Burmese", "ne": "Nepali", "oc": "Occitan", "pa": "Punjabi", "ps": "Pashto",
+    "sa": "Sanskrit", "sd": "Sindhi", "si": "Sinhala", "sn": "Shona", "so": "Somali", "sq": "Albanian",
+    "sr": "Serbian", "su": "Sundanese", "sw": "Swahili", "ta": "Tamil", "tg": "Tajik", "th": "Thai",
+    "tk": "Turkmen", "tt": "Tatar", "uz": "Uzbek", "yi": "Yiddish", "yo": "Yoruba", "yue": "Cantonese",
 }
+_VARIANT_NAMES = {"pt-PT": "Portuguese (Portugal)", "pt-BR": "Portuguese (Brazil)"}
+
+
+def language_name(code: Optional[str]) -> Optional[str]:
+    return _VARIANT_NAMES.get(code) or LANG_NAMES.get(code, code) if code else None
 
 
 @dataclass

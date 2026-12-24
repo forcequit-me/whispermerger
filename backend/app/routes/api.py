@@ -229,6 +229,7 @@ class ProgressResponse(BaseModel):
     question: dict | None = None             # the job waits for the user to answer this (POST /answer)
     gpu_warning: str | None = None           # other programs hold so much of the card that the run is squeezed
     gpu_released_at_end: bool = False        # the run unloaded its models when it ended, for those programs
+    language_warning: str | None = None      # a track clearly sounds like another language than the one chosen
 
 
 class AnswerIn(BaseModel):
@@ -327,6 +328,7 @@ class FileStatusOut(BaseModel):
     output_dir: str | None = None
     error: str | None = None
     canceling: bool = False                  # a cancel was asked and the file hasn't stopped yet
+    language_warning: str | None = None      # as ProgressResponse's, for this file
 
 
 class ProjectStatusOut(BaseModel):
@@ -345,6 +347,7 @@ class ProjectStatusOut(BaseModel):
     output_dir: str | None = None
     error: str | None = None
     canceling: bool = False                  # a cancel was asked and the project hasn't stopped yet
+    language_warning: str | None = None      # as ProgressResponse's; a per-file project's are its files'
     files: list[FileStatusOut] = []          # per-file rows (per-file projects only)
 
 
@@ -901,7 +904,8 @@ def progress(request: Request, job_id: str) -> ProgressResponse:
                             paused=job.paused and job.status in (JobStatus.PENDING, JobStatus.RUNNING),
                             gpu_freed=job.gpu_freed, reused=job.reused,
                             language=job.language, question=job.question,
-                            gpu_warning=job.gpu_warning, gpu_released_at_end=job.gpu_released_at_end)
+                            gpu_warning=job.gpu_warning, gpu_released_at_end=job.gpu_released_at_end,
+                            language_warning=job.language_warning)
 
 
 @router.get("/result/{job_id}", response_model=MergedOutput)
@@ -1192,14 +1196,15 @@ def _batch_out(batch) -> BatchStatusOut:
                                    **{f"files_{k}": n for k, n in source_counts(p).items()},
                                    elapsed=p.elapsed,
                                    output_dir=p.output_dir, error=p.error,
-                                   canceling=canceling(batch, p),
+                                   canceling=canceling(batch, p), language_warning=p.language_warning,
                                    files=[FileStatusOut(name=f.name, status=f.status.value,
                                                         progress=f.progress, step_end=max(f.step_end, f.progress),
                                                         message=f.message,
                                                         track=f.track, tracks=f.tracks,
                                                         extract_seconds=f.extract_seconds,
                                                         elapsed=f.elapsed, output_dir=f.output_dir,
-                                                        error=f.error, canceling=canceling(batch, p, f))
+                                                        error=f.error, canceling=canceling(batch, p, f),
+                                                        language_warning=f.language_warning)
                                           for f in p.files])
                   for p in batch.projects],
     )
