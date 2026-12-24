@@ -182,7 +182,7 @@ def _start(path: str, body: Optional[dict], **kw) -> dict:
 def _no_audio(name: str) -> str:
     """Said of a file with no audio in it (as withAudio in the page): beside its entry in add_files,
     and as the refusal of transcribe and run_batch."""
-    return f"no audio was found in {name}"
+    return f"no audio could be read from {name}"
 
 
 def _register(paths: list[str]) -> list[dict]:
@@ -1149,7 +1149,7 @@ def edit_lines(source: str, rename_from: Optional[str] = None, rename_to: Option
     frame_rate: frames per second of a DaVinci Resolve transcript's times (as get_transcript).
     timeline_start: the timecode a DaVinci Resolve transcript's times count from (as get_transcript).
     A start and end that would put a line's end before its start are refused. A line with no timing loses
-    the flag no_timing once its end comes after its start; give both.
+    the flag no_timing once its end comes after its start. Such a line starts at 0, so give its start as well as its end.
     A changed text is marked edited, so subtitle timing treats it like an edit made in the app.
     With "Remove filler words" on, text is the line as get_transcript shows it, without its filler
     words. The hidden ones stay stored where they were, next to the words you kept, so turning the

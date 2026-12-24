@@ -165,7 +165,7 @@ function withAudio(items) {
   const none = items.filter((it) => !it.source.tracks.length).map((it) => it.source.filename);
   const what = none.length === 1 ? "the file" : `${none.length} files`;
   return { items: items.filter((it) => it.source.tracks.length),
-           refused: none.length ? failText(`add ${what}`, `no audio was found in ${none.join(", ")}`) : "" };
+           refused: none.length ? failText(`add ${what}`, `no audio could be read from ${none.join(", ")}`) : "" };
 }
 window.withAudio = withAudio;
 // Sends a run's Pause, Resume or Cancel. One the server refuses, or doesn't answer, says so
@@ -1417,7 +1417,7 @@ function buildRow(container, merged, seg, i, preview) {
   const retimed = (side, input) => {
     const t = parseTime(input.value);
     refuseAdd(container, tr, t == null ? failText(`change the ${side} time`,
-      "it must be a time such as 1:05.5 or 00:01:05.50 (minutes:seconds or hours:minutes:seconds)") : "");
+      "it must be a time such as 1:05:30, 1:05.5 or 65.5 (hours:minutes:seconds, minutes:seconds or seconds)") : "");
     if (t == null) { input.value = fmtTimeShort(seg[side]); return; }   // the time it had
     if (t !== seg[side]) changedByHand.add(seg);
     seg[side] = t; timed(); handEdited(); container._drawEdges?.();

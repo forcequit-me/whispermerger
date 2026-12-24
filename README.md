@@ -17,9 +17,10 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   copied, so 100–200 GB OBS files work (ffmpeg pulls only the audio streams it needs).
 - **Any file type / any track count** — `.mkv/.mov/.mp4/.wav/.mp3/.flac`, with 1, 2, or N
   audio streams per file, mixable in one project. Tracks default to Speaker 1, 2, … (editable). A track that
-  starts later than its file, or has a gap in its recording, keeps its times, except in some files: any gap or late
-  start in an `.avi`, a gap over 10 seconds in a `.ts`, `.m2ts`, `.mpg`, `.ogg` or `.opus`, and a late start in a `.ts`, `.m2ts` or `.mpg`
-  (`.ogg`: from about 10 seconds) when no track that starts on time is read with it. Lines there come out too early.
+  starts later than its file, or has a gap in its recording, keeps its times, except in these files, where its lines come out too early:
+  an `.avi`, for any gap or late start; a `.ts`, `.m2ts`, `.mpg`, `.ogg` or `.opus`, for a gap over 10 seconds; and a `.ts`, `.m2ts` or
+  `.mpg` that starts late (an `.ogg` from about 10 seconds late), when no track that starts on time is read with it, as on Label Track or
+  in a run with only that track ticked.
   A file that doesn't store its length is read to its end when you add it, so a big one takes longer to add.
 - **One person on two microphones** — to compare two recordings of the same voice, such as a raw and a
   processed one, give both tracks the same name. Where two or more ticked tracks of one file have the
@@ -35,8 +36,8 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   `Host (track 2)` back. Where the number stays (the other track had no lines to remove, for example), *Rename
   globally* takes it off. On Transcribe & Merge, changing a track's name box after a run renames that
   track in the transcript and leaves the other tracks of the file alone; if one of them already has the
-  new name there, the renamed track gets its track number on it. A name typed while a run is going is
-  put in the transcript when the run ends (in the earlier one, when the run is canceled or fails). If a speaker of another joined file, or
+  new name there, the renamed track gets its track number on it. A name typed while a run is going goes into
+  the transcript when the run ends: the new one, or the earlier one that comes back when the run is canceled or fails. If a speaker of another joined file, or
   one given only to single lines, has the new name, the page asks first (see **Renaming a speaker**). The same name in different files joined
   into one transcript is one person and gets no number for that, but a file that has the name on two
   ticked tracks still gets its numbers.
@@ -446,16 +447,17 @@ A reload opens the tab you were on (only the tab: recordings, transcripts and ru
 To begin with something new, press **Start over** at the top of Batch, Transcribe & Merge or Label Track. It
 empties that tab back to its start screen: files, names, regions, progress and transcript. Files on disk stay, as do
 the settings, such as the language and Batch's output folder; a Batch project's own settings go with it. Removing the last file, or Batch's last project, does the same. It
-asks first when that would remove a transcript you haven't exported (or have changed since), speaker labels
-you haven't transcribed, or projects with files that you haven't run, have changed since, or whose batch had
-failed or canceled files. An export with some speakers switched off counts as an export of the whole transcript. It doesn't ask about
-files you only added or named on Transcribe & Merge. During a run it is refused: cancel the run or let it finish first
+asks first when it would remove work you haven't saved: on Transcribe & Merge and Label Track, a transcript you haven't
+exported (or have changed since); on Label Track, speaker labels you haven't transcribed; on Batch, projects with files that
+you haven't run, have changed since, or whose batch had failed or canceled files. Exporting with some speakers switched off
+still counts as exporting the whole transcript. It doesn't ask about files you only added or named on Transcribe & Merge.
+During a run it is refused, and so is removing the last file or project: cancel the run or let it finish first
 (on Batch the button is folded away meanwhile). In Edit Transcript the button is **Load another…**, and
 it asks first when the transcript has changes you haven't exported.
 
 Two other buttons ask first when they would replace a transcript that has changes you haven't exported: the run button on Transcribe &
-Merge and Label Track, and **Open in editor** on a Batch row. A new run takes the last
-transcript off the page once the server has accepted it. When that run is canceled or fails, the old transcript comes back with its changes, under a
+Merge and Label Track, and **Open in editor** on a Batch row. Once a new run has started, the
+transcript of the run before is hidden. When that run is canceled or fails, the old transcript comes back with its changes, under a
 line that says it is from an earlier run.
 
 - **Batch** (default tab) — *New project* → name it → *Add files / folder* (native picker — pick
@@ -470,8 +472,8 @@ line that says it is from an earlier run.
   can't have is changed for its folder, and so is a transcript's file name: a device name such as
   `AUX` gets `_` after it, dots and spaces at the end are cut, and a name that is too long is
   shortened. A single output folder is tried when the batch starts: one that can't be made or written
-  in is refused before anything is transcribed, and so is a project whose own folder can't be made.
-  A failed project is skipped, not fatal. **Open folder** on a project that wrote transcripts
+  in is refused before anything is transcribed. A project whose own folder can't be made fails when its
+  turn comes, before any of its files is transcribed; the other projects still run. A failed project is skipped, not fatal. **Open folder** on a project that wrote transcripts
   shows that folder in the file explorer.
 - **Transcribe & Merge** — one-off: pick files, label tracks, run, edit, export. The five conflict
   thresholds (backchannel max words, overlap minimum, bleed window, similarity and loudness ratio)
@@ -975,9 +977,9 @@ the run's id and the commands to follow it (`get-progress` / `get-batch`), cance
 read or write its result once it is done (`get-transcript`; after `--out`, whose files are then not
 written, the `export` command that writes them). Stdout stays empty and the exit code is 130.
 
-`transcribe --out` makes the folder if it isn't there. Its files are named after the recording and
-write over files of the same name there, an earlier transcript of the same recording too. An unknown
-format, or an `--out` folder that can't be made or written in, is refused before anything is
+`transcribe --out` makes the folder if it isn't there. Its files are named
+`<recording> Transcript` (after the first recording, when several are joined) and write over files of
+the same name there, an earlier transcript of the same recording too. An unknown format, or none, or an `--out` folder that can't be made or written in, is refused before anything is
 transcribed; `run-batch` does the same.
 
 `--no-word-timing` (`word_timing: false` for MCP and the API; `transcribe`, `run-batch` and each
@@ -1098,7 +1100,7 @@ with "no track is chosen in any of the 3 files" (one file: "no track is chosen i
 files then count as failed, and there is no `left_out`. With one transcript per file (the default of
 `run-batch`), each file with no chosen track fails with that message.
 Files under a given folder that can't be read are left out of the run and listed under `unreadable`; `add-files` lists
-them with no tracks and a `warning`. When nothing under the folder can be read, `transcribe` and `run-batch` refuse instead.
+them with no tracks and a `warning`. When none of the files given can be read (for `run-batch`, none in a project), `transcribe` and `run-batch` refuse instead.
 `failed` plus `canceled` is what a plain `retry-batch` runs again, and what the app's Retry button
 counts ("Retry 2 files"). A file that is canceled while it is
 being transcribed is not written, whichever track it was on: that track stops at its next stretch of
@@ -1141,7 +1143,7 @@ without them answers as before: `gpu_warning` (the warning text), `gpu_released_
 wrong-language warning, see Language above; in `get-batch` on each item). `transcribe --wait` (or `--out`)
 returns them too when the run is done, as `run-batch --wait` does, and `transcribe --wait` and `run-batch --wait` print each
 warning once on the terminal as `warning: …`. `get-transcript` gives `language_warning` too, with
-the speakers' names as they are now. None of the other fields changes.
+the speakers' names as they are now, and prints it on the terminal the same way. None of the other fields changes.
 While a run is in progress, `get-progress` also gives `step_end_percent`: where the step under way
 ends (a track's first pass or transcription, its word timing, or the merge; for Label Track a
 speaker, for Benchmark a model). It equals `percent` while the run waits

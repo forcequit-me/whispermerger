@@ -9427,8 +9427,8 @@ changes the run or its text. The page shows it under the progress and above the 
 **Batch**
 - A project name Windows can't use for a folder (`AUX`, dots or spaces at the end, too long) lost its transcripts or failed. The folder name is made
   safe: `AUX_`, the end cut.
-- An output folder that couldn't be made failed only after everything was transcribed. It is tried first (`outfolder.py`), and the batch
-  or project is refused at the start.
+- An output folder that couldn't be made failed only after everything was transcribed. It is tried first (`outfolder.py`): the batch
+  is refused at the start, or a project whose own folder can't be made fails before its files are transcribed.
 
 **Merging**
 - A line without word timing in Japanese, Chinese, Thai or other text without spaces counted as one word, so long lines passed as

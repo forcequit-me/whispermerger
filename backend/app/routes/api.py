@@ -1642,7 +1642,7 @@ def _check_recording(rec: dict, need_text: bool) -> dict:
     except (subprocess.CalledProcessError, ValueError):
         tracks = 0
     if not tracks:
-        raise HTTPException(400, f"no audio was found in {p.name}")
+        raise HTTPException(400, f"no audio could be read from {p.name}")
     if not 0 <= rec["track"] < tracks:
         raise HTTPException(400, f"{p.name} has {tracks} audio track{'s' if tracks > 1 else ''}; "
                                  f"track {rec['track'] + 1} isn't one of them")
