@@ -68,8 +68,8 @@ file, naming the tracks, waiting for the run, exporting, reading the result.
 - **A run, step by step:** `add_files` lists a file's tracks and length. `transcribe` starts a run
   and returns a job id. `get_progress` follows it. `get_transcript` returns numbered lines with
   speakers and times. `edit_lines` renames or removes speakers and fixes lines. `export` writes
-  SRT, TXT, CSV or JSON; it can't leave a speaker out without that speaker's lines being removed
-  first, as the speaker toggles on the page can. `run_batch` runs many files, or several projects, in one go.
+  SRT, TXT, CSV or JSON; like the speaker toggles on the page, it can leave speakers out of the
+  files and keep them in the transcript. `run_batch` runs many files, or several projects, in one go.
 - **The rest of the app** is reachable the same way: settings, model downloads, the Benchmark, the
   server log (`get_log`), and freeing the graphics card for another program (`release_gpu`).
 - **Questions during a run.** A run on Auto-detect can stop before a large word-timing download
