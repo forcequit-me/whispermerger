@@ -548,7 +548,9 @@ def is_installed(e: ModelEntry) -> bool:
             return (d / "config.json").is_file() and (d / "packed_manifest.json").is_file()
         return _cached(e.repo, e.file, e.revision)
     if e.kind == "whisper":
-        return _cached(e.repo, "config.json") and _cached(e.repo, "model.bin")
+        # Every conversion has one of the two vocabulary files, and none loads without it.
+        return (_cached(e.repo, "config.json") and _cached(e.repo, "model.bin")
+                and (_cached(e.repo, "vocabulary.txt") or _cached(e.repo, "vocabulary.json")))
     return (_cached(e.repo, "config.json") and _cached(e.repo, "vocab.json")
             and (_cached(e.repo, "model.safetensors") or _cached(e.repo, "pytorch_model.bin")))
 
@@ -703,7 +705,8 @@ def _plan(e: ModelEntry) -> tuple[dict, Callable[[], int], int]:
                     break
         return got
 
-    spec = {"kind": "hf", "repo": e.repo, "files": sorted(want)}
+    # model.bin last: a download that stops early must not leave what looks like a whole model.
+    spec = {"kind": "hf", "repo": e.repo, "files": sorted(want, key=lambda n: (n == "model.bin", n))}
     if e.revision:
         spec["revision"] = e.revision
     return spec, measure, sum(size for _, size in sized)
