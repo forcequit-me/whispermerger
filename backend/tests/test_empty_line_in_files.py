@@ -70,9 +70,9 @@ def test_the_numbered_view_shows_the_speaker_and_an_empty_text(tmp_path):
 
 def test_a_name_alone_is_a_speaker_only_when_another_line_has_that_name(tmp_path):
     cue = lambda n, text: f"{n}\n00:00:0{n},000 --> 00:00:0{n},900\n{text}\n"
-    # "Listen:" is no speaker's name anywhere: it is the subtitle's text
+    # "Listen:" is no speaker's name anywhere: it is the subtitle's text, said by the speaker before it
     srt = "\n".join([cue(1, "Ana: hello"), cue(2, "Listen:"), cue(3, "Ana:")])
-    assert _who_what(_read(tmp_path, "a.srt", srt)) == [("Ana", "hello"), ("Speaker", "Listen:"), ("Ana", "")]
+    assert _who_what(_read(tmp_path, "a.srt", srt)) == [("Ana", "hello"), ("Ana", "Listen:"), ("Ana", "")]
     # with a line spoken by someone called Listen, the other one is theirs too
     srt = "\n".join([cue(1, "Listen: hello"), cue(2, "Listen:")])
     assert _who_what(_read(tmp_path, "b.srt", srt)) == [("Listen", "hello"), ("Listen", "")]
@@ -127,8 +127,8 @@ def test_the_page_and_the_server_read_the_same_lines():
         assert page["txt"][name] == actions._parse_txt(text), name
     # and the reading is the one wanted, not two readings that agree on a wrong one
     assert _who_what(page["srt"]["empty lines"]) == [
-        ("Host", "hi"), ("Guest", "yo"), ("Host", ""), ("Speaker", "Listen:"), ("Guest", ""), ("Speaker", "Nobody:"),
-        ("Speaker", "10:30"), ("Host", "ends in a colon:")]
+        ("Host", "hi"), ("Guest", "yo"), ("Host", ""), ("Host", "Listen:"), ("Guest", ""), ("Guest", "Nobody:"),
+        ("Guest", "10:30"), ("Host", "ends in a colon:")]
     assert _who_what(page["srt"]["only alone"]) == [("Speaker", "Host:")] * 2
     assert _who_what(page["srt"]["long name"]) == [("Speaker", "N" * 41 + ": a"), ("Speaker", "N" * 41 + ":")]
     assert _who_what(page["txt"]["timed"]) == [("Host", "hi"), ("Host", ""), ("Speaker", "Listen:")]

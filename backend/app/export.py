@@ -332,9 +332,10 @@ def _segment_cues(seg: Segment, opts: ExportOptions, room: int):
     # How often a line gets the name's width taken off (huge = only line 0).
     span = opts.max_lines if room == EVERY else 10**9
 
-    # Limits off: one cue per segment, whole text, segment timing — no splitting.
+    # Limits off: one cue per segment, whole text, segment timing — no splitting. Its line breaks stay, but
+    # not a blank line, which would end the subtitle there.
     if not opts.apply_limits:
-        yield seg.start, seg.end, seg.text
+        yield seg.start, seg.end, "\n".join(ln for ln in re.split(r"\r\n?|\n", seg.text) if ln.strip())
         return
 
     words = seg.words
@@ -443,7 +444,8 @@ def _group_lines(lines: list, max_lines: int) -> list[list]:
 def _chunk(items: list, size: int) -> list[list]:
     if not items:
         return [[]]
-    return [items[i:i + size] for i in range(0, len(items), max(size, 1))]
+    size = max(size, 1)          # 0 (an emptied box) counts as 1
+    return [items[i:i + size] for i in range(0, len(items), size)]
 
 
 def _wrap_text(text: str, cpl: int, lead: int = 0, max_lines: int = 1) -> list[str]:

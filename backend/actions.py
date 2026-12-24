@@ -345,18 +345,22 @@ def _srt_time(v: str) -> float:
     return int(m[1]) * 3600 + int(m[2]) * 60 + int(m[3]) + float("0." + m[4]) if m else 0.0
 
 
-def _speaker_lines(rows: list[tuple]) -> list[dict]:
+def _speaker_lines(rows: list[tuple], on_change: bool = False) -> list[dict]:
     """The transcript lines of rows (start, end, body, flags); a body's leading "Name: " (as exports
     with speakers write it) is the speaker. A line with no text is written "Name: ", read here as
     just "Name:"; a line's whole text can be "Listen:" too, so that is a speaker only when another
-    line of the file has that name."""
+    line of the file has that name. on_change (SRT): a file whose first line has a name may name the
+    speaker only when it changes, so there a line without one is the speaker's of the line before it."""
     named = [re.fullmatch(r"([^:]{1,40}):\s(.*)", body) for _, _, body, _ in rows]
     names = {m[1].strip() for m in named if m}
     lines = []
     for (start, end, body, flags), m in zip(rows, named):
         alone = re.fullmatch(r"([^:]{1,40}):", body)
         speaker, text = ((m[1].strip(), m[2]) if m else
-                         (alone[1].strip(), "") if alone and alone[1].strip() in names else ("Speaker", body))
+                         (alone[1].strip(), "") if alone and alone[1].strip() in names else (None, body))
+        if speaker is None:
+            on_change = on_change and bool(lines)        # the first line has no name: none is carried on
+            speaker = lines[-1]["speaker"] if on_change else "Speaker"
         lines.append({"speaker": speaker, "start": start, "end": end, "text": text, "words": [], "flags": list(flags)})
     return lines
 
@@ -369,7 +373,7 @@ def _parse_srt(text: str) -> list[dict]:
         tc = re.search(r"(.+?)\s*-->\s*(.+)", lines[i]) if i < len(lines) else None
         if tc:
             rows.append((_srt_time(tc[1]), _srt_time(tc[2]), " ".join(lines[i + 1:]).strip(), ()))
-    return _speaker_lines(rows)
+    return _speaker_lines(rows, on_change=True)
 
 
 def _parse_txt(text: str) -> list[dict]:
@@ -1246,7 +1250,7 @@ def export(source: str, out: Optional[str] = None, formats: list[str] = ["srt"],
     timeline_start: the timecode a DaVinci Resolve transcript's times count from (as get_transcript).
 
     formats: srt, txt, csv, json. max_chars / max_lines: SRT subtitle limits (subtitle_limits turns
-    them on or off). pad: seconds added to each line's start and end. name_on_change: in SRT, name
+    them on or off; 0 counts as 1). pad: seconds added to each line's start and end, 0 or more. name_on_change: in SRT, name
     the speaker only when it changes from the subtitle before. SRT subtitles are in the order of their own
     start times, so another speaker's can come between two subtitles of one long line.
     txt_timestamps: start each TXT line with its start and end time (off, and show_speakers off: text alone).
