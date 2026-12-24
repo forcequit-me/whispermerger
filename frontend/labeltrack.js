@@ -112,6 +112,7 @@ function duplicateSelection() {
 
 document.addEventListener("keydown", (e) => {
   if (!$("#tab-label").classList.contains("active")) return;
+  if (e.target.closest?.('textarea, select, input:not([type="range"], [type="checkbox"])')) return;   // a digit typed there is text
   if (/^[1-9]$/.test(e.key) && selection.size) {
     const sp = speakers[+e.key - 1];
     if (sp) assignSelectedTo(sp);
@@ -258,6 +259,24 @@ async function renewActive() {
   if (wave !== onWave) return;                     // the waveform was rebuilt meanwhile
   activeFileId = r.file_id;
   showCombined(r.file_id);
+}
+
+// The recording on the waveform now, as a run and its transcript keep it: the waveform may show another
+// one later. After a server restart, or once the joined files were released, its own files are registered
+// and joined again.
+function recording() {
+  const wave = onWave, track = activeTrack;
+  const rec = { file_id: activeFileId, duration: activeDuration, folder: wave[0].f.folder || "",
+    // Every speaker here was labeled on the one track, so per-line playback plays that stream (not a
+    // downmix). Proxy answers any name, so a global rename can't break the lookup.
+    trackOf: new Proxy({}, { get: () => track }),
+    renew: async () => {
+      if (wave === onWave) await window.renewFile(active);
+      if (wave === onWave) rec.file_id = activeFileId;
+      else if (wave.length > 1) rec.file_id = (await combine(wave)).file_id;
+      else { await window.renewFile(wave[0].f); rec.file_id = wave[0].f.file_id; }
+    } };
+  return rec;
 }
 
 async function rebuild() {
@@ -691,7 +710,12 @@ function setLabelBar(frac, msg, failed = false, stepEnd = null, ended = false) {
   $("#label-progress-msg").classList.toggle("err", failed);
 }
 
+// The regions as they were when the detection started, or was last applied.
+let regionsWere = "";
+const regionsNow = () => JSON.stringify([collectSpeakerRegions(), unassignedRegions()]);
+
 async function runVad() {
+  regionsWere = regionsNow();
   setStatus("");
   busy("Detecting speech");
   const wave = onWave, track = activeTrack;
@@ -705,6 +729,13 @@ async function runVad() {
     return;
   }
   const spans = await res.json();
+  if (regionsNow() !== regionsWere) {
+    const answer = window.mayDrop("Use the detected speech regions on Label Track?", "Use detected regions",
+      "the current regions and their speaker labels, which changed while speech was being detected");
+    // This box opens by itself, maybe under a key meant for the regions (Space plays): it starts on Cancel.
+    [...document.querySelectorAll(".confirm-box [value=cancel]")].at(-1).focus();
+    if (!(await answer) || wave !== onWave || track !== activeTrack) return;
+  }
   lastSpans = spans;
   applySpans(spans);
 }
@@ -721,6 +752,7 @@ function applySpans(spans) {
     start: Math.max(0, s.start - pad), end: Math.min(activeDuration || s.end, s.end + pad),
     color: UNASSIGNED, drag: true, resize: true }));
   drawBoundaries();
+  regionsWere = regionsNow();
   renderLanes();
   setStatus(`${spans.length} speech regions — assign each to a speaker`);
 }
@@ -743,32 +775,35 @@ const unassignedRegions = () => regions.getRegions()
 async function runTranscribe() {
   const map = collectSpeakerRegions();
   if (!Object.keys(map).length) { setStatus(window.failText("start the run", "no region is assigned to a speaker yet"), true); return; }
+  if (!(await window.mayDrop("Transcribe again?", "Transcribe again", window.unexported($("#editor-label"), true)))) return;
   const btn = $("#label-run");
   btn.disabled = true;
   setStatus("");                                       // the run's own line says how it goes
   $("#label-progress").classList.add("show");
   $("#label-progress").classList.remove("finished");
-  $("#label-result-panel").style.display = "none";    // the last run's transcript isn't this run's result
   setLabelBar(0, "starting…");
+  const rec = recording();
   const body = { track_index: activeTrack, speakers: map, options: { detect_conflicts: true },
                  language: $("#label-language").value || null,
                  bridge_pauses: $("#label-bridge").checked, unassigned: unassignedRegions() };
   let res;
   try {
     // A recording the server no longer knows (it restarted) is registered again by its path first.
-    res = await window.withFiles([active], () => window.fetchTO("/api/diarize", {
+    res = await window.withFiles([rec], () => window.fetchTO("/api/diarize", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ file_id: activeFileId, ...body }),
+      body: JSON.stringify({ file_id: rec.file_id, ...body }),
     }, 30000));
   } catch (e) { setLabelBar(0, window.failText("start the run", window.failReason(e)), true); btn.disabled = false; return; }
   if (!res.ok) { setLabelBar(0, window.failText("start the run", await window.errorText(res)), true); btn.disabled = false; return; }
   const { job_id } = await res.json();
-  poll(job_id, btn, Object.keys(map).length, JSON.stringify(map));
+  poll(job_id, btn, Object.keys(map).length, JSON.stringify(map), rec);
 }
 
-// speakerCount: how many speakers the run transcribes, for the finished line. ran: its regions (see `transcribed`).
-function poll(jobId, btn, speakerCount, ran) {
+// speakerCount: how many speakers the run transcribes, for the finished line. ran: its regions (see
+// `transcribed`). rec: its recording, which plays the transcript's lines.
+function poll(jobId, btn, speakerCount, ran, rec) {
   let fails = 0;
+  const putBack = window.setAside($("#editor-label"));
   window.showGpuNote($("#label-gpu"), {});            // a new run: nothing found on the card yet
   // Pause/Cancel mirror the Transcribe tab (app.js pollJob); both act at the next speaker boundary.
   const cancelBtn = $("#label-cancel"), pauseBtn = $("#label-pause");
@@ -800,6 +835,7 @@ function poll(jobId, btn, speakerCount, ran) {
     btn.disabled = false;
     window.showError($("#label-input-panel .panel-head"), "", "div");   // Start over was refused for this run
     cancelBtn.style.display = pauseBtn.style.display = "none";
+    putBack();
   };
   const tick = async () => {
     let p;
@@ -835,14 +871,8 @@ function poll(jobId, btn, speakerCount, ran) {
         }
         const merged = await rr.json();
         $("#label-result-panel").style.display = "";
-        // Every speaker here was labeled on the one active track, so per-line playback plays that
-        // stream (not a downmix). Proxy answers any name, so a global rename can't break the lookup.
-        const t = activeTrack;
-        window.exportFolder.set(merged, files[0]?.folder || "");   // Export starts beside the (first) recording
-        // Registered again after a server restart, the preview takes the waveform's new id.
-        const preview = { file_id: activeFileId, duration: activeDuration, trackOf: new Proxy({}, { get: () => t }),
-                          renew: async () => { await window.renewFile(active); preview.file_id = activeFileId; } };
-        window.renderEditor($("#editor-label"), merged, preview);
+        window.exportFolder.set(merged, rec.folder);   // Export starts beside the (first) recording
+        window.renderEditor($("#editor-label"), merged, rec);
         transcribed = ran;
         // One line, as on Transcribe & Merge: "Done in 8s · 2 speakers · English 97% sure" (what Auto-detect chose).
         setLabelBar(1, `${p.reused ? "Reused saved result" : `Done in ${window.fmtElapsed(p.elapsed)}`} · ${speakerCount} speaker${speakerCount === 1 ? "" : "s"}${p.language ? " · " + window.sayCertainty(p.language) : ""}`);

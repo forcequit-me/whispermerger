@@ -295,10 +295,13 @@ async function mayDrop(what, ok, ...lost) {
 }
 window.mayDrop = mayDrop;
 // What an editor on the page holds that no file has, "" when nothing. box._saved: the transcript as it was
-// when it was last exported, or opened from a file.
-function unexported(box) {
-  if (!box._merged || box.closest(".panel").style.display === "none" || JSON.stringify(box._merged) === box._saved) return "";
-  return box._saved ? "changes to the transcript that aren't exported yet" : "a transcript that isn't exported yet";
+// when it was last exported, or opened from a file. changedOnly: a transcript that is still as it arrived
+// (box._arrived) counts as nothing too.
+function unexported(box, changedOnly = false) {
+  if (!box._merged || box.closest(".panel").style.display === "none") return "";
+  const now = JSON.stringify(box._merged);
+  if (now === box._saved || (changedOnly && now === box._arrived)) return "";
+  return box._saved || changedOnly ? "changes to the transcript that aren't exported yet" : "a transcript that isn't exported yet";
 }
 window.unexported = unexported;
 // Takes an editor's transcript off the page, and stops what is playing.
@@ -306,10 +309,23 @@ function emptyEditor(box) {
   [previewAudio, currentAudio].forEach((a) => a?.pause());
   wmTransport.active = null;
   box.innerHTML = "";
-  box._merged = box._preview = box._exported = box._exportCtl = box._saved = box._ran = box._drawEdges = null;
+  box._merged = box._preview = box._exported = box._exportCtl = box._saved = box._arrived = box._ran = box._drawEdges = null;
   box.closest(".panel").style.display = "none";
 }
 window.emptyEditor = emptyEditor;
+// The server has accepted a run: the transcript of the one before goes out of sight, as it isn't this run's
+// result. Returns what to call when the run ends: with no new transcript (canceled, failed, lost), the old
+// one is back as it was, changes and all.
+function setAside(box) {
+  const panel = box.closest(".panel"), old = panel.style.display === "none" ? null : box._merged;
+  panel.style.display = "none";
+  return () => {
+    if (!old || box._merged !== old) return;
+    panel.style.display = "";
+    growWaiting(panel);
+  };
+}
+window.setAside = setAside;
 
 // A run stopped to ask before a big word-timing download (Auto-detect chose a language outside
 // "Languages I use"): show the question after `anchor`, with its three answers posted to `url`.
@@ -383,13 +399,22 @@ async function cutOffByShutdown() {
     return `${lines.join("\n")}\n\n`;
   } catch { return ""; }
 }
+// The changed transcripts that only the page has, as the line the confirm box shows for them; "" when none.
+function changedTranscripts() {
+  const tabs = [["#editor-transcribe", "Transcribe & Merge"], ["#editor-label", "Label Track"], ["#editor-edit", "Edit Transcript"]]
+    .filter(([id]) => unexported($(id), true)).map(([, tab]) => tab);
+  if (!tabs.length) return "";
+  const last = tabs.pop();
+  return (tabs.length ? `The transcripts in ${tabs.join(", ")} and ${last} have` : `The transcript in ${last} has`)
+    + " changes that aren't exported yet. They will be lost.\n\n";
+}
 let askingBeforeShutdown = false;   // a second click while the server is asked opens no second box
 $("#shutdown-btn").onclick = async () => {
   if (askingBeforeShutdown) return;
   askingBeforeShutdown = true;
   const cutOff = await cutOffByShutdown();
   askingBeforeShutdown = false;
-  if (!(await confirmBox(`${cutOff}Stop the WhisperMerger server?`, "Stop the server", true))) return;
+  if (!(await confirmBox(`${cutOff}${changedTranscripts()}Stop the WhisperMerger server?`, "Stop the server", true))) return;
   try { await fetch("/api/shutdown", { method: "POST" }); } catch (_) { /* server is going down */ }
   document.body.innerHTML =
     '<div style="display:flex;height:100vh;align-items:center;justify-content:center;color:#8a93a3;font:15px sans-serif">' +
@@ -441,7 +466,7 @@ document.querySelectorAll(".tab-btn").forEach((b) => b.addEventListener("click",
 function showTab(name) {
   document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
   document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t.id === `tab-${name}`));
-  document.querySelectorAll(`#tab-${name} textarea[data-grow]`).forEach((ta) => autoGrow(ta));
+  growWaiting($(`#tab-${name}`));
 }
 document.querySelectorAll(".tab-btn").forEach((btn) => {
   btn.onclick = () => {
@@ -521,13 +546,15 @@ function renderEditor(container, merged, preview) {
   });
   // Per-speaker export toggles, keyed to the loaded transcript: a new `merged` resets them,
   // in-place re-renders (same object) keep them.
-  if (container._merged !== merged) { container._merged = merged; container._saved = null; container._disabled = new Set(); setShow(container, ""); }
+  if (container._merged !== merged) { container._merged = merged; container._arrived = JSON.stringify(merged); container._saved = null; container._disabled = new Set(); setShow(container, ""); }
   container.innerHTML = "";
   container.append(buildToolbar(container, merged), buildSpeakerBar(container, merged),
     buildExportPanel(container, merged));
   if (preview) { container.append(buildPreviewBar(container, preview)); container.append(buildWaveform(container, preview)); }
   else container._drawEdges = null;
-  container.append(buildTable(container, merged, preview));
+  const table = buildTable(container, merged, preview);
+  container.append(table);
+  requestAnimationFrame(() => autoGrow(...table.querySelectorAll("textarea")));   // size to initial content once in the DOM
   if (container._drawEdges) container._waveShown();
 }
 
@@ -1415,7 +1442,6 @@ function buildRow(container, merged, seg, i, preview) {
       e.preventDefault(); focusSibling(tr, dir);
     }
   };
-  requestAnimationFrame(() => autoGrow(txt));   // size to initial content once in the DOM
 
   const flagsCell = el("td", { className: "notes-col" });
   renderFlags(flagsCell, seg);
@@ -1487,14 +1513,20 @@ function focusSibling(tr, dir) {
   t.setSelectionRange(at, at);
 }
 
-// Grow a text cell's textarea to fit its content (top stays put, bottom extends).
-function autoGrow(ta) {
-  // Not laid out (a hidden tab): keep the CSS min-height, and size it when its tab is shown (showTab).
-  if (!ta.scrollHeight) { ta.dataset.grow = "1"; return; }
-  delete ta.dataset.grow;
-  ta.style.height = "auto";
-  ta.style.height = ta.scrollHeight + "px";
+// Grow text cells' textareas to fit their content (top stays put, bottom extends). All are measured
+// before any is sized: the browser lays the page out again for a measure that follows a change, so one
+// after the other a long transcript takes many seconds.
+function autoGrow(...tas) {
+  // Not laid out (a hidden tab): keep the CSS min-height, and size it when its tab is shown (growWaiting).
+  const laidOut = tas.map((ta) => ta.scrollHeight > 0);
+  tas.forEach((ta, i) => { if (laidOut[i]) delete ta.dataset.grow; else ta.dataset.grow = "1"; });
+  tas = tas.filter((ta, i) => laidOut[i]);
+  tas.forEach((ta) => { ta.style.height = "auto"; });
+  const heights = tas.map((ta) => ta.scrollHeight);
+  tas.forEach((ta, i) => { ta.style.height = heights[i] + "px"; });
 }
+// The ones under `root` that were hidden when they were to be sized.
+function growWaiting(root) { autoGrow(...root.querySelectorAll("textarea[data-grow]")); }
 
 // timecode helpers for the editor inputs (HH:MM:SS.ss <-> seconds)
 function fmtTimeShort(s) { return fmtTime(s); }
@@ -2354,6 +2386,7 @@ function gatherOptions() {
 }
 
 async function runPipeline() {
+  if (!(await mayDrop("Transcribe again?", "Transcribe again", unexported($("#editor-transcribe"), true)))) return;
   const files = [...uploaded];                        // the run's files, as they are now
   // In the order the transcript records them (merged.sources), so a track's name box finds its track.
   const ran = [...files].sort((a, b) => (a.source.sequence || 0) - (b.source.sequence || 0));
@@ -2369,7 +2402,6 @@ async function runPipeline() {
   runBtn.disabled = true;
   $("#progress-wrap").classList.add("show");
   $("#progress-wrap").classList.remove("finished");
-  $("#result-panel").style.display = "none";          // the last run's transcript isn't this run's result
   stageReached = -1;
   setProgress(0, "starting…");
 
@@ -2402,8 +2434,10 @@ function showGpuNote(box, p) {
 }
 window.showGpuNote = showGpuNote;
 
+// ran: the run's files, in the transcript's order. The page's list may be another one by the time it ends.
 function pollJob(jobId, runBtn, ran) {
   let fails = 0;
+  const putBack = setAside($("#editor-transcribe"));
   const logBtn = $("#job-log");                        // this run's entries in the server log
   logBtn.hidden = false; logBtn.onclick = () => logShowRun(jobId);
   showGpuNote($("#progress-gpu"), {});                 // a new run: nothing found on the card yet
@@ -2437,6 +2471,7 @@ function pollJob(jobId, runBtn, ran) {
     showError($("#input-panel .panel-head"), "", "div");   // Start over was refused for this run
     cancelBtn.style.display = "none"; cancelBtn.textContent = "Cancel";
     pauseBtn.style.display = "none"; pauseBtn.textContent = "Pause"; pauseBtn.disabled = false;
+    putBack();
   };
   const tick = async () => {
     let p;
@@ -2482,16 +2517,16 @@ function pollJob(jobId, runBtn, ran) {
         // preview audio only when one source (merged timeline == that file's timeline).
         // trackOf maps speaker → audio-stream index so a per-line preview plays just that mic.
         // It follows the file's entry, so both use the same id once it's registered again after a restart.
-        const it = uploaded[0];
-        const preview = uploaded.length === 1
+        const it = ran[0];
+        const preview = ran.length === 1
           ? { get file_id() { return it.file_id; }, renew: () => renewFile(it), duration: it.source.duration,
               trackOf: trackOf(merged) }
           : null;
         $("#editor-transcribe")._ran = ran;
-        exportFolder.set(merged, uploaded[0]?.folder || "");   // beside the (first) recording
+        exportFolder.set(merged, it.folder || "");   // beside the (first) recording
         renderEditor($("#editor-transcribe"), merged, preview);
         // Collapse to one line: "Done in 4m 12s · 2 tracks".
-        const tracks = uploaded.reduce((n, it) => n + it.source.tracks.filter((t) => t.selected !== false).length, 0);
+        const tracks = merged.sources.reduce((n, src) => n + tickedTracks(src).length, 0);
         // Every track came from the cache: say so, where "Done in 0s" would read as if nothing ran.
         // p.language: what Auto-detect chose and how sure it was, e.g. "English 97%".
         setProgress(1, `${p.reused ? "Reused saved result" : `Done in ${fmtElapsed(p.elapsed)}`} · ${tracks} track${tracks === 1 ? "" : "s"}${p.language ? " · " + sayCertainty(p.language) : ""}`, false, "done");
@@ -3818,6 +3853,11 @@ async function openBatchResult(url, b) {
     const r = await fetchTO(url, {}, 30000);
     if (!r.ok) throw new Error((await errorText(r)) || r.statusText);
     const { merged, source_path, output_dir } = await r.json();
+    if (!(await mayDrop("Replace the transcript in Edit Transcript?", "Replace", unexported($("#editor-edit"))))) {
+      b.disabled = false;
+      b.focus();
+      return;
+    }
     loadEdit(JSON.stringify(merged), "result.json", output_dir);
     if (source_path) {
       const a = await fetchTO("/api/add-path", { method: "POST", headers: { "Content-Type": "application/json" },
