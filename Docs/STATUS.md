@@ -9581,6 +9581,15 @@ speech detection and word timing ran on the processor too.
 **Not checked:** Label Track with a real model on the card, the page during a real run, and a program that uses the card's computing power but
 little of its memory.
 
+## The busy-card warning on the page, how busy other programs keep the card, and small cards (2026-12-24, in progress)
+
+A measurement; no app code changes. Three questions:
+
+1. Does the busy-card warning show, stay and end as described on Transcribe & Merge and Label Track with a real model on the card?
+2. Can the app tell how busy other programs keep the card, not only how much memory they hold?
+3. Which models work on cards of 4, 6 and 8 GB, imitated by a program that holds the rest of a 12 GB card?
+
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.
