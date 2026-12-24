@@ -31,6 +31,7 @@ from typing import Callable, Optional
 BACKEND = Path(__file__).resolve().parent
 sys.path.insert(0, str(BACKEND))
 from app import fillers, modelstore, serverlog  # noqa: E402  (settings, the filler word rules, the log; stdlib only)
+from app.outfolder import check_folder  # noqa: E402  (stdlib only)
 from app.speaker_names import dropped_label, other_speaker  # noqa: E402  (stdlib only)
 
 PORT = int(os.environ.get("WHISPERMERGER_PORT", "8756"))
@@ -270,8 +271,17 @@ def _run_post(run_id: str, verb: str, body=None) -> dict:
     return _api("POST", f"/api/batch/{run_id}/{verb}", body)
 
 
+def _numbered_from_1(what: str, *numbers: Optional[int]) -> None:
+    for n in numbers:
+        if n is not None and n < 1:
+            raise ActionError(f"no {what} {n}: a batch's projects and files are numbered from 1, as get_batch shows them")
+
+
 def _batch_path(batch_id: str, project: Optional[int], file: Optional[int]) -> str:
-    """The route of one project, or one of its files, in a batch (both numbered from 1, as get_batch shows)."""
+    """The route of one project, or one of its files, in a batch (both numbered from 1, as get_batch shows).
+    A number below 1 is refused: read as "none given", it would mean another project, or every file."""
+    _numbered_from_1("project", project)
+    _numbered_from_1("file", file)
     return f"/api/batch/{batch_id}/project/{(project or 1) - 1}" + (f"/file/{file - 1}" if file else "")
 
 
@@ -497,17 +507,47 @@ def _parse_layout(text: str, frame_rate: float = FRAME_RATE,
     return segs, timeline_start
 
 
+def _transcript_file(source: str) -> Optional[Path]:
+    """The transcript file `source` names, or None for a job or batch id (32 hex digits, or anything
+    that could be a mistyped one: the server then says it has none). Refused when it is no such file:
+    missing, a folder, or a kind that isn't read here."""
+    path = Path(source).expanduser()
+    if re.fullmatch(r"[0-9a-f]{32}", source) or re.fullmatch(r"[A-Za-z0-9_-]+", source) and not path.exists():
+        return None
+    if path.is_dir():
+        raise ActionError(f"{source} is a folder: give one transcript file, or a job or batch id")
+    if not path.is_file():
+        raise ActionError(f"there is no file {source}")
+    if path.suffix.lower() not in (".json", *_PARSERS):
+        raise ActionError(f"{path.name} isn't a transcript file: use a WhisperMerger .json, or an .srt, .txt or .csv")
+    return path
+
+
+def _read_json(path: Path) -> dict:
+    """A WhisperMerger .json transcript; refused when the file is something else."""
+    try:
+        merged = json.loads(path.read_text("utf-8-sig"))
+    except ValueError:                           # not JSON, or not UTF-8
+        raise ActionError(f"{path.name} can't be read as JSON") from None
+    segs = merged.get("segments") if isinstance(merged, dict) else None
+    if not isinstance(segs, list) or not all(isinstance(s, dict) and {"speaker", "start", "end", "text"} <= s.keys()
+                                             for s in segs):
+        raise ActionError(f"{path.name} isn't a WhisperMerger transcript: it needs a \"segments\" list whose lines "
+                          "each have a speaker, start, end and text")
+    return merged
+
+
 def _merged(source: str, project: Optional[int] = None, file: Optional[int] = None,
             frame_rate: float = FRAME_RATE, timeline_start: Optional[str] = None) -> tuple[dict, str]:
     """A transcript from a job id, a batch id with a project / file number, or a transcript file (a
     WhisperMerger .json, or an .srt, .txt or .csv; a .txt may be a DaVinci Resolve transcript, whose
     frame times are read at frame_rate from timeline_start, kept in the result's "timeline_start"),
     plus a default export name."""
-    path = Path(source).expanduser()
-    ext = path.suffix.lower()
-    if ext == ".json" and path.is_file():
-        return json.loads(path.read_text("utf-8")), path.stem
-    if ext in _PARSERS and path.is_file():
+    path = _transcript_file(source)
+    ext = path.suffix.lower() if path else None
+    if ext == ".json":
+        return _read_json(path), path.stem
+    if path:
         if not (math.isfinite(frame_rate) and frame_rate > 0):
             raise ActionError(FRAME_RATE_REFUSED)
         if timeline_start is not None:
@@ -528,11 +568,28 @@ def _merged(source: str, project: Optional[int] = None, file: Optional[int] = No
     return merged, f"{name} Transcript"
 
 
-def _write(merged: dict, out: str, filename: str, formats: list[str], options: dict, raw: bool = False) -> list[str]:
+def _known_formats(formats: list[str]) -> None:
+    """Refuse a format there is no such thing as, or none at all."""
     bad = [f for f in formats if f not in FORMATS]
     if bad:
-        raise ActionError(f"unknown format {', '.join(bad)} (use {', '.join(FORMATS)})")
+        raise ActionError(f"unknown format {', '.join(map(str, bad))} (use {', '.join(FORMATS)})")
+    if not formats:
+        raise ActionError(f"choose at least one format (of {', '.join(FORMATS)})")
+
+
+def _out_folder(out: str) -> Path:
+    """The folder to write to; refused when it can't be made or written in."""
     folder = Path(out).expanduser().resolve()
+    try:
+        check_folder(folder)
+    except RuntimeError as e:
+        raise ActionError(str(e)) from None
+    return folder
+
+
+def _write(merged: dict, out: str, filename: str, formats: list[str], options: dict, raw: bool = False) -> list[str]:
+    _known_formats(formats)
+    folder = _out_folder(out)
     folder.mkdir(parents=True, exist_ok=True)
     # The server writes them, as it does for the editor's Export into a folder; files of the same
     # name are written over here, as export always has.
@@ -671,11 +728,11 @@ def transcribe(paths: list[str], names: Optional[list[str]] = None, tracks: Opti
     """Transcribe audio/video files into one merged, speaker-labeled transcript.
 
     paths: files to transcribe; several are joined in that order on one timeline.
-    names: speaker name for each audio track, in track order (default "Speaker 1", "Speaker 2", ...). Where two or more used tracks of one file have the same name (spaces around it and upper or lower case don't count), such as a raw and a processed recording of one microphone, each gets its track number on it in the transcript: "Host (track 2)", "Host (track 3)". They count as one voice, so they are not compared with each other for backchannels, overlaps and bleed, and a bleed_from between them does nothing. To keep only one of them, see edit_lines remove_speaker. The same name in different files is the same person across files and gets no number for that.
+    names: speaker name for each audio track, in track order (default "Speaker 1", "Speaker 2", ...; an empty name keeps the default: ",Guest" on the command line names only track 2). Where two or more used tracks of one file have the same name (spaces around it and upper or lower case don't count), such as a raw and a processed recording of one microphone, each gets its track number on it in the transcript: "Host (track 2)", "Host (track 3)". They count as one voice, so they are not compared with each other for backchannels, overlaps and bleed, and a bleed_from between them does nothing. To keep only one of them, see edit_lines remove_speaker. The same name in different files is the same person across files and gets no number for that.
     tracks: which tracks to use, numbered from 1 (default: all). A file with none of them is left out of the joined transcript and listed in "left_out"; its length still counts in the timeline. With none in any file, the job fails and there is no "left_out".
     bleed_from: which track's microphone also picks up another track's voice (bleed), each as TRACK:SOURCE with tracks numbered as in tracks, e.g. 2:1 when track 2 also hears track 1 (a person near that mic, or speakers playing that track's audio); several for several sources (3:1,3:2). Where the two give the same words at about the same time, the source track's line is then marked preferred whatever the loudness (bleed_prefer_ratio isn't used for that pair); both lines stay in the transcript, flagged as bleed. Two tracks that name each other, or none named (the default), are left to the loudness rule.
     language: language code such as "en", "pt-PT" or "pt-BR" (default: detect it).
-    out: folder to write the transcript files to; implies waiting for the result. With "Remove filler words" on, the files leave out the filler words, as export does; export the job with raw for every word.
+    out: folder to write the transcript files to, made if it isn't there; implies waiting for the result. The files are named after the recording, and files of the same name in the folder are written over, an earlier transcript of the same recording too. A folder that can't be made or written in, or an unknown format, is refused before anything is transcribed. With "Remove filler words" on, the files leave out the filler words, as export does; export the job with raw for every word.
     formats: what to write to `out`: srt, txt, csv, json.
     wait: wait until it's done (long files take minutes) and return {job_id, status, elapsed}.
     detect_conflicts: flag backchannels, overlaps and microphone bleed between speakers; off only orders the lines by time.
@@ -701,10 +758,14 @@ def transcribe(paths: list[str], names: Optional[list[str]] = None, tracks: Opti
     written by the Portugal model (set_pt_model: large-v3 by default, or CAMÕES) and cached under it, whatever model is in use.
     Waiting also returns "gpu_warning" and "gpu_released_at_end" when there are, as get_progress does."""
     options = _merge_options(locals())
+    if out:
+        _known_formats(formats)                  # now, not once it is all transcribed
     unreadable: list[str] = []
     items = _with_audio(_register(paths), unreadable)
     bleed = _bleed_pairs(bleed_from)
     sources = [_selection(it, names, tracks, k, bleed) for k, it in enumerate(items)]
+    if out:
+        _out_folder(out)
     job_id = _start("/api/transcribe",
                     {"sources": sources, "language": language, "options": options,
                      "word_timing": word_timing})["job_id"]
@@ -791,7 +852,8 @@ def cancel(run_id: str, project: Optional[int] = None, file: Optional[int] = Non
 
     run_id: the job id or batch id.
     project: batch only: cancel just this project, by its number in get_batch.
-    file: batch only: cancel just this file of the project, by its number in get_batch (project defaults to 1)."""
+    file: batch only: cancel just this file of the project, by its number in get_batch (project defaults to 1).
+    Both are numbered from 1; a lower number is refused, and nothing is canceled."""
     if project is None and file is None:
         return _run_post(run_id, "cancel")
     return _api("POST", _batch_path(run_id, project, file) + "/cancel")
@@ -830,6 +892,7 @@ def retry_batch(batch_id: str, projects: Optional[list[int]] = None, file: Optio
             raise ActionError("file goes with one project: give a single number in projects")
         _api("POST", _batch_path(batch_id, projects[0] if projects else 1, file) + "/restart")
     else:
+        _numbered_from_1("project", *projects or [])
         _api("POST", f"/api/batch/{batch_id}/retry", {"projects": [p - 1 for p in projects or []]})
     return get_batch(batch_id)
 
@@ -1086,9 +1149,9 @@ def edit_lines(source: str, rename_from: Optional[str] = None, rename_to: Option
     writes that line at its own times. A line that make-room moves is treated the same way."""
     if no_room not in NO_ROOM:
         raise ActionError(f"no_room is one of {', '.join(NO_ROOM)}")
-    src = Path(source).expanduser()
+    src = _transcript_file(source)
     dest = where = None
-    if src.suffix.lower() in (".json", *_PARSERS) and src.is_file():
+    if src:
         merged, _ = _merged(source, frame_rate=frame_rate, timeline_start=timeline_start)
         merged.pop("timeline_start", None)   # the times in the copy are already counted from it
         mine = merged.get(_EDITED_COPY) is True
@@ -1274,9 +1337,7 @@ def export(source: str, out: Optional[str] = None, formats: list[str] = ["srt"],
     opts = _export_options(max_chars, max_lines, pad, subtitle_limits, show_speakers, name_on_change,
                            txt_timestamps, min_duration, edited_timing, safe_cut)
     if preview:
-        bad = [f for f in formats if f not in FORMATS]
-        if bad:
-            raise ActionError(f"unknown format {', '.join(bad)} (use {', '.join(FORMATS)})")
+        _known_formats(formats)
         shown = _api("POST", "/api/export-preview", {"merged": merged, "options": opts, "formats": formats,
                                                      **({"raw": True} if raw else {})})
         return {**shown, **_safe_cut_note(merged, safe_cut, raw)}
@@ -1305,9 +1366,9 @@ def run_batch(paths: list[str], out: Optional[str] = None, per_file: bool = True
     """Transcribe many files (or whole folders) in the background, writing transcripts as each finishes.
 
     paths: files or folders, which make one project called `name`; none when `projects` lists everything.
-    out: folder for the transcripts (default: next to each source file). With "Remove filler words" on, they leave out the filler words, as export does; export a result with raw for every word.
+    out: folder for the transcripts, made if it isn't there (default: next to each source file). One that can't be made or written in is refused before anything starts. With "Remove filler words" on, they leave out the filler words, as export does; export a result with raw for every word.
     per_file: one transcript per file; off joins everything into one transcript.
-    names: speaker name for each audio track, in track order, used for every file. As in transcribe, two or more used tracks of one file with the same name get their track number on it in the transcript ("Host (track 2)").
+    names: speaker name for each audio track, in track order, used for every file (an empty name keeps the default). As in transcribe, two or more used tracks of one file with the same name get their track number on it in the transcript ("Host (track 2)").
     tracks: which tracks to use, numbered from 1 (default: all). A file with none of them fails; with per_file off it is left out of the joined transcript, as in transcribe.
     bleed_from: which track picks up another track's voice (bleed), as TRACK:SOURCE (e.g. 2:1), for every file, as in transcribe; a file without one of those tracks is refused, so put files with another layout in a project of their own.
     projects: more projects for the same run. Each is an object with "paths" and, where it differs from what is given here, "name" (default "Project 2", ...), "names", "tracks", "bleed_from", "per_file", "formats" or any of the options below. On the command line: JSON text, or the path of a .json file holding the list.
@@ -1327,6 +1388,8 @@ def run_batch(paths: list[str], out: Optional[str] = None, per_file: bool = True
         if not isinstance(spec, dict) or not spec.get("paths") or set(spec) - own:
             raise ActionError(f'project {n}: give an object with "paths" and any of {", ".join(sorted(own - {"paths"}))}')
         p = {**given, "name": f"Project {n}", **spec}
+        if p["formats"] is not None:             # null in a project: every format
+            _known_formats(p["formats"])
         items = _with_audio(_register(p["paths"]), unreadable)
         sources = [_selection(it, p["names"], p["tracks"], k, _bleed_pairs(p["bleed_from"])) for k, it in enumerate(items)]
         skipped = [] if p["per_file"] else _left_out(items, sources)

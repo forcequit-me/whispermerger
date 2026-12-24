@@ -26,7 +26,8 @@ from fastapi.responses import FileResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
 from .. import NO_WINDOW, benchmark, fillers, leftovers, modelstore, serverlog
-from ..batch import STOPPING, ProjectInput, Status, _RunSpec, canceling, run_batch, source_counts, stopping
+from ..batch import (STOPPING, ProjectInput, Status, _RunSpec, canceling, check_output_folder, run_batch, source_counts,
+                     stopping)
 from ..diarize import detect_speech, transcribe_regions
 from ..export import (ExportOptions, excerpt, export_times, preview_stretch, srt_excerpt, to_csv, to_json, to_srt,
                       to_txt, without_fillers)
@@ -1031,10 +1032,6 @@ def _preview(timed: MergedOutput, fmt: str, opts: ExportOptions, first: int, end
             "from": f"From {_clock(start)} ({lines}" + (", the first part of their JSON)" if cut else ")")}
 
 
-def _export(merged: MergedOutput, formats: str, filename: str, opts: ExportOptions) -> Response:
-    """`formats` is one format or several, comma-separated. One downloads as that file; several as
-    `<filename>.zip` holding `<filename>.<ext>` for each."""
-    fmts = list(dict.fromkeys(f.strip() for f in formats.split(",") if f.strip())) or ["srt"]
 def _attachment(name: str) -> dict:
     """The header that downloads an answer as the file `name`. A header takes plain letters only: any
     other name is also sent encoded (filename*), which browsers then use."""
@@ -1043,6 +1040,10 @@ def _attachment(name: str) -> dict:
     return {"Content-Disposition": f'attachment; filename="{plain}"{encoded}'}
 
 
+def _export(merged: MergedOutput, formats: str, filename: str, opts: ExportOptions) -> Response:
+    """`formats` is one format or several, comma-separated. One downloads as that file; several as
+    `<filename>.zip` holding `<filename>.<ext>` for each."""
+    fmts = list(dict.fromkeys(f.strip() for f in formats.split(",") if f.strip())) or ["srt"]
     files = [_render(merged, f, opts) for f in fmts]
     if len(files) == 1:
         body, media_type, ext = files[0]
@@ -1163,8 +1164,10 @@ def start_batch(request: Request, body: BatchRequest) -> BatchCreated:
 
     projects = []
     for p in body.projects:
-        if p.formats is not None and not [f for f in p.formats if f in _FORMATS]:
+        if p.formats is not None and not p.formats:
             raise HTTPException(400, "choose at least one format")
+        if bad := [f for f in p.formats or [] if f not in _FORMATS]:
+            raise HTTPException(400, f"unsupported format {', '.join(bad)}")
         projects.append(ProjectInput(
             name=p.name,
             prepared=_prepare_sources(request.app.state, p.sources),
@@ -1174,6 +1177,11 @@ def start_batch(request: Request, body: BatchRequest) -> BatchCreated:
             export=(p.export or body.export).to_options(),
             transcribe_fn=None if p.word_timing is None else partial(transcribe_fn, word_timing=p.word_timing),
         ))
+    if body.output_mode == "folder":             # now, not when the first transcript is written
+        try:
+            check_output_folder(Path(body.output_folder))
+        except RuntimeError as exc:
+            raise HTTPException(400, str(exc))
     options = body.options.to_options()
     batch = request.app.state.batches.create(projects)
     batch.on_pause = unload_models               # free the GPU when the worker parks on a pause
