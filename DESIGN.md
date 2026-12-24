@@ -265,13 +265,14 @@ is wrong.
 
 ### Confirm Box
 - **Use:** every "are you sure?" question (Clear cache, Shutdown, Remove speaker, Detect again,
-  Download all, a Label Track file change that would drop speaker labels, Start over and Load another
-  when something unsaved would go). Never the browser's own
+  Download all, a Label Track file change that would drop speaker labels, Start over, Load another,
+  Transcribe again and Open in editor when something unsaved would go, speech detection that ends after the regions were changed). Never the browser's own
   `alert`, `confirm` or `prompt`, which look foreign in a packaged window.
 - **Style:** a modal on the panel surface (#1c1f26), 1px hairline, 10px corners, 18px/20px padding,
   about 420px wide, over a dimmed page. One sentence saying what will happen, then Cancel (ghost) and
   the action, right-aligned: the blue primary, or **Danger** when it deletes or throws work away.
-- **Keyboard:** opens with the action focused, so Enter confirms; Escape cancels; focus returns to
+- **Keyboard:** opens with the action focused, so Enter confirms (the speech detection question opens by itself, so it
+  starts on Cancel); Escape cancels; focus returns to
   the button that opened it.
 - **Asking for a name** (Label Track's "+ Add speaker") is not a box: the button turns into an input
   with Add / Cancel buttons. Enter adds, Escape closes.

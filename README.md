@@ -157,7 +157,8 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   views. **Horizontal zoom** (out = whole track in view) + **vertical/amplitude zoom** (for quiet
   audio) + optional **region padding** (widen detected speech a touch so words aren't clipped;
   applies straight away until you start labeling). Speech is detected when a recording loads;
-  **Detect again** starts over (it asks first once regions are labeled). On a multi-track file,
+  **Detect again** starts over (it asks first once regions are labeled). When regions or labels changed while
+  a detection ran, the page asks before it puts the detected regions in their place. On a multi-track file,
   **All tracks** shows the other tracks under the waveform, zoomed and scrolled with it, to see
   who's talking when. Overlapping speech is supported and flagged. A speaker's line is split where
   their regions have unlabelled time between them, except, with **Keep a sentence together across a
@@ -205,7 +206,7 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   for TXT without them; with *Show speakers* off too, it's the text alone). **Folder** says where the
   files go: the server writes them straight into it, one file per ticked format, and the page then
   says *Saved to <folder> as <name>.srt and .json* with an **Open folder** button. It starts as the
-  recording's folder on Transcribe & Merge and Label Track (the first file's, with several), as the
+  recording's folder on Transcribe & Merge and Label Track (that of the transcript's first file, with several), as the
   batch's output folder for a transcript opened from Batch, and as the attached recording's folder
   in Edit Transcript; otherwise as the folder last exported into (remembered with the page's settings,
   after a reload or restart too), or empty. A folder typed, chosen or cleared for a transcript stays
@@ -313,7 +314,8 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   stays in `backend/tmp/cache`, and model files stay where they download to. Nothing piles up.
 - **One-click start/stop** — `Startup.bat` starts the server in the background (no window stays
   open; its output goes to `backend\tmp\server.log`) and opens the UI once it answers; `Shutdown.bat`
-  (or the **Shutdown** button at the top-right of the header) stops it.
+  (or the **Shutdown** button at the top-right of the header) stops it. The button asks first, and names what would
+  be lost: runs, downloads in progress, and the tabs whose transcript has changes you haven't exported.
 - **DAW-style UI** — dark "workbench" theme, full-width waveforms, monospace timecodes, inline-SVG
   icons (no emoji), big drop/choose entry zones per tab, and a keyboard-accessible (WCAG AA focus
   rings, reduced-motion, colourblind-safe lanes) layout. Design system captured in
@@ -423,6 +425,11 @@ failed or canceled files. An export with some speakers switched off counts as an
 files you only added or named on Transcribe & Merge. During a run it is refused: cancel the run or let it finish first
 (on Batch the button is folded away meanwhile). In Edit Transcript the button is **Load another…**, and
 it asks first when the transcript has changes you haven't exported.
+
+Two other buttons ask first when they would replace a transcript that has changes you haven't exported: the run button on Transcribe &
+Merge and Label Track, and **Open in editor** on a Batch row. A new run takes the last
+transcript off the page once the server has accepted it. When that run is canceled or fails, the old transcript comes back with its changes, under a
+line that says it is from an earlier run.
 
 - **Batch** (default tab) — *New project* → name it → *Add files / folder* (native picker — pick
   files, or a whole folder scanned recursively for audio/video; the files in it that can't be read are named and
