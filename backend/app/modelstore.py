@@ -681,8 +681,8 @@ def _plan(e: ModelEntry) -> tuple[dict, Callable[[], int], int]:
 
     import fnmatch
     from huggingface_hub import HfApi
-    sib = HfApi().model_info(e.repo, revision=e.revision or None, files_metadata=True,
-                             timeout=_ASK_SECONDS).siblings
+    repo = HfApi().model_info(e.repo, revision=e.revision or None, files_metadata=True, timeout=_ASK_SECONDS)
+    sib = repo.siblings
     names = {s.rfilename for s in sib}
     if e.kind == "speech":
         want = {e.file}
@@ -692,16 +692,17 @@ def _plan(e: ModelEntry) -> tuple[dict, Callable[[], int], int]:
         want = {n for n in names if n in _ALIGN_FILES}
         want.add("model.safetensors" if "model.safetensors" in names else "pytorch_model.bin")
     files = [s for s in sib if s.rfilename in want]
-    blobs = _download_dir(e) / "blobs"
+    # A finished file stays in blobs, with a link to it in snapshots. Where Windows doesn't allow links,
+    # huggingface_hub moves it to snapshots instead: it is looked for there too, and counted once.
+    blobs, snapshots = _download_dir(e) / "blobs", _download_dir(e) / "snapshots"
     if e.info.get("engine") == "phonon":
         # The package fetches a few small files and the model file (or, where its .fsq decoder
-        # doesn't load, a slightly larger archive) into its own cache: count every blob there.
+        # doesn't load, a slightly larger archive) into its own cache: count every file there.
         total = sum(s.size or 0 for s in files)
 
         def measure_phonon() -> int:
-            if not blobs.is_dir():
-                return 0
-            return min(total, sum(p.stat().st_size for p in blobs.iterdir() if p.is_file()))
+            return min(total, sum(p.stat().st_size for p in (*blobs.glob("*"), *snapshots.rglob("*"))
+                                  if p.is_file() and not p.is_symlink()))
 
         return ({"kind": "phonon", "cache": str(fermion_dir()), "profile": e.info["profile"]},
                 measure_phonon, total)
@@ -711,12 +712,12 @@ def _plan(e: ModelEntry) -> tuple[dict, Callable[[], int], int]:
         sha = (lfs.get("sha256") if isinstance(lfs, dict) else getattr(lfs, "sha256", None)) if lfs else None
         return sha or s.blob_id
 
-    sized = [(blob_name(s), s.size or 0) for s in files]
+    sized = [(blob_name(s), snapshots / (repo.sha or "") / s.rfilename, s.size or 0) for s in files]
 
     def measure() -> int:
         got = 0
-        for name, size in sized:
-            for p in (blobs / name, blobs / f"{name}.incomplete"):
+        for name, moved, size in sized:
+            for p in (blobs / name, moved, blobs / f"{name}.incomplete"):
                 if p.exists():
                     got += min(size, p.stat().st_size)
                     break
@@ -726,7 +727,7 @@ def _plan(e: ModelEntry) -> tuple[dict, Callable[[], int], int]:
     spec = {"kind": "hf", "repo": e.repo, "files": sorted(want, key=lambda n: (n == "model.bin", n))}
     if e.revision:
         spec["revision"] = e.revision
-    return spec, measure, sum(size for _, size in sized)
+    return spec, measure, sum(size for _, _, size in sized)
 
 
 class DownloadManager:

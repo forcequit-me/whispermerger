@@ -391,6 +391,13 @@ def _asker(batch: "BatchStatus", ps: "ProjectStatus") -> Callable[[dict], tuple]
     return ask
 
 
+def _forget_answers(batch: "BatchStatus", rows: list) -> None:
+    """Rows that are run again ask their questions again."""
+    gone = {id(r) for r in rows}
+    for key in [k for k in list(batch.answers) if k[0] in gone]:
+        batch.answers.pop(key, None)
+
+
 def _guard(cb, is_cancelled: IsCancelled):
     """Wrap a progress callback so every stage boundary is a cooperative cancel checkpoint."""
     def wrapped(frac: float, msg: str, step_end: Optional[float] = None) -> None:
@@ -435,8 +442,8 @@ def _process_project(
     """Run one project to disk, mutating its ProjectStatus. Raises Cancelled if a cancel is
     requested at a file/stage boundary; any other failure is recorded on the status.
     `cancel_pending`: the same question as `is_cancelled`, asked without stopping for a pause."""
-    ps.started_at = time.time()
-    ps.finished_at = 0.0
+    ps.started_at = time.time()                  # its clock is this run's, less only this run's pauses
+    ps.finished_at = ps.paused_total = ps.pause_started = 0.0
     ps.error = None
     ps.progress = ps.step_end = 0.0
     ps.status = Status.RUNNING
@@ -987,7 +994,8 @@ class BatchRegistry:
         if ps.files[findex].status not in (Status.DONE, Status.ERROR, Status.CANCELED) or stopping(batch):
             return False
         self._reset_fs(ps.files[findex])
-        if ps.status is Status.CANCELED:         # a canceled project's cancel would cancel the file again
+        _forget_answers(batch, [ps.files[findex]])
+        if ps.status is not Status.RUNNING:      # the cancel of a project that has ended would cancel the file again
             ps.cancel_requested = False
         start = False
         with batch.lock:
@@ -1113,7 +1121,9 @@ class BatchRegistry:
         if not all(0 <= i < len(batch.projects) for i in indices):
             return False
         for i in indices:
-            self._reset_ps(batch.projects[i])
+            ps = batch.projects[i]
+            self._reset_ps(ps)
+            _forget_answers(batch, [ps, *ps.files])
         start = False
         with batch.lock:
             for i in indices:

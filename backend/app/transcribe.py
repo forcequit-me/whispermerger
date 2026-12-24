@@ -1250,19 +1250,30 @@ def transcribe_track(
     if language == "pt-PT":                      # European Portuguese runs on the Portugal model, whatever is chosen
         model_name = modelstore.portugal_model()
     key = cache_key(audio_path, model_name, tag, key_lang) if cache else None
-    # Auto-detect treating Portuguese as Portugal's, with large-v3 as the Portugal model: a track that
-    # turns out European Portuguese is saved under a key of its own, so a CAMOES result saved under
-    # the usual key (before the Portugal model setting, or with CAMOES chosen) isn't taken for it, and
-    # is still there when CAMOES is chosen again. Every other language keeps the usual key, and its
-    # saved results.
-    pt_key = (cache_key(audio_path, model_name, tag, f"{key_lang}|pt-PT={modelstore.pt_model()}")
-              if cache and pt_default == "pt-PT" and modelstore.pt_model() != "camoes" else None)
+    # Auto-detect treating Portuguese as Portugal's, with large-v3 or the compressed CAMOES as the
+    # Portugal model: a track that turns out European Portuguese is saved under a key of its own, so a
+    # result of the full CAMOES saved under the usual key (before the Portugal model setting, or with
+    # CAMOES chosen) isn't taken for it, and is still there when the full CAMOES writes again. Every
+    # other language keeps the usual key, and its saved results.
+    portugal = modelstore.portugal_model() if auto else None
+    pt_key = (cache_key(audio_path, model_name, tag, f"{key_lang}|pt-PT={portugal}")
+              if cache and pt_default == "pt-PT" and portugal != "camoes" else None)
     first = in_first_pass()
     if first and not punct:                      # nothing to do ahead for this track
         return None
     hit = cache.get(key) if cache else None
-    if pt_key and (hit is None or hit.get("language") == "pt-PT"):
+    # The compressed CAMOES used to save under the usual key too: its text is only for itself, not for
+    # the full one downloaded since. (A result that names no model, from before 2026-12-05, counts as the
+    # full one's.)
+    compressed = (hit is not None and hit.get("language") == "pt-PT"
+                  and hit.get("model") == "whisper:camoes-int8")
+    if compressed and portugal == "camoes":
+        hit = None
+    if pt_key and (hit is None or hit.get("language") == "pt-PT") and not (compressed and portugal == "camoes-int8"):
         hit = cache.get(pt_key)
+    # Going without word timing, chosen at a run's question, used to be saved under the key for a result with it.
+    if word_timing and hit is not None and hit.get("word_timing") is False:
+        hit = None
     if hit is not None:
         if first:
             return None
@@ -1297,6 +1308,13 @@ def transcribe_track(
                 choice, other = _ask_download(language, confidence, entry, probs)   # no turn held: others run meanwhile
             if choice == "skip":
                 word_timing = False
+                if cache:                        # from here on it is a run asked to go without: its key, its saved result
+                    key = cache_key(audio_path, model_name, NO_WORDS_TAG + ("+punct" if punct else ""), key_lang)
+                    hit = cache.get(key)
+                    if hit is not None:
+                        _chunk.hits, _chunk.fresh = cache_tally()[0] + 1, cache_tally()[1] - 1
+                        serverlog.log("cache", f"{audio_path}: saved result reused, not transcribed again")
+                        return hit
             elif choice == "language":           # the user's pick, as if chosen in a Language dropdown
                 language, confidence = other, None
             elif language == "pt" and pt_default:

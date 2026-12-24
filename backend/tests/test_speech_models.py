@@ -114,9 +114,12 @@ def test_phonon_install_check_wants_a_complete_unpack(hf_cache):
     assert ms.is_installed(e)
 
 
+REV = "c" * 40                               # the commit the stand-in Hub gives
+
+
 def _siblings(*files):
-    return SimpleNamespace(siblings=[SimpleNamespace(rfilename=n, size=s, lfs={"sha256": sha}, blob_id="b")
-                                     for n, s, sha in files])
+    return SimpleNamespace(sha=REV, siblings=[SimpleNamespace(rfilename=n, size=s, lfs={"sha256": sha}, blob_id="b")
+                                              for n, s, sha in files])
 
 
 def test_plan_pins_the_revision_and_takes_one_file(hf_cache, monkeypatch):
@@ -162,6 +165,55 @@ def test_phonon_plan_runs_the_package_in_the_fermion_folder(hf_cache, monkeypatc
     (blobs / "readme").write_bytes(b"x" * 100)
     (blobs / "f.incomplete").write_bytes(b"x" * 5000)
     assert measure() == 5100 and ms.has_partial(e)
+
+
+def _moved(blob, to):
+    """A finished file where Windows allows no links: moved out of blobs into snapshots."""
+    to.parent.mkdir(parents=True, exist_ok=True)
+    blob.replace(to)
+
+
+def test_a_finished_file_still_counts_where_windows_allows_no_links(hf_cache, monkeypatch):
+    """The figure fell to 0% near the end of a download: the finished file had left the blobs folder."""
+    import huggingface_hub
+    monkeypatch.setattr(huggingface_hub.HfApi, "model_info", lambda self, repo, revision=None, files_metadata=False, timeout=None:
+                        _siblings(("config.json", 10, "a"), ("model.bin", 1000, "b"), ("vocabulary.txt", 5, "d")))
+    e = ms.get("whisper:tiny")
+    _, measure, total = ms._plan(e)
+    blobs, snap = ms._download_dir(e) / "blobs", ms._download_dir(e) / "snapshots"
+    blobs.mkdir(parents=True)
+    old = snap / ("0" * 40) / "model.bin"                            # an older version's file is not part of this download
+    old.parent.mkdir(parents=True)
+    old.write_bytes(b"x" * 900)
+    assert measure() == 0
+    for name, sha, size in (("config.json", "a", 10), ("vocabulary.txt", "d", 5), ("model.bin", "b", 1000)):
+        (blobs / f"{sha}.incomplete").write_bytes(b"x" * size)
+        before = measure()
+        (blobs / f"{sha}.incomplete").replace(blobs / sha)
+        assert measure() == before
+        _moved(blobs / sha, snap / REV / name)
+        assert measure() == before
+    assert before == total == 1015
+    (blobs / "b").write_bytes(b"x" * 1000)                           # in both places, as with a link: counted once
+    assert measure() == total
+
+
+def test_phonons_finished_file_still_counts_where_windows_allows_no_links(hf_cache, monkeypatch):
+    import huggingface_hub
+    monkeypatch.setattr(huggingface_hub.HfApi, "model_info", lambda self, repo, revision=None, files_metadata=False, timeout=None:
+                        _siblings(("phonon-2.5.fsq", 156_181_652, "f")))
+    e = ms.get("speech:phonon-2.5")
+    _, measure, _ = ms._plan(e)
+    blobs, snap = ms._download_dir(e) / "blobs", ms._download_dir(e) / "snapshots" / REV
+    blobs.mkdir(parents=True)
+    (blobs / "f").write_bytes(b"x" * 5000)
+    assert measure() == 5000
+    _moved(blobs / "f", snap / "phonon-2.5.fsq")
+    assert measure() == 5000
+    real = Path.is_symlink                                           # with links: the file in blobs, its link in snapshots
+    (blobs / "f").write_bytes(b"x" * 5000)
+    monkeypatch.setattr(Path, "is_symlink", lambda p: p.name == "phonon-2.5.fsq" or real(p))
+    assert measure() == 5000
 
 
 def test_fetch_passes_the_revision(monkeypatch):

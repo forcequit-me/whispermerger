@@ -58,14 +58,19 @@ def shutdown(request: Request) -> dict:
     """Stop the local server from the web UI / Shutdown.bat. Hard exit on a background thread
     after the response flushes — safe here because temp working files are wiped on next startup.
     An audio extraction still running is ended first, with what it had written: its ffmpeg would
-    otherwise run on after the server, to the end of the file."""
+    otherwise run on after the server, to the end of the file. The server exits whatever comes of that: a
+    part another program holds open can't be deleted (the next start does), and an ffmpeg may not end."""
     request.app.state.stopping = True
     serverlog.log("server", "shutting down: asked to stop")
     def _die() -> None:
         time.sleep(0.3)
-        stop_extractions()
-        serverlog.ended()
-        os._exit(0)
+        try:
+            ending = threading.Thread(target=stop_extractions, daemon=True)   # an error in it goes to the server log
+            ending.start()
+            ending.join(5)
+            serverlog.ended()
+        finally:
+            os._exit(0)
     threading.Thread(target=_die, daemon=True).start()
     return {"stopping": True}
 

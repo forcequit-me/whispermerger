@@ -420,6 +420,36 @@ def test_a_finished_run_lets_go_of_its_audio_and_models(monkeypatch, tmp_path):
     assert held["audio"] is None and held["model"] is None and held["align_model"] is None and held["metadata"] is None
 
 
+def test_going_without_word_timing_once_is_saved_as_a_run_without_it(monkeypatch, tmp_path):
+    """The "skip" answer's result was saved as one with word timing: every later run got it, unasked."""
+    import json
+    from app.cache import Cache, cache_key
+    seen = _auto_detect(monkeypatch, tmp_path, {"nn": 0.36, "en": 0.30})
+    wav, cache = tmp_path / "x.wav", Cache(tmp_path / "cache")
+    wav.write_bytes(b"audio")
+    asked, reply = [], [("skip", None)]
+
+    def run(**kw):
+        tally = transcribe.cache_tally()
+        with transcribe.asking(lambda q: (asked.append(q), reply[0])[1]):
+            out = transcribe.transcribe_track(wav, cache=cache, **kw)
+        return out, transcribe.reused_since(tally)
+
+    skipped, reused = run()
+    assert skipped["word_timing"] is False and not reused
+    assert run() == (skipped, True) and len(asked) == 2                 # asked again; the same answer: its saved result
+    assert run(word_timing=False) == (skipped, True) and len(asked) == 2    # and that of a run asked to go without
+    reply[0] = ("download", None)
+    out, reused = run()
+    assert out["segments"][0]["words"] == ["w"] and "word_timing" not in out and not reused
+    assert run() == (out, True) and len(asked) == 3                     # with word timing: saved as such
+
+    usual = cache_key(wav, "large-v3", transcribe.ALIGN_TAG, None)      # one saved the old way isn't taken either
+    assert json.loads(cache._path(usual).read_text("utf-8")) == out
+    cache.put(usual, skipped)
+    assert run() == (out, False) and seen["aligned"] == ["nn", "nn"]
+
+
 def test_word_timing_off_skips_alignment_and_has_its_own_cache_entry(monkeypatch, tmp_path):
     """#39: without word timing nothing is aligned, downloaded or asked; the words are the same;
     and neither kind of run is handed the other's saved result."""

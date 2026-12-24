@@ -200,9 +200,10 @@ def _remap_output(wx: dict, mapping: list[tuple[float, float, float]], bridged: 
             words = [w for w in run if w.get("start") is not None and w.get("end") is not None]
             out_segments.append({"start": min(x["start"] for x in words), "end": max(x["end"] for x in words),
                                  "text": text, "words": words})
-    # the language (and how sure Auto-detect was, or which other one was heard) and the model that
-    # wrote the text ride along into the merged result
-    return {**{k: wx[k] for k in ("language", "language_probability", "model", "heard", "heard_confidence") if k in wx},
+    # the language (and how sure Auto-detect was, or which other one was heard), the model that wrote
+    # the text and the mark of a run without word timing ride along into the merged result
+    return {**{k: wx[k] for k in ("language", "language_probability", "model", "heard", "heard_confidence",
+                                  "word_timing") if k in wx},
             "segments": out_segments}
 
 
