@@ -139,13 +139,14 @@ def test_plan_pins_the_revision_and_takes_one_file(hf_cache, monkeypatch):
     assert measure() == 1000 and ms.has_partial(e)
 
 
-def test_whisper_plan_is_unchanged(hf_cache, monkeypatch):
+def test_whisper_plan_fetches_the_model_file_last(hf_cache, monkeypatch):
     import huggingface_hub
     monkeypatch.setattr(huggingface_hub.HfApi, "model_info", lambda self, repo, revision=None, files_metadata=False, timeout=None:
-                        _siblings(("config.json", 1, "a"), ("model.bin", 2, "b"), ("x.txt", 3, "c")))
+                        _siblings(("config.json", 1, "a"), ("model.bin", 2, "b"), ("vocabulary.txt", 4, "d"),
+                                   ("x.txt", 3, "c")))
     spec, _, total = ms._plan(ms.get("whisper:tiny"))
-    assert spec == {"kind": "hf", "repo": ms.get("whisper:tiny").repo, "files": ["config.json", "model.bin"]}
-    assert total == 3
+    assert spec == {"kind": "hf", "repo": ms.get("whisper:tiny").repo, "files": ["config.json", "vocabulary.txt", "model.bin"]}
+    assert total == 7
 
 
 def test_phonon_plan_runs_the_package_in_the_fermion_folder(hf_cache, monkeypatch):

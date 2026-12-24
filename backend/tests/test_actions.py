@@ -206,7 +206,7 @@ def test_hand_written_srt_txt_csv_parse_like_the_app():
     # no cue number, "." before the milliseconds, a two-line cue, a cue with no name, junk between cues
     srt = "00:00:01.5 --> 00:00:02,250\nAna: one\ntwo\n\n\n7\n01:00:00,000 --> 01:00:01,000\nno name here\n\nnot a cue\n"
     assert [(s["speaker"], s["start"], s["end"], s["text"]) for s in actions._parse_srt(srt)] == [
-        ("Ana", 1.5, 2.25, "one two"), ("Speaker", 3600.0, 3601.0, "no name here")]
+        ("Ana", 1.5, 2.25, "one two"), ("Ana", 3600.0, 3601.0, "no name here")]      # the name before it: the first cue has one
     txt = actions._parse_txt("[00:00:01,000 --> 00:00:02,000] Ana: hi\n\n  just text\nBo: named, no time\n")
     assert [(s["speaker"], s["start"], s["text"], s["flags"]) for s in txt] == [
         ("Ana", 1.0, "hi", []), ("Speaker", 0.0, "just text", ["no_timing"]), ("Bo", 0.0, "named, no time", ["no_timing"])]

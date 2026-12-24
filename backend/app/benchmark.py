@@ -153,7 +153,6 @@ def rank(row: dict) -> tuple:
 # as english.wav, .flac, .mp3, .m4a, .ogg or .opus. Until both are there, the Windows voice reads SENTENCE.
 RECORDING_DIR = Path(__file__).resolve().parent / "benchmark_recording"
 RECORDING_FORMATS = (".wav", ".flac", ".mp3", ".m4a", ".ogg", ".opus")
-_VARIANT_NAMES = {"pt-PT": "Portuguese (Portugal)", "pt-BR": "Portuguese (Brazil)"}
 
 
 def builtin_recording() -> Optional[tuple[Path, str]]:
@@ -165,10 +164,6 @@ def builtin_recording() -> Optional[tuple[Path, str]]:
         return None
     audio = next((p for p in (RECORDING_DIR / f"english{x}" for x in RECORDING_FORMATS) if p.is_file()), None)
     return (audio, said) if audio and said else None
-
-
-def language_name(code: Optional[str]) -> Optional[str]:
-    return _VARIANT_NAMES.get(code) or modelstore.LANG_NAMES.get(code, code) if code else None
 
 
 def _engine(name: str) -> Optional[dict]:
@@ -218,7 +213,7 @@ def _test(label: str, source: str, said: str, audio, code: Optional[str], models
 def _set_language(t: dict, code: Optional[str], models: Optional[list[str]], names: list[str] = (), **note) -> None:
     whisper = modelstore.LANGUAGE_VARIANTS.get(code, code)
     t.update(lang=whisper, models=models, ref=tidy(t["about"]["said"], whisper) if code else None)
-    t["about"].update(language=code, language_name=language_name(code), **note)
+    t["about"].update(language=code, language_name=modelstore.language_name(code), **note)
     if models is not None and names:
         t["about"]["left_out"] = [n for n in names if n not in models]
 
@@ -412,7 +407,8 @@ def run(progress: Callable[[float, str], None], names: Optional[list[str]] = Non
                     tests.append(own)
     info["tests"] = [t["about"] for t in tests]
     # Auto-detect listens once per run, with the first model that can tell languages apart, which
-    # then goes first. With none downloaded (only English-only models), the recording counts as English.
+    # then goes first; when the card has no room for that one, the next that can takes over. With none
+    # downloaded (only English-only models), the recording counts as English.
     detector = None
     if own and own["models"] is None:
         detector = next((n for n in names if _can_detect(n)), None)
@@ -496,6 +492,17 @@ def run(progress: Callable[[float, str], None], names: Optional[list[str]] = Non
                 if "out of memory" not in str(e).lower():
                     raise
                 _not_timed(info, name, e)
+                if name == detector and own["models"] is None:
+                    # It never got to listen: the next model that can tell a language goes next and does.
+                    detector = next((n for n in names[i + 1:] if _can_detect(n)), None)
+                    if detector:
+                        names.remove(detector)
+                        names.insert(i + 1, detector)
+                    else:
+                        tests = [t for t in tests if t is not own]
+                        info["tests"] = [t["about"] for t in tests]
+                        notes.append(f"{own['about']['test']} wasn't tested: no model that can detect a language fitted "
+                                     "on the graphics card. Choose the recording's language to test it.")
             finally:
                 if memory:
                     memory.stop()

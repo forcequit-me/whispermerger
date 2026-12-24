@@ -21,9 +21,11 @@ from . import modelstore, serverlog
 from .export import ExportOptions, export_all, export_times, without_fillers
 from .merge import MergeOptions
 from .models import MergedOutput
+from .outfolder import check_folder
 from .pipeline import FIRST_PASS, WAITING, WORD_TIMING, PreparedSource, run_merge_pipeline, run_per_file_pipeline
 from .jobs import WAITING_ANSWER, canceled_message, fmt_duration
-from .transcribe import asking, cache_tally, card_warnings, holding_gpu_turn, reused_since
+from .language_check import sentence
+from .transcribe import asking, cache_tally, card_warnings, hearing, holding_gpu_turn, reused_since
 
 TranscribeFn = Callable[[str], dict]
 
@@ -87,6 +89,11 @@ class FileStatus:
     # read it back from the written JSON if a huge library ever strains RAM.
     result: Optional[MergedOutput] = field(default=None, repr=False)
     source_path: Optional[str] = None
+    heard: list[dict] = field(default_factory=list, repr=False)   # what transcribe.hearing reported in this run
+
+    @property
+    def language_warning(self) -> Optional[str]:
+        return _language_warning(self)
 
     @property
     def elapsed(self) -> float:
@@ -116,6 +123,11 @@ class ProjectStatus:
     files: list[FileStatus] = field(default_factory=list)   # per-file rows (per-file projects only)
     result: Optional[MergedOutput] = field(default=None, repr=False)   # merged project's transcript
     source_path: Optional[str] = None            # its source, when it has exactly one (playback)
+    heard: list[dict] = field(default_factory=list, repr=False)   # as FileStatus.heard; joined projects only
+
+    @property
+    def language_warning(self) -> Optional[str]:
+        return _language_warning(self)
 
     @property
     def elapsed(self) -> float:
@@ -171,6 +183,11 @@ class BatchStatus:
         return _live_elapsed(self.started_at, self.finished_at, self.paused_total, self.pause_started)
 
 
+def _language_warning(row) -> Optional[str]:
+    """A row's wrong-language warning, as a job's (see jobs.Job.language_warning)."""
+    return row.result.language_warning() if row.status is Status.DONE and row.result else sentence(row.heard)
+
+
 def _weighted_end(rows: list, progress: float) -> float:
     """A parent row's step end: its progress, plus each running child's room to its own step end,
     weighted by length like the progress (a plain average when no row has a length). Rounded to 6
@@ -191,14 +208,36 @@ def _safe_name(name: str) -> str:
     return cleaned or "project"
 
 
-def transcript_basename(base: str, when: Optional[float] = None) -> str:
+NAME_ROOM = 255                # the longest name a file or folder can have
+# Names Windows keeps for devices, alone or before a dot ("AUX", "aux.part 1"): what is written there is lost
+_DEVICE = re.compile(r"^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³]|conin\$|conout\$)(?=\s*(\.|$))", re.I)
+
+
+def _cut(name: str, room: int) -> str:
+    """The start of `name` that fits in `room` characters, counted as Windows does (UTF-16)."""
+    raw = name.encode("utf-16-le", "surrogatepass")
+    return name if len(raw) <= 2 * room else raw[:2 * room].decode("utf-16-le", "ignore")
+
+
+def _folder_name(name: str) -> str:
+    """A project's folder: its safe name without the dots and spaces at its end (Windows drops them
+    from a folder it makes, and then finds nothing under the full name), no device's name ("AUX_"), and
+    cut where it is too long."""
+    return _DEVICE.sub(r"\1_", _cut(_safe_name(name), NAME_ROOM - 1).rstrip(" .")) or "project"
+
+
+def transcript_basename(base: str, when: Optional[float] = None, n: int = 1) -> str:
     """Self-describing export name: `<base> Transcript (M-D-YYYY h-mm AMPM)`, e.g.
     `Project 1 Transcript (6-19-2026 2-02 AM)`. Dash (not colon) in the time so it's a legal
-    Windows filename. `when` defaults to now — pass it once per file so all formats share a stamp."""
+    Windows filename. `when` defaults to now — pass it once per file so all formats share a stamp.
+    `n`: from 2 on, `<base>_n Transcript (...)`. A base too long for a file name is cut to fit."""
     t = time.localtime(when)
     h = t.tm_hour % 12 or 12
     ap = "AM" if t.tm_hour < 12 else "PM"
-    return f"{_safe_name(base)} Transcript ({t.tm_mon}-{t.tm_mday}-{t.tm_year} {h}-{t.tm_min:02d} {ap})"
+    mark = "" if n == 1 else f"_{n}"
+    end = f"{mark} Transcript ({t.tm_mon}-{t.tm_mday}-{t.tm_year} {h}-{t.tm_min:02d} {ap})"
+    name = _DEVICE.sub(r"\1_", _safe_name(base + mark).removesuffix(mark) + end)
+    return _cut(name.removesuffix(end), NAME_ROOM - len(f"{end}.json")) + end
 
 
 _naming = threading.Lock()     # a transcript's name is chosen and its files written in one step (_write_new)
@@ -212,12 +251,18 @@ def _write_new(merged: MergedOutput, folder: Path, base: str, opts: ExportOption
     with _naming:
         when = time.time()
         while True:
-            name = transcript_basename(base if n == 1 else f"{base}_{n}", when)
+            name = transcript_basename(base, when, n)
             if not any((folder / f"{name}.{ext}").exists() for ext in ("srt", "txt", "csv", "json")):
                 break
             n += 1
         export_all(merged, folder, name, opts, formats=formats)
     return n
+
+
+def check_output_folder(folder: Path, name: str = "") -> None:
+    """check_folder, while no other batch is writing a transcript (it may be into the same folder)."""
+    with _naming:
+        check_folder(folder, name)
 
 
 def _selected_count(prep: PreparedSource) -> int:
@@ -318,13 +363,18 @@ def _gate(batch: "BatchStatus") -> bool:
     return batch.cancelled
 
 
+def _running_row(ps: "ProjectStatus"):
+    """The row a run in this project is about: the file in progress, or the joined project itself."""
+    return next((f for f in ps.files if f.status is Status.RUNNING), ps)
+
+
 def _asker(batch: "BatchStatus", ps: "ProjectStatus") -> Callable[[dict], tuple]:
     """How a run in this project asks the user something (see transcribe.asking): the question
     shows on the batch and on the row it is about, and the worker waits as if paused until it is
     answered, or the batch, the project or that file is canceled. Later tracks of the same file
     (or merged project) with the same detected language reuse the answer."""
     def ask(question: dict) -> tuple:
-        row = next((f for f in ps.files if f.status is Status.RUNNING), ps)
+        row = _running_row(ps)
         key = (id(row), question["language"])
         if key not in batch.answers:
             before = row.message
@@ -415,7 +465,7 @@ def _process_project(
 
     try:
         parent = _project_output_parent(project, output_mode, output_folder)
-        base = _safe_name(project.name)
+        base = _folder_name(project.name)
         out_dir = parent / base
         if project.per_file:
             # One transcript per source file, each its own tracked queue row (ps.files). In
@@ -563,6 +613,13 @@ def _process_project(
                 _recalc_project(ps)
 
             pending = [k for k, fs in enumerate(files) if fs.status is Status.QUEUED]
+            if output_mode == "folder":          # "source": next to the files, in folders that are there
+                try:
+                    check_output_folder(out_dir)
+                except Exception as exc:
+                    for k in pending:
+                        on_error(k, project.prepared[k], exc)
+                    pending = []
             run_per_file_pipeline(
                 project.prepared, transcribe_fn, pending, options=options, is_cancelled=is_cancelled,
                 on_start=on_start, on_track=on_track, on_done=on_done, on_error=on_error,
@@ -572,6 +629,7 @@ def _process_project(
                 raise Cancelled()
             ps.output_dir = str(parent if output_mode == "source" else out_dir)
         else:
+            check_output_folder(out_dir, f"{transcript_basename(base)}.json")
             merged = run_merge_pipeline(
                 project.prepared, transcribe_fn, options=options,
                 progress_cb=_guard(lambda frac, msg, end=None: _set(ps, frac, msg, end), is_cancelled),
@@ -678,7 +736,8 @@ def _run_projects(
 
         try:
             with modelstore.reporting(_download_reporter(ps, proj_cancelled)), \
-                    asking(_asker(batch, ps) if batch else None):
+                    asking(_asker(batch, ps) if batch else None), \
+                    hearing(lambda track, ps=ps: _running_row(ps).heard.append(track)):
                 _process_project(project, ps, transcribe_fn, output_mode=output_mode,
                                  output_folder=output_folder, options=options,
                                  is_cancelled=proj_cancelled, cancel_pending=cancel_pending)
@@ -958,6 +1017,7 @@ class BatchRegistry:
         ps.paused_total = 0.0
         ps.pause_started = 0.0
         ps.transcribed, ps.transcribed_share = 0, 0.0
+        ps.heard = []
         failed = [fs for fs in ps.files if fs.status in (Status.ERROR, Status.CANCELED)]
         for fs in failed or ps.files:
             BatchRegistry._reset_fs(fs)
@@ -977,6 +1037,7 @@ class BatchRegistry:
         fs.cancel_requested = False
         fs.paused_total = 0.0
         fs.pause_started = 0.0
+        fs.heard = []
 
     def _run_indices(self, batch: BatchStatus, spec: _RunSpec, indices: list[int]) -> None:
         pairs = [(spec.projects[i], batch.projects[i]) for i in indices]

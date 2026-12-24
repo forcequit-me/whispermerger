@@ -165,7 +165,7 @@ function withAudio(items) {
   const none = items.filter((it) => !it.source.tracks.length).map((it) => it.source.filename);
   const what = none.length === 1 ? "the file" : `${none.length} files`;
   return { items: items.filter((it) => it.source.tracks.length),
-           refused: none.length ? failText(`add ${what}`, `no audio was found in ${none.join(", ")}`) : "" };
+           refused: none.length ? failText(`add ${what}`, `no audio could be read from ${none.join(", ")}`) : "" };
 }
 window.withAudio = withAudio;
 // Sends a run's Pause, Resume or Cancel. One the server refuses, or doesn't answer, says so
@@ -541,6 +541,28 @@ const segTrack = new WeakMap();
 const trackOf = (merged) => Object.fromEntries((((merged.sources || [])[0] || {}).tracks || [])
   .filter((t) => t.selected !== false).map((t) => [t.speaker, t.track_index]));
 
+// The run's language_warning again, for a finished transcript, from its recorded languages and in the same words
+// (of_transcript in language_check.py): `heard` is what a track sounded like where that isn't the language
+// chosen for it. "" when there is none.
+function heardWarning(merged) {
+  const speaking = new Set(merged.segments.map((s) => s.speaker)), who = new Map();   // heard language -> its speakers
+  let chosen = null;
+  for (const t of merged.languages || []) {
+    if (!t?.heard || !t.language || !speaking.has(t.speaker)) continue;
+    chosen = chosen || t.language;
+    const name = langName(t.heard);
+    who.set(name, (who.get(name) || new Set()).add(t.speaker));
+  }
+  if (!chosen) return "";
+  const list = (names) => {
+    if (names.length > 3) names = [...names.slice(0, 2), `${names.length - 2} others`];
+    return names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0];
+  };
+  const sounds = speaking.size === 1 ? `This sounds like ${list([...who.keys()])}`
+    : [...who].map(([name, set], k) => `${list([...set])}${k ? "" : set.size === 1 ? " sounds" : " sound"} like ${name}`).join(", ");
+  return `${sounds}, but Language is set to ${{ "pt-PT": "Portuguese (Portugal)", "pt-BR": "Portuguese (Brazil)" }[chosen] || langName(chosen)}.`;
+}
+
 function renderEditor(container, merged, preview) {
   if (preview !== undefined) container._preview = preview;  // persist across re-renders
   preview = container._preview || null;
@@ -551,6 +573,8 @@ function renderEditor(container, merged, preview) {
   // in-place re-renders (same object) keep them.
   if (container._merged !== merged) { container._merged = merged; container._arrived = JSON.stringify(merged); container._saved = null; container._disabled = new Set(); setShow(container, ""); }
   container.innerHTML = "";
+  const heard = heardWarning(merged);
+  if (heard) container.append(el("div", { className: "warn heard-warning", textContent: heard }));
   container.append(buildToolbar(container, merged), buildSpeakerBar(container, merged),
     buildExportPanel(container, merged));
   if (preview) { container.append(buildPreviewBar(container, preview)); container.append(buildWaveform(container, preview)); }
@@ -1294,7 +1318,8 @@ function addLineAfter(merged, i, speaker, recEnd = null) {
 }
 
 // A refused add says why, in red: under the row whose "+" was pressed (a `tr`), or beside the toolbar's
-// button. Any earlier refusal in this editor goes; "" just clears them.
+// button; so does a refused start or end time, under its row. Any earlier refusal in this editor goes; ""
+// just clears them.
 function refuseAdd(container, where, msg) {
   container.querySelectorAll("tr.add-refused").forEach((r) => r.remove());
   container.querySelectorAll(".add-btn-err").forEach((n) => { n.textContent = ""; });
@@ -1363,7 +1388,7 @@ function buildTable(container, merged, preview) {
 function buildRow(container, merged, seg, i, preview) {
   const tr = el("tr");
   for (const f of seg.flags || []) tr.classList.add(`flag-${f}`);
-  const snapshot = JSON.stringify(seg), wasChanged = changedByHand.has(seg);   // what Escape goes back to
+  let snapshot, wasChanged;               // what Escape in the text goes back to
 
   const spk = el("input", { value: seg.speaker, title: seg.speaker });
   spk.oninput = () => { seg.speaker = spk.title = spk.value; handEdited(); container._drawEdges?.(); refill(); };
@@ -1391,6 +1416,9 @@ function buildRow(container, merged, seg, i, preview) {
   };
   const retimed = (side, input) => {
     const t = parseTime(input.value);
+    refuseAdd(container, tr, t == null ? failText(`change the ${side} time`,
+      "it must be a time such as 1:05:30, 1:05.5 or 65.5 (hours:minutes:seconds, minutes:seconds or seconds)") : "");
+    if (t == null) { input.value = fmtTimeShort(seg[side]); return; }   // the time it had
     if (t !== seg[side]) changedByHand.add(seg);
     seg[side] = t; timed(); handEdited(); container._drawEdges?.();
   };
@@ -1427,7 +1455,12 @@ function buildRow(container, merged, seg, i, preview) {
       tr.closest("table.editor")?.classList.add("has-notes");   // reveal the Notes column now
     }
   };
-  // Enter inserts a line break (natural textarea behavior). Escape reverts; Ctrl+Enter goes to the
+  // The line as it is when the cursor comes into its text. Coming back from another window or browser tab
+  // isn't that: the box stayed the active one.
+  let left = true;
+  txt.onfocus = () => { if (left) { snapshot = JSON.stringify(seg); wasChanged = changedByHand.has(seg); } };
+  txt.onblur = () => { left = document.activeElement !== txt; };
+  // Enter inserts a line break (natural textarea behavior). Escape goes back to that; Ctrl+Enter goes to the
   // next line; Ctrl+↑/↓ moves rows. Plain ↑/↓ move the caret, and from the very start/end of the
   // text move to the row above/below (on the first/last line the browser takes the caret there first).
   txt.onkeydown = (e) => {
@@ -1508,7 +1541,9 @@ function renderFlags(cell, seg) {
 // Move focus to the adjacent rendered row's text (skips hidden/filtered rows automatically), caret
 // at its start going down and its end going up, so ↑/↓ walk through every line of text.
 function focusSibling(tr, dir) {
-  const next = dir > 0 ? tr.nextElementSibling : tr.previousElementSibling;
+  const step = (r) => (dir > 0 ? r.nextElementSibling : r.previousElementSibling);
+  let next = step(tr);
+  while (next && !next._textInput) next = step(next);   // a refusal's own row
   const t = next && next._textInput;
   if (!t) return;
   t.focus();
@@ -1538,14 +1573,11 @@ function growWaiting(root) { autoGrow(...root.querySelectorAll("textarea[data-gr
 
 // timecode helpers for the editor inputs (HH:MM:SS.ss <-> seconds)
 function fmtTimeShort(s) { return fmtTime(s); }
+// Minutes:seconds and plain seconds count too, with a point or a comma before the decimals; null when it isn't a time.
 function parseTime(v) {
-  if (v == null) return 0;
-  v = String(v).trim();
-  if (v.includes(":")) {
-    const p = v.split(":").map(Number);
-    return p.length === 3 ? p[0] * 3600 + p[1] * 60 + p[2] : p[0] * 60 + p[1];
-  }
-  return parseFloat(v) || 0;
+  v = v.trim().replace(",", ".");
+  if (!/^(\d+:){0,2}(\d+\.?\d*|\.\d+)$/.test(v)) return null;
+  return v.split(":").reduce((sum, n) => sum * 60 + +n, 0);
 }
 
 // --- export panel ----------------------------------------------------------------------
@@ -1598,7 +1630,7 @@ const SAFE_CUT_TITLE = "Write each line's safe cut times in place of its own: it
 // transcript is loaded), then what is typed, chosen or cleared. A transcript with none starts from the
 // folder last exported into, remembered with the settings (one gone since is shown, and Export's
 // refusal says so). Empty: the browser downloads the files, and the remembered folder stays.
-const exportFolder = new WeakMap();
+const exportFolder = new WeakMap(), exportName = new WeakMap();   // transcript -> the folder, and the file name typed
 window.exportFolder = exportFolder;   // labeltrack.js (module) sets its transcript's
 
 // The server's folder picker (Export's "Choose folder…"): the chosen path, or "" when none was chosen.
@@ -1631,7 +1663,9 @@ function buildExportPanel(container, merged) {
   const formats = () => fmtBoxes.filter((c) => c.checked).map((c) => c.value);
   const name = transcriptName(exportBase(merged));
   // Wide enough to read the whole name (the 120px field width cut it off).
-  const filename = el("input", { value: name, size: Math.max(36, name.length), style: "width:auto" });
+  const filename = el("input", { value: exportName.get(merged) || name, size: Math.max(36, name.length), style: "width:auto" });
+  filename.oninput = () => exportName.set(merged, filename.value.trim());   // kept when the editor redraws
+  filename.onchange = () => { if (!filename.value.trim()) filename.value = name; };   // emptied: the default again
   const start = exportFolder.has(merged) ? exportFolder.get(merged) : (SAVED.export_folder || "");
   // Wide enough for most paths; a narrow window shrinks it (styles.css).
   const folder = el("input", { value: start, size: Math.max(36, Math.min(72, start.length + 1)), style: "width:auto",
@@ -2145,6 +2179,7 @@ function auditionBtn(item, trackIndex) {
 // the name it had back in the box. item: the track's file.
 function speakerInput(item, t) {
   const spk = el("input", { value: t.speaker });
+  spk._t = t;
   spk.oninput = () => { t.speaker = spk.value; };
   spk.onfocus = () => { spk._was = t.speaker; };
   spk.onchange = async () => {
@@ -2297,12 +2332,16 @@ function otherSpeaker(merged, oldName, newName) {
 }
 // renameInEditor, asking first when it would join two speakers for good; their lines then all get the name
 // as the other speaker has it. False when that was called off, and nothing changed.
-async function askToRename(box, oldName, newName) {
+// shown: the name the question gives `oldName`, when it isn't its own; that question opens by itself, maybe
+// under a key meant for something else, so it starts on Cancel.
+async function askToRename(box, oldName, newName, shown) {
   const merged = box._merged, other = otherSpeaker(merged, oldName, newName);
   if (other !== null) {
     const lines = (who) => { const n = merged.segments.filter((s) => s.speaker === who).length; return `${n.toLocaleString()} line${n === 1 ? "" : "s"}`; };
-    if (!(await confirmBox(`Join "${oldName}" (${lines(oldName)}) with "${other}" (${lines(other)})? This transcript already has a ` +
-      `speaker "${other}". All these lines get that name and can't be separated again.`, "Join speakers", true))) return false;
+    const answer = confirmBox(`Join "${shown || oldName}" (${lines(oldName)}) with "${other}" (${lines(other)})? This transcript already has a ` +
+      `speaker "${other}". All these lines get that name and can't be separated again.`, "Join speakers", true);
+    if (shown) [...document.querySelectorAll(".confirm-box [value=cancel]")].at(-1).focus();
+    if (!(await answer)) return false;
     if (box._merged !== merged) return false;         // a run that ended meanwhile put another transcript here
   }
   renameInEditor(box, oldName, other ?? newName);
@@ -2317,8 +2356,10 @@ async function askToRename(box, oldName, newName) {
 // (removed, or silent), or one that was renamed some other way since (Rename globally, the same name's box
 // on another joined file), so that name isn't written over. A speaker of another joined file (or one only
 // given to single lines) may have the new name: askToRename then asks. False when that was called off.
-async function renameTrackInResult(item, t, was) {
-  const box = $("#editor-transcribe"), merged = box._merged, name = t.speaker.trim();
+// While a run is going, nothing changes yet: renameTypedMeanwhile, which gives `box` and `shown`, does it then.
+async function renameTrackInResult(item, t, was, box = $("#editor-transcribe"), shown) {
+  if (box._sent && !shown) return true;
+  const merged = box._merged, name = t.speaker.trim();
   const src = merged && (merged.sources || [])[(box._ran || []).indexOf(item)];
   const track = src && tickedTracks(src).find((o) => o.track_index === t.track_index);
   const speaking = merged ? distinctSpeakers(merged) : [];
@@ -2329,9 +2370,45 @@ async function renameTrackInResult(item, t, was) {
   let newName = name;
   while (taken.includes(nameKey(newName))) newName += ` (track ${t.track_index + 1})`;
   if (newName === track.speaker) return true;
-  if (!(await askToRename(box, track.speaker, newName))) return false;
-  renderEditor(box, merged);
+  if (!(await askToRename(box, track.speaker, newName, shown))) return false;
+  if (!shown) renderEditor(box, merged);
   return true;
+}
+
+// The names typed in the tracks' boxes while a run was going, put in `box`'s transcript when it ends, by the
+// rules of a name typed after a run. box._sent: track -> the name the run got. All the old names are given up
+// before the first new one is given, so two tracks that swapped names don't clash. The caller draws the
+// editor. Whether anything changed.
+async function renameTypedMeanwhile(box) {
+  const merged = box._merged, sent = box._sent;
+  let any = false;
+  // Again until nothing is new: a question takes the cursor out of a box, which finishes the name in it.
+  for (;;) {
+    const changed = [], typing = document.activeElement;
+    (merged ? box._ran || [] : []).forEach((item, i) => item.source.tracks.forEach((t) => {
+      const was = sent.get(t), name = typing?._t === t ? typing._was : t.speaker;   // still typing: the name before that
+      if (was == null || name.trim() === was.trim()) return;
+      sent.set(t, name);
+      const o = tickedTracks((merged.sources || [])[i] || {}).find((x) => x.track_index === t.track_index);
+      if (!o || !name.trim() || !distinctSpeakers(merged).includes(o.speaker) || changed.some((c) => c.old === o.speaker)) return;
+      if ([o.speaker, ...plainNames(o.speaker, merged.sources)].some((n) => nameKey(n) === nameKey(was)))
+        changed.push({ item, t, was, name, old: o.speaker });
+    }));
+    if (!changed.length) return any;
+    any = true;
+    changed.forEach((c, i) => renameInEditor(box, c.old, c.given = `\u0000${i}`));
+    for (const { item, t, was, name, old, given } of changed) {
+      if (await renameTrackInResult(item, { track_index: t.track_index, speaker: name }, given, box, old)) continue;
+      // Called off: the name it had, in the transcript (with its number, if another track has that by now) and in its box.
+      let back = old;
+      while (otherSpeaker(merged, given, back) !== null) back += ` (track ${t.track_index + 1})`;
+      renameInEditor(box, given, back);
+      sent.set(t, was);
+      t.speaker = was;
+      const input = [...document.querySelectorAll("#sources input")].find((n) => n._t === t);
+      if (input) { input.value = input._was = was; input.dispatchEvent(new Event("input", { bubbles: true })); }
+    }
+  }
 }
 
 function renderSources() {
@@ -2396,12 +2473,13 @@ function gatherOptions() {
 async function runPipeline() {
   if (!(await mayDrop("Transcribe again?", "Transcribe again", unexported($("#editor-transcribe"), true)))) return;
   const files = [...uploaded];                        // the run's files, as they are now
+  const sent = new Map();                             // track -> the name the run gets (see renameTypedMeanwhile)
   // In the order the transcript records them (merged.sources), so a track's name box finds its track.
   const ran = [...files].sort((a, b) => (a.source.sequence || 0) - (b.source.sequence || 0));
   const sources = () => files.map((it) => ({
     file_id: it.file_id,
     sequence: it.source.sequence || 0,
-    tracks: it.source.tracks.map((t) => ({
+    tracks: it.source.tracks.map((t) => sent.set(t, t.speaker) && ({
       track_index: t.track_index, speaker: t.speaker, selected: t.selected !== false,
       bleed_from: t.bleed_from || [],
     })),
@@ -2428,16 +2506,19 @@ async function runPipeline() {
   }
   if (!res.ok) { setProgress(0, failText("start the run", await errorText(res)), true, "ended"); runBtn.disabled = false; return; }
   const { job_id } = await res.json();
+  $("#editor-transcribe")._sent = sent;
   pollJob(job_id, runBtn, ran);
 }
 
 // The run's gpu_warning (another program holds so much of the graphics card that the run is squeezed)
-// and gpu_released_at_end (the run unloaded its models when it ended), under the run's progress.
+// and gpu_released_at_end (the run unloaded its models when it ended), under the run's progress, with its
+// language_warning (the language chosen in the Language menu isn't the one spoken) on a line of its own.
 const CARD_FREED = "WhisperMerger unloaded its models when the run ended, to give the card back.";
 function showGpuNote(box, p) {
   box.replaceChildren();
   if (p.gpu_warning) box.append(el("span", { textContent: `${capFirst(p.gpu_warning)}.` }));
   if (p.gpu_released_at_end) box.append(el("span", { className: "freed", textContent: (p.gpu_warning ? " " : "") + CARD_FREED }));
+  if (p.language_warning) box.append(el("div", { textContent: p.language_warning }));
   box.hidden = !box.childNodes.length;
 }
 window.showGpuNote = showGpuNote;
@@ -2445,7 +2526,7 @@ window.showGpuNote = showGpuNote;
 // ran: the run's files, in the transcript's order. The page's list may be another one by the time it ends.
 function pollJob(jobId, runBtn, ran) {
   let fails = 0;
-  const putBack = setAside($("#editor-transcribe"));
+  const box = $("#editor-transcribe"), putBack = setAside(box);
   const logBtn = $("#job-log");                        // this run's entries in the server log
   logBtn.hidden = false; logBtn.onclick = () => logShowRun(jobId);
   showGpuNote($("#progress-gpu"), {});                 // a new run: nothing found on the card yet
@@ -2480,6 +2561,8 @@ function pollJob(jobId, runBtn, ran) {
     cancelBtn.style.display = "none"; cancelBtn.textContent = "Cancel";
     pauseBtn.style.display = "none"; pauseBtn.textContent = "Pause"; pauseBtn.disabled = false;
     putBack();
+    // With no new transcript, the names typed during the run are for the one that is back.
+    if (box._sent) renameTypedMeanwhile(box).then((any) => { box._sent = null; if (any) renderEditor(box, box._merged); });
   };
   const tick = async () => {
     let p;
@@ -2521,6 +2604,7 @@ function pollJob(jobId, runBtn, ran) {
           finish(); return;
         }
         const merged = await rr.json();
+        if (box._sent) await renameTypedMeanwhile({ _merged: merged, _ran: ran, _sent: box._sent, _disabled: new Set() });
         $("#result-panel").style.display = "";
         // preview audio only when one source (merged timeline == that file's timeline).
         // trackOf maps speaker → audio-stream index so a per-line preview plays just that mic.
@@ -2530,9 +2614,9 @@ function pollJob(jobId, runBtn, ran) {
           ? { get file_id() { return it.file_id; }, renew: () => renewFile(it), duration: it.source.duration,
               trackOf: trackOf(merged) }
           : null;
-        $("#editor-transcribe")._ran = ran;
+        box._ran = ran;
         exportFolder.set(merged, it.folder || "");   // beside the (first) recording
-        renderEditor($("#editor-transcribe"), merged, preview);
+        renderEditor(box, merged, preview);
         // Collapse to one line: "Done in 4m 12s · 2 tracks".
         const tracks = merged.sources.reduce((n, src) => n + tickedTracks(src).length, 0);
         // Every track came from the cache: say so, where "Done in 0s" would read as if nothing ran.
@@ -2795,7 +2879,11 @@ const FRAME_RATES = [23.976, 24, 25, 29.97, 30, 50, 59.94, 60];
   const dz = $("#dropzone-edit"), input = $("#file-input-edit");
   dz.onclick = () => input.click();
   dz.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); input.click(); } };
-  input.onchange = () => input.files[0] && readTranscriptFile(input.files[0]);
+  input.onchange = () => {
+    const file = input.files[0];
+    input.value = "";                                  // so choosing the same file again counts as a change
+    if (file) readTranscriptFile(file);
+  };
   dz.ondragover = (e) => { e.preventDefault(); dz.classList.add("over"); };
   dz.ondragleave = () => dz.classList.remove("over");
   dz.ondrop = (e) => { e.preventDefault(); dz.classList.remove("over"); e.dataTransfer.files[0] && readTranscriptFile(e.dataTransfer.files[0]); };
@@ -2933,14 +3021,18 @@ function parseSrtTime(v) {
 // The transcript lines of rows [start, end, body, flags], each body's leading "Name: " speaker
 // label (as written by show_speakers exports) pulled off. A line with no text is written "Name: ",
 // read here as just "Name:"; a line's whole text can be "Listen:" too, so that is a speaker only
-// when another line of the file has that name.
-function speakerLines(rows) {
+// when another line of the file has that name. srt: "Name only on speaker change" names a subtitle only
+// where the speaker changes, so in a file whose first subtitle has a name, one without gets the name before it.
+function speakerLines(rows, srt = false) {
   const named = rows.map(([, , body]) => body.match(/^([^:]{1,40}):\s(.*)$/));
   const names = new Set(named.filter(Boolean).map((m) => m[1].trim()));
+  let before = null;
   return rows.map(([start, end, body, flags = []], i) => {
     const alone = body.match(/^([^:]{1,40}):$/);
-    const [speaker, text] = named[i] ? [named[i][1].trim(), named[i][2]]
-      : alone && names.has(alone[1].trim()) ? [alone[1].trim(), ""] : ["Speaker", body];
+    const own = named[i] ? [named[i][1].trim(), named[i][2]]
+      : alone && names.has(alone[1].trim()) ? [alone[1].trim(), ""] : null;
+    const [speaker, text] = own || [before ?? "Speaker", body];
+    if (srt && own && (i === 0 || before !== null)) before = speaker;
     return { speaker, start, end, text, words: [], flags };
   });
 }
@@ -2955,7 +3047,7 @@ function parseSrt(text) {
     if (!tc) continue;
     rows.push([parseSrtTime(tc[1]), parseSrtTime(tc[2]), lines.slice(i + 1).join(" ").trim()]);
   }
-  return speakerLines(rows);
+  return speakerLines(rows, true);
 }
 
 // A line without "[start --> end]" (TXT exported with timestamps off) loads at 0 with the
@@ -3904,6 +3996,10 @@ function projectDetail(p, meta, pct) {
   return el("div", { className: "bi-msg muted", textContent: capFirst(p.message || meta.label) });
 }
 
+// A project's language_warning on a line of its own: none ([]) when it has none, or when its files' rows say it.
+const projectWarning = (p) => (p.language_warning && !(p.files || []).some((f) => f.language_warning)
+  ? [el("div", { className: "bi-msg warn", textContent: p.language_warning })] : []);
+
 // One project row: name + status chip + (cancel | restart), its own progress bar + detail.
 // A project row's bar and the figure in its heading, gliding (see glideBar); the figure to show.
 const glideItem = (card, p, id, i) => rowGlide(`batch:${id}:${i}`, p, (f, done) => {
@@ -3923,7 +4019,7 @@ function buildBatchItem(p, i, id, btn, ended) {
     card.append(el("div", { className: "bar bi-bar" }, el("div", {})));
   }
   glideItem(card, p, id, i);
-  card.append(projectDetail(p, meta, pct));
+  card.append(projectDetail(p, meta, pct), ...projectWarning(p));
   // Per-file projects: a row per source file, each with its own status + cancel/restart.
   if (p.files && p.files.length) {
     const files = el("div", { className: "batch-files" });
@@ -3968,7 +4064,7 @@ function updateBatchItem(card, p, i, id, btn, ended) {
   if (!batchSingle && (p.status === "running" || (pct > 0 && pct < 100))) {
     frag.append(el("div", { className: "bar bi-bar" }, el("div", {})));
   }
-  frag.append(projectDetail(p, meta, pct));
+  frag.append(projectDetail(p, meta, pct), ...projectWarning(p));
   head.after(frag);
   glideItem(card, p, id, i);
 
@@ -4052,6 +4148,7 @@ function buildBatchFile(f, pidx, fidx, id, btn, ended) {
   row.append(head);
   const tl = fileTiming(f);
   if (tl) row.append(el("div", { className: "bf-timing muted", textContent: tl }));
+  row.append(el("div", { className: "bf-warn warn", textContent: f.language_warning || "" }));
   if (f.status === "running" || (pct > 0 && pct < 100)) {
     row.append(el("div", { className: "bar bf-bar" }, el("div", {})));
   }
@@ -4101,6 +4198,7 @@ function updateBatchFile(row, f, pidx, fidx, id, btn, ended) {
 
   let tl = row.querySelector(".bf-timing");
   const tlText = fileTiming(f);
+  row.querySelector(".bf-warn").textContent = f.language_warning || "";
   if (tlText) {
     if (!tl) { tl = el("div", { className: "bf-timing muted" }); head.after(tl); }
     tl.textContent = tlText;

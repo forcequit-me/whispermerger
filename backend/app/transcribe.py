@@ -20,10 +20,10 @@ import weakref
 from contextlib import contextmanager, suppress
 from functools import lru_cache
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Callable, Iterator, Optional
 
 from .cache import Cache, cache_key, file_sha256
-from . import NO_WINDOW, modelstore, serverlog
+from . import NO_WINDOW, language_check, modelstore, serverlog
 from .modelstore import EXTRA_ALIGN_MODELS   # extra word-timing models (e.g. Swedish)
 from .punctmerge import merge_punctuation
 
@@ -370,7 +370,12 @@ _whisper_name: Optional[str] = None   # the Whisper model _load_model holds now,
 def _load_model(model_name: str, compute_type: str, device: str):
     global _whisper_name
     with MODEL_LOAD_LOCK:
-        pipe = _build_model(model_name, compute_type, device)
+        try:
+            pipe = _build_model(model_name, compute_type, device)
+        except BaseException:              # the model held until now is unloaded already: don't hand it out again
+            _load_model.cache_clear()
+            _whisper_name = None
+            raise
         _whisper_name = model_name
         return pipe
 
@@ -584,14 +589,15 @@ _chunk = threading.local()
 
 
 @contextmanager
-def chunk_progress(fn: Optional[Callable[..., None]]):
-    """Report this thread's transcription progress (0..1, per VAD chunk) to `fn` while inside (None: off)."""
-    prev = getattr(_chunk, "fn", None)
-    _chunk.fn = fn
+def chunk_progress(fn: Optional[Callable[..., None]], speaker: Optional[str] = None):
+    """Report this thread's transcription progress (0..1, per VAD chunk) to `fn` while inside (None: off).
+    `speaker`: whose track it is, for the wrong-language warning; None when the run has only one."""
+    prev = getattr(_chunk, "fn", None), getattr(_chunk, "speaker", None)
+    _chunk.fn, _chunk.speaker = fn, speaker
     try:
         yield
     finally:
-        _chunk.fn = prev
+        _chunk.fn, _chunk.speaker = prev
 
 
 def cache_tally() -> tuple[int, int]:
@@ -706,36 +712,45 @@ ASK_CHOICES = {"download": "download the model and continue",
                "language": "use a different language instead (give its code, e.g. en)"}
 
 
-def speech_windows(audio) -> list:
-    """Up to DETECT_WINDOWS clips of speech (30 s at most each) from spots spread evenly over
-    `audio` (mono/16k samples). Empty when no spot has enough speech."""
+def _speech_spots(audio) -> Iterator:
+    """speech_windows, one by one: a spot is searched for speech only once it is asked for."""
     import numpy as np
     import torch
     from .diarize import SR, speech_spans
     probe = DETECT_PROBE_S * SR
     n = max(1, min(DETECT_WINDOWS, len(audio) // probe))
     part = len(audio) // n
-    out = []
     for i in range(n):
         start = i * part + max(0, part - probe) // 2          # the middle of each part
         chunk = audio[start:start + min(part, probe)]
         speech = [chunk[int(s * SR):int(e * SR)] for s, e in speech_spans(torch.from_numpy(chunk))]
         if sum(len(x) for x in speech) >= DETECT_MIN_SPEECH_S * SR:
-            out.append(np.concatenate(speech)[:30 * SR])
-    return out
+            yield np.concatenate(speech)[:30 * SR]
+
+
+def speech_windows(audio) -> list:
+    """Up to DETECT_WINDOWS clips of speech (30 s at most each) from spots spread evenly over
+    `audio` (mono/16k samples). Empty when no spot has enough speech."""
+    return list(_speech_spots(audio))
+
+
+def _window_probs(pipe, window) -> dict[str, float]:
+    """Each language's probability for one clip of 30 s or less."""
+    from whisperx.audio import N_SAMPLES, log_mel_spectrogram
+    mel = log_mel_spectrogram(window, n_mels=pipe.model.feat_kwargs.get("feature_size") or 80,
+                              padding=N_SAMPLES - len(window))
+    return {token[2:-2]: p for token, p in pipe.model.model.detect_language(pipe.model.encode(mel))[0]}   # "<|en|>" -> "en"
 
 
 def language_probs(pipe, audio) -> dict[str, float]:
     """Each language's probability for `audio`, averaged over its speech windows (its first 30 s
     when no speech was found, as before)."""
-    from whisperx.audio import N_SAMPLES, log_mel_spectrogram
+    from whisperx.audio import N_SAMPLES
     windows = speech_windows(audio) or [audio[:N_SAMPLES]]
-    n_mels = pipe.model.feat_kwargs.get("feature_size") or 80
     probs: dict[str, float] = {}
     for w in windows:
-        mel = log_mel_spectrogram(w, n_mels=n_mels, padding=N_SAMPLES - len(w))
-        for token, p in pipe.model.model.detect_language(pipe.model.encode(mel))[0]:
-            probs[token[2:-2]] = probs.get(token[2:-2], 0.0) + p / len(windows)   # "<|en|>" -> "en"
+        for code, p in _window_probs(pipe, w).items():
+            probs[code] = probs.get(code, 0.0) + p / len(windows)
     return probs
 
 
@@ -801,6 +816,51 @@ def _note(text: str) -> None:
         fn(0.0, detected=text)
     else:
         modelstore.report(text)
+
+
+# A track with a chosen language that clearly sounds like another one (language_check) is reported
+# through this thread's callback (hearing), before its text is written.
+_hearing = threading.local()
+
+
+@contextmanager
+def hearing(fn: Optional[Callable[[dict], None]]):
+    """Send this thread's wrong-language reports to `fn` while inside: one per such track, as
+    language_check.sentence takes them. `fn` must not raise."""
+    prev = getattr(_hearing, "fn", None)
+    _hearing.fn = fn
+    try:
+        yield
+    finally:
+        _hearing.fn = prev
+
+
+def _report_heard(output: dict) -> None:
+    """Tell the run on this thread which other language `output`'s track sounds like, if it does."""
+    fn = getattr(_hearing, "fn", None)
+    if fn and output.get("heard"):
+        fn({"speaker": getattr(_chunk, "speaker", None), "language": output["language"], "heard": output["heard"]})
+
+
+def _listen(pipe, audio, language: str) -> dict:
+    """{"heard", "heard_confidence"} when `audio` clearly sounds like another language than the chosen
+    `language`, else {}. `pipe` is the loaded model that writes the text. One spot of speech is
+    enough for a right choice, all of them (DETECT_WINDOWS) are listened to otherwise. A failure is
+    logged and never fails the run."""
+    try:
+        from .diarize import SR
+        # Loading the voice detection sets PyTorch to one thread for the whole app, as for Auto-detect.
+        # It must stay so: on 16 threads, with the processor busy, one spot took over a minute instead of 1 s.
+        found = language_check.disagreement(
+            language, ((_window_probs(pipe, w), len(w) / SR) for w in _speech_spots(audio)))
+    except Exception as exc:
+        serverlog.log("language", f"couldn't check the chosen language: {serverlog.error_text(exc)}", "warning", exc=exc)
+        return {}
+    if not found:
+        return {}
+    serverlog.log("language", f"sounds like {modelstore.language_name(found[0])} ({found[1]:.2f}), but Language is set "
+                              f"to {modelstore.language_name(language)}", "warning", console="out")
+    return {"heard": found[0], "heard_confidence": round(found[1], 3)}
 
 
 # With a model beside Whisper in use, Whisper large-v3 checks the language (Auto-detect): the engines
@@ -1156,6 +1216,8 @@ def transcribe_track(
     about, lines keep Whisper's own timings without words (one line per stretch of speech, up to
     30 s, not per sentence), and the output has "word_timing": False (#39; alignment takes about
     as long as the transcription itself, or longer).
+    A chosen language is checked against what a multilingual Whisper model hears before it writes the
+    text (_listen); where they clearly disagree, the output has "heard" and "heard_confidence".
     With a model beside Whisper in use, speech_plan decides which model writes the text (and which
     checks the language); the output's "model" is the id of the model that wrote it.
     Inside first_pass() it does only the first pass and returns None (see first_pass_results)."""
@@ -1206,6 +1268,7 @@ def transcribe_track(
             return None
         _chunk.hits = cache_tally()[0] + 1
         serverlog.log("cache", f"{audio_path}: saved result reused, not transcribed again")
+        _report_heard(hit)
         return hit
     digest = file_sha256(audio_path) if punct and getattr(_chunk, "stash", None) is not None else None
     if first:
@@ -1250,6 +1313,7 @@ def transcribe_track(
             whisper_lang = modelstore.LANGUAGE_VARIANTS.get(language, language)
             two_pass = False
             v3_text = None
+            heard = {}
             if text_model.startswith("speech:"):
                 ran_engine = True
                 result = _engine_text(text_model.partition(":")[2], audio, whisper_lang, device, word_timing)
@@ -1265,6 +1329,11 @@ def transcribe_track(
                 engines.unload()                         # the worker never shares the card with this model
                 modelstore.ensure(modelstore.whisper_entry(model_name))   # downloads visibly if missing
                 model = _load_whisper(model_name, compute_type, device, word_timing)
+                # A model that knows one language, or was made for one, can't tell which it hears.
+                if (not auto and not modelstore.english_only(model_name)
+                        and "for_language" not in modelstore.WHISPER_MODELS.get(model_name, {})):
+                    heard = _listen(model, audio, language)
+                    _report_heard({"language": language, **heard})
                 result = _transcribe_counted(model, audio, 0.0, 0.5 if two_pass and v3_text is None else 1.0,
                                              batch_size=batch_size, language=whisper_lang)  # VAD on by default
             if two_pass:                                 # #23: large-v3's capitals and punctuation on CAMOES's words
@@ -1315,7 +1384,7 @@ def transcribe_track(
 
             # Label results with the variant ("pt-PT" / "pt-BR") when one was chosen or defaulted to.
             output = {"language": language if language in modelstore.LANGUAGE_VARIANTS else detected,
-                      "segments": segments, "model": text_model}
+                      "segments": segments, "model": text_model, **heard}
             if confidence is not None:                   # Auto-detect chose it: how sure it was
                 output["language_probability"] = round(confidence, 3)
             if not word_timing:                          # skipped by choice: the option, or the "skip" answer

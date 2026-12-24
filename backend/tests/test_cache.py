@@ -1,5 +1,9 @@
 """Cache tests — key stability and put/get roundtrip (§8.8)."""
 
+import os
+
+import pytest
+
 from app.cache import Cache, cache_key, file_sha256
 
 
@@ -65,3 +69,22 @@ def test_stats_counts_entries_and_bytes(tmp_path):
     assert s["entries"] == 2 and s["bytes"] == sum(p.stat().st_size for p in (tmp_path / "cache").glob("*.json"))
     cache.clear()
     assert cache.stats() == {"entries": 0, "bytes": 0}
+
+
+@pytest.mark.parametrize("left", [b"", b'{"segments": [{"start": 0, "te', b"\x00" * 200, b'{"text": "caf\xc3'])
+def test_a_saved_result_that_cant_be_read_counts_as_none(tmp_path, left):
+    """A server ended in the middle of saving left half a file, and the track then failed on every run."""
+    cache = Cache(tmp_path / "cache")
+    (tmp_path / "cache" / "k1.json").write_bytes(left)
+    assert cache.get("k1") is None
+    cache.put("k1", {"segments": []})                       # the track runs again and is saved over it
+    assert cache.get("k1") == {"segments": []}
+
+
+def test_a_save_that_stops_half_way_leaves_the_result_before(tmp_path, monkeypatch):
+    cache = Cache(tmp_path / "cache")
+    cache.put("k1", {"segments": [], "language": "en"})
+    monkeypatch.setattr(os, "fsync", lambda fd: (_ for _ in ()).throw(OSError(28, "No space left on device")))
+    with pytest.raises(OSError):
+        cache.put("k1", {"segments": [], "language": "de"})
+    assert cache.get("k1")["language"] == "en" and [p.name for p in (tmp_path / "cache").iterdir()] == ["k1.json"]

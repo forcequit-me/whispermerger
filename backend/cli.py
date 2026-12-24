@@ -57,8 +57,8 @@ def _base(tp):
     return args[0] if typing.get_origin(tp) is typing.Union or type(tp).__name__ == "UnionType" else tp
 
 
-def _comma(item_type):
-    return lambda s: [item_type(x.strip()) for x in s.split(",") if x.strip()]
+def _comma(item_type, keep_empty: bool = False):
+    return lambda s: [item_type(x.strip()) for x in s.split(",") if keep_empty or x.strip()]
 
 
 def _json(s: str):
@@ -93,7 +93,8 @@ def build_parser() -> argparse.ArgumentParser:
                 else:
                     p.add_argument(flag, dest=pname, action="store_true", help=h)
             else:
-                p.add_argument(flag, dest=pname, type=_json if item is dict else _comma(item) if is_list else item,
+                p.add_argument(flag, dest=pname, type=_json if item is dict else
+                               _comma(item, keep_empty=pname == "names") if is_list else item,   # ",Guest": track 2's name
                                default=prm.default,
                                help=(h or "") + (f" (default: {','.join(map(str, prm.default))})" if is_list and prm.default
                                                  else f" (default: {prm.default})" if prm.default is not None else ""))
@@ -119,6 +120,8 @@ def _human(x, pad: str = "") -> None:
         for ln in x["lines"]:
             flags = f"  ({', '.join(ln['flags'])})" if ln.get("flags") else ""
             print(f"{ln['line']:>4}  [{actions._fmt_time(ln['start'])}] {ln['speaker']}: {ln['text']}{flags}")
+        if x.get("language_warning"):
+            print(f"warning: {x['language_warning']}", file=sys.stderr)
         return
     if isinstance(x, dict):
         for k, v in x.items():

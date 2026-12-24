@@ -68,12 +68,12 @@ def test_add_files_answers_a_file_without_audio(api, fake, capsys):
     as "(no audio)"; any non-zero exit it takes as a failure of the whole item. Keep it so."""
     import mcp_server
     [entry] = actions.add_files([str(fake)])                    # no error raised
-    assert entry["tracks"] == [] and entry["warning"] == "no audio was found in fake.mp4"
+    assert entry["tracks"] == [] and entry["warning"] == "no audio could be read from fake.mp4"
     assert set(entry) == {"file_id", "filename", "duration", "tracks", "warning"}
     assert cli.main(["--json", "add-files", str(fake)]) == 0
     [entry] = json.loads(capsys.readouterr().out)
-    assert entry["tracks"] == [] and entry["warning"] == "no audio was found in fake.mp4"
-    assert "no audio was found in fake.mp4" in str(asyncio.run(mcp_server.server.call_tool("add_files", {"paths": [str(fake)]})))
+    assert entry["tracks"] == [] and entry["warning"] == "no audio could be read from fake.mp4"
+    assert "no audio could be read from fake.mp4" in str(asyncio.run(mcp_server.server.call_tool("add_files", {"paths": [str(fake)]})))
 
 
 def test_a_recording_in_add_files_has_no_warning(api, two_stream_file):
@@ -86,11 +86,11 @@ def test_transcribe_and_run_batch_refuse_a_file_without_audio(api, fake, two_str
     import mcp_server
     for act in (lambda: actions.transcribe([str(fake)]),
                 lambda: actions.run_batch([str(two_stream_file), str(fake)], out=str(tmp_path))):
-        with pytest.raises(actions.ActionError, match="^no audio was found in fake.mp4$"):
+        with pytest.raises(actions.ActionError, match="^no audio could be read from fake.mp4$"):
             act()
     assert cli.main(["transcribe", str(fake)]) == 1
-    assert capsys.readouterr().err.strip() == "error: no audio was found in fake.mp4"
-    with pytest.raises(ToolError, match="no audio was found in fake.mp4"):
+    assert capsys.readouterr().err.strip() == "error: no audio could be read from fake.mp4"
+    with pytest.raises(ToolError, match="no audio could be read from fake.mp4"):
         asyncio.run(mcp_server.server.call_tool("transcribe", {"paths": [str(fake)]}))
 
 
@@ -107,8 +107,8 @@ def test_the_page_refuses_it_with_the_same_sentence():
     run = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8", check=True)
     kept, one, two, none = json.loads(run.stdout)
     assert kept == ["a.mkv"]
-    assert one == "Couldn't add the file: no audio was found in fake.mp4."
-    assert two == "Couldn't add 2 files: no audio was found in x.mp4, y.mp4."
+    assert one == "Couldn't add the file: no audio could be read from fake.mp4."
+    assert two == "Couldn't add 2 files: no audio could be read from x.mp4, y.mp4."
     assert none == ""
 
 

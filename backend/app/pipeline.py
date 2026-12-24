@@ -209,6 +209,8 @@ def run_merge_pipeline(
     # half for the usual one.
     share = 0.5 if modelstore.punctuation_pass() else 1.0
     first_done = 0
+    several = len({t.speaker for p in used for t in p.input.tracks if t.selected}) > 1
+    named = lambda speaker: speaker if several else None
 
     def first_track(p: PreparedSource, j: int, n: int, track, wav: str) -> bool:
         nonlocal first_done, done_weight
@@ -264,7 +266,7 @@ def run_merge_pipeline(
                     report(frac, f"{label[0]} · {now}",
                            frac if waiting else (d + (1.0 if aligning else 0.9) * w) / total_weight)
 
-                with chunk_progress(on_chunk):     # moves the bar while this track transcribes
+                with chunk_progress(on_chunk, named(track.speaker)):   # moves the bar while this track transcribes
                     outputs.append(transcribe_fn(str(wavs[track.track_index])))
                 if detect:                                         # measure before the wav goes
                     profiles.append(loudness_profile(wavs[track.track_index]))
@@ -397,7 +399,7 @@ def run_per_file_pipeline(
                     # on_chunk(i, j, tracks, share of this track's chunks done, ...) while it transcribes
                     report_chunk = (lambda f, waiting=False, detected=None, aligning=False, i=i, j=j, n=len(selected):
                                     on_chunk(i, j, n, f, waiting, detected, aligning)) if on_chunk else None
-                    with chunk_progress(report_chunk):
+                    with chunk_progress(report_chunk, track.speaker if len({t.speaker for t in selected}) > 1 else None):
                         outputs.append(transcribe_fn(str(wavs[track.track_index])))
                     if detect:
                         profiles.append(loudness_profile(wavs[track.track_index]))

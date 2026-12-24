@@ -200,9 +200,9 @@ def _remap_output(wx: dict, mapping: list[tuple[float, float, float]], bridged: 
             words = [w for w in run if w.get("start") is not None and w.get("end") is not None]
             out_segments.append({"start": min(x["start"] for x in words), "end": max(x["end"] for x in words),
                                  "text": text, "words": words})
-    # the language (and how sure Auto-detect was) and the model that wrote the text ride along into
-    # the merged result
-    return {**{k: wx[k] for k in ("language", "language_probability", "model") if k in wx},
+    # the language (and how sure Auto-detect was, or which other one was heard) and the model that
+    # wrote the text ride along into the merged result
+    return {**{k: wx[k] for k in ("language", "language_probability", "model", "heard", "heard_confidence") if k in wx},
             "segments": out_segments}
 
 
@@ -264,7 +264,7 @@ def transcribe_regions(
                 continue
             clip = tmpdir / f"{_safe(speaker)}.wav"
             sf.write(str(clip), concat, sr, subtype="PCM_16")
-            with chunk_progress(on_chunk):
+            with chunk_progress(on_chunk, speaker if len(speaker_regions) > 1 else None):
                 wx = transcribe_fn(str(clip))
             others = [r for spk, regs in speaker_regions.items() if spk != speaker for r in regs]
             bridged = _bridged_pauses(mapping, others + list(unassigned or [])) if bridge_pauses else frozenset()

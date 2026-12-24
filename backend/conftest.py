@@ -28,6 +28,13 @@ def _own_settings(tmp_path_factory, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _own_uploads(tmp_path_factory, monkeypatch):
+    """Each test's app keeps the page's files (Label Track's audio, previews) in a folder of its own: an app
+    that starts leaves those of a process that still runs, and all tests of a run share one process."""
+    monkeypatch.setenv("WM_UPLOAD_DIR", str(tmp_path_factory.mktemp("uploads")))
+
+
+@pytest.fixture(autouse=True)
 def _no_card_size(monkeypatch):
     """No test reads the real card's size, so no test gets a busy-card warning by the machine it runs
     on (transcribe.busy_card_warning gives none when the size is unknown); a test that wants one sets it."""

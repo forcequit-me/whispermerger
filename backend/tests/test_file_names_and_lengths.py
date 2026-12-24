@@ -102,14 +102,14 @@ def test_the_cli_and_mcp_say_which_files_of_a_folder_were_left_out(api, mixed, t
     cut = str(Path("sub") / "cut.mp4")
     good_entry, bad = actions.add_files([str(folder)])
     assert good_entry["filename"] == "good.wav" and "warning" not in good_entry
-    assert (bad["filename"], bad["tracks"], bad["warning"]) == (cut, [], f"no audio was found in {cut}")
+    assert (bad["filename"], bad["tracks"], bad["warning"]) == (cut, [], f"no audio could be read from {cut}")
     r = actions.transcribe([str(folder)], wait=True)                              # the rest still runs
     assert r["status"] == "done" and r["unreadable"] == [cut]
     b = actions.run_batch([str(folder)], out=str(tmp_path / "out"), wait=True)
     assert (b["status"], b["done"], b["files"], b["unreadable"]) == ("done", 1, 1, [cut])
     assert "unreadable" not in actions.run_batch([str(good)], out=str(tmp_path / "out"))
     good.unlink()
-    with pytest.raises(actions.ActionError, match="^no audio was found in "):
+    with pytest.raises(actions.ActionError, match="^no audio could be read from "):
         actions.transcribe([str(folder)])
 
 

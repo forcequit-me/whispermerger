@@ -88,12 +88,17 @@ class TrackLanguage(BaseModel):
     # model in use, or the one used in its place (CAMÕES for European Portuguese, Whisper large-v3 for
     # a language the model in use doesn't cover). None, and left out of the JSON, for older transcripts.
     model: Optional[str] = None
+    # Set only when `language` was chosen and the track clearly sounds like another one (see
+    # language_check): that language's code, and how sure (0-1). Left out of the JSON otherwise.
+    heard: Optional[str] = None
+    heard_confidence: Optional[float] = None
 
     @model_serializer(mode="wrap")
-    def _leave_out_unknown_model(self, handler):
+    def _leave_out_what_is_unset(self, handler):
         data = handler(self)
-        if data.get("model", "") is None:
-            del data["model"]
+        for key in ("model", "heard", "heard_confidence"):
+            if data.get(key, "") is None:
+                del data[key]
         return data
 
 
@@ -115,6 +120,13 @@ class MergedOutput(BaseModel):
                  + ("" if t.word_timing else " (no word timing)")
                  for t in self.languages if t.confidence is not None or not t.word_timing]
         return ", ".join(dict.fromkeys(notes))
+
+    def language_warning(self) -> Optional[str]:
+        """The wrong-language warning (language_check.of_transcript), None when there is none."""
+        if not any(t.heard for t in self.languages):
+            return None
+        from .language_check import of_transcript
+        return of_transcript(self.model_dump(include={"languages": True, "segments": {"__all__": {"speaker"}}}))
 
     def left_out_note(self) -> str:
         """For a status line: how many of the joined files were left out because none of their tracks

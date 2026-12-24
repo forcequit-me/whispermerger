@@ -431,7 +431,8 @@ def test_a_damaged_transcript_never_puts_its_words_in_the_log(run_app, folder, t
     assert any(LEAK[2] in s or LEAK[3] in s for s in said)      # the errors shown repeat the words...
     calls = [e for e in _all(folder) if e["source"] in ("cli", "mcp")]
     assert len(calls) == 18 and any(e["details"]["outcome"] != "ok" for e in calls)
-    assert any("422: merged.segments.1.end: Field required" in e["message"] for e in calls)   # ...the log: where and what
+    assert any("422: " in e["message"] and "merged.segments.1.words.0.end: Field required" in e["message"]
+               for e in calls)                                     # ...the log: where and what
     raw = b"".join(f.read_bytes() for f in serverlog.files(folder)).decode("utf-8").lower()
     for word in LEAK:
         assert word not in raw                                 # ...and never the words

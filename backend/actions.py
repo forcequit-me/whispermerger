@@ -30,7 +30,8 @@ from typing import Callable, Optional
 
 BACKEND = Path(__file__).resolve().parent
 sys.path.insert(0, str(BACKEND))
-from app import fillers, modelstore, serverlog  # noqa: E402  (settings, the filler word rules, the log; stdlib only)
+from app import fillers, language_check, modelstore, serverlog  # noqa: E402  (settings, the filler word rules, the log; stdlib only)
+from app.outfolder import check_folder  # noqa: E402  (stdlib only)
 from app.speaker_names import dropped_label, other_speaker  # noqa: E402  (stdlib only)
 
 PORT = int(os.environ.get("WHISPERMERGER_PORT", "8756"))
@@ -181,7 +182,7 @@ def _start(path: str, body: Optional[dict], **kw) -> dict:
 def _no_audio(name: str) -> str:
     """Said of a file with no audio in it (as withAudio in the page): beside its entry in add_files,
     and as the refusal of transcribe and run_batch."""
-    return f"no audio was found in {name}"
+    return f"no audio could be read from {name}"
 
 
 def _register(paths: list[str]) -> list[dict]:
@@ -270,8 +271,17 @@ def _run_post(run_id: str, verb: str, body=None) -> dict:
     return _api("POST", f"/api/batch/{run_id}/{verb}", body)
 
 
+def _numbered_from_1(what: str, *numbers: Optional[int]) -> None:
+    for n in numbers:
+        if n is not None and n < 1:
+            raise ActionError(f"no {what} {n}: a batch's projects and files are numbered from 1, as get_batch shows them")
+
+
 def _batch_path(batch_id: str, project: Optional[int], file: Optional[int]) -> str:
-    """The route of one project, or one of its files, in a batch (both numbered from 1, as get_batch shows)."""
+    """The route of one project, or one of its files, in a batch (both numbered from 1, as get_batch shows).
+    A number below 1 is refused: read as "none given", it would mean another project, or every file."""
+    _numbered_from_1("project", project)
+    _numbered_from_1("file", file)
     return f"/api/batch/{batch_id}/project/{(project or 1) - 1}" + (f"/file/{file - 1}" if file else "")
 
 
@@ -280,19 +290,23 @@ def _paused(p: dict, step: str) -> str:
 
 
 def _card(p: dict) -> dict:
-    """A run's busy-card fields, as get_progress and get_batch give them: only when there is something
-    to say, so a run on a card with room answers as before."""
+    """A run's warnings (busy card, wrong language), as get_progress and get_batch give them: only when
+    there is something to say, so a run without them answers as before."""
     out = {"gpu_warning": p["gpu_warning"]} if p.get("gpu_warning") else {}
     if p.get("gpu_released_at_end"):
         out["gpu_released_at_end"] = True
+    if p.get("language_warning"):
+        out["language_warning"] = p["language_warning"]
     return out
 
 
 def _say_warning(p: dict, said: list) -> None:
-    """Say the run's busy-card warning on the terminal once, when it first appears."""
-    if p.get("gpu_warning") and p["gpu_warning"] not in said:
-        said.append(p["gpu_warning"])
-        _say(f"warning: {p['gpu_warning']}")
+    """Say the run's warnings (busy card, wrong language) on the terminal once, when they first appear."""
+    for text in (p.get("gpu_warning"), p.get("language_warning"),
+                 *(f"{x['name']}: {x['language_warning']}" for x in p.get("items", []) if x.get("language_warning"))):
+        if text and text not in said:
+            said.append(text)
+            _say(f"warning: {text}")
 
 
 def _wait_job(job_id: str) -> dict:
@@ -345,18 +359,22 @@ def _srt_time(v: str) -> float:
     return int(m[1]) * 3600 + int(m[2]) * 60 + int(m[3]) + float("0." + m[4]) if m else 0.0
 
 
-def _speaker_lines(rows: list[tuple]) -> list[dict]:
+def _speaker_lines(rows: list[tuple], on_change: bool = False) -> list[dict]:
     """The transcript lines of rows (start, end, body, flags); a body's leading "Name: " (as exports
     with speakers write it) is the speaker. A line with no text is written "Name: ", read here as
     just "Name:"; a line's whole text can be "Listen:" too, so that is a speaker only when another
-    line of the file has that name."""
+    line of the file has that name. on_change (SRT): a file whose first line has a name may name the
+    speaker only when it changes, so there a line without one is the speaker's of the line before it."""
     named = [re.fullmatch(r"([^:]{1,40}):\s(.*)", body) for _, _, body, _ in rows]
     names = {m[1].strip() for m in named if m}
     lines = []
     for (start, end, body, flags), m in zip(rows, named):
         alone = re.fullmatch(r"([^:]{1,40}):", body)
         speaker, text = ((m[1].strip(), m[2]) if m else
-                         (alone[1].strip(), "") if alone and alone[1].strip() in names else ("Speaker", body))
+                         (alone[1].strip(), "") if alone and alone[1].strip() in names else (None, body))
+        if speaker is None:
+            on_change = on_change and bool(lines)        # the first line has no name: none is carried on
+            speaker = lines[-1]["speaker"] if on_change else "Speaker"
         lines.append({"speaker": speaker, "start": start, "end": end, "text": text, "words": [], "flags": list(flags)})
     return lines
 
@@ -369,7 +387,7 @@ def _parse_srt(text: str) -> list[dict]:
         tc = re.search(r"(.+?)\s*-->\s*(.+)", lines[i]) if i < len(lines) else None
         if tc:
             rows.append((_srt_time(tc[1]), _srt_time(tc[2]), " ".join(lines[i + 1:]).strip(), ()))
-    return _speaker_lines(rows)
+    return _speaker_lines(rows, on_change=True)
 
 
 def _parse_txt(text: str) -> list[dict]:
@@ -493,17 +511,47 @@ def _parse_layout(text: str, frame_rate: float = FRAME_RATE,
     return segs, timeline_start
 
 
+def _transcript_file(source: str) -> Optional[Path]:
+    """The transcript file `source` names, or None for a job or batch id (32 hex digits, or anything
+    that could be a mistyped one: the server then says it has none). Refused when it is no such file:
+    missing, a folder, or a kind that isn't read here."""
+    path = Path(source).expanduser()
+    if re.fullmatch(r"[0-9a-f]{32}", source) or re.fullmatch(r"[A-Za-z0-9_-]+", source) and not path.exists():
+        return None
+    if path.is_dir():
+        raise ActionError(f"{source} is a folder: give one transcript file, or a job or batch id")
+    if not path.is_file():
+        raise ActionError(f"there is no file {source}")
+    if path.suffix.lower() not in (".json", *_PARSERS):
+        raise ActionError(f"{path.name} isn't a transcript file: use a WhisperMerger .json, or an .srt, .txt or .csv")
+    return path
+
+
+def _read_json(path: Path) -> dict:
+    """A WhisperMerger .json transcript; refused when the file is something else."""
+    try:
+        merged = json.loads(path.read_text("utf-8-sig"))
+    except ValueError:                           # not JSON, or not UTF-8
+        raise ActionError(f"{path.name} can't be read as JSON") from None
+    segs = merged.get("segments") if isinstance(merged, dict) else None
+    if not isinstance(segs, list) or not all(isinstance(s, dict) and {"speaker", "start", "end", "text"} <= s.keys()
+                                             for s in segs):
+        raise ActionError(f"{path.name} isn't a WhisperMerger transcript: it needs a \"segments\" list whose lines "
+                          "each have a speaker, start, end and text")
+    return merged
+
+
 def _merged(source: str, project: Optional[int] = None, file: Optional[int] = None,
             frame_rate: float = FRAME_RATE, timeline_start: Optional[str] = None) -> tuple[dict, str]:
     """A transcript from a job id, a batch id with a project / file number, or a transcript file (a
     WhisperMerger .json, or an .srt, .txt or .csv; a .txt may be a DaVinci Resolve transcript, whose
     frame times are read at frame_rate from timeline_start, kept in the result's "timeline_start"),
     plus a default export name."""
-    path = Path(source).expanduser()
-    ext = path.suffix.lower()
-    if ext == ".json" and path.is_file():
-        return json.loads(path.read_text("utf-8")), path.stem
-    if ext in _PARSERS and path.is_file():
+    path = _transcript_file(source)
+    ext = path.suffix.lower() if path else None
+    if ext == ".json":
+        return _read_json(path), path.stem
+    if path:
         if not (math.isfinite(frame_rate) and frame_rate > 0):
             raise ActionError(FRAME_RATE_REFUSED)
         if timeline_start is not None:
@@ -524,11 +572,28 @@ def _merged(source: str, project: Optional[int] = None, file: Optional[int] = No
     return merged, f"{name} Transcript"
 
 
-def _write(merged: dict, out: str, filename: str, formats: list[str], options: dict, raw: bool = False) -> list[str]:
+def _known_formats(formats: list[str]) -> None:
+    """Refuse a format there is no such thing as, or none at all."""
     bad = [f for f in formats if f not in FORMATS]
     if bad:
-        raise ActionError(f"unknown format {', '.join(bad)} (use {', '.join(FORMATS)})")
+        raise ActionError(f"unknown format {', '.join(map(str, bad))} (use {', '.join(FORMATS)})")
+    if not formats:
+        raise ActionError(f"choose at least one format (of {', '.join(FORMATS)})")
+
+
+def _out_folder(out: str) -> Path:
+    """The folder to write to; refused when it can't be made or written in."""
     folder = Path(out).expanduser().resolve()
+    try:
+        check_folder(folder)
+    except RuntimeError as e:
+        raise ActionError(str(e)) from None
+    return folder
+
+
+def _write(merged: dict, out: str, filename: str, formats: list[str], options: dict, raw: bool = False) -> list[str]:
+    _known_formats(formats)
+    folder = _out_folder(out)
     folder.mkdir(parents=True, exist_ok=True)
     # The server writes them, as it does for the editor's Export into a folder; files of the same
     # name are written over here, as export always has.
@@ -667,16 +732,16 @@ def transcribe(paths: list[str], names: Optional[list[str]] = None, tracks: Opti
     """Transcribe audio/video files into one merged, speaker-labeled transcript.
 
     paths: files to transcribe; several are joined in that order on one timeline.
-    names: speaker name for each audio track, in track order (default "Speaker 1", "Speaker 2", ...). Where two or more used tracks of one file have the same name (spaces around it and upper or lower case don't count), such as a raw and a processed recording of one microphone, each gets its track number on it in the transcript: "Host (track 2)", "Host (track 3)". They count as one voice, so they are not compared with each other for backchannels, overlaps and bleed, and a bleed_from between them does nothing. To keep only one of them, see edit_lines remove_speaker. The same name in different files is the same person across files and gets no number for that.
+    names: speaker name for each audio track, in track order (default "Speaker 1", "Speaker 2", ...; an empty name keeps the default: ",Guest" on the command line names only track 2). Where two or more used tracks of one file have the same name (spaces around it and upper or lower case don't count), such as a raw and a processed recording of one microphone, each gets its track number on it in the transcript: "Host (track 2)", "Host (track 3)". They count as one voice, so they are not compared with each other for backchannels, overlaps and bleed, and a bleed_from between them does nothing. To keep only one of them, see edit_lines remove_speaker. The same name in different files is the same person across files and gets no number for that.
     tracks: which tracks to use, numbered from 1 (default: all). A file with none of them is left out of the joined transcript and listed in "left_out"; its length still counts in the timeline. With none in any file, the job fails and there is no "left_out".
     bleed_from: which track's microphone also picks up another track's voice (bleed), each as TRACK:SOURCE with tracks numbered as in tracks, e.g. 2:1 when track 2 also hears track 1 (a person near that mic, or speakers playing that track's audio); several for several sources (3:1,3:2). Where the two give the same words at about the same time, the source track's line is then marked preferred whatever the loudness (bleed_prefer_ratio isn't used for that pair); both lines stay in the transcript, flagged as bleed. Two tracks that name each other, or none named (the default), are left to the loudness rule.
     language: language code such as "en", "pt-PT" or "pt-BR" (default: detect it).
-    out: folder to write the transcript files to; implies waiting for the result. With "Remove filler words" on, the files leave out the filler words, as export does; export the job with raw for every word.
+    out: folder to write the transcript files to, made if it isn't there; implies waiting for the result. The files are named after the recording, and files of the same name in the folder are written over, an earlier transcript of the same recording too. A folder that can't be made or written in, or an unknown format, is refused before anything is transcribed. With "Remove filler words" on, the files leave out the filler words, as export does; export the job with raw for every word.
     formats: what to write to `out`: srt, txt, csv, json.
     wait: wait until it's done (long files take minutes) and return {job_id, status, elapsed}.
     detect_conflicts: flag backchannels, overlaps and microphone bleed between speakers; off only orders the lines by time.
     backchannel_render: a short reaction ("mm-hm") inside someone else's line is written "parenthetical" (its own line, in brackets), "separate" (its own line, as said) or "skip" (left out).
-    backchannel_max_words: a reaction counts as a backchannel when it has fewer words than this.
+    backchannel_max_words: a reaction counts as a backchannel when it has fewer words than this. Japanese, Chinese, Thai and other text written without spaces counts one word per character.
     overlap_min_seconds: two speakers talking at once for at least this long are flagged as an overlap.
     bleed_window_seconds: bleed is one voice picked up by two microphones; lines that start within this many seconds of each other are compared for it.
     bleed_similarity: how alike two such lines must read to count as bleed, from 0 to 1.
@@ -695,12 +760,17 @@ def transcribe(paths: list[str], names: Optional[list[str]] = None, tracks: Opti
     (with an English-only model, any language but English) is written by large-v3. A missing
     large-v3 is downloaded first (about 3 GB): the run waits for the download, shown in get_progress. A European Portuguese (pt-PT) track is
     written by the Portugal model (set_pt_model: large-v3 by default, or CAMÕES) and cached under it, whatever model is in use.
-    Waiting also returns "gpu_warning" and "gpu_released_at_end" when there are, as get_progress does."""
+    Waiting also returns "gpu_warning", "gpu_released_at_end" and "language_warning" when there are, as
+    get_progress does."""
     options = _merge_options(locals())
+    if out:
+        _known_formats(formats)                  # now, not once it is all transcribed
     unreadable: list[str] = []
     items = _with_audio(_register(paths), unreadable)
     bleed = _bleed_pairs(bleed_from)
     sources = [_selection(it, names, tracks, k, bleed) for k, it in enumerate(items)]
+    if out:
+        _out_folder(out)
     job_id = _start("/api/transcribe",
                     {"sources": sources, "language": language, "options": options,
                      "word_timing": word_timing})["job_id"]
@@ -749,7 +819,13 @@ def get_progress(job_id: str) -> dict:
     card with room. While it runs, "step_end_percent" is where the step under way ends (a track's
     first pass or transcription, its word timing, or the merge; for Label Track a speaker, for
     Benchmark a model; the same as "percent" while it waits for another run or a download): the
-    percent can reach it before the next step starts, never pass it."""
+    percent can reach it before the next step starts, never pass it.
+    "language_warning" is there when a language was chosen but a track clearly sounds like another one,
+    e.g. "This sounds like English, but Language is set to Portuguese.": Whisper then writes a rough
+    translation into the chosen language. The run goes on all the same; cancel it, and run it with the
+    right language or none. Only a multilingual Whisper model that writes a track's text listens for
+    this (not a model beside Whisper, an English-only one or CAMÕES), and it needs at least 10 s of
+    speech; languages easily taken for each other, such as Portuguese and Galician, don't count."""
     p = _api("GET", f"/api/progress/{job_id}")
     out = {"status": p["status"], "percent": round(p["progress"] * 100), "message": p["message"],
            "elapsed": round(p["elapsed"], 1), "error": p["error"], **_step_end(p)}
@@ -787,7 +863,8 @@ def cancel(run_id: str, project: Optional[int] = None, file: Optional[int] = Non
 
     run_id: the job id or batch id.
     project: batch only: cancel just this project, by its number in get_batch.
-    file: batch only: cancel just this file of the project, by its number in get_batch (project defaults to 1)."""
+    file: batch only: cancel just this file of the project, by its number in get_batch (project defaults to 1).
+    Both are numbered from 1; a lower number is refused, and nothing is canceled."""
     if project is None and file is None:
         return _run_post(run_id, "cancel")
     return _api("POST", _batch_path(run_id, project, file) + "/cancel")
@@ -826,6 +903,7 @@ def retry_batch(batch_id: str, projects: Optional[list[int]] = None, file: Optio
             raise ActionError("file goes with one project: give a single number in projects")
         _api("POST", _batch_path(batch_id, projects[0] if projects else 1, file) + "/restart")
     else:
+        _numbered_from_1("project", *projects or [])
         _api("POST", f"/api/batch/{batch_id}/retry", {"projects": [p - 1 for p in projects or []]})
     return get_batch(batch_id)
 
@@ -854,6 +932,8 @@ def get_transcript(source: str, full: bool = False, project: Optional[int] = Non
     or a neighbouring line in the way), the line has the flag unsafe_cut_start or unsafe_cut_end:
     a cut at that end chops a sound. Lines edited by hand, added lines and older or imported
     transcripts have neither safe cut times nor these flags.
+    language_warning is there when the language was chosen but a speaker clearly sounded like another
+    one (see get_progress).
 
     full: the complete transcript including word-level timings.
     project: with a batch id: the project's number in get_batch.
@@ -873,9 +953,10 @@ def get_transcript(source: str, full: bool = False, project: Optional[int] = Non
     merged, _ = _merged(source, project, file, frame_rate, timeline_start)
     if not raw:
         merged = _shown(merged)
+    warning = {"language_warning": w} if (w := language_check.of_transcript(merged)) else {}
     if full:
-        return merged
-    return {"speakers": sorted({s["speaker"] for s in merged["segments"]}),
+        return {**merged, **warning}
+    return {**warning, "speakers": sorted({s["speaker"] for s in merged["segments"]}),
             "lines": [{"line": i, "start": round(s["start"], 2), "end": round(s["end"], 2),
                        **{k: round(s[k], 2) for k in _SAFE_CUT if s.get(k) is not None},
                        "speaker": s["speaker"], "text": s["text"], "flags": s.get("flags", [])}
@@ -1067,6 +1148,8 @@ def edit_lines(source: str, rename_from: Optional[str] = None, rename_to: Option
     no_room: with add_after, when the next line starts less than 0.25 seconds after the new line would: "refuse" (the default) adds nothing and says so; "make-room" moves the end of the line before and the start of the next line apart (half each, neither left under 1 second) to open 1 second for the new line, and the result's moved_lines gives their numbers and new times.
     frame_rate: frames per second of a DaVinci Resolve transcript's times (as get_transcript).
     timeline_start: the timecode a DaVinci Resolve transcript's times count from (as get_transcript).
+    A start and end that would put a line's end before its start are refused. A line with no timing loses
+    the flag no_timing once its end comes after its start. Such a line starts at 0, so give its start as well as its end.
     A changed text is marked edited, so subtitle timing treats it like an edit made in the app.
     With "Remove filler words" on, text is the line as get_transcript shows it, without its filler
     words. The hidden ones stay stored where they were, next to the words you kept, so turning the
@@ -1080,9 +1163,9 @@ def edit_lines(source: str, rename_from: Optional[str] = None, rename_to: Option
     writes that line at its own times. A line that make-room moves is treated the same way."""
     if no_room not in NO_ROOM:
         raise ActionError(f"no_room is one of {', '.join(NO_ROOM)}")
-    src = Path(source).expanduser()
+    src = _transcript_file(source)
     dest = where = None
-    if src.suffix.lower() in (".json", *_PARSERS) and src.is_file():
+    if src:
         merged, _ = _merged(source, frame_rate=frame_rate, timeline_start=timeline_start)
         merged.pop("timeline_start", None)   # the times in the copy are already counted from it
         mine = merged.get(_EDITED_COPY) is True
@@ -1187,6 +1270,11 @@ def edit_lines(source: str, rename_from: Optional[str] = None, rename_to: Option
                 s["start"] = start
             if end is not None:
                 s["end"] = end
+            if (s["start"], s["end"]) != was[1:] and s["end"] < s["start"]:
+                raise ActionError(f"line {line} would end ({s['end']:g} s) before it starts ({s['start']:g} s): "
+                                  "give a start and an end that fit together")
+            if (start is not None or end is not None) and s["end"] > s["start"]:   # timed now (as timed in the page)
+                s["flags"] = [f for f in s.get("flags", []) if f != "no_timing"]
             if (s["speaker"], s["start"], s["end"]) != was:
                 for k in _SAFE_CUT:
                     s.pop(k, None)
@@ -1237,7 +1325,8 @@ def export(source: str, out: Optional[str] = None, formats: list[str] = ["srt"],
            timeline_start: Optional[str] = None, raw: bool = False, preview: bool = False) -> dict:
     """Write a transcript (a job id, a batch id with project or file, or a transcript file: a
     WhisperMerger .json, or an .srt, .txt or .csv; a .txt may also be a DaVinci Resolve
-    transcript) to files in WhisperMerger's formats. It never writes over the file it is reading.
+    transcript) to files in WhisperMerger's formats. Other files of the same name in the folder are
+    written over; the file it is reading never is.
 
     out: folder to write to (default: the transcript file's folder, or the current folder for a job or batch).
     project: with a batch id: the project's number in get_batch.
@@ -1246,7 +1335,7 @@ def export(source: str, out: Optional[str] = None, formats: list[str] = ["srt"],
     timeline_start: the timecode a DaVinci Resolve transcript's times count from (as get_transcript).
 
     formats: srt, txt, csv, json. max_chars / max_lines: SRT subtitle limits (subtitle_limits turns
-    them on or off). pad: seconds added to each line's start and end. name_on_change: in SRT, name
+    them on or off; 0 counts as 1). pad: seconds added to each line's start and end, 0 or more. name_on_change: in SRT, name
     the speaker only when it changes from the subtitle before. SRT subtitles are in the order of their own
     start times, so another speaker's can come between two subtitles of one long line.
     txt_timestamps: start each TXT line with its start and end time (off, and show_speakers off: text alone).
@@ -1262,9 +1351,7 @@ def export(source: str, out: Optional[str] = None, formats: list[str] = ["srt"],
     opts = _export_options(max_chars, max_lines, pad, subtitle_limits, show_speakers, name_on_change,
                            txt_timestamps, min_duration, edited_timing, safe_cut)
     if preview:
-        bad = [f for f in formats if f not in FORMATS]
-        if bad:
-            raise ActionError(f"unknown format {', '.join(bad)} (use {', '.join(FORMATS)})")
+        _known_formats(formats)
         shown = _api("POST", "/api/export-preview", {"merged": merged, "options": opts, "formats": formats,
                                                      **({"raw": True} if raw else {})})
         return {**shown, **_safe_cut_note(merged, safe_cut, raw)}
@@ -1293,9 +1380,9 @@ def run_batch(paths: list[str], out: Optional[str] = None, per_file: bool = True
     """Transcribe many files (or whole folders) in the background, writing transcripts as each finishes.
 
     paths: files or folders, which make one project called `name`; none when `projects` lists everything.
-    out: folder for the transcripts (default: next to each source file). With "Remove filler words" on, they leave out the filler words, as export does; export a result with raw for every word.
+    out: folder for the transcripts, made if it isn't there (default: next to each source file). One that can't be made or written in is refused before anything starts. With "Remove filler words" on, they leave out the filler words, as export does; export a result with raw for every word.
     per_file: one transcript per file; off joins everything into one transcript.
-    names: speaker name for each audio track, in track order, used for every file. As in transcribe, two or more used tracks of one file with the same name get their track number on it in the transcript ("Host (track 2)").
+    names: speaker name for each audio track, in track order, used for every file (an empty name keeps the default). As in transcribe, two or more used tracks of one file with the same name get their track number on it in the transcript ("Host (track 2)").
     tracks: which tracks to use, numbered from 1 (default: all). A file with none of them fails; with per_file off it is left out of the joined transcript, as in transcribe.
     bleed_from: which track picks up another track's voice (bleed), as TRACK:SOURCE (e.g. 2:1), for every file, as in transcribe; a file without one of those tracks is refused, so put files with another layout in a project of their own.
     projects: more projects for the same run. Each is an object with "paths" and, where it differs from what is given here, "name" (default "Project 2", ...), "names", "tracks", "bleed_from", "per_file", "formats" or any of the options below. On the command line: JSON text, or the path of a .json file holding the list.
@@ -1315,6 +1402,8 @@ def run_batch(paths: list[str], out: Optional[str] = None, per_file: bool = True
         if not isinstance(spec, dict) or not spec.get("paths") or set(spec) - own:
             raise ActionError(f'project {n}: give an object with "paths" and any of {", ".join(sorted(own - {"paths"}))}')
         p = {**given, "name": f"Project {n}", **spec}
+        if p["formats"] is not None:             # null in a project: every format
+            _known_formats(p["formats"])
         items = _with_audio(_register(p["paths"]), unreadable)
         sources = [_selection(it, p["names"], p["tracks"], k, _bleed_pairs(p["bleed_from"])) for k, it in enumerate(items)]
         skipped = [] if p["per_file"] else _left_out(items, sources)
@@ -1365,7 +1454,9 @@ def get_batch(batch_id: str) -> dict:
     of its word timing, and an audio extraction at once (an item not started yet reads "canceled" at once).
     "gpu_warning" and "gpu_released_at_end" are the batch's, as in get_progress; the models are unloaded
     when the whole batch ends, never between its files. While the batch or an item runs, its
-    "step_end_percent" is where the step under way ends, as in get_progress."""
+    "step_end_percent" is where the step under way ends, as in get_progress. An item has
+    "language_warning" when it clearly sounds like another language than the one chosen, as in
+    get_progress."""
     b = _api("GET", f"/api/batch/{batch_id}")
     files, total, done, failed, canceled = [], 0, 0, 0, 0
     for n, p in enumerate(b["projects"], 1):
@@ -1373,7 +1464,8 @@ def get_batch(batch_id: str) -> dict:
         files += [{**{k: f[k] for k in ("project", "file") if k in f},
                    "name": f["name"], "status": f["status"], "percent": round(f["progress"] * 100),
                    **_step_end(f), "message": f["message"], "output_dir": f.get("output_dir"), "error": f.get("error"),
-                   **({"canceling": True} if f.get("canceling") else {})}
+                   **({"canceling": True} if f.get("canceling") else {}),
+                   **({"language_warning": f["language_warning"]} if f.get("language_warning") else {})}
                   for f in rows]
         each = 1 if p.get("files") else p["sources"]      # source files behind each of its rows
         total += each * len(rows)
@@ -1482,7 +1574,8 @@ def cancel_download(model_id: str) -> dict:
 def remove_model(model_id: str) -> dict:
     """DESTRUCTIVE: delete a model's files from disk, a partial download included (e.g.
     "whisper:medium" or "speech:qwen3-asr-0.6b"). Refused for the speech model in use (choose
-    another with use_model first) and for a model that is downloading (cancel_download first)."""
+    another with use_model first), for a model that is downloading (cancel_download first) and for
+    any speech model while a Benchmark waits, runs or is paused (cancel it or let it finish)."""
     return _api("DELETE", f"/api/models/{urllib.parse.quote(model_id, safe='')}")
 
 
@@ -1528,7 +1621,7 @@ def run_benchmark(wait: bool = False, recording: Optional[str] = None, text: Opt
     recording: the path of a recording of your own to test as well, this run only (set_benchmark_recording remembers one for every run). Without it, the remembered one is tested, if any; one that is no longer there is left out and the results' notes say so.
     text: exactly what is said in the recording.
     text_file: a UTF-8 text file holding exactly what is said in it, instead of text.
-    language: the recording's language code, such as en or pt-PT (default: detect it, once per run, with a Whisper model that is neither English-only nor made for one language, such as CAMÕES; without one, it counts as English). English-only models, and models beside Whisper that don't list the language, are left out for another language.
+    language: the recording's language code, such as en or pt-PT (default: detect it, once per run, with a Whisper model that is neither English-only nor made for one language, such as CAMÕES; when that model doesn't fit on the graphics card, the next such model does it, and when none fits, the recording is left out and `notes` says so; without such a model downloaded, it counts as English). English-only models, and models beside Whisper that don't list the language, are left out for another language.
     track: which of the recording's audio tracks to use, numbered from 1.
     Returns {job_id} at once otherwise; follow it with get_progress, then read get_benchmark."""
     if recording is None and (text is not None or text_file is not None or language is not None or track != 1):

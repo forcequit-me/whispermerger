@@ -21,7 +21,7 @@ from app import fetch, modelstore as ms, serverlog
 
 MB = 1 << 20
 BLOB = bytes(range(256)) * 4096 * 21        # 21 MB, the stand-in model's model.bin
-FILES = {"config.json": b"{}", "model.bin": BLOB}
+FILES = {"config.json": b"{}", "model.bin": BLOB, "vocabulary.txt": b"a\n"}
 COMMIT = "c" * 40
 GATED = {"X-Error-Code": "GatedRepo", "X-Error-Message": "Access to model acme/tiny is restricted. "
          "You must have access to it and be authenticated to access it. Please log in."}
@@ -76,6 +76,7 @@ class Hub:
                     if not self._scripted("info"):
                         self._send(200, json.dumps({"id": "acme/tiny", "sha": COMMIT, "siblings": [
                             {"rfilename": "config.json", "size": 2, "blobId": "config.json-etag"},
+                            {"rfilename": "vocabulary.txt", "size": 2, "blobId": "vocabulary.txt-etag"},
                             {"rfilename": "model.bin", "size": len(BLOB), "blobId": "x",
                              "lfs": {"sha256": "blobsha", "size": len(BLOB), "pointerSize": 1}}]}).encode())
                 elif not self.path.startswith("/blob"):
@@ -137,6 +138,23 @@ def _run(e=TINY, timeout=60):
         time.sleep(0.02)
     assert not d.active, f"still {d.status} after {timeout} s"
     return d, notes
+
+
+def test_a_whisper_download_counts_as_installed_only_once_its_last_file_is_there(hub):
+    files = ms._plan(TINY)[0]["files"]
+    assert sorted(files) == sorted(FILES)
+    for name in files:
+        assert not ms.is_installed(TINY), f"counted as installed without {name}"
+        fetch.fetch_hf("acme/tiny", [name])
+    assert ms.is_installed(TINY)
+
+
+def test_a_whisper_model_left_without_its_vocabulary_can_be_downloaded_to_its_end(hub):
+    """As a download that fetched model.bin before the smaller files left it."""
+    fetch.fetch_hf("acme/tiny", ["config.json", "model.bin"])
+    assert not ms.is_installed(TINY) and ms.has_partial(TINY)
+    d, _ = _run()
+    assert d.status == "done" and ms.is_installed(TINY) and hub.seen.count("blob") == 1
 
 
 # --- a dropped connection, or a busy server, while a file is looked up ---------------------

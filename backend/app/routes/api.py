@@ -19,13 +19,15 @@ import zipfile
 from functools import partial
 from pathlib import Path
 from typing import Literal
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
 from .. import NO_WINDOW, benchmark, fillers, leftovers, modelstore, serverlog
-from ..batch import STOPPING, ProjectInput, Status, _RunSpec, canceling, run_batch, source_counts, stopping
+from ..batch import (STOPPING, ProjectInput, Status, _RunSpec, canceling, check_output_folder, run_batch, source_counts,
+                     stopping)
 from ..diarize import detect_speech, transcribe_regions
 from ..export import (ExportOptions, excerpt, export_times, preview_stretch, srt_excerpt, to_csv, to_json, to_srt,
                       to_txt, without_fillers)
@@ -229,6 +231,7 @@ class ProgressResponse(BaseModel):
     question: dict | None = None             # the job waits for the user to answer this (POST /answer)
     gpu_warning: str | None = None           # other programs hold so much of the card that the run is squeezed
     gpu_released_at_end: bool = False        # the run unloaded its models when it ended, for those programs
+    language_warning: str | None = None      # a track clearly sounds like another language than the one chosen
 
 
 class AnswerIn(BaseModel):
@@ -263,6 +266,9 @@ class ExportOptionsIn(BaseModel):
     safe_cut: bool = False                   # every format: the lines' safe cut times (#40) for their own
 
     def to_options(self) -> ExportOptions:
+        if self.pad_seconds < 0:
+            raise HTTPException(400, f"the padding can't be below 0 ({self.pad_seconds:g} given): "
+                                     "a line could end before it starts")
         return ExportOptions(**self.model_dump())
 
 
@@ -327,6 +333,7 @@ class FileStatusOut(BaseModel):
     output_dir: str | None = None
     error: str | None = None
     canceling: bool = False                  # a cancel was asked and the file hasn't stopped yet
+    language_warning: str | None = None      # as ProgressResponse's, for this file
 
 
 class ProjectStatusOut(BaseModel):
@@ -345,6 +352,7 @@ class ProjectStatusOut(BaseModel):
     output_dir: str | None = None
     error: str | None = None
     canceling: bool = False                  # a cancel was asked and the project hasn't stopped yet
+    language_warning: str | None = None      # as ProgressResponse's; a per-file project's are its files'
     files: list[FileStatusOut] = []          # per-file rows (per-file projects only)
 
 
@@ -901,7 +909,8 @@ def progress(request: Request, job_id: str) -> ProgressResponse:
                             paused=job.paused and job.status in (JobStatus.PENDING, JobStatus.RUNNING),
                             gpu_freed=job.gpu_freed, reused=job.reused,
                             language=job.language, question=job.question,
-                            gpu_warning=job.gpu_warning, gpu_released_at_end=job.gpu_released_at_end)
+                            gpu_warning=job.gpu_warning, gpu_released_at_end=job.gpu_released_at_end,
+                            language_warning=job.language_warning)
 
 
 @router.get("/result/{job_id}", response_model=MergedOutput)
@@ -1027,6 +1036,14 @@ def _preview(timed: MergedOutput, fmt: str, opts: ExportOptions, first: int, end
             "from": f"From {_clock(start)} ({lines}" + (", the first part of their JSON)" if cut else ")")}
 
 
+def _attachment(name: str) -> dict:
+    """The header that downloads an answer as the file `name`. A header takes plain letters only: any
+    other name is also sent encoded (filename*), which browsers then use."""
+    plain = re.sub(r'[^ -~]|["\\]', "_", name)
+    encoded = "" if plain == name else f"; filename*=UTF-8''{quote(name, safe='')}"
+    return {"Content-Disposition": f'attachment; filename="{plain}"{encoded}'}
+
+
 def _export(merged: MergedOutput, formats: str, filename: str, opts: ExportOptions) -> Response:
     """`formats` is one format or several, comma-separated. One downloads as that file; several as
     `<filename>.zip` holding `<filename>.<ext>` for each."""
@@ -1041,8 +1058,7 @@ def _export(merged: MergedOutput, formats: str, filename: str, opts: ExportOptio
             for body, _, ext in files:
                 z.writestr(f"{filename}.{ext}", body)
         media_type, name, content = "application/zip", f"{filename}.zip", buf.getvalue()
-    return Response(content=content, media_type=media_type,
-                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
+    return Response(content=content, media_type=media_type, headers=_attachment(name))
 
 
 @router.post("/export/{job_id}")
@@ -1152,8 +1168,10 @@ def start_batch(request: Request, body: BatchRequest) -> BatchCreated:
 
     projects = []
     for p in body.projects:
-        if p.formats is not None and not [f for f in p.formats if f in _FORMATS]:
+        if p.formats is not None and not p.formats:
             raise HTTPException(400, "choose at least one format")
+        if bad := [f for f in p.formats or [] if f not in _FORMATS]:
+            raise HTTPException(400, f"unsupported format {', '.join(bad)}")
         projects.append(ProjectInput(
             name=p.name,
             prepared=_prepare_sources(request.app.state, p.sources),
@@ -1163,6 +1181,11 @@ def start_batch(request: Request, body: BatchRequest) -> BatchCreated:
             export=(p.export or body.export).to_options(),
             transcribe_fn=None if p.word_timing is None else partial(transcribe_fn, word_timing=p.word_timing),
         ))
+    if body.output_mode == "folder":             # now, not when the first transcript is written
+        try:
+            check_output_folder(Path(body.output_folder))
+        except RuntimeError as exc:
+            raise HTTPException(400, str(exc))
     options = body.options.to_options()
     batch = request.app.state.batches.create(projects)
     batch.on_pause = unload_models               # free the GPU when the worker parks on a pause
@@ -1192,14 +1215,15 @@ def _batch_out(batch) -> BatchStatusOut:
                                    **{f"files_{k}": n for k, n in source_counts(p).items()},
                                    elapsed=p.elapsed,
                                    output_dir=p.output_dir, error=p.error,
-                                   canceling=canceling(batch, p),
+                                   canceling=canceling(batch, p), language_warning=p.language_warning,
                                    files=[FileStatusOut(name=f.name, status=f.status.value,
                                                         progress=f.progress, step_end=max(f.step_end, f.progress),
                                                         message=f.message,
                                                         track=f.track, tracks=f.tracks,
                                                         extract_seconds=f.extract_seconds,
                                                         elapsed=f.elapsed, output_dir=f.output_dir,
-                                                        error=f.error, canceling=canceling(batch, p, f))
+                                                        error=f.error, canceling=canceling(batch, p, f),
+                                                        language_warning=f.language_warning)
                                           for f in p.files])
                   for p in batch.projects],
     )
@@ -1561,13 +1585,16 @@ def cancel_model_download(model_id: str) -> dict:
 
 
 @router.delete("/models/{model_id}")
-def remove_model(model_id: str) -> dict:
+def remove_model(request: Request, model_id: str) -> dict:
     e = _model_or_404(model_id)
     if model_id in (modelstore.active_speech(), f"whisper:{modelstore.active_whisper()}"):
         raise HTTPException(409, "that's the speech model in use; choose another one first")
     d = modelstore.downloads.downloads.get(model_id)
     if d and d.active:
         raise HTTPException(409, "cancel the download first")
+    if e.kind in ("whisper", "speech") and any(r["kind"] == "benchmark" for r in _gpu_runs(request.app.state)):
+        raise HTTPException(409, "a Benchmark is in progress and tests every downloaded speech model: "
+                                 "cancel it or let it finish first")
     modelstore.remove(e)
     modelstore.downloads.downloads.pop(model_id, None)   # its "canceled" / "done" note went with the files
     return {"removed": True}
@@ -1615,7 +1642,7 @@ def _check_recording(rec: dict, need_text: bool) -> dict:
     except (subprocess.CalledProcessError, ValueError):
         tracks = 0
     if not tracks:
-        raise HTTPException(400, f"no audio was found in {p.name}")
+        raise HTTPException(400, f"no audio could be read from {p.name}")
     if not 0 <= rec["track"] < tracks:
         raise HTTPException(400, f"{p.name} has {tracks} audio track{'s' if tracks > 1 else ''}; "
                                  f"track {rec['track'] + 1} isn't one of them")
@@ -1817,4 +1844,4 @@ def download_log() -> StreamingResponse:
     """Every log file, oldest entry first, as one text file (the Log view's Download all)."""
     name = f"whispermerger-log-{time.strftime('%Y-%m-%d_%H-%M')}.txt"
     return StreamingResponse(serverlog.all_as_text(), media_type="text/plain; charset=utf-8",
-                             headers={"Content-Disposition": f'attachment; filename="{name}"'})
+                             headers=_attachment(name))

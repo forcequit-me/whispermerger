@@ -266,8 +266,9 @@ dialog.confirm-box .confirm-text { margin: 0 0 16px; white-space: pre-line; }
 .progress-compact .progress-line + .err-beside { margin-top: 6px; }   /* a refused Pause or Cancel */
 .progress-compact.finished .progress-line { display: none; }
 .progress-compact.finished .progress-msg { margin-top: 0; color: var(--ok); }
-/* Another program holding much of the graphics card: in the warning colour under the run's progress,
-   and, once the run has ended, that the card was handed back, in the muted colour. */
+/* Another program holding much of the graphics card, and a chosen language that isn't the one spoken: in the
+   warning colour under the run's progress. Once the run has ended, that the card was handed back, in the
+   muted colour. */
 .gpu-note { margin-top: 6px; font-size: 12px; color: var(--overlap); }
 .gpu-note .freed { color: var(--muted); }
 #bench-progress { margin-top: 8px; padding-top: 0; border-top: none; }
@@ -406,6 +407,8 @@ table.editor tr.editing { background: var(--panel-2); }
 .bf-head button { flex: none; white-space: nowrap; }
 .bf-pct { font-size: 12px; font-weight: 600; flex: none; font-variant-numeric: tabular-nums; }
 .bf-timing { font-size: 10px; margin-top: 4px; font-variant-numeric: tabular-nums; }
+.bf-warn { margin-top: 4px; }
+.bf-warn:empty { display: none; }
 .batch-timing { margin-top: 3px; font-size: 12px; font-variant-numeric: tabular-nums; }
 .batch-file .bf-bar { height: 4px; margin-top: 6px; }
 .batch-file .chip-status { font-size: 9px; padding: 1px 6px; }
@@ -424,6 +427,7 @@ table.editor tr.editing { background: var(--panel-2); }
 .hidden { display: none; }
 .err { color: var(--bleed); font-size: 12px; }
 .warn { color: var(--overlap); font-size: 12px; }
+.heard-warning { margin-bottom: 12px; }   /* over a transcript: the chosen language isn't the one spoken */
 /* A run's question for the user (a big download nobody chose): the text, then its answers. */
 .question { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--overlap); border-radius: 8px;
   display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
