@@ -9537,13 +9537,15 @@ later in the same track was never reported: a 14:37 video took 675 s because a 3
   does (`_since_fit`, `busy_now`). WhisperMerger's own memory doesn't count. Two looks in a row must agree, so the warning comes 5 to 10 s after
   the card filled, and a short peak gives none. A model beside Whisper that would no longer fit at all counts as squeezed.
 - It covers a Whisper model, a model beside Whisper and the word timing after either, in Transcribe & Merge, Batch and Label Track. Not the
-  Benchmark, and not Phonon-2.5, which runs on the processor.
-- The warning stays until the track ends, also when the other program closes. The next track reads the card again first: it keeps the warning
-  without a gap, or clears it. That also goes for a warning from the model's loading. Before, that one stayed for the whole run, because the
+  Benchmark. Not Phonon-2.5 either: it runs on the processor, and only the speech detection before it and the word timing after it use the card.
+  The rule compares the batch size a model got with the one it would get without other programs, and Phonon has only one.
+- The warning stays when the other program closes, until a later track uses a model. That track reads the card again first: it keeps the warning
+  without a gap, or clears it. When only saved results follow, the warning stays to the end of the run. That also goes for a warning from the model's loading. Before, that one stayed for the whole run, because the
   model keeps the batch it was fitted to.
-- Nothing else changes during a track: no unloading, the same batch. A run whose latest track had the warning hands the card back at its end, as before.
+- Nothing else changes during a track: no unloading, the same batch. A run that still has the warning at its end hands the card back, as before.
 - With a model beside Whisper and Auto-detect, Whisper large-v3 only checks the language and no longer reports for itself. Its warning used to show for the
-  seconds until the other model loaded, and would now have stayed for the whole track, also when that model has room.
+  seconds until the other model loaded, and would now have stayed for the whole track, also when that model has room. When the other model
+  is refused for lack of memory ("needs about X GB free") and other programs hold what it lacks, the run gets the warning before it fails.
 - The server log gets one line when it appears: the model, how far into the run, and what other programs hold.
 - The thread ends with the track's turn on the card, however it ends, so a pause, a cancel or an error leaves none. A card that can't be read gives no
   warning. A look costs about 45 ms (one `nvidia-smi` call) beside the run, which never waits for it. Only a track after a
@@ -9552,10 +9554,13 @@ later in the same track was never reported: a 14:37 video took 675 s because a 3
 
 A program that uses the card's computing power but little of its memory is still not noticed.
 
-**Checked without the card:** 26 new tests (`test_busy_card_mid_track.py`), 23 of which fail on the old code. Full suite: 1,691 GPU-free tests
+**Checked without the card:** 33 new tests (`test_busy_card_mid_track.py`), 28 of which fail on the old code. Full suite: 1,691 GPU-free tests
 pass. In Opera, muted, with a stand-in model and card, the warning came up in the middle of a run on Transcribe & Merge and on Batch and stayed to the end
-though the other program had gone; `get_progress` over MCP gave the same text. A fresh download of Phonon-2.5 into a folder of its own took 39 s with its
-progress shown, read as installed, and wrote a 44 s English clip correctly.
+though the other program had gone; `get_progress` over MCP gave the same text.
+
+**Live check, a fresh Phonon-2.5 download:** through a real server into a folder of its own it took 39 s, with its progress shown, and ended as
+installed. It then transcribed a 44 s English clip in 14 s with a few misheard words ("Cintra" for "Sintra"). The card was hidden from that server, so
+speech detection and word timing ran on the processor too.
 
 ## Not started / deferred
 
