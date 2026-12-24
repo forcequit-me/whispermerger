@@ -1071,6 +1071,8 @@ def edit_lines(source: str, rename_from: Optional[str] = None, rename_to: Option
     no_room: with add_after, when the next line starts less than 0.25 seconds after the new line would: "refuse" (the default) adds nothing and says so; "make-room" moves the end of the line before and the start of the next line apart (half each, neither left under 1 second) to open 1 second for the new line, and the result's moved_lines gives their numbers and new times.
     frame_rate: frames per second of a DaVinci Resolve transcript's times (as get_transcript).
     timeline_start: the timecode a DaVinci Resolve transcript's times count from (as get_transcript).
+    A start and end that would put a line's end before its start are refused. A line with no timing loses
+    the flag no_timing once its end comes after its start; give both.
     A changed text is marked edited, so subtitle timing treats it like an edit made in the app.
     With "Remove filler words" on, text is the line as get_transcript shows it, without its filler
     words. The hidden ones stay stored where they were, next to the words you kept, so turning the
@@ -1191,6 +1193,11 @@ def edit_lines(source: str, rename_from: Optional[str] = None, rename_to: Option
                 s["start"] = start
             if end is not None:
                 s["end"] = end
+            if (s["start"], s["end"]) != was[1:] and s["end"] < s["start"]:
+                raise ActionError(f"line {line} would end ({s['end']:g} s) before it starts ({s['start']:g} s): "
+                                  "give a start and an end that fit together")
+            if (start is not None or end is not None) and s["end"] > s["start"]:   # timed now (as timed in the page)
+                s["flags"] = [f for f in s.get("flags", []) if f != "no_timing"]
             if (s["speaker"], s["start"], s["end"]) != was:
                 for k in _SAFE_CUT:
                     s.pop(k, None)
@@ -1241,7 +1248,8 @@ def export(source: str, out: Optional[str] = None, formats: list[str] = ["srt"],
            timeline_start: Optional[str] = None, raw: bool = False, preview: bool = False) -> dict:
     """Write a transcript (a job id, a batch id with project or file, or a transcript file: a
     WhisperMerger .json, or an .srt, .txt or .csv; a .txt may also be a DaVinci Resolve
-    transcript) to files in WhisperMerger's formats. It never writes over the file it is reading.
+    transcript) to files in WhisperMerger's formats. Other files of the same name in the folder are
+    written over; the file it is reading never is.
 
     out: folder to write to (default: the transcript file's folder, or the current folder for a job or batch).
     project: with a batch id: the project's number in get_batch.

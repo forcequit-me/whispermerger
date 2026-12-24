@@ -264,6 +264,9 @@ class ExportOptionsIn(BaseModel):
     safe_cut: bool = False                   # every format: the lines' safe cut times (#40) for their own
 
     def to_options(self) -> ExportOptions:
+        if self.pad_seconds < 0:
+            raise HTTPException(400, f"the padding can't be below 0 ({self.pad_seconds:g} given): "
+                                     "a line could end before it starts")
         return ExportOptions(**self.model_dump())
 
 
