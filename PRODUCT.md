@@ -28,25 +28,28 @@ sequence that tool was one step of.
 
 ## Product Purpose
 
-WhisperMerger transcribes audio and video files on the user's own NVIDIA graphics card with
-WhisperX (Whisper large-v3 by default, or another speech model from the Models page), with
-word-level timestamps. It has three main uses:
+WhisperMerger transcribes audio and video files on the user's own NVIDIA graphics card, with
+word-level timestamps. It uses Whisper large-v3 (through WhisperX) by default, or another of the
+29 speech models on the Models page; one of them, Phonon-2.5, runs on the processor. It has three
+main uses:
 
 1. **Multi-track recordings**, the most important use. Each audio track of an OBS recording is
    transcribed on its own under its speaker's name, and the tracks are merged by time into one
    transcript. Conflicts between tracks (backchannel, overlap, mic bleed) are flagged in the
-   editor for the user to judge. The result can be searched, edited, exported or read by an AI
-   assistant. This replaces a longer sequence: split the tracks in Resolve, export each one,
+   editor for the user to judge. The result can be edited, exported (to search in any text tool)
+   or read by an AI assistant. This replaces a longer sequence: split the tracks in Resolve, export each one,
    transcribe each one, merge the results in Transcript Merger. In WhisperMerger it is three
    actions: choose the file, name the tracks, run.
 2. **Any single file**, such as a downloaded video or a voice memo: choose it and run. The
    language is detected from speech at several points in the file, and the track is named
    Speaker 1. The app doesn't tell voices on one track apart by itself: on a mixed track with
-   several people, the user marks who speaks when, by hand, on **Label Track**.
+   several people, **Label Track** finds the stretches of speech and the user assigns each one to a
+   speaker.
 3. **Subtitles.** Export an SRT and import it into the video editor. Subtitles are split on word
    times, within limits for characters per line and lines per subtitle. For cutting video from
    the transcript, **Safe cut times** moves each line's start and end into the nearest silence
-   (at most 0.2 s), and **Pad (s)** widens every line.
+   (at most 0.2 s), and **Pad (s)** widens every line. Where no silence lies that close, the line
+   keeps its own time and the editor marks that edge with a small grey dot.
 
 Success = few manual actions from a recording to an exported transcript; conflicts between tracks
 show in the editor instead of silently corrupting the merge; and a multi-hour multi-track file
@@ -54,8 +57,9 @@ finishes in minutes (see Evidence).
 
 ## Command Line and MCP
 
-Everything the app does is also a command (`whispermerger.bat`) and an MCP tool. Both are built
-from one list of actions, so they always match. For the primary user they are a main part of the
+Everything the app does except Label Track and listening (playing audio, the waveforms) is also a
+command (`whispermerger.bat`) and an MCP tool. Both are built from one list of actions, so the two
+always match. For the primary user they are a main part of the
 workflow: make a recording, then ask an AI assistant to find it, run it through
 WhisperMerger and read the transcript. The assistant does the steps in between: choosing the
 file, naming the tracks, waiting for the run, exporting, reading the result.
@@ -65,7 +69,8 @@ file, naming the tracks, waiting for the run, exporting, reading the result.
 - **A run, step by step:** `add_files` lists a file's tracks and length. `transcribe` starts a run
   and returns a job id. `get_progress` follows it. `get_transcript` returns numbered lines with
   speakers and times. `edit_lines` renames or removes speakers and fixes lines. `export` writes
-  SRT, TXT, CSV or JSON. `run_batch` runs many files, or several projects, in one go.
+  SRT, TXT, CSV or JSON; it can't leave a speaker out without that speaker's lines being removed
+  first, as the speaker toggles on the page can. `run_batch` runs many files, or several projects, in one go.
 - **The rest of the app** is reachable the same way: settings, model downloads, the Benchmark, the
   server log (`get_log`), and freeing the graphics card for another program (`release_gpu`).
 - **Questions during a run.** A run on Auto-detect can stop before a large word-timing download
@@ -83,32 +88,37 @@ workflows. Once its models are downloaded, it runs offline on the user's own gra
 reads recordings in place: nothing is uploaded or copied, so 100–200 GB OBS files work. Each
 microphone track is transcribed on its own and merged by time with word-level timing, and
 conflicts between tracks are flagged for the user rather than resolved silently. The same app
-takes a single one-track file, a folder of files or a batch of projects. Everything it does in the
-browser, an AI assistant can also do through MCP and a script through the command line.
+takes a single one-track file, a folder of files or a batch of projects. Except for Label Track
+and listening to audio, an AI assistant can do through MCP what the page does, and a script through
+the command line.
 
 ## Evidence
 
-Measured figures, from `README.md` and `Docs/STATUS.md`. Every figure was measured on an NVIDIA
+Measured figures. Every figure was measured on an NVIDIA
 RTX 3080 Ti with 12 GB, with Whisper large-v3 and word timing, unless it says otherwise.
 
 Speed:
 - A 1 h 51 min OBS recording of 56 GB with 4 audio tracks (about 7.4 hours of track audio, 11,860
-  words): about 10 minutes from file to merged transcript, including loading the model once. No
-  date is recorded.
-- A meeting recording of 1 h 21 min with 3 audio tracks: 7 min 13 s for the three tracks
-  (2026-11-28).
+  words): about 10 minutes from file to merged transcript, including loading the model once. It was
+  measured on an early version that read the file four times to extract the tracks; the app now
+  reads it once. No date is recorded.
+- A meeting recording of 1 h 21 min with 3 audio tracks: 5 minutes in Batch, with nothing saved
+  from earlier runs (2026-11-29).
 - A 3-minute English clip on Auto-detect: 8.4 s with the model already loaded, and 46.9 s as the
   first run after a reboot, about 35 s of which went into loading the speech libraries and the
   model (2026-12-08).
 
 Accuracy:
 - European Portuguese: three TEDx talks, 39.7 minutes in all, compared with subtitles written by
-  people. Whisper large-v3 got 6.8% of words wrong, missing or extra; CAMÕES, a European
-  Portuguese model also offered in the app, got 9.7%. Numbers were written the same way in both
-  texts before comparing (2026-12-08).
-- English: the Benchmark's built-in test is a 12-second sentence read by a Windows voice. All 27
-  speech models in the app that take English wrote it with no word errors (2026-12-08). A short
-  synthetic test, not a real recording.
+  people. Whisper large-v3, with Portuguese chosen, got 6.8% of words wrong, missing or extra;
+  CAMÕES, a European Portuguese model also offered in the app, got 9.7%. Words were compared
+  ignoring case, punctuation and accents, with numbers written the same way in both texts
+  (2026-12-08).
+- English: three public sets with known transcripts, about 9.5 minutes each: European Parliament
+  speeches (VoxPopuli), read sentences (FLEURS) and a four-person meeting (AMI). Averaged over the
+  three, Whisper large-v3 got 9.6% of words wrong, missing or extra, Parakeet Ultra 6.3% and Cohere
+  Transcribe 5.7%. A number written as a digit where the transcript has a word counts as an error.
+  Text only, without word timing (2026-12-05).
 
 ## Operating Context
 
@@ -128,8 +138,10 @@ opens in Edit Transcript), an AI assistant through MCP, and the older Transcript
   and **Log** (the server log). The same actions are reachable from a command line and from MCP
   (see Command Line and MCP).
 - Input: any audio or video file that ffmpeg can read, with any number of audio tracks, chosen in
-  the file picker or given as a path from the command line or MCP. Recordings can't be dragged
-  into the page; transcripts can, on Edit Transcript. A folder adds every file under it with one
+  a Windows file dialog that the server opens, or given as a path from the command line or MCP. A
+  browser can't give the app a file's real location, so recordings can't be dragged into the page;
+  transcripts can, on Edit Transcript. A folder (on Batch, or from the command line or MCP) adds
+  every file under it with one
   of 23 audio and video extensions (`.mkv`, `.mov`, `.mp4`, `.webm`, `.avi`, `.wav`, `.mp3`,
   `.flac`, `.m4a`, `.ogg`, `.opus` and others). The app doesn't download from links: a video from
   the web has to be saved first.
@@ -139,7 +151,8 @@ opens in Edit Transcript), an AI assistant through MCP, and the older Transcript
   from other tools, and DaVinci Resolve's transcript `.txt`.
 - Needs: native Windows, an NVIDIA graphics card, Python 3.12 and ffmpeg/ffprobe, installed by
   hand (`Docs/SETUP.md`). The app runs as a server on the same PC and is used in the browser. The
-  first transcription downloads about 3 GB of models.
+  first transcription downloads about 3.4 GB of models for English. Most other languages add a
+  word-timing model of about 1.3 GB the first time they are used.
 - Stack: a FastAPI backend driving WhisperX and a pure-Python merge engine; a lean vanilla
   HTML/JS frontend served locally.
 - Terminology: *track* (one audio stream, usually one microphone), *speaker*, *project* (Batch),
