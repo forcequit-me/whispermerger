@@ -139,6 +139,7 @@ def test_portugal_punctuation_is_optional(monkeypatch, tmp_path):
     monkeypatch.setattr(ms, "ensure", lambda e: None)
     monkeypatch.setattr(whisperx, "load_audio", lambda p: np.zeros(16000, dtype=np.float32))
     monkeypatch.setattr(transcribe, "has_align_model", lambda lang: False)
+    monkeypatch.setattr(transcribe, "_whisper_name", None)      # whatever a test before this one loaded
     loaded = []
     monkeypatch.setattr(transcribe, "_load_model", lambda name, *a: loaded.append(name) or _PunctModel(name))
     monkeypatch.setattr(transcribe, "unload_models", lambda: loaded.append("unload"))
