@@ -110,7 +110,8 @@ The fixed **conflict palette**, semantic and mapped 1:1 to merge flags:
 - **Conflict Amber** (#d9a441): genuine speaker overlap, and "needs your attention": the question
   box a run shows before a large download nobody chose, and the warning line shown before an action
   goes ahead (a long speaker name before Run batch or Export, lines with no timing in the Export
-  pop-up).
+  pop-up). It also marks the wrong-language warning, under a run's progress and above a finished
+  transcript.
 - **Conflict Red** (#e0625e): suspected mic bleed, and all error/destructive states.
 - **Status Green** (#57b894): edited / preferred / done. On the Models tab a downloaded model's name
   is green in place of a "Downloaded" word; its hover text and a hidden "(downloaded)" for screen
@@ -266,13 +267,14 @@ is wrong.
 ### Confirm Box
 - **Use:** every "are you sure?" question (Clear cache, Shutdown, Remove speaker, Detect again,
   Download all, a Label Track file change that would drop speaker labels, Start over, Load another,
-  Transcribe again and Open in editor when something unsaved would go, speech detection that ends after the regions were changed). Never the browser's own
+  Transcribe again and Open in editor when something unsaved would go, speech detection that ends after the regions were changed,
+  a rename that would join two speakers). Never the browser's own
   `alert`, `confirm` or `prompt`, which look foreign in a packaged window.
 - **Style:** a modal on the panel surface (#1c1f26), 1px hairline, 10px corners, 18px/20px padding,
   about 420px wide, over a dimmed page. One sentence saying what will happen, then Cancel (ghost) and
   the action, right-aligned: the blue primary, or **Danger** when it deletes or throws work away.
-- **Keyboard:** opens with the action focused, so Enter confirms (the speech detection question opens by itself, so it
-  starts on Cancel); Escape cancels; focus returns to
+- **Keyboard:** opens with the action focused, so Enter confirms (the speech detection question, and the join question for a
+  name typed during a run, open by themselves, so they start on Cancel); Escape cancels; focus returns to
   the button that opened it.
 - **Asking for a name** (Label Track's "+ Add speaker") is not a box: the button turns into an input
   with Add / Cancel buttons. Enter adds, Escape closes.

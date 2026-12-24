@@ -9393,6 +9393,75 @@ Label Track were transcribed at full length; no errors in the log.
 
 **Not checked:** the real file and folder windows.
 
+## Code review, second round (2026-12-24)
+
+More faults from the same review, and one new warning.
+
+**New: the wrong-language warning.** Told that English speech is Portuguese, Whisper writes a rough Portuguese translation and says
+nothing. Where a language is chosen and a multilingual Whisper model writes the text, that model now first listens to the track
+(`_listen` in `transcribe.py`, the rule in `language_check.py`). When the other language is at least 0.8 sure over at least 10 s of speech,
+and isn't one easily taken for the chosen one, the run warns: "This sounds like English, but Language is set to Portuguese." It never
+changes the run or its text. The page shows it under the progress and above the transcript (`showGpuNote`, `heardWarning`,
+`projectWarning`); the CLI and MCP give `language_warning`, and the JSON keeps `heard` and `heard_confidence` per track.
+
+**The page**
+- A name typed in a track's box during a run didn't reach the run's transcript. It now goes into the transcript when the run ends
+  (`renameTypedMeanwhile`), and a join question there starts on Cancel.
+- The Export file name went back to the default whenever the editor was redrawn. It now stays with its transcript, and an emptied box
+  gets the default back.
+- A Start or End that wasn't a time became 0. Now minutes:seconds, plain seconds and a comma before the decimals are read, and anything
+  else is refused under the row with the old time put back (`parseTime`).
+- Escape in a line's text went back to the text as the row was first drawn. It now goes back to the text as it was when the cursor came in.
+- Choosing the same file again in Edit Transcript did nothing. It opens it again.
+- A second start of the app emptied the running app's Label Track audio and previews. Each app now has its own
+  `wm_uploads_o<process>-<start>_files`, deleted at the first start after that app has ended; an old plain `wm_uploads` goes after 72 hours.
+
+**Export and SRT**
+- An SRT made with "Name only on speaker change" opened with "Speaker" on every unnamed line. Those lines now get the speaker before them
+  (page and CLI).
+- With subtitle limits off, a blank line inside a line's text ended the subtitle there. It is left out.
+- A subtitle limit of 0 (an emptied box) lost text; 0 counts as 1. A padding below 0 is refused.
+- A browser download whose name had a long dash or letters such as Japanese or Cyrillic failed. The name is now also sent encoded (`_attachment`).
+- A CSV written by Batch had an empty row after every row. Its line ends are no longer doubled.
+
+**Batch**
+- A project name Windows can't use for a folder (`AUX`, dots or spaces at the end, too long) lost its transcripts or failed. The folder name is made
+  safe: `AUX_`, the end cut.
+- An output folder that couldn't be made failed only after everything was transcribed. It is tried first (`outfolder.py`), and the batch
+  or project is refused at the start.
+
+**Merging**
+- A line without word timing in Japanese, Chinese, Thai or other text without spaces counted as one word, so long lines passed as
+  backchannels. Each character counts as a word.
+- Bleed between two long lines that said the same was missed: from 200 characters on, the comparison skipped common letters
+  (`autojunk=False`).
+
+**Models and Benchmark**
+- After a model failed to load, the one before was handed out unloaded, and every run on it failed. It is now loaded again.
+- A Whisper download that stopped before its last small file counted as installed and wouldn't load. A vocabulary file is now required,
+  and `model.bin` comes last.
+- Remove could delete a model a Benchmark was about to test. It is refused for every speech model while a Benchmark waits, runs or is paused.
+- When the model that detects your recording's language didn't fit on the card, no other model listened for it. The next
+  model that can detect now takes over; with none, the recording is left out with a note.
+- A half-written saved result made its track fail on every run, and two settings saved at the same moment lost one. Both are written to a
+  file beside them and swapped in; a saved result that can't be read counts as not saved.
+
+**CLI and MCP**
+- `transcribe --out` and `run-batch` found an unknown format or an unusable folder only after transcribing. Both are refused first.
+- `--names ",Guest"` gave Guest to track 1. An empty place keeps that track's default name.
+- `edit-lines` could make a line end before it starts, and a timed line kept `no_timing`. The first is refused; the flag goes once the line is timed.
+- A project or file number of 0 or below meant another project or every file. It is refused.
+- `get-transcript`, `export` and `edit-lines` gave a confusing answer for a missing file, a folder or a file of another kind. Each is now refused in a sentence that says which.
+
+**Checked:** the wrong-language warning ran on the graphics card with real speech. With Language set to Portuguese, 3 of 4 English
+clips warned with large-v3 (sure 0.94 to 1.00) and 1 of 2 with small; on the clips it missed, the model was only 0.69 and 0.56 sure of
+English, below the 0.8 the warning needs. English clips with Language English and European Portuguese clips with Language Portuguese
+gave no warning. The text was the same with and without the check on all 7 clips compared, and the check took 0.6 to 0.9 s per clip once
+the voice detection was loaded. It also ran through a server of its own with `transcribe --wait` and a two-file `run-batch`: only the
+English file got the warning. Full suite: SUITE-RESULT. `app.js?v=124`, `labeltrack.js?v=35`, `styles.css?v=65`.
+
+**Not checked:** the warning on a recording of an hour or more, and on the page during a real run.
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.

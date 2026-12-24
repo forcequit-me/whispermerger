@@ -35,7 +35,8 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   `Host (track 2)` back. Where the number stays (the other track had no lines to remove, for example), *Rename
   globally* takes it off. On Transcribe & Merge, changing a track's name box after a run renames that
   track in the transcript and leaves the other tracks of the file alone; if one of them already has the
-  new name there, the renamed track gets its track number on it. If a speaker of another joined file, or
+  new name there, the renamed track gets its track number on it. A name typed while a run is going is
+  put in the transcript when the run ends (in the earlier one, when the run is canceled or fails). If a speaker of another joined file, or
   one given only to single lines, has the new name, the page asks first (see **Renaming a speaker**). The same name in different files joined
   into one transcript is one person and gets no number for that, but a file that has the name on two
   ticked tracks still gets its numbers.
@@ -44,7 +45,7 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   count), the rename would join the two for good, so the page asks first, with both names and how many
   lines each has. **Join speakers** puts all these lines under the name as the other speaker's lines
   spell it; **Cancel** changes nothing. A track's name box on Transcribe & Merge asks the same after a
-  run, and Cancel puts the box back to the name it had. Changing the speaker of a single line never asks,
+  run (for a name typed during a run, when the run ends), and Cancel puts the box back to the name it had. Changing the speaker of a single line never asks,
   and neither does **Remove speaker** when it gives the last of several same-named tracks its plain name back.
 - **Merge engine** — interleaves speakers by time and flags conflicts: backchannel
   ("yeah"/"uh-huh"), genuine overlap, and mic bleed. Conflict detection is toggleable.
@@ -71,6 +72,19 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   The progress line and the finished line show what it chose and how sure it was (`English 97%`),
   and the JSON export keeps it per track (`languages`). A **Language** dropdown (in
   Batch, Transcribe & Merge and Label Track) can force a specific language, which skips detection.
+  When a track then clearly sounds like another language, the app warns, for example "This sounds
+  like English, but Language is set to Portuguese." (with several speakers it names them: "Guest
+  sounds like English, …"). Whisper would otherwise write a rough translation into the chosen
+  language without saying so. It only warns: the run goes on and its text is the same; to fix it,
+  cancel and run again with the right language or Auto-detect. The warning shows under the run's
+  progress (Transcribe & Merge, Label Track, a Batch row) and above the finished transcript, and the
+  JSON export keeps it per track in `languages`, as `heard` (the language heard) and
+  `heard_confidence` (how sure, 0 to 1). Limits: only a multilingual Whisper model that writes the
+  track's text listens, so text from a model beside Whisper, an English-only model or CAMÕES gets no
+  warning; it needs at least 10 seconds of speech; languages easily taken for each other, such as
+  Portuguese, Spanish and Galician, or Danish, Norwegian and Swedish, never warn about each other; a
+  recording the model is less sure about can be missed, most often with a small model; and a result
+  saved in the cache by an earlier version has no warning.
   **Languages I use** (Models tab, empty by default) is the list of languages your recordings are
   in: a guess among them is accepted, and a guess outside them has to be at least 60% sure,
   otherwise the closest of yours is used. Auto-detect never starts a big download on its own: when
@@ -184,6 +198,9 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   preview with a **▶/⏸ toggle** (play a line, click again to pause/resume — one clip at a time)
   or drag a jump bar; instant input-seek clips, works on huge files.
   **Spacebar** toggles play/pause on whatever you last played (unless you're typing in a field).
+  A line's Start and End take hours:minutes:seconds, minutes:seconds or plain seconds (`1:05:30`,
+  `5:30.5`, `65,5`), with a point or a comma before the decimals. Anything else is refused in red
+  under the row, and the box gets its old time back.
 - **Waveform + scrubbing in every editor** — drawn from server-computed peaks (`/api/peaks`),
   so the browser never downloads full audio (scales to 100+ GB files). It is drawn like an audio
   editor's: one column per screen pixel, only for the stretch in view, and as detailed as the zoom
@@ -195,7 +212,9 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   verification.
 - **Edit Transcript loads any of our formats** — drop/choose/paste a WhisperMerger **JSON, SRT,
   TXT, or CSV** (format auto-detected); JSON round-trips word-level timing, the others import as
-  plain segments. Standard SRT from other tools loads too (the parser is generic). A TXT without
+  plain segments. Standard SRT from other tools loads too (the parser is generic). An SRT exported
+  with **Name only on speaker change** gets every line's speaker back: when its first subtitle has a
+  name, a subtitle without one belongs to the speaker of the subtitle before it. A TXT without
   timestamps (or any plain text, one line per row) loads too: each line starts at 0 and is marked
   *no timing* in the Notes column until you type its Start and End.
 - **DaVinci Resolve transcripts open too** — its plain-text `.txt` export, told apart by
@@ -244,8 +263,11 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   saved and opened again, only changed text still marked *edited* is counted. The pop-up warns when
   lines marked *no timing* are about to be written into a format that carries times, and then shows
   even after *Don't show again*. SRT splits lines on real
-  word timestamps (toggleable subtitle limits). **Pad (s)** extends each segment's start/end by N
+  word timestamps (toggleable subtitle limits; a limit of 0 counts as 1). With the limits off, each line
+  is one subtitle, and a blank line inside its text is left out, since it would end the subtitle there.
+  **Pad (s)** extends each segment's start/end by N
   seconds (render-time only — source stays clean) so cut points aren't abrupt in a video editor.
+  Export refuses a padding below 0.
   **Safe cut times** writes each line's *safe cut* start and end in place of its own, in every format:
   the start moved back and the end moved forward to the nearest silence in that speaker's own track
   (at most 0.2 s, never past the middle of the gap to the same speaker's neighbouring line, never into
@@ -287,7 +309,8 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   their subtitle comes between that line's subtitles. On equal starts the line that comes first goes first.
   Subtitles that overlap in time still do. A line with no timing follows the last subtitle of the line before it. Files are named
   **`<name> Transcript (M-D-YYYY h-mm AMPM)`** so they're self-describing (batch auto-exports use it;
-  the interactive Export filename is pre-filled with it and editable).
+  the interactive Export filename is pre-filled with it and editable). A file name typed for a
+  transcript stays for it, and a box left empty goes back to this name.
 - **Caching** — WhisperX output is cached by file hash + model + alignment + language, so re-runs
   skip transcription (changing the language re-runs instead of returning a stale result). A **Clear
   cache** button in the header wipes it on demand, so you can force a cold-GPU run for benchmarking.
@@ -443,12 +466,19 @@ line that says it is from an earlier run.
   and which formats; override per project as needed) → **Run batch**. Each project writes to
   `<output>/<project>/` — either `<project>.{formats}` (merge) or one `<recording>.{formats}` per
   file. When a transcript of the same name was already written there in the same minute, or by another file of the
-  same project and run, the new one gets `_2`, `_3` and so on. A failed project is skipped, not fatal. **Open folder** on a project that wrote transcripts
+  same project and run, the new one gets `_2`, `_3` and so on. A project name that a Windows folder
+  can't have is changed for its folder, and so is a transcript's file name: a device name such as
+  `AUX` gets `_` after it, dots and spaces at the end are cut, and a name that is too long is
+  shortened. A single output folder is tried when the batch starts: one that can't be made or written
+  in is refused before anything is transcribed, and so is a project whose own folder can't be made.
+  A failed project is skipped, not fatal. **Open folder** on a project that wrote transcripts
   shows that folder in the file explorer.
 - **Transcribe & Merge** — one-off: pick files, label tracks, run, edit, export. The five conflict
   thresholds (backchannel max words, overlap minimum, bleed window, similarity and loudness ratio)
   sit in a closed **Merge settings** section under *Detect conflicts*, as Batch keeps them in its
-  *Merge & subtitle settings*; they are remembered and used whether it is open or closed. Both
+  *Merge & subtitle settings*; they are remembered and used whether it is open or closed. For
+  *Backchannel max words*, text written without spaces (Japanese, Chinese, Thai and others) counts one
+  word per character. Both
   places, and each tab's Export panel, remember only values you changed, so the rest follow the
   app's defaults (for bleed: window 2 s, similarity 0.7, loudness ratio 1.5, in the CLI and MCP
   too).
@@ -498,7 +528,8 @@ line that says it is from an earlier run.
 - **Working folder** (Models tab, under the speech models) — where the app keeps its working files:
   the audio it extracts for a run (one mono 16 kHz WAV per track, so a multi-track recording needs
   about the sum of its tracks), Label Track's and the Benchmark's clips, a download's log, and the
-  page's previews and joined files (in `wm_uploads`). The default is `.app-tmp` in the app's folder
+  page's previews and joined files (in `wm_uploads_o<process>-<start>_files`, one folder for each
+  running app). The default is `.app-tmp` in the app's folder
   (ignored by git). To use another folder, for example on a drive with more space, type its full path
   and click **Save** (or press Enter); **Back to the default**, or saving an empty box, returns to
   `.app-tmp`. Use a folder of its own: a crash leaves large `wm_*` folders in it until the next start.
@@ -509,7 +540,7 @@ line that says it is from an earlier run.
   can't change while a run (Transcribe, Label Track, Batch, Benchmark, queued or paused included) or
   a model download is in progress; the refusal names what is running. A new folder is used at once
   for new runs and new previews. Nothing moves from the folder used before: the files already in it
-  stay until the next start, which deletes the app's left-over `wm_*` run folders and `wm_uploads` there and
+  stay until the next start, which deletes the app's left-over `wm_*` folders there and
   leaves the folder itself and everything else in it alone. When the saved folder can't be used at
   all (a drive that isn't there now), the app uses `.app-tmp` instead and keeps the setting; a line
   in red under the box, and `working_folder_problem` in `models`, say so and why; when its drive isn't
@@ -524,27 +555,26 @@ line that says it is from an earlier run.
   can't be used; the setting stays as it was.
   A folder that stops taking new folders or files after it was checked ends a run that needs a new folder in it ("can't make
   a new folder in …") or a download ("can't make a new file in …") at once, with the reason, and the next one looks at the
-  folder again. When only `wm_uploads` can't be made, or takes no new files, only previews, waveforms and Label Track fail,
+  folder again. When only the page's `wm_uploads_…` folder can't be made, or takes no new files, only previews, waveforms and Label Track fail,
   with a reason of their own ("can't make …" or "can't write in …").
 
   Cleanup: each run's folder is deleted when the run ends, also when it is canceled or fails, and
-  the previews are deleted when the app next starts. A starting app also deletes run folders left by
+  the page's previews at the first start after their app has ended. A starting app also deletes run folders left by
   an app that stopped without cleaning up (a crash, or a closed window), in the working folder, in
   working folders used before and in the system temp folder, where versions before this setting kept
   them. A run folder whose app has ended is deleted at the next start, whatever its age; one from an
-  older version, which names no owner, only after nothing in it has changed for 72 hours. The first
+  older version, which names no owner, only after nothing in it has changed for 72 hours. The same
+  goes for an older version's plain `wm_uploads`. The first
   start after updating also deletes the old `backend/tmp/uploads`. The app deletes only its own
-  items: folders whose names start with `wm_pipe_`, `wm_perfile_`, `wm_diar_` or `wm_bench_`, and
-  `wm_uploads`; nothing else in the folder is touched.
-  Two copies of the app pointed at the same working folder empty each other's `wm_uploads` when
-  either starts.
+  items: folders whose names start with `wm_pipe_`, `wm_perfile_`, `wm_diar_`, `wm_bench_` or
+  `wm_uploads_`, and `wm_uploads`; nothing else in the folder is touched.
 - **Models** — every speech and word-timing model, whether it's on disk, its size, Download /
   Remove, on tabs of their own: **Speech models** (one line each, grouped Multilingual / English only /
   One language, then the models run by other engines: Other engines · several languages / Other engines ·
   English only, each with how many languages it covers, their names on hover, and its maker, licence
   and changes on a second line) and **Word-timing models** (a compact grid by language, with its code). A third tab,
   **Benchmark**, is described below. Downloads show progress, can be canceled, and resume where they stopped (also after a
-  dropped connection). Each of the two tabs says how many of its models are downloaded ("7 of 40
+  dropped connection). A Whisper download that stopped before its last file doesn't count as downloaded. Each of the two tabs says how many of its models are downloaded ("7 of 40
   downloaded"), on the line of its Download all. **Download all** per section (with total size and free disk space first) and
   **Cancel all**; two download at a time, the rest wait as *queued*, with overall progress and time
   left (the speed and time left are averages over the last 20 seconds, so they hold steady on a slow line). Each shows whether it's connecting, downloading or retrying (and why); errors no retry can fix
@@ -606,8 +636,9 @@ line that says it is from an earlier run.
   the table. English-only models are left out for a recording in another language, a model beside
   Whisper runs only on a test in a language it lists (Granite Speech never on Portuguese), CAMÕES
   runs only for a European Portuguese one, and Auto-detect listens once per run, with a Whisper
-  model that is neither English-only nor made for one language (CAMÕES); without one, the
-  recording counts as English. The recording, its track, language and text are remembered across
+  model that is neither English-only nor made for one language (CAMÕES). When that model doesn't
+  fit on the graphics card, the next such model listens instead; when none fits, your recording is
+  left out, with a note above the table. Without such a model, the recording counts as English. The recording, its track, language and text are remembered across
   restarts until **Remove**. Capitals and punctuation never count as errors. In English, numbers
   as words or digits, short forms ("won't", "will not"), titles, accents, "um", "uh" and "hmm" and
   text in brackets don't count either, but British and American spellings do. Every run that timed
@@ -625,7 +656,8 @@ line that says it is from an earlier run.
   already running when the page opens. The column the table is sorted by is remembered.
   While a Benchmark runs, its tab shows the percentage done, so it can be followed from the other
   tabs. Starting one clears the table on the page, whether of an earlier run or opened from the History, where both stay.
-  Switching tabs doesn't stop a Benchmark or a download. The Models page reopens on the tab that was open.
+  Switching tabs doesn't stop a Benchmark or a download. While a Benchmark waits, runs or is paused,
+  **Remove** is refused for every speech model, since the Benchmark tests each downloaded one. The Models page reopens on the tab that was open.
 - **Log** — the server's log, for working out why a run failed, stalled or was slow, and for a bug
   report. Each entry has its time, its level (debug, info, warning or error), the part of the server
   that wrote it and, when it belongs to a run, the run's id. The log holds errors with their full
@@ -930,7 +962,8 @@ line is marked preferred and the loudness ratio isn't used for that pair; both l
 in one sentence: a track the file doesn't have (`bleed_from 3:1 names track 3, but ep1.mov has 2
 tracks`), a track naming itself, and anything not shaped `TRACK:SOURCE`.
 
-Paths go after the command; lists are comma-separated (`--names "Host,Guest"`). Progress prints to
+Paths go after the command; lists are comma-separated (`--names "Host,Guest"`). An empty place in
+`--names` keeps that track's default name: `--names ",Guest"` names only track 2. Progress prints to
 stderr. With no `--language`, a run can stop to ask before a big word-timing download (see
 Language above): `get-progress` / `get-batch` then say "waiting for your answer" and carry the
 question and its choices, a `--wait` returns with them instead of hanging, and `answer` lets the
@@ -941,6 +974,11 @@ Ctrl+C while a command waits (`transcribe --wait` or `--out`, `run-batch --wait`
 the run's id and the commands to follow it (`get-progress` / `get-batch`), cancel it (`cancel`) and
 read or write its result once it is done (`get-transcript`; after `--out`, whose files are then not
 written, the `export` command that writes them). Stdout stays empty and the exit code is 130.
+
+`transcribe --out` makes the folder if it isn't there. Its files are named after the recording and
+write over files of the same name there, an earlier transcript of the same recording too. An unknown
+format, or an `--out` folder that can't be made or written in, is refused before anything is
+transcribed; `run-batch` does the same.
 
 `--no-word-timing` (`word_timing: false` for MCP and the API; `transcribe`, `run-batch` and each
 project of a batch) skips the step that times every word. That step takes about as long as the
@@ -960,7 +998,8 @@ transcript; `get-transcript`, `export` and `edit-lines` take `--frame-rate` (`fr
 any number above 0, default 30) for the frames at the end of its times, and `--timeline-start`
 (`timeline_start`: a timecode such as `01:00:00:00`, not later than the first line; default the
 start of the hour the first line is in) for where its times count from. `get-transcript` names
-the start it used in `timeline_start`. Other files ignore both. For a job, a batch result or a
+the start it used in `timeline_start`. Other files ignore both. A file that isn't there, a folder, or
+a file that isn't a transcript is refused with a sentence that says which. For a job, a batch result or a
 `.json` made since 2026-12-06, `get-transcript` also lists `tracks`: each track's `speaker`,
 `language` and `model`, the speech model that wrote its text (`speech:parakeet-ultra`, or
 `whisper:large-v3` for a language the model in use doesn't cover). A track reused from a result
@@ -988,7 +1027,8 @@ TXT or CSV. No `--out`, `--out` set to the file itself, or an `--out` that isn't
 says so and writes nothing; an existing file at `--out` is overwritten, as `export` does. A
 `.json` that `edit-lines` wrote carries `"edit_lines_copy": true`, and that one is edited in
 place, so edits in a row go `--out talk-edited.json` once, then `edit-lines talk-edited.json ...`.
-A save that fails leaves that file as it was. Edits an MCP client sends at the same time are made one after the other, in any
+A save that fails leaves that file as it was. A `--start` or `--end` that would make a line end
+before it starts is refused; a line marked `no_timing` loses the flag once it ends after it starts. Edits an MCP client sends at the same time are made one after the other, in any
 order, so send those that add or delete lines one at a time: the lines after them get new numbers. Two programs
 editing one transcript at the same moment can still lose an edit.
 
@@ -1036,7 +1076,7 @@ Give it as JSON text or, easier on a command line, the path of a `.json` file:
 With `--projects` the paths after the command are optional. `get-batch` numbers every item:
 `project` and, in a one-transcript-per-file project, `file`, both from 1. Those numbers are what
 `cancel`, `retry-batch`, `get-transcript`, `edit-lines` and `export` take (`--file` alone means
-project 1); given a batch id without them, they say so and list the batch's projects and files.
+project 1; a number below 1 is refused); given a batch id without them, they say so and list the batch's projects and files.
 Edits to a batch result are used by later reads and exports; the files the batch already wrote
 stay as they are. `cancel`, `pause` and `resume` take a job id or a batch id. A plain
 `retry-batch` runs again every failed or canceled project, and every failed or canceled file in
@@ -1095,11 +1135,13 @@ until it stops (`shutdown` frees everything). It is refused while anything is in
 what is in the way (`a batch is paused; nothing was released: cancel it or let it finish first`),
 says so when no model was loaded, and with the server down says there is nothing to release.
 A model download doesn't stand in its way and carries on.
-`get-progress` and `get-batch` add two fields only when they have something to say, so a run on a
-card with room answers as before: `gpu_warning` (the warning text) and `gpu_released_at_end: true`
-(the run unloaded its models when it ended, as `release-gpu` does). `transcribe --wait` (or `--out`)
-returns them too when the run is done, as `run-batch --wait` does, and `transcribe --wait` and `run-batch --wait` print the
-warning once on the terminal as `warning: …`. None of the other fields changes.
+`get-progress` and `get-batch` add three fields only when they have something to say, so a run
+without them answers as before: `gpu_warning` (the warning text), `gpu_released_at_end: true`
+(the run unloaded its models when it ended, as `release-gpu` does) and `language_warning` (the
+wrong-language warning, see Language above; in `get-batch` on each item). `transcribe --wait` (or `--out`)
+returns them too when the run is done, as `run-batch --wait` does, and `transcribe --wait` and `run-batch --wait` print each
+warning once on the terminal as `warning: …`. `get-transcript` gives `language_warning` too, with
+the speakers' names as they are now. None of the other fields changes.
 While a run is in progress, `get-progress` also gives `step_end_percent`: where the step under way
 ends (a track's first pass or transcription, its word timing, or the merge; for Label Track a
 speaker, for Benchmark a model). It equals `percent` while the run waits
@@ -1186,6 +1228,7 @@ backend/app/
   probe.py      # ffprobe: enumerate audio streams + duration (measured when the file stores none)
   extract.py    # ffmpeg: stream -> mono/16k/pcm_s16le on the file's clock, silence in the gaps (+ audition samples)
   transcribe.py # WhisperX (chosen model) + wav2vec2 align (GPU), cache-aware
+  language_check.py # the wrong-language warning: when a chosen language clearly isn't the one heard
   modelstore.py # model catalog, downloads (resumable, cancelable), chosen speech model
   benchmark.py  # times and scores (word error rate) each downloaded speech model; its history
   merge.py      # pure-python merge + conflict hierarchy
@@ -1196,6 +1239,7 @@ backend/app/
   batch.py      # sequential queue over projects (the studio); per-project + per-file status/cancel/restart
   diarize.py    # v2: silero-VAD + per-speaker region transcription + timeline remap
   leftovers.py  # the working folder; clears what stopped servers left; ffmpeg ends with its server
+  outfolder.py  # tries an output folder before a run: can it be made and written in
   main.py       # FastAPI app + static frontend mount
   routes/api.py # HTTP API
 backend/actions.py    # the action list the CLI and MCP server are built from (HTTP client + autostart)
@@ -1231,7 +1275,7 @@ Two runs in the same checkout at the same time get in each other's way, because 
 `.test-tmp` when it starts and ends. To run a second one, point `WM_TEST_TMP` at a separate folder
 used only for that run (it is deleted the same way), or use another checkout. An explicit
 `--basetemp`, `WM_UPLOAD_DIR` or `WM_WORK_DIR` is respected, and those files then go where you pointed
-them. `WM_WORK_DIR` sets the app's working folder whatever the **Working folder** setting says, so a
+them (the page's files in a folder inside `WM_UPLOAD_DIR`). `WM_WORK_DIR` sets the app's working folder whatever the **Working folder** setting says, so a
 test run never uses or clears the app's own working folder.
 
 The dev scripts `smoke_test.py`, `bleed_sim.py`, `bleed_study.py` and `edge_clip_measure.py` (its
