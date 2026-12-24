@@ -9535,7 +9535,8 @@ later in the same track was never reported: a 14:37 video took 675 s because a 3
 - While a track uses a model on the card, a thread of its own looks at the card every 5 s (`transcribe._RunCard`, `CARD_LOOK_S`). It warns when the
   rule of a fresh load (`busy_card_warning`) would warn now, with the free memory moved by what other programs took since the fit, as `card_moved`
   does (`_since_fit`, `busy_now`). WhisperMerger's own memory doesn't count. Two looks in a row must agree, so the warning comes 5 to 10 s after
-  the card filled, and a short peak gives none. A model beside Whisper that would no longer fit at all counts as squeezed.
+  the card filled, and a short peak gives none. A model beside Whisper that would no longer fit at all counts as squeezed
+  when it would fit without the other programs.
 - It covers a Whisper model, a model beside Whisper and the word timing after either, in Transcribe & Merge, Batch and Label Track. Not the
   Benchmark. Not Phonon-2.5 either: it runs on the processor, and only the speech detection before it and the word timing after it use the card.
   The rule compares the batch size a model got with the one it would get without other programs, and Phonon has only one.
@@ -9546,10 +9547,10 @@ later in the same track was never reported: a 14:37 video took 675 s because a 3
 - Nothing else changes during a track: no unloading, the same batch. A run that still has the warning at its end hands the card back, as before.
 - With a model beside Whisper and Auto-detect, Whisper large-v3 only checks the language and no longer reports for itself. Its warning used to show for the
   seconds until the other model loaded, and would now have stayed for the whole track, also when that model has room. When the other model
-  is refused for lack of memory ("needs about X GB free") and other programs hold what it lacks, the run gets the warning before it fails.
+  is refused at its load for lack of memory ("needs about X GB free") and other programs hold what it lacks, the run gets the warning before it fails.
 - The server log gets one line when it appears: the model, how far into the run, and what other programs hold.
 - The thread ends with the track's turn on the card, however it ends, so a pause, a cancel or an error leaves none. A card that can't be read gives no
-  warning. A look costs about 45 ms (one `nvidia-smi` call) beside the run, which never waits for it. Only a track after a
+  warning. A look costs 45 to 80 ms (one `nvidia-smi` call) beside the run, which never waits for it. Only a track after a
   warned one waits for one look at its start.
 - The page, the CLI and MCP read the same field as before and needed no change.
 
@@ -9573,7 +9574,7 @@ speech detection and word timing ran on the processor too.
 - WhisperMerger's own memory doesn't pass for another program's. With nothing else on the card, the others' figure was 637 MiB before each load. With
   Canary-Qwen 2.5B and Parakeet Ultra at batch 8 and Whisper large-v3 at batch 16, a 25-minute recording with word timing raised it by 12 MiB at most.
 - Canceling a Benchmark on a 60-minute recording took 2.6 s during the text and 3.0 s during speech detection. The card was freed, and the next
-  run worked. A canceled Benchmark keeps the rows it finished; the test it was in has none.
+  run worked. A canceled Benchmark keeps each model's result on every test it finished; the test it was in has none.
 - The logs of a Portuguese run with Whisper large-v3 and an English one with Parakeet Ultra, both with word timing, held no speaker name and no
   three words in a row of a transcript. No library message pointed to a fault.
 

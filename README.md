@@ -428,8 +428,8 @@ nor frees the card.
 Other programs' memory is the card's used memory less WhisperMerger's own. The first 1 GB of it
 counts as the desktop's and never warns. A program that uses the card's computing power but little
 of its memory isn't noticed. The warning covers the Whisper models, the models beside Whisper and the
-word timing after either. A model beside Whisper that is refused with "needs about X GB free" because
-other programs hold the memory it lacks gives the warning before the run fails. Phonon-2.5 runs on
+word timing after either. A model beside Whisper that is refused when it loads, with "needs about X GB
+free", because other programs hold the memory it lacks, gives the warning before the run fails. Phonon-2.5 runs on
 the processor and isn't watched, and Whisper doesn't warn when it only checks the language for a
 model beside it. When a run that still has the warning ends (done, canceled or failed), WhisperMerger
 unloads its models as `release-gpu` does, so the other program gets the card back: with LM Studio's
@@ -450,7 +450,8 @@ Whisper loads again when its batch would come out smaller at all, because its ne
 A batch that would only come out larger keeps the model, unless the warning would clear: then the
 model loads again at the larger batch that now fits. A model beside Whisper that no longer fits at all
 stops the run with "needs about X GB free", as a fresh load would. When the card or
-WhisperMerger's own memory on it can't be read, the model stays loaded and that look gives no warning.
+WhisperMerger's own memory on it can't be read, the model stays loaded, and that look
+neither gives the warning nor clears it.
 
 **Where the time actually goes:** prefetch only hides extraction when reading the source is *faster*
 than transcribing it. Pulling audio out of an 80–100 GB video means ffmpeg streams ~the whole file,
@@ -675,7 +676,7 @@ line that says it is from an earlier run.
   of memory) isn't timed: the run says so in a note above the table, `get-benchmark` lists it under
   `skipped` with the message, and the run goes on with the next model. Any other error stops the
   run. A canceled (or failed) Benchmark still shows,
-  and keeps, the tests it finished before it stopped. **Pause**, beside Cancel, stops a Benchmark once the model being timed is done
+  and keeps, each model's result on every test it finished before it stopped. **Pause**, beside Cancel, stops a Benchmark once the model being timed is done
   ("Pausing…" until then) and frees the GPU; **Resume** goes on with the next model. A pause or
   resume from the command line shows on the tab too, and the tab picks up a Benchmark that is
   already running when the page opens. The column the table is sorted by is remembered.

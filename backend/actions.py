@@ -876,7 +876,7 @@ def get_progress(job_id: str) -> dict:
     less, or would get it if its model were fitted now, "gpu_warning" says so: both can be much slower while the other program is working. It is
     there from the model's loading on, or some 5 to 10 seconds after another program filled the card during a track (the batch size
     stays as it is), and it stays when the other program closes, until a later track uses a model on the card: that one takes
-    the card as it is then (with only saved results left, the warning stays to the end of the run). A run that still had it when it ended (done, canceled
+    the card as it is then (with only saved results or tracks written by Phonon-2.5 left, the warning stays to the end of the run). A run that still had it when it ended (done, canceled
     or failed) with no other run in progress unloads its models, as release_gpu does, and then has
     "gpu_released_at_end": true (not when a pause had unloaded them already). Neither appears on a
     card with room. While it runs, "step_end_percent" is where the step under way ends (a track's
