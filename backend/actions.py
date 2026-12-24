@@ -1408,11 +1408,12 @@ def export(source: str, out: Optional[str] = None, formats: list[str] = ["srt"],
         shown = _api("POST", "/api/export-preview", {"merged": merged, "options": opts, "formats": formats,
                                                      **({"raw": True} if raw else {})})
         return {**shown, **_safe_cut_note(merged, safe_cut, raw)}
-    # Without the spaces around it, as the server writes it: "talk " is talk.srt
+    # The name and folder as the file is written: Windows drops a space or dot at the end of the folder, and
+    # the server the spaces around the name ("talk " is talk.srt).
     src, name = Path(source).expanduser(), (filename or name).strip()
     if out is None:
         out = str(src.parent) if src.is_file() else os.getcwd()
-    for dest in (Path(out).expanduser() / f"{name}.{f}" for f in formats):
+    for dest in (Path(out).expanduser().resolve() / f"{name}.{f}" for f in formats):
         if src.is_file() and dest.exists() and dest.samefile(src):
             raise ActionError(f"that would write over {src.name}, the transcript being read; "
                               "give another out folder or filename")
