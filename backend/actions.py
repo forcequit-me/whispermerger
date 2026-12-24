@@ -797,7 +797,7 @@ def transcribe(paths: list[str], names: Optional[list[str]] = None, tracks: Opti
     language: language code such as "en", "pt-PT" or "pt-BR" (default: detect it).
     out: folder to write the transcript files to, made if it isn't there; implies waiting for the result. The files are named after the recording, and files of the same name in the folder are written over, an earlier transcript of the same recording too. A folder that can't be made or written in, or an unknown format, is refused before anything is transcribed. With "Remove filler words" on, the files leave out the filler words, as export does; export the job with raw for every word.
     formats: what to write to `out`: srt, txt, csv, json.
-    wait: wait until it's done (long files take minutes) and return {job_id, status, elapsed}.
+    wait: wait until it's done (long files take minutes) and return {job_id, status, elapsed}. Waiting never starts another server: if this one is stopped meanwhile, it ends with an error that says so.
     detect_conflicts: flag backchannels, overlaps and microphone bleed between speakers; off only orders the lines by time.
     backchannel_render: a short reaction ("mm-hm") inside someone else's line is written "parenthetical" (its own line, in brackets), "separate" (its own line, as said) or "skip" (left out).
     backchannel_max_words: a reaction counts as a backchannel when it has fewer words than this. Japanese, Chinese, Thai and other text written without spaces counts one word per character.
@@ -953,8 +953,8 @@ def retry_batch(batch_id: str, projects: Optional[list[int]] = None, file: Optio
     """Run parts of a batch again, in the same batch: by default every failed or canceled project,
     and every failed or canceled file in the projects that finished (their done files are left
     alone). While the batch is still running they queue up behind it. Right after a cancel, until the
-    track in progress has stopped, it is refused ("the batch is still stopping"): try again in a
-    moment. Files transcribed before come from the cache. Returns the batch's progress, as get_batch.
+    track in progress has stopped, it is refused ("the batch is still stopping", or for one file of a canceled project
+    "the project is still stopping"): try again in a moment. Files transcribed before come from the cache. Returns the batch's progress, as get_batch.
 
     projects: project numbers from get_batch to run again, finished ones included (default: everything failed or canceled).
     file: run only this finished file again, by its number in get_batch; give its one project in projects (default 1)."""
@@ -1456,7 +1456,8 @@ def run_batch(paths: list[str], out: Optional[str] = None, per_file: bool = True
     Returns the batch id (and "left_out", the files left out of joined transcripts, and "unreadable",
     the files of a folder that couldn't be read and were left out, when there are any);
     use get_batch to follow it. With no language given, the batch can stop to
-    ask before a big word-timing download (see answer); waiting then ends early with the question."""
+    ask before a big word-timing download (see answer); waiting then ends early with the question.
+    Waiting never starts another server: if this one is stopped meanwhile, it ends with an error that says so."""
     given = dict(locals())                     # every setting by name; a project's own values go over these
     own = set(given) - {"out", "language", "wait", "projects"}
     batch, files, left_out, unreadable = [], 0, [], []
@@ -1680,7 +1681,7 @@ def run_benchmark(wait: bool = False, recording: Optional[str] = None, text: Opt
     wait: wait until it's done and return the results (get_benchmark's answer: per test and model,
     device, load_s, gpu_mb, transcribe_s, speed_x, wer and heard). A run that is canceled or fails meanwhile
     is an error (exit code 1 on the command line) that gives its job id: get_benchmark then has
-    the models timed before it stopped.
+    the models timed before it stopped. Waiting never starts another server: if this one is stopped meanwhile, it ends with an error that says so.
     recording: the path of a recording of your own to test as well, this run only (set_benchmark_recording remembers one for every run). Without it, the remembered one is tested, if any; one that is no longer there is left out and the results' notes say so.
     text: exactly what is said in the recording.
     text_file: a UTF-8 text file holding exactly what is said in it, instead of text.

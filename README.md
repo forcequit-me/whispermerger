@@ -93,9 +93,10 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   (most are about 1.3 GB and download without asking; the Norwegian ones are 3.9 GB),
   the run **stops and asks** — download it and continue, continue without word timing for that
   file, or use a different language instead. The answer holds for that run or Batch row only:
-  restarting or retrying it asks again, and so does a later run, which reuses the result saved
-  without word timing if you continue without it again. A different language you choose there works as
-  if chosen in the **Language** dropdown. The clock stops while it waits, as with
+  restarting or retrying it asks again, and so does a later run. If you continue without word timing
+  again, that run reuses the result saved without word timing, the same one a run with **Word timing**
+  unticked uses. A different language you choose there works as if chosen in the **Language** dropdown;
+  one chosen there in an earlier version is still reused by Auto-detect until **Clear cache**. The clock stops while it waits, as with
   Pause, and Cancel still works. A language picked in a dropdown, or one in your list, downloads its model as
   a visible step without asking. Swedish uses KBLab's wav2vec2
   model. A language with no alignment model still transcribes, keeping Whisper's line timings
@@ -272,7 +273,7 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   word timestamps (toggleable subtitle limits; a limit of 0 counts as 1). Text written without
   spaces (Japanese, Chinese, Thai and others) is split between characters, never before closing
   punctuation such as 。; Thai can be split inside a word. Opening such an SRT again joins those line breaks
-  without a space. With the limits off, each line
+  without a space; one beside a Latin letter or a digit becomes a space. With the limits off, each line
   is one subtitle, and a blank line inside its text is left out, since it would end the subtitle there.
   **Pad (s)** extends each segment's start/end by N
   seconds (render-time only — source stays clean) so cut points aren't abrupt in a video editor.
@@ -491,8 +492,9 @@ line that says it is from an earlier run.
   word per character. Both
   places, and each tab's Export panel, remember only values you changed, so the rest follow the
   app's defaults (for bleed: window 2 s, similarity 0.7, loudness ratio 1.5, in the CLI and MCP
-  too). With the app open in two browser tabs, neither undoes the settings changed in the other:
-  each shows them after a reload, and when both change the same setting, the last change counts.
+  too). With the app open in two browser tabs, neither undoes the settings changed in the other (any
+  remembered setting, not only these): each shows the other's changes after a reload, and when both change
+  the same setting, the last change counts.
   On a file with two or more tracks, each track row ends in a folded **Picks up bleed from**
   (*none* by default): tick the other tracks, by the names you gave them, whose voices this track's
   microphone also hears (a person near it, or speakers playing the desktop or call audio); several
@@ -871,10 +873,10 @@ follows.
   canceled while it waits for its turn or between tracks leaves it loaded.
 - **Cache:** a result is cached under the model in use and its pinned revision. A track set to
   European Portuguese is cached under the Portugal model (Whisper large-v3 or CAMÕES), not the model
-  in use. When Auto-detect treats Portuguese as Portugal's and the Portugal model is large-v3 or the
-  compressed CAMÕES, a track that turns out European Portuguese is saved under a key of its own: a
-  result of the full CAMÕES saved earlier is never reused for it, and is still there when the full
-  CAMÕES writes again. The full CAMÕES never reuses the compressed one's text. A reused result still records
+  in use. When Auto-detect treats Portuguese as Portugal's and the Portugal model is large-v3, or CAMÕES
+  while only its compressed version is on disk, a track that turns out European Portuguese is saved under
+  a key of its own: a result of the full CAMÕES saved earlier is never reused for it, and is reused again
+  once the full CAMÕES is downloaded and in use. The full CAMÕES never reuses the compressed one's text. A reused result still records
   the model that wrote its text, so a track written by large-v3 still says so.
 
 ### Benchmark
@@ -987,8 +989,8 @@ the run's id and the commands to follow it (`get-progress` / `get-batch`), cance
 read or write its result once it is done (`get-transcript`; after `--out`, whose files are then not
 written, the `export` command that writes them). Stdout stays empty and the exit code is 130.
 A command that waits never starts the server again: when the server is stopped before the run
-ends, the command ends with `the WhisperMerger server was stopped before this command had its
-result` and exit code 1. `run-batch --wait` also exits with 1 when the batch ended with no file
+ends, the command ends with
+`error: the WhisperMerger server was stopped before this command had its result` on stderr and exit code 1. `run-batch --wait` also exits with 1 when the batch ended with no file
 done and at least one failed.
 
 `transcribe --out` makes the folder if it isn't there. Its files are named
@@ -1100,7 +1102,8 @@ the projects that finished, leaving their done files alone (the app's Retry butt
 A project that is still running or queued can't be retried (in the app too): wait for it, or
 cancel it first. Right after a batch is canceled, until the track in progress has stopped, a retry
 or a restart of a file is refused with "the batch is still stopping; try again in a moment"; right after a project is
-canceled, a restart of one of its files is refused in the same way. A finished batch reads "canceled" when it was canceled or every project in it
+canceled, a restart of one of its files is refused with "the project is still
+stopping; try again in a moment". A finished batch reads "canceled" when it was canceled or every project in it
 was, and a one-transcript-per-file project when all its files were. Such a project reads "error"
 when none of its files is done and at least one failed (nothing of it was written; the app shows
 it as Failed, with "No file was transcribed: 3 failed"), and a mix with a done file reads "done"
@@ -1171,7 +1174,8 @@ single run's keeps the end of the step it stopped in.
 `shutdown` (like the page's Shutdown button) stops the server taking requests at once: from its
 answer on, `status` says it isn't running and anything else sent to it is refused with
 `503: the server is shutting down`, so nothing is accepted and then lost. The next command starts
-a fresh server as usual. The process itself exits about 0.3 s later, and its GPU memory is free within about half a second.
+a fresh server as usual. The process itself exits about 0.3 s later (up to about 5 s more while an audio extraction is being
+ended), and its GPU memory is free within about half a second after that.
 A model download in progress stops with it; what it fetched stays on disk, `list_models` shows the
 model as partial, and downloading it again carries on from there.
 
