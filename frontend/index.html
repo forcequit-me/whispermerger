@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>WhisperMerger</title>
   <link rel="icon" type="image/svg+xml" href="favicon.svg" />
-  <link rel="stylesheet" href="styles.css?v=63" />
+  <link rel="stylesheet" href="styles.css?v=64" />
 </head>
 <body>
   <header>
@@ -70,7 +70,10 @@
       </div>
 
       <div class="panel" id="batch-projects-panel" style="display:none">
-        <h2>Projects</h2>
+        <div class="panel-head">
+          <h2>Projects</h2>
+          <button id="batch-over" class="ghost" title="Take every project off this page and begin a new batch. Files on disk and the settings stay.">Start over</button>
+        </div>
         <!-- How every file in every project is read (Transcribe & Merge keeps it in Merge options). -->
         <div class="row" style="margin-bottom:12px">
           <label class="field"><span>Language</span>
@@ -177,7 +180,10 @@
       </div>
 
       <div class="panel" id="input-panel" style="display:none">
-        <h2>Input</h2>
+        <div class="panel-head">
+          <h2>Input</h2>
+          <button id="transcribe-over" class="ghost" title="Take the recordings and the transcript off this page and begin with new ones. Files on disk and the settings stay.">Start over</button>
+        </div>
         <button id="choose-more" class="ghost">+ Add recordings…</button>
         <div id="input-err" class="err"></div>
         <div id="sources"></div>
@@ -287,7 +293,10 @@
       </div>
 
       <div class="panel" id="label-input-panel" style="display:none">
-        <h2>Files</h2>
+        <div class="panel-head">
+          <h2>Files</h2>
+          <button id="label-over" class="ghost" title="Take the files, regions, speakers and transcript off this page and begin with new ones. Files on disk and the settings stay.">Start over</button>
+        </div>
         <button id="label-choose-more" class="ghost">+ Add files</button>
         <div id="label-files-err" class="err"></div>
         <div id="label-files" style="margin-top:10px"></div>
@@ -567,7 +576,7 @@
     </section>
   </main>
 
-  <script src="app.js?v=121"></script>
-  <script type="module" src="labeltrack.js?v=33"></script>
+  <script src="app.js?v=122"></script>
+  <script type="module" src="labeltrack.js?v=34"></script>
 </body>
 </html>

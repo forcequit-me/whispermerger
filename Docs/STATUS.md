@@ -9278,7 +9278,7 @@ Full suite: 1295 passed, exit code 0, run on its own.
 **The download speed and time left jumped on a slow line.** They came from the last second alone, and a slow line brings
 1 MB at a time, so the speed swung between the block's size and nothing, and disappeared in a second without a block. It is
 now the average over the last 20 seconds (`SPEED_SECONDS` in `modelstore.py`), on the Models page, in `list-models` and in a
-run's download message alike. A stalled download reads 0 once 20 seconds have brought nothing.
+run's download message alike. A stalled download shows no speed once 20 seconds have brought nothing.
 
 **A download canceled at the moment the app itself had an error** was marked failed and logged as an error. `_queued` now
 checks the cancel first, as `_fail` already did: it reads "canceled", with no error and no log entry.
@@ -9288,18 +9288,47 @@ checks the cancel first, as `_fail` already did: it reads "canceled", with no er
 - **Remove speaker** of either gave the other no plain name back. Now the one left gets `Host (track 2)`.
 - On Transcribe & Merge, track 2's name box, which says `Host (track 2)`, didn't rename its lines after a run. Now it does.
 The read-back (`_plain_names` in `speaker_names.py`, `plainNames` in app.js) gives every name a label can have been made
-from; Remove speaker takes the one match, and no answer when there are more. The page, `edit_lines` (CLI, MCP) and the API
-all use it.
+from; Remove speaker takes the one match, and no answer when there are more. The page and `edit_lines` (CLI, MCP)
+use it.
 
 **Parakeet's log didn't say why it restarted** when a run with word timing needed room its batch didn't keep. It now logs
-"parakeet-ultra: loading again with room for word timing (batch size 8 was fitted without it)", as Whisper does. Any model
-beside Whisper gets the same line.
+"parakeet-ultra: loading again with room for word timing (batch size 8 was fitted without it)", as Whisper does. Any
+graphics card model beside Whisper gets the same line.
 
 **Checked:** a new test for each, which failed on the old code (the old speed read 1.0, 0, 1.0, 0 MB/s where the new one
 holds at about 0.5). Full suite: 1302 passed, exit code 0, run on its own. `app.js?v=121`.
 
 **Not checked:** a real slow download in the browser, and a real Parakeet run with word timing on a squeezed card (the
 restart itself is unchanged; only the log line is new).
+
+## Start over on Batch, Transcribe & Merge and Label Track (2026-12-24)
+
+There was no way to begin with something new except removing every file and reloading the page: on Transcribe & Merge and Label
+Track the old transcript stayed after the last file was removed, on Batch the old Progress panel, and on Label
+Track the speakers too, which can't be removed one by one.
+
+- **Start over**, at the right of the first panel's heading, empties the tab back to its start screen. Removing the last file, or Batch's last
+  project, does the same. Files on disk and the settings stay (language, merge options, Batch's output folder).
+- It asks first in these cases only (`mayDrop`, `unexported` in app.js): a transcript not exported, or changed since;
+  Label Track regions with a speaker that differ from those of the last finished run; Batch projects with files, unless they are
+  as they were when the last finished batch was started, and no file of it failed or was canceled.
+- During a run it is refused, with the reason under the heading.
+- On Batch, **Run batch** is now also off while a **Retry** or **Restart** runs. It could start a second batch that shared the
+  Progress panel, and the end of one made the page forget the other.
+- On Label Track, a waveform taken away while it loads no longer reports that its audio couldn't be loaded.
+- **Load another…** in Edit Transcript dropped changes without asking. It now asks when there are any that aren't exported.
+- Page only: the CLI and MCP keep nothing between commands that would need it.
+
+**Checked:** in Opera, muted, on a server of its own (port 8811), 37 checks over the four tabs, with stand-ins for the runs, the
+speech detection and the file picker; the page at 1440 and 800 px wide. New tests in `test_start_over.py`.
+Full suite: 1307 passed, exit code 0, run in six parts at once, each with a scratch folder of its own (`WM_TEST_TMP`). `app.js?v=122`, `labeltrack.js?v=34`, `styles.css?v=64`.
+
+**Not checked:** after a real run on the graphics card (nothing in a run changed).
+
+**Found, not changed:**
+- When the files are changed during a run (for example one added, then the first removed), the finished transcript takes its
+  playback and export folder from the files on the page now, not from the run's: on Transcribe & Merge (`pollJob`, its track count too) and Label Track (`poll`).
+- **Open in editor** on a Batch row replaces the transcript in Edit Transcript without asking, also when it has changes.
 
 ## Not started / deferred
 

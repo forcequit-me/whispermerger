@@ -414,6 +414,16 @@ split also goes to the server log as a record (`[timing] <file>: read + extracte
 
 A reload opens the tab you were on (only the tab: recordings, transcripts and runs aren't kept).
 
+To begin with something new, press **Start over** at the top of Batch, Transcribe & Merge or Label Track. It
+empties that tab back to its start screen: files, names, regions, progress and transcript. Files on disk stay, as do
+the settings, such as the language and Batch's output folder; a Batch project's own settings go with it. Removing the last file, or Batch's last project, does the same. It
+asks first when that would remove a transcript you haven't exported (or have changed since), speaker labels
+you haven't transcribed, or projects with files that you haven't run, have changed since, or whose batch had
+failed or canceled files. An export with some speakers switched off counts as an export of the whole transcript. It doesn't ask about
+files you only added or named on Transcribe & Merge. During a run it is refused: cancel the run or let it finish first
+(on Batch the button is folded away meanwhile). In Edit Transcript the button is **Load another…**, and
+it asks first when the transcript has changes you haven't exported.
+
 - **Batch** (default tab) — *New project* → name it → *Add files / folder* (native picker — pick
   files, or a whole folder scanned recursively for audio/video) → order
   with ↑/↓ → optionally name speakers → repeat for more projects → choose a single output

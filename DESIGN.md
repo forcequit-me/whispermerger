@@ -211,6 +211,9 @@ is wrong.
   rises to ~16%. Never competes with the blue primary.
 - **Hover/Focus:** subtle. The shutdown button and danger buttons shift to conflict red on hover.
 
+- **Start over:** a ghost button at the right end of the first panel's heading on Batch, Transcribe &
+  Merge and Label Track (`.panel-head`). It empties the tab back to its start screen.
+
 ### Chips
 - **Style:** 10px text, pill (10px radius), background ~20% of the hue with the hue as text. One
   chip per flag; read-only meaning markers, not filters.
@@ -262,7 +265,8 @@ is wrong.
 
 ### Confirm Box
 - **Use:** every "are you sure?" question (Clear cache, Shutdown, Remove speaker, Detect again,
-  Download all, a Label Track file change that would drop speaker labels). Never the browser's own
+  Download all, a Label Track file change that would drop speaker labels, Start over and Load another
+  when something unsaved would go). Never the browser's own
   `alert`, `confirm` or `prompt`, which look foreign in a packaged window.
 - **Style:** a modal on the panel surface (#1c1f26), 1px hairline, 10px corners, 18px/20px padding,
   about 420px wide, over a dimmed page. One sentence saying what will happen, then Cancel (ghost) and
