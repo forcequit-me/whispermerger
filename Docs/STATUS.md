@@ -9382,7 +9382,12 @@ requests under any host name but `localhost` and `127.0.0.1` (`OwnPageOnly` in `
 - Two separate programs editing one transcript at the same moment can still lose an edit.
 - Narrowing the window after a transcript is drawn can cut off text that then needs another line, as before.
 
-@@CHECKED@@
+**Checked:** each fix has tests that fail on the old code. Ordinary recordings give byte-identical audio (40 compared), so their saved results stay
+valid. The page faults were reproduced and rechecked in Opera, muted, with stand-ins for the runs and the pickers. On a server of its own (port 8811), a request
+from another website and one under another host name were refused, and the page's own worked. Full suite: 1408 passed, all parts exit code 0.
+`app.js?v=123`, `labeltrack.js?v=35`, `styles.css?v=64`.
+
+**Not checked:** a real run on the graphics card, and the real file and folder windows.
 
 ## Not started / deferred
 
