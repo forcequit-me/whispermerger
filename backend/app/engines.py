@@ -229,6 +229,13 @@ class EngineModel:
         return card_moved(self.key, self.free_gb, self.others_gb, self.batch, self.card_warning,
                           lambda free: fit_batch(self.key, free, self._reserve_gb), free_now=_card_free_gb())
 
+    def busy_now(self) -> Optional[str]:
+        """Whether other programs squeeze this model now (transcribe.busy_now), with the word-timing
+        room its fit kept."""
+        from .transcribe import busy_now
+        return busy_now(self.free_gb, self.others_gb, lambda free: fit_batch(self.key, free, self._reserve_gb),
+                        free_now=_card_free_gb())
+
     def _spill_need_gb(self) -> float:
         """What a worker the spill watch ended needs, without the word-timing room: what it reached on
         the card and in system memory together, plus MARGIN_GB, and never less than the measured need

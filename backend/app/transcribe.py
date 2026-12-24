@@ -18,7 +18,7 @@ import threading
 import time
 import weakref
 from contextlib import contextmanager, suppress
-from functools import lru_cache
+from functools import lru_cache, partial
 from pathlib import Path
 from typing import Callable, Iterator, Optional
 
@@ -111,8 +111,9 @@ def _card_total_gb() -> Optional[float]:
         return None
 
 
-# Another program holding much of the card (LM Studio with a model loaded, a game) gets a warning at
-# the start of a run, and the card back when the run ends (see busy_card_warning). Measured with LM
+# Another program holding much of the card (LM Studio with a model loaded, a game) gets the run a
+# warning, when a model is fitted and while it works (see _RunCard), and gets the card back when the
+# run ends (see busy_card_warning). Measured with LM
 # Studio on a 12 GB card (2026-12-08): a run then drops to batch 1, both programs are several times
 # slower while it runs (LM Studio at about a third of its speed, or nearly stalled; WhisperMerger 6 to
 # 9 times slower), and with LM Studio's large default context it stays at a third of its speed until
@@ -151,6 +152,40 @@ def busy_card_warning(free_gb: Optional[float], batch: int, fit: Callable[[float
     return f"{BUSY_CARD_WARNING} (other programs hold {others:.1f} of {total:.1f} GB)"
 
 
+def _since_fit(fit_free: Optional[float], fit_others: Optional[float],
+               free_now: Optional[float] = None) -> Optional[tuple[float, float]]:
+    """(the free memory a model's fit would read now, other programs' memory now), in GB: the free
+    memory it did read, moved by what other programs took or let go of since. `free_now`: the card's
+    free memory now (default: read it). None when any of it can't be read, or couldn't be then."""
+    if fit_free is None or fit_others is None:
+        return None
+    if free_now is None:
+        free_now = _card_free_gb()
+    own = gpu_memory_mb(exact=True)
+    others = None if own is None else card_others_gb(free_now, own)
+    return None if others is None else (fit_free + fit_others - others, others)
+
+
+def busy_now(fit_free: Optional[float], fit_others: Optional[float], fit: Callable[[float], int],
+             free_now: Optional[float] = None) -> Optional[str]:
+    """The warning busy_card_warning would give a loaded model if it were fitted now: its text, "" for
+    none, None when the card can't be read. The free memory is moved as for card_moved, so this
+    server's own memory never counts as another program's. A model that would no longer fit at all is
+    squeezed too."""
+    since = _since_fit(fit_free, fit_others, free_now)
+    if since is None:
+        return None
+    free, others = since
+    try:
+        batch = fit(free)
+    except Exception:                  # a model beside Whisper that no longer fits
+        batch = 0
+    try:
+        return busy_card_warning(free, batch, fit, others_gb=others) or ""
+    except Exception:                  # it wouldn't fit without the other programs either
+        return ""
+
+
 def card_moved(name: str, fit_free: Optional[float], fit_others: Optional[float], batch: int,
                warning: Optional[str], fit: Callable[[float], int], free_now: Optional[float] = None,
                slack: int = 0) -> bool:
@@ -165,15 +200,10 @@ def card_moved(name: str, fit_free: Optional[float], fit_others: Optional[float]
     count it. A bigger batch alone doesn't load the model again. `free_now`: the card's free memory
     now (default: read it). False when the card or this server's memory can't be read now or couldn't
     be then: the model stays, as before."""
-    if fit_free is None or fit_others is None:
+    since = _since_fit(fit_free, fit_others, free_now)
+    if since is None:
         return False
-    if free_now is None:
-        free_now = _card_free_gb()
-    own = gpu_memory_mb(exact=True)
-    others = None if own is None else card_others_gb(free_now, own)
-    if others is None:
-        return False
-    free = fit_free + fit_others - others
+    free, others = since
     try:
         was, now = fit(fit_free), fit(free)
     except Exception:                  # a model beside Whisper that no longer fits: its load says so
@@ -186,46 +216,149 @@ def card_moved(name: str, fit_free: Optional[float], fit_others: Optional[float]
     return True
 
 
-# A run hears of the card it found through this thread's callback (card_warnings): each track that
-# uses a model reports that model's warning, or None.
-_card = threading.local()
+# How often a run looks at the card while it uses a model there. Two looks in a row must agree, so the
+# warning comes 5 to 10 s after another program filled the card (the slow runs this is for last
+# minutes), and memory held for a moment (a program starting, this server's own models moving between
+# the two figures one look reads) doesn't warn. A look costs one nvidia-smi call, about 50 ms, on a
+# thread of its own.
+CARD_LOOK_S = 5.0
+
+
+class _RunCard:
+    """What one run (a job, a batch) knows of the card, and what it tells the run through `fn`: a
+    busy-card warning, or None.
+
+    Each track that uses a model reports that model's warning (use). From then until the thread's GPU
+    turn ends (_gpu_turn), a thread looks at the card every CARD_LOOK_S and warns when another program
+    came to hold so much of it that the same rule (busy_card_warning) would warn. It changes nothing
+    else: the model and its batch stay as they are. It ends at the first warning, which stays for the
+    rest of the track, also when the other program lets go: it says why the track was slow. The next
+    track takes the card as it is then.
+
+    `lock` is held only to change these fields and call `fn`, never while the card is read, so the
+    run never waits for a look."""
+
+    def __init__(self, fn: Optional[Callable[[Optional[str]], None]]):
+        self.fn = fn
+        self.run_id = serverlog.current_run()      # the watching thread runs for no run
+        self.began = time.monotonic()
+        self.seen = weakref.WeakSet()              # models used in this run, checked at their first use (card_moved)
+        self.told = weakref.WeakSet()              # models whose fit's warning this run has reported
+        self.lock = threading.Lock()
+        self.shown: Optional[str] = None           # what the run was told last
+        self.in_track = False
+        self.kept: Optional[str] = None            # the warning this track keeps to its end
+        self.stop: Optional[threading.Event] = None    # ends the watching thread, if there is one
+        self.hits = 0                              # looks in a row that found the card busy
+        self.looked = 0.0                          # when the last look was, or the last fit
+
+    def next_track(self) -> None:
+        self.in_track, self.kept = True, None
+
+    def tell(self, warning: Optional[str]) -> None:
+        with self.lock:
+            if self.in_track:
+                warning = self.kept = self.kept or warning
+            self.shown = warning
+            if self.fn:
+                self.fn(warning)
+
+    def use(self, model, name: str, warning: Optional[str], now: Optional[Callable[[], Optional[str]]]) -> None:
+        """A track uses `model`, whose fit gave `warning`. `now()` is its busy_now; None for a model
+        that isn't on the card. The fit's warning counts once: a later track on the same model has
+        the card read again if the run warns, so a program that has gone clears it and one that is
+        still there doesn't."""
+        if model not in self.told:
+            self.told.add(model)
+            self.hits, self.looked = 0, time.monotonic()
+        elif self.shown and not self.kept and now:
+            found = now()
+            warning = self.shown if found is None else found or None
+        else:
+            warning = None
+        self.tell(warning)
+        self.end_watch()                           # of the model used before in this turn, if any
+        if now and not self.kept:
+            self.stop = threading.Event()
+            threading.Thread(target=self._watch, args=(self.stop, name, now), name="card-watch", daemon=True).start()
+
+    def end_watch(self) -> None:
+        """No warning comes from the watching thread after this. The thread itself ends at once, or
+        with the look it is in."""
+        if self.stop is not None:
+            with self.lock:
+                self.stop.set()
+            self.stop = None
+
+    def _watch(self, stop: threading.Event, name: str, now: Callable[[], Optional[str]]) -> None:
+        # Short tracks share the looks: the wait counts from the last one, whichever track it was in.
+        while not stop.wait(max(0.0, self.looked + CARD_LOOK_S - time.monotonic())):
+            try:
+                found = now()
+            except Exception:                      # a look that fails is no warning, and never the run's fault
+                found = None
+            if stop.is_set():
+                return
+            self.looked = time.monotonic()
+            self.hits = self.hits + 1 if found else 0
+            if self.hits < 2:
+                continue
+            with self.lock:
+                if stop.is_set():
+                    return
+                self.kept = self.shown = found
+                if self.fn:
+                    self.fn(found)
+            from .jobs import fmt_duration
+            serverlog.log("gpu", f"{name}: {fmt_duration(self.looked - self.began)} into the run, {found}", "warning",
+                          job=self.run_id, console="out")
+            return
+
+
+_card = threading.local()              # .run: the _RunCard of the run on this thread
+
+
+def _run_card() -> Optional[_RunCard]:
+    return getattr(_card, "run", None)
 
 
 @contextmanager
 def card_warnings(fn: Optional[Callable[[Optional[str]], None]]):
-    """Send this thread's busy-card reports (report_card) to `fn` while inside. Inside is one run (a
-    job, a batch): the first time it uses a model kept loaded from before, the model's fit is checked
-    against the card as it is now, and the model loads again when the answer changed (card_moved)."""
-    prev, prev_seen = getattr(_card, "fn", None), getattr(_card, "seen", None)
-    _card.fn, _card.seen = fn, weakref.WeakSet()
+    """Send this thread's busy-card reports to `fn` while inside (see _RunCard; it is also called from
+    the thread that watches the card). Inside is one run (a job, a batch): the first time it uses a
+    model kept loaded from before, the model's fit is checked against the card as it is now, and the
+    model loads again when the answer changed (card_moved)."""
+    prev = _run_card()
+    run = _card.run = _RunCard(fn)
     try:
         yield
     finally:
-        _card.fn, _card.seen = prev, prev_seen
+        run.end_watch()
+        _card.run = prev
 
 
 def _first_use_this_run(model) -> bool:
     """Whether this run hasn't used `model` yet, a model kept loaded from before; marks it used.
     False outside a run (card_warnings)."""
-    seen = getattr(_card, "seen", None)
-    if seen is None or model in seen:
+    run = _run_card()
+    if run is None or model in run.seen:
         return False
-    seen.add(model)
+    run.seen.add(model)
     return True
 
 
 def _mark_used(model) -> None:
     """A model fitted in this run: no check at its next use in it."""
-    seen = getattr(_card, "seen", None)
-    if seen is not None:
-        seen.add(model)
+    run = _run_card()
+    if run is not None:
+        run.seen.add(model)
 
 
 def report_card(warning: Optional[str]) -> None:
-    """Tell the run on this thread whether the model a track uses found the card busy."""
-    fn = getattr(_card, "fn", None)
-    if fn:
-        fn(warning)
+    """Tell the run on this thread whether other programs hold much of the card."""
+    run = _run_card()
+    if run is not None:
+        run.tell(warning)
 
 
 def _fit_batch(cap: int, word_timing: bool = True, free_gb: Optional[float] = None,
@@ -434,8 +567,9 @@ def _build_model(model_name: str, compute_type: str, device: str):
         wm.feature_extractor = FeatureExtractor(**wm.feat_kwargs)
     _loaded.append(pipe)
     # Measured once, right after loading: CTranslate2 keeps memory it has used, so free VRAM read
-    # later would shrink after every run. An app grabbing VRAM mid-run isn't seen until the next
-    # run's start, which checks the fit against other programs' memory (card_moved), or a reload.
+    # later would shrink after every run. An app grabbing VRAM mid-run gets the run a warning
+    # (_RunCard); the batch stays until the next run's start, which checks the fit against other
+    # programs' memory (card_moved), or a reload.
     # fit_batch keeps room for word timing; _load_whisper takes plain_batch for a run without it.
     pipe.fit_batch = pipe.words_batch = _fit_batch(BATCH_SIZE)
     pipe.plain_batch = max(pipe.words_batch, _fit_batch(BATCH_SIZE, word_timing=False))
@@ -448,7 +582,7 @@ def _build_model(model_name: str, compute_type: str, device: str):
     return pipe
 
 
-def _load_whisper(model_name: str, compute_type: str, device: str, word_timing: bool):
+def _load_whisper(model_name: str, compute_type: str, device: str, word_timing: bool, report: bool = True):
     """_load_model for a track, its batch fitted to the track's word timing. The first track on a
     fresh load decides: without word timing it takes the batch that keeps no room for the word-timing
     model. A later track with word timing on (a run with it after one without, while the model stayed
@@ -456,10 +590,11 @@ def _load_whisper(model_name: str, compute_type: str, device: str, word_timing: 
     CTranslate2 keeps the memory of the bigger batch it ran, and the new load fits the batch with the
     room kept. Not when the room changes nothing (the same batch either way). A model fitted with the
     room keeps it for a track without word timing: the word-timing model is on the card by then.
-    The first track also decides whether other programs squeezed that batch (busy_card_warning); every
-    track reports the answer to its run (report_card). A run's first track on a model kept loaded from
-    before checks that answer against the card now, and loads the model again when it changed
-    (card_moved)."""
+    The first track also decides whether other programs squeezed that batch (busy_card_warning). Every
+    track tells its run (_RunCard.use), which watches the card from here until the GPU turn ends; not
+    with `report` False: a model that only checks the language for another one. A run's first track on
+    a model kept loaded from before checks that answer against the card now, and loads the model again
+    when it changed (card_moved)."""
     pipe = _load_model(model_name, compute_type, device)
     if not hasattr(pipe, "words_batch"):         # a stand-in in tests
         return pipe
@@ -484,19 +619,23 @@ def _load_whisper(model_name: str, compute_type: str, device: str, word_timing: 
     elif _first_use_this_run(pipe) and card_moved(model_name, pipe.fit_free, pipe.fit_others, pipe.fit_batch,
                                                   pipe.card_warning, _whisper_fit(pipe), slack=1):
         _drop_whisper()
-        return _load_whisper(model_name, compute_type, device, word_timing)
+        return _load_whisper(model_name, compute_type, device, word_timing, report)
     elif word_timing and pipe.fit_batch > pipe.words_batch:
         serverlog.log("gpu", f"{model_name}: loading again with room for word timing (batch size {pipe.fit_batch} "
                              f"was fitted without it)", console="out")
         _drop_whisper()
-        return _load_whisper(model_name, compute_type, device, word_timing)
-    report_card(getattr(pipe, "card_warning", None))
+        return _load_whisper(model_name, compute_type, device, word_timing, report)
+    run = _run_card()
+    if run is not None and report:
+        # numbers only: a look still going when the model is dropped must not hold it
+        run.use(pipe, model_name, pipe.card_warning,
+                partial(busy_now, pipe.fit_free, pipe.fit_others, _whisper_fit(pipe)))
     return pipe
 
 
 def _whisper_fit(pipe) -> Callable[[float], int]:
     """The batch `pipe`'s fit gives for a free memory, with the word-timing room it kept."""
-    return lambda free: _fit_batch(BATCH_SIZE, free_gb=free, reserve_gb=pipe.fit_reserve)
+    return partial(_fit_batch, BATCH_SIZE, True, reserve_gb=pipe.fit_reserve)
 
 
 # One word-timing model on the GPU at a time (~1.3 GB each): several cached together pushed a
@@ -672,6 +811,8 @@ def _gpu_turn():
             yield
     finally:
         _chunk.turn -= 1
+        if run := _run_card():
+            run.end_watch()                           # the models may be another run's from here on
         with _unload_lock:                            # a run parked meanwhile asked for the GPU back
             try:
                 if _unload_after_turn:
@@ -938,7 +1079,8 @@ def _engine_text(key: str, audio, language: str, device: str, word_timing: bool 
         engines.unload()
     model = engines.load_model(key, reserve_gb=_align_reserve_gb(word_timing))
     _mark_used(model)
-    report_card(model.card_warning)
+    if run := _run_card():
+        run.use(model, key, model.card_warning, model.busy_now if model.on_gpu else None)
     result = model.transcribe(pieces, language, progress=getattr(_chunk, "fn", None))
     if result.get("engine_errors"):
         serverlog.log("engine", f"{key}: {len(result['engine_errors'])} piece(s) cut short, their text kept as far "
@@ -1145,9 +1287,9 @@ def _stashed(key: tuple):
 
 
 def _detect(name: str, audio, compute_type: str, device: str, digest: Optional[str],
-            word_timing: bool = True) -> dict[str, float]:
+            word_timing: bool = True, report: bool = True) -> dict[str, float]:
     """Each language's probability for `audio` by Whisper `name` (language_probs), or the first
-    pass's answer for the same audio and model."""
+    pass's answer for the same audio and model. `report`: see _load_whisper."""
     probs = _stashed(("detect", digest, name)) if digest else None
     if probs is not None:
         return probs
@@ -1155,7 +1297,7 @@ def _detect(name: str, audio, compute_type: str, device: str, digest: Optional[s
         from . import engines
         engines.unload()                 # the worker never shares the card with a Whisper model
         modelstore.ensure(modelstore.whisper_entry(name))   # downloads visibly if missing
-        return language_probs(_load_whisper(name, compute_type, device, word_timing), audio)
+        return language_probs(_load_whisper(name, compute_type, device, word_timing, report), audio)
 
 
 def _punctuation_text(audio, compute_type: str, device: str, batch_size: int, lo: float, hi: float,
@@ -1184,7 +1326,8 @@ def _first_pass_track(audio_path, in_use: str, language: Optional[str], pt_defau
         check = speech_plan(in_use, None)
         if "detect" not in check:                # an English-only model: never Portuguese
             return None
-        probs = _detect(check["detect"], audio, compute_type, device, None, word_timing)
+        probs = _detect(check["detect"], audio, compute_type, device, None, word_timing,
+                        report=in_use.startswith("whisper:"))
         _chunk.stash[("detect", digest, check["detect"])] = probs
         used = set(mine) | ({"pt"} if pt_default else set())
         if choose_language(probs, sorted(used) if mine else []) != "pt" or pt_default != "pt-PT":
@@ -1281,6 +1424,8 @@ def transcribe_track(
         serverlog.log("cache", f"{audio_path}: saved result reused, not transcribed again")
         _report_heard(hit)
         return hit
+    if run := _run_card():
+        run.next_track()
     digest = file_sha256(audio_path) if punct and getattr(_chunk, "stash", None) is not None else None
     if first:
         return _first_pass_track(audio_path, in_use, language, pt_default, mine, digest,
@@ -1296,7 +1441,10 @@ def transcribe_track(
         if "language" in check:                  # an English-only model
             language = check["language"]
         elif auto:
-            probs = _detect(check["detect"], audio, compute_type, device, digest, word_timing)
+            # A model beside Whisper reports for itself once it loads: the checker's bigger batch, squeezed
+            # or not, says nothing about it.
+            probs = _detect(check["detect"], audio, compute_type, device, digest, word_timing,
+                            report=kind == "whisper")
             used = set(mine) | ({"pt"} if pt_default else set())      # a Portuguese default counts as using it
             language = choose_language(probs, sorted(used) if mine else [])
             confidence = probs[language]
