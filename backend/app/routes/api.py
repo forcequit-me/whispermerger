@@ -176,6 +176,7 @@ class UploadItem(BaseModel):
     source: InputSource
     folder: str = ""          # the folder the file is in: where the editor's Export starts
     path: str = ""            # the file itself: the page registers it again by this after a server restart
+    unreadable: bool = False  # ffprobe couldn't read it (a file that merely has no audio isn't)
 
 
 class TrackSelection(BaseModel):
@@ -399,7 +400,8 @@ class AddPathRequest(BaseModel):
 
 
 class AddFolderRequest(BaseModel):
-    path: str                                # a folder to scan, instead of the native picker
+    path: str | None = None                  # a folder to scan, instead of the native picker
+    unreadable: bool = False                 # answer with the files that couldn't be read too (no tracks)
 
 
 # Audio/video extensions the batch "Folder" picker ingests (recursively).
@@ -413,14 +415,16 @@ def _register(app_state, file_path: Path, display_name: str) -> UploadItem:
     """Probe a file already on disk and register it in place (no copy). A file ffprobe can't read
     at all comes back as one with no audio tracks, as a file without audio does."""
     file_id = uuid.uuid4().hex
+    unreadable = False
     try:
         source = probe(file_path)
     except (subprocess.CalledProcessError, ValueError):
+        unreadable = True
         source = InputSource(filename=display_name, duration=0.0, tracks=[])
     source.filename = display_name
     app_state.uploads[file_id] = {"path": str(file_path), "source": source}
     full = Path(os.path.abspath(file_path))
-    return UploadItem(file_id=file_id, source=source, folder=str(full.parent), path=str(full))
+    return UploadItem(file_id=file_id, source=source, folder=str(full.parent), path=str(full), unreadable=unreadable)
 
 
 # The header that names the file a refusal is about, so the page can register it again by its path.
@@ -478,8 +482,9 @@ _PICKER = (
 
 
 def _native_pick() -> list[str]:
-    out = subprocess.run([sys.executable, "-c", _PICKER],
-                         capture_output=True, text=True, timeout=600, creationflags=NO_WINDOW)
+    out = subprocess.run([sys.executable, "-X", "utf8", "-c", _PICKER],    # utf8: a name can hold any letter
+                         capture_output=True, encoding="utf-8", errors="replace", timeout=600,
+                         creationflags=NO_WINDOW)
     return [p for p in out.stdout.splitlines() if p.strip()]
 
 
@@ -512,8 +517,9 @@ _DIR_PICKER = (
 
 
 def _native_pick_dir() -> str:
-    out = subprocess.run([sys.executable, "-c", _DIR_PICKER],
-                         capture_output=True, text=True, timeout=600, creationflags=NO_WINDOW)
+    out = subprocess.run([sys.executable, "-X", "utf8", "-c", _DIR_PICKER],
+                         capture_output=True, encoding="utf-8", errors="replace", timeout=600,
+                         creationflags=NO_WINDOW)
     path = out.stdout.strip()
     # Tk writes "C:/…" on Windows; hand on the system's own form. "" (none chosen) stays "", not ".".
     return os.path.normpath(path) if path else ""
@@ -530,14 +536,18 @@ def add_folder(request: Request, body: AddFolderRequest | None = None) -> list[U
     """Native folder picker (or `path`, for the CLI / MCP) → register every audio/video file under
     it (recursively), in place. The 'Folder' counterpart to /browse for a batch project's add
     button. Display name is the path relative to the chosen folder so nested files stay
-    distinguishable; unreadable / audio-less files are skipped rather than failing the whole scan."""
-    folder = body.path if body else _native_pick_dir()
+    distinguishable; unreadable / audio-less files are skipped rather than failing the whole scan.
+    The unreadable ones are named in the server log, and with `unreadable` they are in the answer
+    too, marked so and with no tracks."""
+    body = body or AddFolderRequest()
+    folder = body.path if body.path is not None else _native_pick_dir()
     if not folder:
         return []
     root = Path(folder)
     if not root.is_dir():
         raise HTTPException(404, f"not a folder: {folder}")
     items: list[UploadItem] = []
+    unreadable: list[str] = []
     for p in sorted(root.rglob("*")):
         if not (p.is_file() and p.suffix.lower() in _MEDIA_EXTS):
             continue
@@ -545,9 +555,13 @@ def add_folder(request: Request, body: AddFolderRequest | None = None) -> list[U
             item = _register(request.app.state, p, str(p.relative_to(root)))
         except Exception:
             continue
-        if not item.source.tracks:
+        if item.unreadable:
+            unreadable.append(item.source.filename)
+        if not (item.source.tracks or item.unreadable and body.unreadable):
             continue
         items.append(item)
+    if unreadable:
+        serverlog.log("add folder", f"{root}: couldn't read {len(unreadable)} file(s): {', '.join(unreadable)}", "warning")
     return items
 
 
