@@ -1044,9 +1044,10 @@ def edit_lines(source: str, rename_from: Optional[str] = None, rename_to: Option
     WhisperMerger .json (export turns it into SRT, TXT or CSV). A .json that edit_lines wrote can
     be edited again in place, with out left out. Give a rename, or a line with at least one
     change, or add_after, or a rename with one of the last two, or remove_speaker alone.
-    Edits sent at the same time are made one after the other, in any order: send those that add or
-    delete lines (add_after, delete, remove_speaker) one at a time, since the lines after them get
-    new numbers.
+    Edits one MCP client sends at the same time are made one after the other, in any order: send those that
+    add or delete lines (add_after, delete, remove_speaker) one at a time, since the lines after them get
+    new numbers. Two programs (two commands, for example) editing one transcript at the same moment can
+    still lose an edit.
 
     source: the job id, a batch id, or a transcript file.
     out: with a transcript file: the .json file to write the edited copy to (an existing file there is overwritten, as export does).

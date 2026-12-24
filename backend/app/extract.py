@@ -183,13 +183,15 @@ def extract_ahead(items: list, extract_one: Callable, *,
         return
     is_cancelled = is_cancelled or (lambda: False)
     with ThreadPoolExecutor(max_workers=1) as pool:
-        fut = pool.submit(contextvars.copy_context().run, extract_one, items[0])
+        start = lambda item: pool.submit(contextvars.copy_context().run, extract_one, item)
+        fut = start(items[0])
         for i, item in enumerate(items):
             if on_wait:
                 on_wait(item)
-            result = fut.result()                       # block until this item is extracted
-            fut = (pool.submit(contextvars.copy_context().run, extract_one, items[i + 1])
-                   if i + 1 < len(items) and not is_cancelled() else None)
+            # Not started ahead because of a cancel, and asked for before the consumer noticed the cancel: the
+            # extraction's own stop check, or the consumer's next one, ends the run.
+            result = (fut or start(item)).result()      # block until this item is extracted
+            fut = start(items[i + 1]) if i + 1 < len(items) and not is_cancelled() else None
             yield item, result
 
 

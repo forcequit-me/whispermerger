@@ -9344,9 +9344,11 @@ A review of the whole app found 60 faults. The 15 most serious are fixed here.
   files it can't read are now named on the page and in the server log (`/api/add-folder` with `"unreadable": true`).
 - **A file that stores no length** counted as 0 s, so the next file of a joined transcript started on top of it. Its length is now
   measured, by reading the file to its end without decoding it. Such a file takes longer to add.
-- **Batch** wrote one transcript over another when two of the same name finished in the same minute (two folders with an `a.wav`,
-  two projects of one name, two batches at once), and both rows said done. Choosing the name and writing the files is now one
+- **Batch** wrote one transcript over another when two of the same name finished in the same minute (two projects of one name that
+  each have an `a.wav`, two batches at once, names that differ only in upper and lower case), and both rows said done. Choosing the name and writing the files is now one
   locked step (`_write_new`), and the second gets `_2`. Restarting a file within the same minute also gives a `_2`.
+- **A batch canceled** just before the next file's audio was read could read Failed, with a meaningless error (`extract_ahead`). It now
+  reads canceled. Found while testing this round, not by the review.
 - **Label Track** could join a recording that was still being read, and kept the short result. An extracted file now gets its
   name only when it is finished, with one lock per file; a second request waits. Removing a file ends its extraction.
 
@@ -9357,7 +9359,8 @@ A review of the whole app found 60 faults. The 15 most serious are fixed here.
 - A transcript keeps the recording, folder and track count of the run that made it, whatever happens to the files on the page during or after the run.
 - A digit typed in a text box, number box or list on Label Track no longer gives the selected regions to a speaker.
 - Regions or labels changed while speech detection runs are no longer replaced without a question.
-- **Shutdown** names the tabs whose transcripts have changes that aren't exported.
+- **Shutdown** names the tabs whose transcripts have changes that aren't exported. A transcript hidden by a new run isn't named: its
+  changes were already given up in the question before that run.
 - **Long transcripts open fast.** Each text box was measured and sized on its own, so the time grew with the square of the lines. All
   are measured first and then sized. Opening 1,000 lines went from 5.0-12.8 s to 0.2-0.3 s, removing a line from 3.9-11.3 s to
   0.3-0.4 s; 3,000 lines open in 0.9 s.
@@ -9368,12 +9371,14 @@ A review of the whole app found 60 faults. The 15 most serious are fixed here.
 - `add_files` on a folder lists the files that can't be read, with no tracks and a `warning`; `transcribe` and `run_batch` leave them out and list them
   under `unreadable`.
 
-**The server** refuses requests from other websites and under other host names with a 403 (`OwnPageOnly` in `main.py`). It allowed any website
-before.
+**The server** refuses, with a 403, requests that name another website as their origin (another port of this machine counts as one) and
+requests under any host name but `localhost` and `127.0.0.1` (`OwnPageOnly` in `main.py`). It allowed any website before.
 
 **Known gaps:**
-- In `.ts`, `.m2ts`, `.mpg`, `.ogg` and `.opus` files, a hole longer than 10 s still gives times that are too early, and so does a start more than 10 s late (tried on `.ts` only): ffmpeg takes
-  the jump for a clock that started again. AVI files are wrong for any hole. MKV, MP4, MOV, FLV and WMA are right.
+- In `.ts`, `.m2ts`, `.mpg`, `.ogg` and `.opus` files, a hole longer than 10 s still gives times that are too early: ffmpeg takes the jump for a clock
+  that started again. In `.ts`, `.m2ts` and `.mpg`, so does a late start of about any length when no track that starts on time is read with it
+  (Label Track, samples, one-track clips, a run with only that track ticked, a video's only audio track); `.ogg` does this from about 10 s.
+  AVI files are wrong for any hole or late start. MKV, MP4, MOV, FLV and WMA are right.
 - Two separate programs editing one transcript at the same moment can still lose an edit.
 - Narrowing the window after a transcript is drawn can cut off text that then needs another line, as before.
 

@@ -16,7 +16,11 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
 - **Reads files in place** — a native file picker selects recordings; nothing is uploaded or
   copied, so 100–200 GB OBS files work (ffmpeg pulls only the audio streams it needs).
 - **Any file type / any track count** — `.mkv/.mov/.mp4/.wav/.mp3/.flac`, with 1, 2, or N
-  audio streams per file, mixable in one project. Tracks default to Speaker 1, 2, … (editable).
+  audio streams per file, mixable in one project. Tracks default to Speaker 1, 2, … (editable). A track that
+  starts later than its file, or has a gap in its recording, keeps its times, except in some files: any gap or late
+  start in an `.avi`, a gap over 10 seconds in a `.ts`, `.m2ts`, `.mpg`, `.ogg` or `.opus`, and a late start in a `.ts`, `.m2ts` or `.mpg`
+  (`.ogg`: from about 10 seconds) when no track that starts on time is read with it. Lines there come out too early.
+  A file that doesn't store its length is read to its end when you add it, so a big one takes longer to add.
 - **One person on two microphones** — to compare two recordings of the same voice, such as a raw and a
   processed one, give both tracks the same name. Where two or more ticked tracks of one file have the
   same name (spaces around it and upper or lower case don't count), each gets its track number on it in
@@ -315,7 +319,7 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
 - **One-click start/stop** — `Startup.bat` starts the server in the background (no window stays
   open; its output goes to `backend\tmp\server.log`) and opens the UI once it answers; `Shutdown.bat`
   (or the **Shutdown** button at the top-right of the header) stops it. The button asks first, and names what would
-  be lost: runs, downloads in progress, and the tabs whose transcript has changes you haven't exported.
+  be stopped or lost: runs, downloads in progress, and the tabs whose transcript has changes you haven't exported.
 - **DAW-style UI** — dark "workbench" theme, full-width waveforms, monospace timecodes, inline-SVG
   icons (no emoji), big drop/choose entry zones per tab, and a keyboard-accessible (WCAG AA focus
   rings, reduced-motion, colourblind-safe lanes) layout. Design system captured in
@@ -433,13 +437,13 @@ line that says it is from an earlier run.
 
 - **Batch** (default tab) — *New project* → name it → *Add files / folder* (native picker — pick
   files, or a whole folder scanned recursively for audio/video; the files in it that can't be read are named and
-  left out) → order
+  left out, and videos with no sound are left out without being named) → order
   with ↑/↓ → optionally name speakers → repeat for more projects → choose a single output
   folder or "next to source files" → set the **output defaults** (merge vs one-transcript-per-file,
   and which formats; override per project as needed) → **Run batch**. Each project writes to
   `<output>/<project>/` — either `<project>.{formats}` (merge) or one `<recording>.{formats}` per
-  file. When a transcript of the same name was already written there in the same minute, the new one gets `_2`,
-  `_3` and so on. A failed project is skipped, not fatal. **Open folder** on a project that wrote transcripts
+  file. When a transcript of the same name was already written there in the same minute, or by another file of the
+  same project and run, the new one gets `_2`, `_3` and so on. A failed project is skipped, not fatal. **Open folder** on a project that wrote transcripts
   shows that folder in the file explorer.
 - **Transcribe & Merge** — one-off: pick files, label tracks, run, edit, export. The five conflict
   thresholds (backchannel max words, overlap minimum, bleed window, similarity and loudness ratio)
@@ -627,7 +631,7 @@ line that says it is from an earlier run.
   that wrote it and, when it belongs to a run, the run's id. The log holds errors with their full
   traceback, each run's steps and timings (audio extraction, each track's transcription and word
   timing, the merge, model loads and reloads, busy-card warnings, a speech model ended for spilling
-  into system memory, saved results reused), model downloads that failed, with the reason the Models page shows, the
+  into system memory, saved results reused), model downloads that failed, with the reason the Models page shows, the files in an added folder that couldn't be read, the
   commands that came in from the command line and MCP (the command, its arguments and its result),
   warnings and errors of the libraries the app runs, and crashes outside Python.
   It never holds transcript text (no words, lines or speaker text from a transcript) or speaker
@@ -1054,7 +1058,7 @@ with "no track is chosen in any of the 3 files" (one file: "no track is chosen i
 files then count as failed, and there is no `left_out`. With one transcript per file (the default of
 `run-batch`), each file with no chosen track fails with that message.
 Files under a given folder that can't be read are left out of the run and listed under `unreadable`; `add-files` lists
-them with no tracks and a `warning`.
+them with no tracks and a `warning`. When nothing under the folder can be read, `transcribe` and `run-batch` refuse instead.
 `failed` plus `canceled` is what a plain `retry-batch` runs again, and what the app's Retry button
 counts ("Retry 2 files"). A file that is canceled while it is
 being transcribed is not written, whichever track it was on: that track stops at its next stretch of
@@ -1169,8 +1173,9 @@ Tools: `get_log`, `add_files`, `transcribe`, `get_progress`, `answer`, `cancel`,
       "args": ["C:\\path\\to\\whispermerger\\backend\\mcp_server.py"] } } }
   ```
 
-The server only listens on this machine (127.0.0.1), and refuses requests from other websites open in the browser
-and requests made under another host name (through a proxy, for example). A transcription returns a job id at once;
+The server only listens on this machine (127.0.0.1), and answers only as `localhost` or `127.0.0.1`, not under another
+host name (through a proxy, for example). Other web pages open in the browser, including one from another port of this machine,
+can't read its answers or start anything. A transcription returns a job id at once;
 `get_progress` follows it (or pass `wait`).
 
 ## Architecture
