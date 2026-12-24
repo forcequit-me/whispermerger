@@ -10,6 +10,7 @@ so the speech model stays loaded between calls. Files are read in place; nothing
 from __future__ import annotations
 
 import csv
+import functools
 import inspect
 import io
 import json
@@ -19,6 +20,7 @@ import re
 import socket
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -1015,6 +1017,18 @@ def _joined_name(segs: list[dict], old: str, new: str, join: bool) -> str:
     return other
 
 
+_editing = threading.Lock()   # an edit reads the whole transcript and writes it back: one at a time
+
+
+def _one_at_a_time(fn):
+    @functools.wraps(fn)
+    def run(*a, **k):
+        with _editing:
+            return fn(*a, **k)
+    return run
+
+
+@_one_at_a_time
 def edit_lines(source: str, rename_from: Optional[str] = None, rename_to: Optional[str] = None,
                join_speakers: bool = False, remove_speaker: Optional[str] = None,
                line: Optional[int] = None, text: Optional[str] = None, speaker: Optional[str] = None,
@@ -1030,6 +1044,9 @@ def edit_lines(source: str, rename_from: Optional[str] = None, rename_to: Option
     WhisperMerger .json (export turns it into SRT, TXT or CSV). A .json that edit_lines wrote can
     be edited again in place, with out left out. Give a rename, or a line with at least one
     change, or add_after, or a rename with one of the last two, or remove_speaker alone.
+    Edits sent at the same time are made one after the other, in any order: send those that add or
+    delete lines (add_after, delete, remove_speaker) one at a time, since the lines after them get
+    new numbers.
 
     source: the job id, a batch id, or a transcript file.
     out: with a transcript file: the .json file to write the edited copy to (an existing file there is overwritten, as export does).
@@ -1190,8 +1207,14 @@ def edit_lines(source: str, rename_from: Optional[str] = None, rename_to: Option
         return result
     merged[_EDITED_COPY] = True
     dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_text(json.dumps(merged, ensure_ascii=False, indent=2), "utf-8")
-    return {**result, "file": str(dest.resolve())}
+    dest = dest.resolve()
+    part = dest.with_name(f"{dest.name}.{os.getpid()}.part")     # a save that fails leaves dest as it was
+    try:
+        part.write_text(json.dumps(merged, ensure_ascii=False, indent=2), "utf-8")
+        os.replace(part, dest)
+    finally:
+        part.unlink(missing_ok=True)
+    return {**result, "file": str(dest)}
 
 
 def _safe_cut_note(merged: dict, safe_cut: bool, raw: bool) -> dict:
