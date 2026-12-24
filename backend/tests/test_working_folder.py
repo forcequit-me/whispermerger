@@ -640,13 +640,43 @@ def test_a_starting_server_clears_the_working_folder_the_system_temp_and_folders
     modelstore.set_working_folder(current)
     assert modelstore.working_folders_before() == sorted([str(default), str(old)])
     gone = [_left(system_temp, f"wm_pipe_{ended}abcd1234"), _left(current, f"wm_perfile_{ended}abcd1234"),
-            _left(old, f"wm_diar_{ended}abcd1234"), _left(old, leftovers.UPLOADS)]
+            _left(old, f"wm_diar_{ended}abcd1234"),
+            _left(old, f"wm_uploads_{ended}files")]
     mine = Path(tempfile.mkdtemp(prefix=leftovers.owned("wm_bench_"), dir=current))    # this server's: kept
     theirs = _left(old, "notes")                                                     # not the app's: kept
     leftovers.clear_all_left_over()
     assert not any(d.exists() for d in gone) and mine.exists() and theirs.exists()
     # the default (never made here) and the old folder hold nothing of the app's now: forgotten
     assert modelstore.working_folders_before() == []
+
+
+@pytest.mark.skipif(os.name != "nt", reason="the app runs on Windows")
+@pytest.mark.parametrize("set_for_tests", [False, True])      # in the working folder, or in WM_UPLOAD_DIR
+def test_a_second_start_leaves_the_running_apps_files(work, tmp_path, monkeypatch, ended, two_stream_file, set_for_tests):
+    """The app started again while it runs (a second Startup.bat, the CLI when the app is slow to answer)
+    ends at once, since its port is taken, but it first emptied the running app's `wm_uploads`: Label
+    Track's audio and the previews were gone. It removes only those of an app that no longer runs."""
+    root = work
+    if set_for_tests:
+        monkeypatch.setenv("WM_UPLOAD_DIR", str(tmp_path / "up"))
+        root = tmp_path / "up"
+    else:
+        monkeypatch.delenv("WM_UPLOAD_DIR")
+    client = TestClient(create_app())
+    fid = client.post("/api/add-path", json={"paths": [str(two_stream_file)]}).json()[0]["file_id"]
+    assert client.get(f"/api/track-audio/{fid}/1").status_code == 200
+    mine = [p for p in root.rglob("*.wav")]
+    crashed = _left(root, f"wm_uploads_{ended}files")
+    before, old = _left(root, "wm_uploads"), time.time() - 73 * 3600        # an earlier version's, long unused
+    for p in (before / "track_0.wav", before):
+        os.utime(p, (old, old))
+    code = ("import sys, time; from pathlib import Path; from app import modelstore; "
+            "modelstore.SETTINGS_FILE = Path(sys.argv[1]); import app.main; "
+            "import threading; [t.join() for t in threading.enumerate() if t.name == 'clear-left-over']")
+    subprocess.run([sys.executable, "-c", code, str(modelstore.SETTINGS_FILE)], check=True, creationflags=NO_WINDOW,
+                   cwd=str(REPO / "backend"), timeout=100)
+    assert mine and all(p.is_file() for p in mine)
+    assert not crashed.exists() and not before.exists()
 
 
 def test_the_app_starting_clears_the_working_folder(work, monkeypatch, ended):

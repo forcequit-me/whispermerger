@@ -31,31 +31,18 @@ CACHE_DIR = BACKEND_DIR / "tmp" / "cache"
 
 
 def upload_dir() -> Path:
-    """The page's working files (UPLOADS in the working folder in use; WM_UPLOAD_DIR, for tests,
-    replaces it), made if it isn't there. A saved working folder that can't be used (a drive that
+    """The page's working files (UPLOADS in the working folder in use, or in WM_UPLOAD_DIR, for tests),
+    made if it isn't there. A saved working folder that can't be used (a drive that
     isn't there now) gives way to the default one (leftovers.working_dir_in_use), and the log says so.
     leftovers.NoWorkingFolder when that can't be used either."""
     if os.environ.get("WM_UPLOAD_DIR"):
-        path = Path(os.environ["WM_UPLOAD_DIR"])
+        path = Path(os.environ["WM_UPLOAD_DIR"]) / leftovers.UPLOADS
         path.mkdir(parents=True, exist_ok=True)
         return path
     folder, problem = leftovers.working_dir_in_use()
     if problem:
         serverlog.log("startup", problem, "warning", console="err")
     return leftovers.uploads_dir(folder)
-
-
-def _clear_working_dir(path: Path) -> None:
-    """Wipe regenerable working artifacts (extracted tracks, combined wavs, preview clips,
-    audition samples) at startup so they don't accumulate. The WhisperX output cache lives
-    in a separate dir and is preserved (it's the valuable re-run cache)."""
-    if not path.exists():
-        return
-    for item in path.iterdir():
-        try:
-            shutil.rmtree(item) if item.is_dir() else item.unlink()
-        except OSError:
-            pass
 
 
 @contextlib.asynccontextmanager
@@ -102,11 +89,11 @@ def create_app() -> FastAPI:
         serverlog.log("startup", str(e), "warning", console="err")
         uploads = None
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    if uploads:
-        _clear_working_dir(uploads)   # drop last session's temp audio; keep the cache
     if not (os.environ.get("WM_UPLOAD_DIR") or os.environ.get("WM_WORK_DIR")):   # never in a test run
         shutil.rmtree(OLD_UPLOAD_DIR, ignore_errors=True)
-    leftovers.clear_left_over_soon()  # and the working folders of servers no longer running
+    if os.environ.get("WM_UPLOAD_DIR"):
+        leftovers.clear_left_over(os.environ["WM_UPLOAD_DIR"])
+    leftovers.clear_left_over_soon()  # the working folders of servers no longer running, their page's files too
 
     # Shared state, reached in routes via request.app.state.
     app.state.jobs = JobRegistry()
