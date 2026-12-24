@@ -435,8 +435,8 @@ model beside it. When a run that still has the warning ends (done, canceled or f
 unloads its models as `release-gpu` does, so the other program gets the card back: with LM Studio's
 default context, LM Studio otherwise stayed at about a third of its speed until the card was freed.
 The page then adds "WhisperMerger unloaded its models when the run ended, to give the card back." The
-next run loads the models again by itself. A batch does this once at its end, never between its
-files. It doesn't happen when another run is in progress, after a Benchmark (which doesn't warn, and
+next run loads the models again by itself. A batch hands the card back once at its end, never
+between its files. It doesn't happen when another run is in progress, after a Benchmark (which doesn't warn, and
 unloads its models anyway), or when the run ends without the warning, where the models stay loaded
 for the next run as before.
 
