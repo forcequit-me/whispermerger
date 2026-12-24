@@ -257,7 +257,8 @@ def export_all(merged: MergedOutput, out_dir: Path, basename: str,
     written = []
     for ext in chosen:
         path = out_dir / f"{basename}.{ext}"
-        path.write_text(renderers[ext](), encoding="utf-8")
+        # CSV comes with its own \r\n line ends: translated again, each row would be followed by an empty one
+        path.write_text(renderers[ext](), encoding="utf-8", newline="" if ext == "csv" else None)
         written.append(path)
     return written
 

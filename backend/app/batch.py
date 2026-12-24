@@ -21,6 +21,7 @@ from . import modelstore, serverlog
 from .export import ExportOptions, export_all, export_times, without_fillers
 from .merge import MergeOptions
 from .models import MergedOutput
+from .outfolder import check_folder
 from .pipeline import FIRST_PASS, WAITING, WORD_TIMING, PreparedSource, run_merge_pipeline, run_per_file_pipeline
 from .jobs import WAITING_ANSWER, canceled_message, fmt_duration
 from .transcribe import asking, cache_tally, card_warnings, holding_gpu_turn, reused_since
@@ -191,14 +192,36 @@ def _safe_name(name: str) -> str:
     return cleaned or "project"
 
 
-def transcript_basename(base: str, when: Optional[float] = None) -> str:
+NAME_ROOM = 255                # the longest name a file or folder can have
+# Names Windows keeps for devices, alone or before a dot ("AUX", "aux.part 1"): what is written there is lost
+_DEVICE = re.compile(r"^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³]|conin\$|conout\$)(?=\s*(\.|$))", re.I)
+
+
+def _cut(name: str, room: int) -> str:
+    """The start of `name` that fits in `room` characters, counted as Windows does (UTF-16)."""
+    raw = name.encode("utf-16-le", "surrogatepass")
+    return name if len(raw) <= 2 * room else raw[:2 * room].decode("utf-16-le", "ignore")
+
+
+def _folder_name(name: str) -> str:
+    """A project's folder: its safe name without the dots and spaces at its end (Windows drops them
+    from a folder it makes, and then finds nothing under the full name), no device's name ("AUX_"), and
+    cut where it is too long."""
+    return _DEVICE.sub(r"\1_", _cut(_safe_name(name), NAME_ROOM - 1).rstrip(" .")) or "project"
+
+
+def transcript_basename(base: str, when: Optional[float] = None, n: int = 1) -> str:
     """Self-describing export name: `<base> Transcript (M-D-YYYY h-mm AMPM)`, e.g.
     `Project 1 Transcript (6-19-2026 2-02 AM)`. Dash (not colon) in the time so it's a legal
-    Windows filename. `when` defaults to now — pass it once per file so all formats share a stamp."""
+    Windows filename. `when` defaults to now — pass it once per file so all formats share a stamp.
+    `n`: from 2 on, `<base>_n Transcript (...)`. A base too long for a file name is cut to fit."""
     t = time.localtime(when)
     h = t.tm_hour % 12 or 12
     ap = "AM" if t.tm_hour < 12 else "PM"
-    return f"{_safe_name(base)} Transcript ({t.tm_mon}-{t.tm_mday}-{t.tm_year} {h}-{t.tm_min:02d} {ap})"
+    mark = "" if n == 1 else f"_{n}"
+    end = f"{mark} Transcript ({t.tm_mon}-{t.tm_mday}-{t.tm_year} {h}-{t.tm_min:02d} {ap})"
+    name = _DEVICE.sub(r"\1_", _safe_name(base + mark).removesuffix(mark) + end)
+    return _cut(name.removesuffix(end), NAME_ROOM - len(f"{end}.json")) + end
 
 
 _naming = threading.Lock()     # a transcript's name is chosen and its files written in one step (_write_new)
@@ -212,12 +235,18 @@ def _write_new(merged: MergedOutput, folder: Path, base: str, opts: ExportOption
     with _naming:
         when = time.time()
         while True:
-            name = transcript_basename(base if n == 1 else f"{base}_{n}", when)
+            name = transcript_basename(base, when, n)
             if not any((folder / f"{name}.{ext}").exists() for ext in ("srt", "txt", "csv", "json")):
                 break
             n += 1
         export_all(merged, folder, name, opts, formats=formats)
     return n
+
+
+def check_output_folder(folder: Path, name: str = "") -> None:
+    """check_folder, while no other batch is writing a transcript (it may be into the same folder)."""
+    with _naming:
+        check_folder(folder, name)
 
 
 def _selected_count(prep: PreparedSource) -> int:
@@ -415,7 +444,7 @@ def _process_project(
 
     try:
         parent = _project_output_parent(project, output_mode, output_folder)
-        base = _safe_name(project.name)
+        base = _folder_name(project.name)
         out_dir = parent / base
         if project.per_file:
             # One transcript per source file, each its own tracked queue row (ps.files). In
@@ -563,6 +592,13 @@ def _process_project(
                 _recalc_project(ps)
 
             pending = [k for k, fs in enumerate(files) if fs.status is Status.QUEUED]
+            if output_mode == "folder":          # "source": next to the files, in folders that are there
+                try:
+                    check_output_folder(out_dir)
+                except Exception as exc:
+                    for k in pending:
+                        on_error(k, project.prepared[k], exc)
+                    pending = []
             run_per_file_pipeline(
                 project.prepared, transcribe_fn, pending, options=options, is_cancelled=is_cancelled,
                 on_start=on_start, on_track=on_track, on_done=on_done, on_error=on_error,
@@ -572,6 +608,7 @@ def _process_project(
                 raise Cancelled()
             ps.output_dir = str(parent if output_mode == "source" else out_dir)
         else:
+            check_output_folder(out_dir, f"{transcript_basename(base)}.json")
             merged = run_merge_pipeline(
                 project.prepared, transcribe_fn, options=options,
                 progress_cb=_guard(lambda frac, msg, end=None: _set(ps, frac, msg, end), is_cancelled),
