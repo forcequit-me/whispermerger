@@ -701,8 +701,8 @@ def _fmt_time(s: float) -> str:
 
 # Arguments the log never gets: transcript text (edit_lines; the Benchmark's words) and speaker names
 # (people's names: transcribe's and run_batch's names, also inside run_batch's projects; edit_lines' rename,
-# remove_speaker and speaker).
-LEFT_OUT = {"text", "names", "rename_from", "rename_to", "remove_speaker", "speaker"}
+# remove_speaker and speaker; export's leave_out_speakers).
+LEFT_OUT = {"text", "names", "rename_from", "rename_to", "remove_speaker", "speaker", "leave_out_speakers"}
 
 
 def _logged(key: str, value):
@@ -1385,7 +1385,8 @@ def export(source: str, out: Optional[str] = None, formats: list[str] = ["srt"],
            show_speakers: bool = True, name_on_change: bool = False, txt_timestamps: bool = True,
            min_duration: float = 1.0, edited_timing: str = "align", safe_cut: bool = False,
            project: Optional[int] = None, file: Optional[int] = None, frame_rate: float = FRAME_RATE,
-           timeline_start: Optional[str] = None, raw: bool = False, preview: bool = False) -> dict:
+           timeline_start: Optional[str] = None, raw: bool = False, preview: bool = False,
+           leave_out_speakers: Optional[list[str]] = None) -> dict:
     """Write a transcript (a job id, a batch id with project or file, or a transcript file: a
     WhisperMerger .json, or an .srt, .txt or .csv; a .txt may also be a DaVinci Resolve
     transcript) to files in WhisperMerger's formats. Other files of the same name in the folder are
@@ -1409,8 +1410,15 @@ def export(source: str, out: Optional[str] = None, formats: list[str] = ["srt"],
     With "Remove filler words" on, every format is written without the filler words (as get_transcript
     shows the lines), JSON's word timings included, and a line that held only filler words is left out.
     raw: write the stored text, filler words included, whatever the setting.
-    preview: write nothing; return, for each format, a few lines of the file as it would be written with these settings ("sample") and where they are from ("from": time and line numbers in the file; for SRT subtitle numbers, and the sample has every subtitle from the first to the last of those lines). With two or more speakers, the lines are the first stretch where the speaker changes, twice if any stretch has that. A JSON sample stops after 60 lines of text. With safe_cut, the same "note" as when writing."""
+    preview: write nothing; return, for each format, a few lines of the file as it would be written with these settings ("sample") and where they are from ("from": time and line numbers in the file; for SRT subtitle numbers, and the sample has every subtitle from the first to the last of those lines). With two or more speakers, the lines are the first stretch where the speaker changes, twice if any stretch has that. A JSON sample stops after 60 lines of text. With safe_cut, the same "note" as when writing.
+    leave_out_speakers: names of speakers whose lines are left out of this export, in every format and in preview; the transcript keeps them (edit_lines remove_speaker removes them for good). Write each name as get_transcript shows it. A name no line has is refused, and so is leaving out every speaker. A JSON still names them in its list of tracks ("sources") and recorded languages."""
     merged, name = _merged(source, project, file, frame_rate, timeline_start)
+    if leave_out_speakers:      # only their lines go, as in the page (exportState)
+        for who in leave_out_speakers:
+            _known_speaker(merged["segments"], who)
+        merged = {**merged, "segments": [s for s in merged["segments"] if s["speaker"] not in leave_out_speakers]}
+        if not merged["segments"]:
+            raise ActionError("every speaker is left out, so there is nothing to export")
     opts = _export_options(max_chars, max_lines, pad, subtitle_limits, show_speakers, name_on_change,
                            txt_timestamps, min_duration, edited_timing, safe_cut)
     if preview:
