@@ -131,7 +131,7 @@ out.push(box._merged === merged, box.panel.style.display, box._preview?.file_id,
 # --- Label Track --------------------------------------------------------------------------------------
 
 LABEL = """
-let onWave = [], activeTrack = 0, activeFileId = "one", activeDuration = 4, files = [], assign = new Map(), lastSpans = null, regions = null;
+let onWave = [], activeTrack = 0, activeFileId = "one", activeDuration = 4, files = [], assign = new Map(), lastSpans = null, regions = {};
 const active = { get file_id() { return activeFileId; } }, renewed = [], joined = [];
 const renewFile = async (h) => { renewed.push(h === active ? "active" : h.name); if (h !== active) h.file_id += "+"; };
 const combine = async (wave) => { joined.push(wave.map((w) => `${w.f.name}:${w.track_index}`).join()); return { file_id: "joined" }; };
@@ -222,7 +222,7 @@ const b = { disabled: false, focus() { out.push("focus"); } }; answers["/r"] = {
 editor("#editor-edit", A, A, was); await openBatchResult("/r", b); out.push(asked.length, loaded.length);
 editor("#editor-edit", A, B, was); await openBatchResult("/r", b); out.push(asked, loaded.length, b.disabled);
 ask = true; await openBatchResult("/r", b); out.push(asked.length, loaded.length, b.disabled);""",
-              "const loaded = [], loadEdit = (text) => loaded.push(text), rowError = () => {};", *map(_fn, KEEP), _fn("openBatchResult"))
+              "const loaded = [], loadEdit = (text) => loaded.push(text), rowError = () => {};", *map(_fn, KEEP), "let batchOpening = 0, editMerged = null;", _fn("openBatchResult"))
     assert out == [0, 1, "focus", [[f"Replace the transcript in Edit Transcript? This removes {CHANGES}.", "Replace"]] * 2, 1, False,
                    2, 2, False]
 

@@ -12,10 +12,12 @@ import difflib
 import io
 import os
 import re
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
 from . import fillers, modelstore
+from .merge import _UNSPACED
 from .models import MergedOutput, Segment, Word
 
 
@@ -338,16 +340,23 @@ def _segment_cues(seg: Segment, opts: ExportOptions, room: int):
         yield seg.start, seg.end, "\n".join(ln for ln in re.split(r"\r\n?|\n", seg.text) if ln.strip())
         return
 
-    words = seg.words
-    if words and " ".join(w.word.strip() for w in words) != seg.text.strip():
+    words, unspaced = seg.words, _UNSPACED.search(seg.text)
+    said, text = " ".join(w.word.strip() for w in words), seg.text.strip()
+    if unspaced:                       # its words are timed one by one, but written without spaces
+        said, text = "".join(said.split()), "".join(text.split())
+    if words and said != text:
         # The text was edited (or decorated) after transcription, so the words no longer match it.
         if opts.edited_timing == "whole":
             lines = _wrap_text(seg.text, opts.chars_per_line, lead, span)
             yield seg.start, _enforce_min(seg.start, seg.end, opts.min_duration), "\n".join(lines)
             return
-        words = _retime(words, seg.text) if opts.edited_timing == "align" else None
+        words = (_timed_pieces if unspaced else _retime)(words, seg.text) if opts.edited_timing == "align" else None
+    elif words and unspaced:
+        words = _timed_pieces(words, seg.text)
 
     if words:
+        if not unspaced:
+            words = [w.model_copy(update={"word": f" {w.word.strip()}"}) for w in words]
         line_groups = _pack_words(words, opts.chars_per_line, lead, span)
         cues = _group_lines(line_groups, opts.max_lines)
         for k, words_per_cue in enumerate(cues):
@@ -364,7 +373,7 @@ def _segment_cues(seg: Segment, opts: ExportOptions, room: int):
                 if opts.safe_cut and seg.safe_end is not None:
                     end = seg.safe_end
                 end += opts.pad_seconds
-            text = "\n".join(" ".join(w.word.strip() for w in line) for line in words_per_cue)
+            text = "\n".join("".join(w.word for w in line).removeprefix(" ") for line in words_per_cue)
             yield start, _enforce_min(start, end, opts.min_duration), text
         return
 
@@ -412,6 +421,59 @@ def _retime(words: list[Word], text: str, min_match: float = 0.5) -> list[Word] 
     return out
 
 
+# Where a script written without spaces doesn't break: before closing punctuation, a small kana, a mark that
+# repeats or lengthens what comes before it, or a Thai or Lao vowel written after its letter...
+_NO_START = ("。、，．！？：；・…‥）」』】〉》〕］｝〟〜～｡､｣･ｰ,.!?:;)]}%»”’\u200b" "ーぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮ々ゝゞヽヾ"
+             "\u0e2f\u0e30\u0e32\u0e33\u0e45\u0e46\u0eaf\u0eb0\u0eb2\u0eb3\u0ec6")
+# ...and after opening punctuation, a Thai or Lao vowel written before its letter, or the sign that stacks the
+# next letter under this one (Burmese, Khmer).
+_NO_END = "（「『【〈《〔［｛〝｢([{«“‘" "\u0e40\u0e41\u0e42\u0e43\u0e44\u0ec0\u0ec1\u0ec2\u0ec3\u0ec4\u1039\u17d2"
+_WIDE = re.compile("[\u3001-\u303f\u30fb\uff01-\uff65]")      # full-width punctuation: a line may break beside it
+
+
+def _pieces(text: str) -> list[str]:
+    """`text` cut where a line may break, each piece with the space before it (" word"). A word in a script
+    written without spaces is cut between its characters too: those pieces have no space before them."""
+    out: list[str] = []
+    for word in text.split():
+        out.append(f" {word[0]}")
+        if not _UNSPACED.search(word):
+            out[-1] = f" {word}"
+            continue
+        last = word[0]                       # the last character that isn't a mark on the one before it
+        for c in word[1:]:
+            mark = unicodedata.category(c).startswith("M")
+            alone = any(_UNSPACED.match(x) or _WIDE.match(x) for x in (last, c))     # not inside "GPT" or "100"
+            if mark or not alone or c in _NO_START or out[-1][-1] in _NO_END:
+                out[-1] += c
+            else:
+                out.append(c)
+            if not mark:
+                last = c
+    return out
+
+
+def _timed_pieces(words: list[Word], text: str) -> list[Word] | None:
+    """The _pieces of `text`, timed from `words` character by character (word timing gives Japanese and
+    Chinese one "word" per character; a longer word's time is shared evenly by its characters). An edited
+    text is matched as in _retime, and gives None as there."""
+    chars = []
+    for w in words:
+        token = "".join(w.word.split())
+        step = (w.end - w.start) / max(len(token), 1)
+        chars += [Word(word=c, start=w.start + k * step, end=w.end if k == len(token) - 1 else w.start + (k + 1) * step)
+                  for k, c in enumerate(token)]
+    timed = _retime(chars, " ".join("".join(text.split())))
+    if not timed:
+        return None
+    out, i = [], 0
+    for piece in _pieces(text):
+        n = len(piece.removeprefix(" "))
+        out.append(Word(word=piece, start=timed[i].start, end=timed[i + n - 1].end))
+        i += n
+    return out
+
+
 def _width(cpl: int, lead: int, max_lines: int, line_index: int) -> int:
     """Room on a line: each cue's first line (every `max_lines`-th) also carries the `lead`-char
     speaker label, so it gets that much less."""
@@ -419,19 +481,17 @@ def _width(cpl: int, lead: int, max_lines: int, line_index: int) -> int:
 
 
 def _pack_words(words: list[Word], cpl: int, lead: int = 0, max_lines: int = 1) -> list[list[Word]]:
-    """Greedily pack words into lines no wider than `cpl` characters, label included."""
+    """Greedily pack words into lines no wider than `cpl` characters, label included. Each word comes with
+    the space before it, which doesn't count at the start of a line."""
     lines: list[list[Word]] = []
     cur: list[Word] = []
     cur_len = 0
     for w in words:
-        token = w.word.strip()
-        add = len(token) + (1 if cur else 0)
-        if cur and cur_len + add > _width(cpl, lead, max_lines, len(lines)):
+        if cur and cur_len + len(w.word) > _width(cpl, lead, max_lines, len(lines)):
             lines.append(cur)
-            cur, cur_len = [w], len(token)
-        else:
-            cur.append(w)
-            cur_len += add
+            cur, cur_len = [], 0
+        cur_len += len(w.word if cur else w.word.removeprefix(" "))
+        cur.append(w)
     if cur:
         lines.append(cur)
     return lines
@@ -449,14 +509,13 @@ def _chunk(items: list, size: int) -> list[list]:
 
 
 def _wrap_text(text: str, cpl: int, lead: int = 0, max_lines: int = 1) -> list[str]:
-    words = text.split()
     lines: list[str] = []
     cur = ""
-    for word in words:
-        candidate = f"{cur} {word}".strip()
+    for piece in _pieces(text):
+        candidate = f"{cur}{piece}".strip()
         if cur and len(candidate) > _width(cpl, lead, max_lines, len(lines)):
             lines.append(cur)
-            cur = word
+            cur = piece.strip()
         else:
             cur = candidate
     if cur:

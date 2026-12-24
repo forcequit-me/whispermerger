@@ -55,8 +55,11 @@ const stackPeaks = new Map(); // "file_id:track" -> peaks
 $("#label-choose").onclick = addFiles;
 $("#label-choose-more").onclick = addFiles;
 $("#label-over").onclick = startOver;
+// The first files are still being joined: there is no waveform, and so no regions, yet.
+const JOINING = "the files are still being joined";
 // Detection runs by itself when a recording loads; the button is the fallback to start over.
 $("#label-vad").onclick = async () => {
+  if (!regions) { setStatus(window.failText("detect speech", JOINING), true); return; }
   if (assign.size && !(await window.confirmBox("Detect speech again? This replaces the current regions and their speaker labels.", "Detect again", true))) return;
   runVad();
 };
@@ -679,6 +682,7 @@ function renderSpeakers() {
 renderSpeakers();
 
 function assignSelectedTo(sp) {
+  if (!regions) return;                                // no waveform yet, so nothing is selected
   for (const r of regions.getRegions()) {
     if (!selection.has(r.id) || boundaryIds.has(r.id)) continue;
     assign.set(r.id, sp.name);
@@ -773,9 +777,11 @@ const unassignedRegions = () => regions.getRegions()
   .filter((r) => !boundaryIds.has(r.id) && !assign.get(r.id)).map((r) => [r.start, r.end]);
 
 async function runTranscribe() {
-  const map = collectSpeakerRegions();
+  if (!regions) { setStatus(window.failText("start the run", JOINING), true); return; }
+  const map = collectSpeakerRegions(), wave = onWave;
   if (!Object.keys(map).length) { setStatus(window.failText("start the run", "no region is assigned to a speaker yet"), true); return; }
   if (!(await window.mayDrop("Transcribe again?", "Transcribe again", window.unexported($("#editor-label"), true)))) return;
+  if (wave !== onWave) return;                         // other files joined meanwhile: these labels are gone
   const btn = $("#label-run");
   btn.disabled = true;
   setStatus("");                                       // the run's own line says how it goes

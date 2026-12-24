@@ -9,10 +9,9 @@ so the speech model stays loaded between calls. Files are read in place; nothing
 
 from __future__ import annotations
 
-import csv
+import contextlib
 import functools
 import inspect
-import io
 import json
 import math
 import os
@@ -165,8 +164,35 @@ def _say(msg: str) -> None:
 
 
 def _api(method: str, path: str, body=None, **kw):
-    ensure_server()
+    if not getattr(_waiting, "on", False):
+        ensure_server()
     return _request(method, path, body, **kw)
+
+
+_waiting = threading.local()       # on: this thread's command is waiting for its run (_following)
+
+
+@contextlib.contextmanager
+def _following():
+    """While a command waits for the run it started and fetches what came of it, no request starts the
+    server: one that was stopped has lost the run (also when it has been started again since), and the
+    command ends saying so."""
+    _waiting.on = True
+    try:
+        yield
+    except (urllib.error.URLError, ConnectionError) as e:
+        if isinstance(getattr(e, "reason", None), TimeoutError):      # there, but slow
+            raise
+        raise ActionError(STOPPED) from None
+    except ActionError as e:
+        if str(e).startswith(("503: the server is shutting down", "404: unknown")):
+            raise ActionError(STOPPED) from None
+        raise
+    finally:
+        _waiting.on = False
+
+
+STOPPED = "the WhisperMerger server was stopped before this command had its result"
 
 
 def _start(path: str, body: Optional[dict], **kw) -> dict:
@@ -399,9 +425,35 @@ def _parse_txt(text: str) -> list[dict]:
     return _speaker_lines(rows)
 
 
+_CSV_QUOTED = re.compile(r'"([^"]*(?:""[^"]*)*)"(?!")')
+_CSV_PLAIN = re.compile(r"[^,\n]*")
+
+
+def _csv_rows(text: str) -> list[list[str]]:
+    """The rows of a CSV, read as csv.reader does, but a stray quote is text, so it can't take the rows after
+    it into its field: one that opens a field and isn't closed on its line, nor at the end of a field on a
+    later one. Mirrors parseCsvRows in frontend/app.js."""
+    s = re.sub(r"\r\n?", "\n", text)
+    rows, row, i = [], [], 0
+    while i < len(s):                              # one field a time; i ends after the "," or line break behind it
+        field, q = "", _CSV_QUOTED.match(s, i)
+        if q and ("\n" not in q[1] or s[q.end():q.end() + 1] in ("", ",", "\n")):
+            field, i = q[1].replace('""', '"'), q.end()
+        rest = _CSV_PLAIN.match(s, i)
+        row.append(field + rest[0])
+        i = rest.end() + 1
+        if s[i - 1:i] == ",":
+            if i == len(s):
+                row.append("")
+        else:
+            rows.append(row)
+            row = []
+    return rows + [row] if row else rows
+
+
 def _parse_csv(text: str) -> list[dict]:
     """Columns start, end, speaker, text, flags: by name when the first row names them, else in that order."""
-    rows = [r for r in csv.reader(io.StringIO(text)) if any(r)]
+    rows = [r for r in _csv_rows(text) if any(r)]
     cols = ["start", "end", "speaker", "text", "flags"]
     head = [h.strip().lower() for h in rows[0]] if rows else []
     if head[:2] == cols[:2]:
@@ -780,16 +832,17 @@ def transcribe(paths: list[str], names: Optional[list[str]] = None, tracks: Opti
     if unreadable:
         result["unreadable"] = unreadable
     if out or wait:
-        p = _wait_job(job_id)
-        if p.get("question"):
-            return {**result, **_asked(job_id, p["question"])}
-        result.update(status="done", elapsed=round(p["elapsed"], 1))
-        if p.get("language"):
-            result["language"] = p["language"]
-        result.update(_card(p))
-        if out:
-            merged, name = _merged(job_id)
-            result["files"] = _write(merged, out, name, formats, {})
+        with _following():
+            p = _wait_job(job_id)
+            if p.get("question"):
+                return {**result, **_asked(job_id, p["question"])}
+            result.update(status="done", elapsed=round(p["elapsed"], 1))
+            if p.get("language"):
+                result["language"] = p["language"]
+            result.update(_card(p))
+            if out:
+                merged, name = _merged(job_id)
+                result["files"] = _write(merged, out, name, formats, {})
     return result
 
 
@@ -1355,10 +1408,12 @@ def export(source: str, out: Optional[str] = None, formats: list[str] = ["srt"],
         shown = _api("POST", "/api/export-preview", {"merged": merged, "options": opts, "formats": formats,
                                                      **({"raw": True} if raw else {})})
         return {**shown, **_safe_cut_note(merged, safe_cut, raw)}
-    src, name = Path(source).expanduser(), filename or name
+    # The name and folder as the file is written: Windows drops a space or dot at the end of the folder, and
+    # the server the spaces around the name ("talk " is talk.srt).
+    src, name = Path(source).expanduser(), (filename or name).strip()
     if out is None:
         out = str(src.parent) if src.is_file() else os.getcwd()
-    for dest in (Path(out).expanduser() / f"{name}.{f}" for f in formats):
+    for dest in (Path(out).expanduser().resolve() / f"{name}.{f}" for f in formats):
         if src.is_file() and dest.exists() and dest.samefile(src):
             raise ActionError(f"that would write over {src.name}, the transcript being read; "
                               "give another out folder or filename")
@@ -1423,16 +1478,17 @@ def run_batch(paths: list[str], out: Optional[str] = None, per_file: bool = True
     if not wait:
         return {"batch_id": batch_id, "files": files, **skipped}
     last, said = None, []
-    while True:
-        b = {**get_batch(batch_id), **skipped}
-        _say_warning(b, said)
-        msg = f"{b['percent']}% · {b['done']}/{b['files']} files"
-        if msg != last:
-            _say(msg)
-            last = msg
-        if b["status"] in ("done", "canceled") or b.get("question"):
-            return b
-        time.sleep(2)
+    with _following():
+        while True:
+            b = {**get_batch(batch_id), **skipped}
+            _say_warning(b, said)
+            msg = f"{b['percent']}% · {b['done']}/{b['files']} files"
+            if msg != last:
+                _say(msg)
+                last = msg
+            if b["status"] in ("done", "canceled") or b.get("question"):
+                return b
+            time.sleep(2)
 
 
 def get_batch(batch_id: str) -> dict:
@@ -1630,13 +1686,14 @@ def run_benchmark(wait: bool = False, recording: Optional[str] = None, text: Opt
     job_id = _start("/api/benchmark", body)["job_id"]
     if not wait:
         return {"job_id": job_id}
-    try:
-        _wait_job(job_id)
-    except ActionError as e:
-        if not str(e).startswith(("job canceled", "job error")):
-            raise
-        raise ActionError(f"{e}; the models timed before that: get_benchmark {job_id}") from None
-    return get_benchmark(job_id)
+    with _following():
+        try:
+            _wait_job(job_id)
+        except ActionError as e:
+            if not str(e).startswith(("job canceled", "job error")):
+                raise
+            raise ActionError(f"{e}; the models timed before that: get_benchmark {job_id}") from None
+        return get_benchmark(job_id)
 
 
 def get_benchmark(job_id: str) -> dict:
