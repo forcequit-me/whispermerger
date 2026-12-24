@@ -9581,6 +9581,26 @@ speech detection and word timing ran on the processor too.
 **Not checked:** Label Track with a real model on the card, the page during a real run, and a program that uses the card's computing power but
 little of its memory.
 
+## Leaving a speaker out of an export, over the CLI and MCP (2026-12-24)
+
+On the page a speaker can be switched off for an export without changing the transcript. The `export` action couldn't do that: the only way
+was `edit_lines remove_speaker`, which deletes the lines for good.
+
+- New in `export`: `leave_out_speakers`, a list of speaker names (`--leave-out-speakers "Host,Guest"` on the command line). It works for a job, a
+  batch's project or file and a transcript file, in every format and in `preview`. The transcript and the saved results stay as they are.
+- It does what the page does (`exportState` in `app.js`): it takes out the lines of those speakers and sends the rest to the same server
+  routes. Lines and subtitles are numbered without them. The other lines keep their flags, also "overlap" with a line that is left out. A
+  JSON still names the speaker in its list of tracks (`sources`) and in its recorded languages (`languages`).
+- Names are matched as in `remove_speaker`: exactly, upper and lower case included. A name no line has is refused with the names there are, and
+  leaving out every speaker is refused, as on the page. Both come before anything is written.
+- The server log shows the names as "(left out)".
+- As with every list on the command line, a comma separates two names, so a speaker with a comma in the name can only be left out over MCP.
+
+**Checked:** 14 new tests (`test_export_leave_out.py`), and the log test extended; they fail on the old code. They run the page's own `exportState`
+in Node and compare each written file, byte for byte, and each preview with what the server gives for it.
+
+**Not checked:** the page's Export in a browser beside the command.
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.
