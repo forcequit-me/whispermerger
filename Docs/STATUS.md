@@ -9596,7 +9596,7 @@ was `edit_lines remove_speaker`, which deletes the lines for good.
 - The server log shows the names as "(left out)".
 - As with every list on the command line, a comma separates two names, so a speaker with a comma in the name can only be left out over MCP.
 
-**Checked:** 14 new tests (`test_export_leave_out.py`), and the log test extended; they fail on the old code. They run the page's own `exportState`
+**Checked:** 17 new tests (`test_export_leave_out.py`), and the log test extended; they fail on the old code. They run the page's own `exportState`
 in Node and compare each written file, byte for byte, and each preview with what the server gives for it.
 
 **Not checked:** the page's Export in a browser beside the command.

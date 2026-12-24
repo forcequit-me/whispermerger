@@ -91,6 +91,19 @@ def test_a_job_and_a_batch_file_as_the_page_exports_them(api, two_stream_file, t
         assert actions.get_transcript(source, full=True, raw=True, **where) == before
 
 
+@pytest.mark.parametrize("fmt", ["srt", "txt", "csv"])
+def test_a_transcript_file_of_another_kind(api, tmp_path, fmt):
+    src, out = tmp_path / "talk.json", tmp_path / "out"
+    src.write_text(json.dumps(_three()), "utf-8")
+    other, = actions.export(str(src), out=str(tmp_path), formats=[fmt], filename="other")["files"]
+    before = Path(other).read_bytes()
+    assert b"Bruno" in before
+    f, = actions.export(other, out=str(out), formats=["txt"], leave_out_speakers=["Bruno"])["files"]
+    text = Path(f).read_text("utf-8")
+    assert "Bruno:" not in text and "Ana:" in text and "Carla:" in text
+    assert Path(other).read_bytes() == before
+
+
 def test_the_safe_cut_note_counts_the_lines_that_are_written(api, tmp_path):
     src = tmp_path / "talk.json"
     src.write_text(json.dumps(_three()), "utf-8")
