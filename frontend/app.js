@@ -3086,10 +3086,11 @@ function setEditTimelineStart(value) {
 const projects = [];           // [{ name, files: [{file_id, source, folder, path}], settings?: custom merge/subtitle settings }]
 let outputFolder = null;
 let projectCounter = 0;
-// The projects as they were when the last batch was started, and when one was last finished with no file
-// failed or canceled: while they are still the same, Start over has nothing to ask about.
+// The projects as they were when the last batch was started, and those of the last one that finished with
+// no file failed or canceled: while they are still the same, Start over has nothing to ask about. Without
+// the files' ids: a server restart changes them (renewFile).
 let batchStarted = "", batchFinished = "";
-const batchSetup = () => JSON.stringify(projects, (k, v) => (k === "_addBtn" ? undefined : v));
+const batchSetup = () => JSON.stringify(projects, (k, v) => (k[0] === "_" || k === "file_id" ? undefined : v));
 
 // Merge + subtitle settings, same fields and defaults as Transcribe & Merge and its Export panel.
 // Batch-wide in batchSettings; a project can carry its own copy (proj.settings) that overrides it.
@@ -3448,7 +3449,6 @@ function runBatch() {
   });
   batchFoldText = `${usable.length} project${usable.length === 1 ? "" : "s"} · `
     + (mode === "folder" ? outputFolder : "next to each project's source files");
-  batchStarted = batchSetup();
   startBatch(body, resolved.flatMap(({ p }) => p.files));
 }
 
@@ -3467,6 +3467,7 @@ async function startBatch(body, files) {
   }
   if (!res.ok) { $("#batch-err").textContent = failText("start the batch", await errorText(res)); btn.disabled = false; return; }
   const { batch_id } = await res.json();
+  batchStarted = batchSetup();
   $("#batch-status-panel").style.display = "";
   pollBatch(batch_id, btn, true);
 }
@@ -3481,6 +3482,7 @@ function pollBatch(id, btn, reveal = false) {
   $("#batch-status-panel").classList.remove("stale");
   glideStop("batch:", true);                           // an earlier batch's bars
   foldBatchSetup(true);
+  btn.disabled = true;                                 // after a Retry or Restart too: one batch at a time on this page
   cancelBtn.style.display = ""; cancelBtn.disabled = false; cancelBtn.textContent = "Cancel batch";
   retryBtn.style.display = "none";
   const controlErr = (msg) => { runErr.textContent = msg; };

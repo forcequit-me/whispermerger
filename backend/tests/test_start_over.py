@@ -51,6 +51,18 @@ out.push(unexported(editor(null)), unexported(editor(m, was)), unexported(editor
     assert out == ["", "", "", "a transcript that isn't exported yet", "changes to the transcript that aren't exported yet"]
 
 
+@needs_node
+def test_a_batch_is_the_same_after_its_files_were_registered_again():
+    """The server restarted before the run: its files have new ids, nothing the user did."""
+    line = next(ln for ln in APP_JS.read_text("utf-8").splitlines() if ln.startswith("const batchSetup"))
+    out = _js(line + """
+const was = batchSetup();
+projects[0].files[0].file_id = "new"; projects[0].files[0]._renewing = null; projects[0]._addBtn = {};
+out.push(batchSetup() === was); projects[0].name = "B"; out.push(batchSetup() === was);""".replace(
+        "const was", """const projects = [{ name: "A", files: [{ file_id: "old", path: "x" }] }];\nconst was""", 1))
+    assert out == [True, False]
+
+
 def test_every_tab_has_its_button():
     html = (APP_JS.parent / "index.html").read_text("utf-8")
     code = APP_JS.read_text("utf-8") + (APP_JS.parent / "labeltrack.js").read_text("utf-8")

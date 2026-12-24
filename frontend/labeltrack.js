@@ -323,8 +323,9 @@ function initWave(fid, track) {
   // The audio can't load. Once: the server may have restarted and forgotten the file, so register
   // it again and load once more.
   let retried = false;
+  const shown = ws;
   ws.on("error", async (e) => {
-    const shown = ws;
+    if (shown !== ws) return;                          // taken away while it was loading: its download was stopped
     let why = e && e.message || e;
     if (!retried) {
       retried = true;
