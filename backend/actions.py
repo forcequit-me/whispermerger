@@ -990,7 +990,8 @@ def get_transcript(source: str, full: bool = False, project: Optional[int] = Non
     each track's speaker, language and model (the speech model that wrote its text, e.g.
     "speech:parakeet-ultra", or "whisper:large-v3" for a language the model in use doesn't cover); a
     track reused from a result cached before that version has model null, tracks is left out when no
-    track has a model, and a track whose result has no language is not listed.
+    track has a model, and a track whose result has no language, or that a
+    .json keeps without a name (see export), is not listed.
     Where a safe cut time still sits inside sound (no silence within reach,
     or a neighbouring line in the way), the line has the flag unsafe_cut_start or unsafe_cut_end:
     a cut at that end chops a sound. Lines edited by hand, added lines and older or imported
@@ -1419,7 +1420,8 @@ def export(source: str, out: Optional[str] = None, formats: list[str] = ["srt"],
     preview: write nothing; return, for each format, a few lines of the file as it would be written with these settings ("sample") and where they are from ("from": time and line numbers in the file; for SRT subtitle numbers, and the sample has every subtitle from the first to the last of those lines). With two or more speakers, the lines are the first stretch where the speaker changes, twice if any stretch has that. A JSON sample stops after 60 lines of text. With safe_cut, the same "note" as when writing.
     leave_out_speakers: names of speakers whose lines are left out of this export, in every format and in preview; the transcript keeps them (edit_lines remove_speaker removes them for good). Write each name as get_transcript shows it. A name no line has is refused, and so is leaving out every speaker.
     A JSON names only speakers who have a line in it: the track of any other (left out here, removed, or
-    silent) stays in "sources", and its language in "languages", with an empty name."""
+    silent) stays in "sources", and its language in "languages", with an empty name
+    (only spaces when a speaker without a name has lines). File names in "sources" stay as they are."""
     merged, name = _merged(source, project, file, frame_rate, timeline_start)
     if leave_out_speakers:      # only their lines go, as in the page (exportState)
         for who in leave_out_speakers:

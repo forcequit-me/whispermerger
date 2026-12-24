@@ -9595,7 +9595,8 @@ was `edit_lines remove_speaker`, which deletes the lines for good.
   leaving out every speaker is refused, as on the page. Both come before anything is written.
 - The server log shows the names as "(left out)".
 - As with every list on the command line, a comma separates two names, and spaces at the ends of a name are trimmed. A speaker with a
-  comma in the name, or a space at either end of it, can only be left out over MCP, which takes names as they are.
+  comma in the name, or a space at either end of it, can only be left out over MCP, which takes names as they are. The command line drops an empty
+  name, so `--leave-out-speakers ""` leaves nobody out.
 
 **Checked:** 17 new tests (`test_export_leave_out.py`), and the log test extended; they fail on the old code. They run the page's own `exportState`
 in Node and compare each written file, byte for byte, and each preview with what the server gives for it.
@@ -9617,7 +9618,8 @@ A speaker left out of an export, or removed for good, was still named in the JSO
 - The transcript on the page and in the saved results stays complete, and so does what `get_transcript` returns with `full`. Its `tracks` list
   skips an entry without a name.
 - When a speaker whose name box was left empty talks, the others get a name of one space, so they aren't taken for that speaker.
-- In a transcript from an older version, `languages` can still have names from before a rename. Each entry gets its track's name.
+- In a transcript from an older version, `languages` can still have names from before a rename. Each entry gets its track's name when there
+  is one entry per ticked track; otherwise it keeps its own, and loses it when no line has that name.
 - The page needed no change: filler words, the language warning, Rename and Remove speaker work on such a file as on the complete transcript.
 
 **Checked:** 16 tests (`test_json_names.py`), and the page's own code for filler words, the language warning, renames and removals run in Node.

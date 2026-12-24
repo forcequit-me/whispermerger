@@ -318,7 +318,8 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   named there, however the file is written (the page's Export, Batch, `transcribe --out`, `export`,
   the copy `edit-lines` writes). The track of anyone without a line there, also one who never had a
   line, stays in its file's list (`sources`) without a name, so the other tracks keep their numbers;
-  its entry in `languages` stays too, without the name. The transcript keeps every name, and so
+  its entry in `languages` stays too, without the name. File names stay as they are, also one with a
+  person's name in it (`Guest.wav`). The transcript keeps every name, and so
   does what `get-transcript` returns, also a file saved from `get-transcript --full --json`. Every format
   writes the lines in start order (ties by end), whatever their order in the editor. SRT puts every
   subtitle in the order of its own start time: when someone talks during another speaker's long line,
@@ -1042,8 +1043,7 @@ a file that isn't a transcript is refused with a sentence that says which. For a
 `.json` made since 2026-12-06, `get-transcript` also lists `tracks`: each track's `speaker`,
 `language` and `model`, the speech model that wrote its text (`speech:parakeet-ultra`, or
 `whisper:large-v3` for a language the model in use doesn't cover). A track reused from a result
-cached before that version has `model` null; when no track has one, `tracks` is left out. A track
-whose result has no language is not listed. `export` never writes over the file it is reading;
+cached before that version has `model` null; when no track has one, `tracks` is left out. A track whose result has no language is not listed, and neither is one that a JSON file keeps without a name (see Export). `export` never writes over the file it is reading;
 give another `--out` folder or `--filename`. Its files are written by the server, as the page's
 Export into a folder is, so they are the same bytes; unlike the page, `export` makes a missing
 `--out` folder and writes over a file of the same name. With no `--out` it writes beside the
