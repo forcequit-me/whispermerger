@@ -1306,7 +1306,8 @@ function addLineAfter(merged, i, speaker, recEnd = null) {
 }
 
 // A refused add says why, in red: under the row whose "+" was pressed (a `tr`), or beside the toolbar's
-// button. Any earlier refusal in this editor goes; "" just clears them.
+// button; so does a refused start or end time, under its row. Any earlier refusal in this editor goes; ""
+// just clears them.
 function refuseAdd(container, where, msg) {
   container.querySelectorAll("tr.add-refused").forEach((r) => r.remove());
   container.querySelectorAll(".add-btn-err").forEach((n) => { n.textContent = ""; });
