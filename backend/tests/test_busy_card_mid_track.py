@@ -215,6 +215,24 @@ def test_a_warning_from_the_fit_clears_too_and_doesnt_come_back(track):
     assert seen == [WARNED_7_7, None, None]
 
 
+def test_after_a_cleared_warning_one_busy_look_is_not_enough_again(track, monkeypatch):
+    seen, looks = [], []
+
+    def one_peak():
+        def look():
+            looks.append(1)
+            return BUSY if len(looks) == 1 else FREE
+        monkeypatch.setattr(t, "_card_free_gb", look)
+        _until(lambda: len(looks) >= 4)
+
+    track.writing = [_fills(track, lambda: seen[-1:] == [WARNED_7_7]), one_peak]
+    with t.card_warnings(seen.append):
+        track.run()
+        track.card["free"] = FREE
+        track.run()
+    assert seen[-1] is None
+
+
 def test_an_unreadable_card_at_the_next_track_leaves_the_answer(track, monkeypatch):
     track.card["free"] = BUSY
     seen = []
@@ -335,6 +353,54 @@ def test_the_language_checker_says_nothing_for_the_model_that_writes(rig, card, 
     with t.card_warnings(seen.append):
         _track(tmp_path)                                       # Auto-detect
     assert said == [False] and seen == [None]
+
+
+def test_the_checkers_own_load_on_a_busy_card_says_nothing_and_is_not_watched(whisper, monkeypatch):
+    _card(monkeypatch, 4000)
+    whisper.card["free"] = BUSY
+    monkeypatch.setattr(ms, "ensure", lambda entry: None)
+    during, seen = [], []
+    monkeypatch.setattr(t, "language_probs", lambda pipe, audio: during.append((pipe.card_warning, _watchers())) or {"en": 1})
+    with t.card_warnings(seen.append):
+        t._run_card().next_track()
+        t._detect("tiny", None, "float16", "cuda", None, report=False)
+        assert during == [(WARNED_7_7, 0)] and seen == []
+        t._detect("tiny", None, "float16", "cuda", None)       # the same model writing the track after all
+    assert during[1] == (WARNED_7_7, 0) and seen == [WARNED_7_7]
+
+
+def test_a_model_that_checked_earlier_tracks_reports_the_card_as_it_is_when_it_writes(whisper, monkeypatch):
+    """The first pass checks the language of track after track silently, then writes the first Portuguese one."""
+    _card(monkeypatch, 4000)
+    load = lambda **kw: t._load_whisper("tiny", "float16", "cuda", word_timing=True, **kw)
+    for at_load, later, said in ((BUSY, FREE, None), (FREE, BUSY, WARNED_7_7)):
+        t._load_model.cache_clear()
+        whisper.card["free"] = at_load
+        seen = []
+        with t.card_warnings(seen.append):
+            for _ in range(2):
+                t._run_card().next_track()
+                load(report=False)
+            whisper.card["free"] = later
+            t._run_card().next_track()
+            with t._gpu_turn():
+                load(report=False)
+                load()
+        assert seen == [said], at_load
+
+
+@pytest.mark.parametrize("language", [None, "en"])             # Auto-detect; a chosen language
+@pytest.mark.parametrize("own_mib, warns", [(700, True), (11000, False)])   # who holds the rest of the card
+def test_a_model_refused_for_other_programs_memory_warns_before_the_run_fails(rig, card, tmp_path, monkeypatch,
+                                                                              language, own_mib, warns):
+    _card(monkeypatch, own_mib)
+    card["gb"] = 1.0
+    reg, ended = JobRegistry(), []
+    job = reg.create()
+    reg.run(job, lambda progress: _track(tmp_path, language=language), on_end=lambda j: ended.append(j.gpu_warning))
+    _until(lambda: job.status is JobStatus.ERROR)
+    assert "needs about" in job.error and ended == [job.gpu_warning]
+    assert (job.gpu_warning or "").startswith(WARNING) == warns
 
 
 # --- jobs, batches, the page's routes, the CLI and MCP --------------------------------------------------

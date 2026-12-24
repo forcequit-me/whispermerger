@@ -134,9 +134,9 @@ def test_job_keeps_the_latest_warning_and_frees_the_card_before_it_reads_done():
     job = reg.create()
 
     def work(progress):
-        t.report_card("first")
-        t.report_card(None)
-        t.report_card("busy")
+        for warning in ("first", None, "busy"):
+            t._run_card().next_track()
+            t._run_card().tell(warning)
         return None
 
     reg.run(job, work, on_end=lambda j: ended.append((j.status, j.gpu_warning)))
@@ -150,7 +150,7 @@ def test_a_canceled_or_failed_job_ends_through_the_same_hook(how):
     job = reg.create()
 
     def work(progress):
-        t.report_card("busy")
+        t._run_card().tell("busy")
         if how == "cancel":
             raise jobs.JobCancelled()
         raise RuntimeError("boom")
@@ -177,8 +177,9 @@ def test_batch_ends_through_the_hook_once_at_its_end_and_a_retry_starts_clean():
 
     def work():
         calls.append(1)
-        t.report_card("busy")
-        t.report_card("busy")                                  # a second file: no end in between
+        t._run_card().tell("busy")
+        t._run_card().next_track()
+        t._run_card().tell("busy")                             # a second file: no end in between
 
     reg.run(b, work)
     _until(lambda: b.status is Status.DONE)
@@ -241,7 +242,7 @@ def test_release_after_run_says_nothing_when_nothing_was_freed(monkeypatch, load
 # --- the routes, the CLI and MCP --------------------------------------------------------------------
 
 def _busy_track(_wav, **_kw):
-    t.report_card(f"{WARNING} (other programs hold 7.7 of 12.9 GB)")
+    t._run_card().tell(f"{WARNING} (other programs hold 7.7 of 12.9 GB)")
     return {"segments": [{"start": 0.0, "end": 1.0, "text": "hello",
                           "words": [{"word": "hello", "start": 0.0, "end": 1.0}]}]}
 
@@ -302,7 +303,7 @@ def test_status_names_the_warning_of_a_run_in_progress(client):
 def test_benchmark_never_frees_through_the_hook(client, monkeypatch):
     """The Benchmark unloads every model itself, before and after: it is run without the hook."""
     monkeypatch.setattr(routes.api.benchmark, "downloaded", lambda: True)
-    monkeypatch.setattr(routes.api.benchmark, "run", lambda *a, **k: t.report_card("busy") or {})
+    monkeypatch.setattr(routes.api.benchmark, "run", lambda *a, **k: t._run_card().tell("busy") or {})
     monkeypatch.setattr(routes.api.benchmark, "keep", lambda answer: None)
     monkeypatch.setattr(routes.api.modelstore, "bench_recording", lambda: None)
     monkeypatch.setattr(routes.api, "release_models", lambda: pytest.fail("the Benchmark freed through the hook"))

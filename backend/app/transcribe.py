@@ -152,6 +152,19 @@ def busy_card_warning(free_gb: Optional[float], batch: int, fit: Callable[[float
     return f"{BUSY_CARD_WARNING} (other programs hold {others:.1f} of {total:.1f} GB)"
 
 
+def fit_warning(free_gb: Optional[float], others_gb: Optional[float], fit: Callable[[float], int]) -> Optional[str]:
+    """busy_card_warning for the batch `fit` gives at `free_gb`. A model beside Whisper that doesn't fit
+    at all is squeezed when it would fit without the other programs, else None: it isn't their doing."""
+    try:
+        batch = fit(free_gb)
+    except Exception:                  # it doesn't fit
+        batch = 0
+    try:
+        return busy_card_warning(free_gb, batch, fit, others_gb=others_gb)
+    except Exception:                  # nor without the other programs
+        return None
+
+
 def _since_fit(fit_free: Optional[float], fit_others: Optional[float],
                free_now: Optional[float] = None) -> Optional[tuple[float, float]]:
     """(the free memory a model's fit would read now, other programs' memory now), in GB: the free
@@ -170,20 +183,9 @@ def busy_now(fit_free: Optional[float], fit_others: Optional[float], fit: Callab
              free_now: Optional[float] = None) -> Optional[str]:
     """The warning busy_card_warning would give a loaded model if it were fitted now: its text, "" for
     none, None when the card can't be read. The free memory is moved as for card_moved, so this
-    server's own memory never counts as another program's. A model that would no longer fit at all is
-    squeezed too."""
+    server's own memory never counts as another program's."""
     since = _since_fit(fit_free, fit_others, free_now)
-    if since is None:
-        return None
-    free, others = since
-    try:
-        batch = fit(free)
-    except Exception:                  # a model beside Whisper that no longer fits
-        batch = 0
-    try:
-        return busy_card_warning(free, batch, fit, others_gb=others) or ""
-    except Exception:                  # it wouldn't fit without the other programs either
-        return ""
+    return None if since is None else fit_warning(*since, fit) or ""
 
 
 def card_moved(name: str, fit_free: Optional[float], fit_others: Optional[float], batch: int,
@@ -233,7 +235,7 @@ class _RunCard:
     came to hold so much of it that the same rule (busy_card_warning) would warn. It changes nothing
     else: the model and its batch stay as they are. It ends at the first warning, which stays for the
     rest of the track, also when the other program lets go: it says why the track was slow. The next
-    track takes the card as it is then.
+    track that uses a model takes the card as it is then.
 
     `lock` is held only to change these fields and call `fn`, never while the card is read, so the
     run never waits for a look."""
@@ -243,39 +245,39 @@ class _RunCard:
         self.run_id = serverlog.current_run()      # the watching thread runs for no run
         self.began = time.monotonic()
         self.seen = weakref.WeakSet()              # models used in this run, checked at their first use (card_moved)
-        self.told = weakref.WeakSet()              # models whose fit's warning this run has reported
+        self.fresh = weakref.WeakSet()             # those fitted, or checked so, in this track: their fit's warning holds
+        self.told = weakref.WeakSet()              # models a track has reported for (not only checked the language with)
         self.lock = threading.Lock()
         self.shown: Optional[str] = None           # what the run was told last
-        self.in_track = False
         self.kept: Optional[str] = None            # the warning this track keeps to its end
         self.stop: Optional[threading.Event] = None    # ends the watching thread, if there is one
         self.hits = 0                              # looks in a row that found the card busy
         self.looked = 0.0                          # when the last look was, or the last fit
 
     def next_track(self) -> None:
-        self.in_track, self.kept = True, None
+        self.kept = None
+        self.fresh.clear()
 
     def tell(self, warning: Optional[str]) -> None:
         with self.lock:
-            if self.in_track:
-                warning = self.kept = self.kept or warning
-            self.shown = warning
+            self.kept = self.shown = self.kept or warning
             if self.fn:
-                self.fn(warning)
+                self.fn(self.shown)
 
     def use(self, model, name: str, warning: Optional[str], now: Optional[Callable[[], Optional[str]]]) -> None:
         """A track uses `model`, whose fit gave `warning`. `now()` is its busy_now; None for a model
-        that isn't on the card. The fit's warning counts once: a later track on the same model has
-        the card read again if the run warns, so a program that has gone clears it and one that is
-        still there doesn't."""
-        if model not in self.told:
-            self.told.add(model)
+        that isn't on the card. The fit's warning holds in the track it was fitted in. In a later one
+        the card is read again when the run warns, so a program that has gone clears it and one that is
+        still there doesn't, and when no track has reported for the model yet."""
+        first = model not in self.told
+        self.told.add(model)
+        if first or self.shown:                    # fitted, or read just below: the count starts again
             self.hits, self.looked = 0, time.monotonic()
-        elif self.shown and not self.kept and now:
-            found = now()
-            warning = self.shown if found is None else found or None
-        else:
+        if model not in self.fresh:
             warning = None
+            if now and not self.kept and (first or self.shown):
+                found = now()
+                warning = self.shown if found is None else found or None
         self.tell(warning)
         self.end_watch()                           # of the model used before in this turn, if any
         if now and not self.kept:
@@ -343,22 +345,17 @@ def _first_use_this_run(model) -> bool:
     run = _run_card()
     if run is None or model in run.seen:
         return False
-    run.seen.add(model)
+    _mark_used(model)
     return True
 
 
 def _mark_used(model) -> None:
-    """A model fitted in this run: no check at its next use in it."""
+    """A model fitted in this track, or checked against the card at its first use: no check at its next
+    use in this run."""
     run = _run_card()
     if run is not None:
         run.seen.add(model)
-
-
-def report_card(warning: Optional[str]) -> None:
-    """Tell the run on this thread whether other programs hold much of the card."""
-    run = _run_card()
-    if run is not None:
-        run.tell(warning)
+        run.fresh.add(model)
 
 
 def _fit_batch(cap: int, word_timing: bool = True, free_gb: Optional[float] = None,
@@ -1077,9 +1074,16 @@ def _engine_text(key: str, audio, language: str, device: str, word_timing: bool 
     kept = engines.loaded()                         # loaded before this run: checked against the card now
     if kept is not None and kept.key == key and _first_use_this_run(kept) and kept.card_moved():
         engines.unload()
-    model = engines.load_model(key, reserve_gb=_align_reserve_gb(word_timing))
-    _mark_used(model)
-    if run := _run_card():
+    run = _run_card()
+    try:
+        model = engines.load_model(key, reserve_gb=_align_reserve_gb(word_timing))
+    except engines.EngineMemoryError as exc:
+        if run is not None:
+            run.tell(exc.card_warning)              # no room: the run says when that is other programs' doing
+        raise
+    if model is not kept:
+        _mark_used(model)
+    if run is not None:
         run.use(model, key, model.card_warning, model.busy_now if model.on_gpu else None)
     result = model.transcribe(pieces, language, progress=getattr(_chunk, "fn", None))
     if result.get("engine_errors"):
