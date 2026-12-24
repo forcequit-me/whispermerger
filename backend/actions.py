@@ -1030,8 +1030,11 @@ def get_transcript(source: str, full: bool = False, project: Optional[int] = Non
 
 def _tracks(merged: dict) -> list[dict]:
     """Each track's speaker, language and the model that wrote its text, for get_transcript; [] for a
-    transcript that records no model (older, or imported)."""
-    langs = [x for x in merged.get("languages") or [] if isinstance(x, dict)]
+    transcript that records no model (older, or imported). An entry without a name is a speaker without
+    lines (only_speaking), and isn't listed."""
+    speaking = {s["speaker"] for s in merged["segments"]}
+    langs = [x for x in merged.get("languages") or [] if isinstance(x, dict)
+             and (str(x.get("speaker") or "").strip() or x.get("speaker") in speaking)]
     if not any(x.get("model") for x in langs):
         return []
     return [{"speaker": x.get("speaker"), "language": x.get("language"), "model": x.get("model")} for x in langs]
@@ -1195,7 +1198,9 @@ def edit_lines(source: str, rename_from: Optional[str] = None, rename_to: Option
 
     source: the job id, a batch id, or a transcript file.
     out: with a transcript file: the .json file to write the edited copy to (an existing file there is overwritten, as export does).
-    Like every WhisperMerger .json, the copy names only speakers who have a line in it (see export).
+    Like every WhisperMerger .json, the copy names only speakers who have a line in it (see export). A speaker who
+    loses their last line isn't named in it any more, so giving them a line again later doesn't bring back
+    their track and language; the original file still has them.
     project: with a batch id: the project's number in get_batch.
     file: with a batch id: the file's number in get_batch (project defaults to 1).
     rename_from: a speaker name to rename on every line, to rename_to (also in the transcript's tracks
@@ -1414,7 +1419,7 @@ def export(source: str, out: Optional[str] = None, formats: list[str] = ["srt"],
     preview: write nothing; return, for each format, a few lines of the file as it would be written with these settings ("sample") and where they are from ("from": time and line numbers in the file; for SRT subtitle numbers, and the sample has every subtitle from the first to the last of those lines). With two or more speakers, the lines are the first stretch where the speaker changes, twice if any stretch has that. A JSON sample stops after 60 lines of text. With safe_cut, the same "note" as when writing.
     leave_out_speakers: names of speakers whose lines are left out of this export, in every format and in preview; the transcript keeps them (edit_lines remove_speaker removes them for good). Write each name as get_transcript shows it. A name no line has is refused, and so is leaving out every speaker.
     A JSON names only speakers who have a line in it: the track of any other (left out here, removed, or
-    silent) stays in "sources" with an empty name, and its entry in "languages" goes."""
+    silent) stays in "sources", and its language in "languages", with an empty name."""
     merged, name = _merged(source, project, file, frame_rate, timeline_start)
     if leave_out_speakers:      # only their lines go, as in the page (exportState)
         for who in leave_out_speakers:

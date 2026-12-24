@@ -87,23 +87,34 @@ def dropped_label(merged: dict, removed: str) -> Optional[tuple[str, str]]:
 
 def only_speaking(merged: dict) -> dict:
     """`merged` as a JSON file has it: a name is in it only when a line has it, exactly as written there. The
-    track of any other speaker (left out of the export, removed, or silent) stays in its file's list with an
-    empty name, so the other tracks keep their numbers; its recorded language goes. `merged` itself stays complete."""
+    track and the recorded language of any other speaker (left out of the export, removed, or silent) stay in
+    their lists with an empty name, so tracks keep their numbers and the two lists still pair up. Entries that
+    aren't objects (another program's JSON) stay as they are. `merged` itself stays complete."""
     speaking = {s["speaker"] for s in merged["segments"]}
-    sources, langs = merged.get("sources") or [], merged.get("languages") or []
-    # The recorded languages go by the ticked tracks, one each (as fillers._tracks pairs them): in older
-    # transcripts a renamed speaker's still has the old name, and gets its track's.
-    names = [t.get("speaker") for src in sources for t in _ticked(src)]
-    if len(names) != len(langs):
-        names = [n for n in names if n]
-    if len(names) != len(langs):
-        names = [None] * len(langs)
+    blank = ""
+    while blank in speaking:      # a speaker whose name box was left empty talks: spaces tell the others apart
+        blank += " "
+    ticked = []                   # the ticked tracks' names
+
+    def named(entry, name):
+        return {**entry, "speaker": name if name in speaking else blank}
+
+    def track(t):
+        if not isinstance(t, dict):
+            return t
+        if t.get("selected") is not False:
+            ticked.append(t.get("speaker"))
+        return named(t, t.get("speaker"))
+
     out = {**merged}
     out.pop("language_warning", None)    # in a saved get_transcript answer: a sentence with names, worked out again when read
-    if sources:
-        out["sources"] = [{**src, "tracks": [{**t, "speaker": t.get("speaker") if t.get("speaker") in speaking else ""}
-                                             for t in src.get("tracks") or []]} for src in sources]
-    if langs:
-        named = [{**x, "speaker": x.get("speaker") if x.get("speaker") in speaking else n} for x, n in zip(langs, names)]
-        out["languages"] = [x for x in named if x["speaker"] in speaking]
+    if isinstance(merged.get("sources"), list):
+        out["sources"] = [{**src, "tracks": [track(t) for t in src["tracks"]]}
+                          if isinstance(src, dict) and isinstance(src.get("tracks"), list) else src for src in merged["sources"]]
+    if isinstance(langs := merged.get("languages"), list):
+        # One per ticked track, in order (as fillers._tracks pairs them), so an entry goes by its track's name: its
+        # own may be from before a rename, in older transcripts. By its own where the two don't pair up.
+        pair = len(ticked) == len(langs)
+        out["languages"] = [named(x, ticked[k] if pair else x.get("speaker")) if isinstance(x, dict) else x
+                            for k, x in enumerate(langs)]
     return out
