@@ -131,12 +131,13 @@ def test_shutdown_ends_a_running_extraction_and_deletes_what_it_wrote(slow, tmp_
 
 def test_the_shutdown_route_ends_extractions_before_the_server_exits(api, slow, monkeypatch):
     exits, ended = [], []
-    monkeypatch.setattr(routes.api, "threading", type("T", (), {
-        "Thread": staticmethod(lambda target, daemon: type("S", (), {"start": lambda self: exits.append(target)})())}))
     monkeypatch.setattr(routes.api.os, "_exit", lambda code: ended.append(code))
     job = actions.transcribe([str(slow.path)])["job_id"]
     _until(slow.started)
-    actions.shutdown()
+    with monkeypatch.context() as m:                     # only the exit is held back; it starts a real thread itself
+        m.setattr(routes.api, "threading", type("T", (), {
+            "Thread": staticmethod(lambda target, daemon: type("S", (), {"start": lambda self: exits.append(target)})())}))
+        actions.shutdown()
     exits[0]()                                           # what runs once the answer is sent
     assert ended == [0] and _ended_and_deleted(*slow.procs[0])
 

@@ -240,6 +240,31 @@ def test_the_cli_export_goes_through_the_same_route(api, tmp_path, monkeypatch):
     assert again == [str(out / "cut.srt")]                      # and still writes over its own name
 
 
+def test_export_never_writes_over_the_file_it_reads_whatever_the_spaces(api, tmp_path, monkeypatch):
+    """The server writes a name without the spaces around it."""
+    def request(method, path, body=None, timeout=120, raw=False):
+        r = api.request(method, path, json=body)
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    monkeypatch.setattr(actions, "_request", request)
+    monkeypatch.setattr(actions, "ensure_server", lambda: None)
+    src = tmp_path / "talk.srt"
+    src.write_text("1\n00:00:00,000 --> 00:00:01,000\nAna: hello there\n", "utf-8")
+    was = src.read_bytes()
+    for name in ("talk ", " talk", "TALK  ", "talk\u3000", "talk"):
+        for out in (None, str(tmp_path), f"{tmp_path} ", f"{tmp_path}.", f"{tmp_path} ."):
+            with pytest.raises(actions.ActionError, match="that would write over talk.srt, the transcript being read"):
+                actions.export(str(src), out=out, filename=name)
+    assert src.read_bytes() == was and list(tmp_path.iterdir()) == [src]
+    assert actions.export(str(src), filename="talk ", formats=["txt"])["files"] == [str(tmp_path / "talk.txt")]
+    assert actions.export(str(src), filename="talk.")["files"] == [str(tmp_path / "talk..srt")]      # another file
+    spaced = tmp_path / "part .srt"                             # its default name is written without the space
+    spaced.write_bytes(was)
+    assert actions.export(str(spaced))["files"] == [str(tmp_path / "part.srt")]
+    assert src.read_bytes() == spaced.read_bytes() == was
+
+
 def test_a_batch_transcript_opens_with_its_output_folder(api, tmp_path):
     from app.batch import ProjectStatus, Status
     from app.models import MergedOutput

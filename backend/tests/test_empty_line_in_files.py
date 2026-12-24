@@ -96,6 +96,9 @@ SRT_CASES = {
     "only alone": "1\n00:00:01,000 --> 00:00:02,000\nHost:\n\n2\n00:00:03,000 --> 00:00:04,000\nHost:\n",
     "two text lines": "1\n00:00:01,000 --> 00:00:02,000\nHost: a\nb:\n\n2\n00:00:03,000 --> 00:00:04,000\nHost:\n",
     "windows": "1\r\n00:00:01,000 --> 00:00:02,000\r\nHost: a\r\n\r\n2\r\n00:00:03,000 --> 00:00:04,000\r\nHost: \r\n",
+    # a break inside text written without spaces isn't a space; beside another script, or a space, it is one
+    "no spaces": "".join(f"{k}\n00:00:0{k},000 --> 00:00:0{k},500\n{body}\n\n" for k, body in enumerate((
+        "田中: 今日は説明しま\nす。明日", "资料整理好\n。", "ประชุมกันที่สำ\nนักงาน", "你好\nHello", "GPT\nを使う", "Host: hi\nthere", "는 다\n음"), 1)),
     "long name": "1\n00:00:01,000 --> 00:00:02,000\n" + "N" * 41 + ": a\n\n2\n00:00:03,000 --> 00:00:04,000\n" + "N" * 41 + ":\n",
 }
 TXT_CASES = {

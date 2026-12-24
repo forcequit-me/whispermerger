@@ -35,6 +35,16 @@ def test_remap_output_uses_words_and_jumps_seam():
     assert abs(out["segments"][1]["start"] - 5.0) < 1e-6              # bounds from words
 
 
+def test_a_run_without_word_timing_says_so_in_label_track_too(tmp_path):
+    sr = 16000
+    sf.write(str(tmp_path / "t.wav"), np.zeros(sr * 4, dtype=np.float32), sr, subtype="PCM_16")
+    seg = {"start": 0.0, "end": 1.0, "text": "hi", "words": []}
+    for mark in ({}, {"word_timing": False}):
+        out = transcribe_regions(str(tmp_path / "t.wav"), {"A": [(1, 3)]},
+                                 lambda _w: {"language": "nn", "segments": [dict(seg)], **mark})
+        assert out.languages[0].word_timing is (not mark)
+
+
 def test_transcribe_regions_remaps_and_merges(tmp_path):
     sr = 16000
     sf.write(str(tmp_path / "t.wav"), np.zeros(sr * 10, dtype=np.float32), sr, subtype="PCM_16")

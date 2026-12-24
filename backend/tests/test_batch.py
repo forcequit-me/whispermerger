@@ -503,6 +503,42 @@ def test_batch_waits_for_an_answer_like_a_pause(two_stream_file, tmp_path):
     assert reg.answer(batch.id, "skip") is False       # nothing is waiting any more
 
 
+def test_a_row_run_again_asks_again(two_stream_file, tmp_path):
+    """A restarted file, and a retried project, reused the answer of the run before without a word."""
+    def asks(item, choice="skip", language=None):
+        _until_true(lambda: batch.question is not None)
+        assert batch.question["item"] == item
+        assert reg.answer(batch.id, choice, language)
+        _until_true(lambda: batch.question is None)
+
+    proj = ProjectInput("A", [_prepared(two_stream_file, "a.mkv", 2.0), _prepared(two_stream_file, "b.mkv", 2.0)],
+                        per_file=True)
+    reg, batch = _start_asking(tmp_path, proj)
+    asks("a.mkv")
+    asks("b.mkv")
+    _wait_status(batch)
+    files = batch.projects[0].files
+    assert reg.restart_file(batch.id, 0, 0)
+    asks("a.mkv", "language", "en")
+    _wait_status(batch)
+    assert [f.result.languages[0].language for f in files] == ["en", "nn"]
+    assert len(batch.answers) == 2                     # the other file's is kept
+    assert reg.retry(batch.id, [0])                    # all its files are done: all run again
+    asks("a.mkv")
+    asks("b.mkv")
+    _wait_status(batch)
+    assert [f.result.languages[0].language for f in files] == ["nn", "nn"]
+
+    joined = ProjectInput("J", [_two_tracks(two_stream_file, "a.mkv")])
+    reg, batch = _start_asking(tmp_path, joined)
+    asks("J")                                          # once for both its tracks, as before
+    _wait_status(batch)
+    assert reg.retry(batch.id, [0])
+    asks("J")
+    _wait_status(batch)
+    assert batch.status is Status.DONE
+
+
 def test_cancel_while_batch_waits_for_an_answer(two_stream_file, tmp_path):
     proj = ProjectInput("A", [_prepared(two_stream_file, "a.mkv", 2.0), _prepared(two_stream_file, "b.mkv", 2.0)],
                         per_file=True)
@@ -956,6 +992,35 @@ def test_a_restart_while_a_canceled_batch_is_stopping_is_refused_not_lost(two_st
         assert [f.status for f in files] == [Status.DONE, Status.DONE] and files[0].message != ""
 
 
+def test_a_restart_while_its_canceled_project_is_stopping_is_refused_not_lost(two_stream_file, tmp_path):
+    """The project's second file is mid-track when the project is canceled. A restart of its done file
+    meanwhile used to be accepted, and the file then ended canceled without running."""
+    import threading
+    reg, proj = BatchRegistry(), _perfile_project(two_stream_file)
+    batch, calls = reg.create([proj]), []
+    inside, release = threading.Event(), threading.Event()
+
+    def stub(wav):
+        calls.append(wav)
+        if len(calls) == 2:
+            inside.set()
+            release.wait(5)
+        return _stub(wav)
+
+    reg.set_spec(batch.id, _RunSpec([proj], stub, "folder", str(tmp_path), None))
+    reg.run(batch, lambda: run_batch(batch, [proj], stub, output_mode="folder", output_folder=str(tmp_path)))
+    assert inside.wait(5)
+    files = batch.projects[0].files
+    assert reg.cancel_project(batch.id, 0)
+    assert not reg.restart_file(batch.id, 0, 0) and files[0].status is Status.DONE
+    release.set()
+    _wait_status(batch)
+    assert [f.status for f in files] == [Status.DONE, Status.CANCELED]
+    assert reg.restart_file(batch.id, 0, 0)                # once it has stopped: runs
+    _wait_status(batch)
+    assert len(calls) == 3 and files[0].status is Status.DONE
+
+
 def test_a_restart_queued_before_a_batch_cancel_ends_canceled_not_queued(two_stream_file, tmp_path):
     """A restart sent while the batch runs queues behind it; a batch cancel after it cancels it too.
     The restarted file of a finished project used to stay "queued" for good."""
@@ -1021,6 +1086,37 @@ def test_a_rerun_batch_clock_counts_that_run(two_stream_file, tmp_path):
         took = _t.time() - t0
         assert batch.status is Status.DONE
         assert 0.25 <= batch.elapsed <= took + 0.05, (rerun, batch.elapsed, took)
+
+
+def test_a_restarted_files_project_clock_and_a_late_cancel(two_stream_file, tmp_path):
+    """The project's row took the earlier run's pause off the restart's time again, and a cancel sent once
+    the project had finished canceled the file restarted after it."""
+    import time as _t
+    reg, proj = BatchRegistry(), _perfile_project(two_stream_file)
+    batch, calls = reg.create([proj]), []
+
+    def stub(wav):
+        calls.append(wav)
+        if len(calls) == 1:                                # pause after the first file
+            reg.pause(batch.id)
+        if len(calls) == 3:                                # the restarted one takes a moment
+            _t.sleep(0.3)
+        return _stub(wav)
+
+    reg.set_spec(batch.id, _RunSpec([proj], stub, "folder", str(tmp_path), None))
+    reg.run(batch, lambda: run_batch(batch, [proj], stub, output_mode="folder", output_folder=str(tmp_path)))
+    _until_true(lambda: batch.gpu_freed)
+    _t.sleep(0.6)
+    reg.resume(batch.id)
+    _wait_status(batch)
+    ps = batch.projects[0]
+    assert batch.status is Status.DONE and ps.paused_total >= 0.5
+
+    assert reg.cancel_project(batch.id, 0)                 # too late: it has finished
+    assert reg.restart_file(batch.id, 0, 0)
+    _wait_status(batch)
+    assert len(calls) == 3 and ps.files[0].status is Status.DONE and ps.status is Status.DONE
+    assert ps.elapsed >= 0.3 and ps.paused_total == 0.0
 
 
 def test_rows_say_when_word_timing_starts(two_stream_file, tmp_path):

@@ -139,6 +139,7 @@ def test_portugal_punctuation_is_optional(monkeypatch, tmp_path):
     monkeypatch.setattr(ms, "ensure", lambda e: None)
     monkeypatch.setattr(whisperx, "load_audio", lambda p: np.zeros(16000, dtype=np.float32))
     monkeypatch.setattr(transcribe, "has_align_model", lambda lang: False)
+    monkeypatch.setattr(transcribe, "_whisper_name", None)      # whatever a test before this one loaded
     loaded = []
     monkeypatch.setattr(transcribe, "_load_model", lambda name, *a: loaded.append(name) or _PunctModel(name))
     monkeypatch.setattr(transcribe, "unload_models", lambda: loaded.append("unload"))
@@ -418,6 +419,56 @@ def test_a_finished_run_lets_go_of_its_audio_and_models(monkeypatch, tmp_path):
     transcribe.transcribe_track(tmp_path / "x.wav")
     held = frames[0].f_locals
     assert held["audio"] is None and held["model"] is None and held["align_model"] is None and held["metadata"] is None
+
+
+def test_going_without_word_timing_once_is_saved_as_a_run_without_it(monkeypatch, tmp_path):
+    """The "skip" answer's result was saved as one with word timing: every later run got it, unasked."""
+    import json
+    from app.cache import Cache, cache_key
+    seen = _auto_detect(monkeypatch, tmp_path, {"nn": 0.36, "en": 0.30})
+    wav, cache = tmp_path / "x.wav", Cache(tmp_path / "cache")
+    wav.write_bytes(b"audio")
+    asked, reply = [], [("skip", None)]
+
+    def run(**kw):
+        tally = transcribe.cache_tally()
+        with transcribe.asking(lambda q: (asked.append(q), reply[0])[1]):
+            out = transcribe.transcribe_track(wav, cache=cache, **kw)
+        return out, transcribe.reused_since(tally)
+
+    skipped, reused = run()
+    assert skipped["word_timing"] is False and not reused
+    assert run() == (skipped, True) and len(asked) == 2                 # asked again; the same answer: its saved result
+    assert run(word_timing=False) == (skipped, True) and len(asked) == 2    # and that of a run asked to go without
+    reply[0] = ("download", None)
+    out, reused = run()
+    assert out["segments"][0]["words"] == ["w"] and "word_timing" not in out and not reused
+    assert run() == (out, True) and len(asked) == 3                     # with word timing: saved as such
+
+    usual = cache_key(wav, "large-v3", transcribe.ALIGN_TAG, None)      # one saved the old way isn't taken either
+    assert json.loads(cache._path(usual).read_text("utf-8")) == out
+    cache.put(usual, skipped)
+    assert run() == (out, False) and seen["aligned"] == ["nn", "nn"]
+
+
+def test_a_language_picked_at_the_question_is_saved_as_that_language_not_as_auto_detects(monkeypatch, tmp_path):
+    """It was saved as Auto-detect's own result, so every later Auto-detect run of the file got the picked
+    language without a question."""
+    from app.cache import Cache
+    seen = _auto_detect(monkeypatch, tmp_path, {"nn": 0.36, "en": 0.30})
+    wav, cache = tmp_path / "x.wav", Cache(tmp_path / "cache")
+    wav.write_bytes(b"audio")
+    asked, reply = [], [("language", "en")]
+    with transcribe.asking(lambda q: asked.append(q) or reply[0]):
+        transcribe._chunk.hits = transcribe._chunk.fresh = 0
+        picked = transcribe.transcribe_track(wav, cache=cache)
+        assert picked["language"] == "en" and transcribe.cache_tally() == (0, 1)
+        assert transcribe.transcribe_track(wav, cache=cache) == picked      # asks again; the same pick is reused
+        assert len(asked) == 2 and transcribe.cache_tally() == (1, 1)
+        reply[0] = ("skip", None)
+        assert transcribe.transcribe_track(wav, cache=cache)["language"] == "nn" and len(asked) == 3
+    ran = len(seen["aligned"])
+    assert transcribe.transcribe_track(wav, cache=cache, language="en") == picked and len(seen["aligned"]) == ran
 
 
 def test_word_timing_off_skips_alignment_and_has_its_own_cache_entry(monkeypatch, tmp_path):

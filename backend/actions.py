@@ -9,10 +9,9 @@ so the speech model stays loaded between calls. Files are read in place; nothing
 
 from __future__ import annotations
 
-import csv
+import contextlib
 import functools
 import inspect
-import io
 import json
 import math
 import os
@@ -165,8 +164,35 @@ def _say(msg: str) -> None:
 
 
 def _api(method: str, path: str, body=None, **kw):
-    ensure_server()
+    if not getattr(_waiting, "on", False):
+        ensure_server()
     return _request(method, path, body, **kw)
+
+
+_waiting = threading.local()       # on: this thread's command is waiting for its run (_following)
+
+
+@contextlib.contextmanager
+def _following():
+    """While a command waits for the run it started and fetches what came of it, no request starts the
+    server: one that was stopped has lost the run (also when it has been started again since), and the
+    command ends saying so."""
+    _waiting.on = True
+    try:
+        yield
+    except (urllib.error.URLError, ConnectionError) as e:
+        if isinstance(getattr(e, "reason", None), TimeoutError):      # there, but slow
+            raise
+        raise ActionError(STOPPED) from None
+    except ActionError as e:
+        if str(e).startswith(("503: the server is shutting down", "404: unknown")):
+            raise ActionError(STOPPED) from None
+        raise
+    finally:
+        _waiting.on = False
+
+
+STOPPED = "the WhisperMerger server was stopped before this command had its result"
 
 
 def _start(path: str, body: Optional[dict], **kw) -> dict:
@@ -379,6 +405,12 @@ def _speaker_lines(rows: list[tuple], on_change: bool = False) -> list[dict]:
     return lines
 
 
+# A subtitle's line break between two characters of scripts written without spaces (Thai to Khmer, Chinese and
+# Japanese with their punctuation) stands for no space: export splits such text there. Any other is a space.
+_NO_SPACE = "\u0e01-\u0eff\u1000-\u109f\u1780-\u17ff\u3001-\u30ff\u3400-\u9fff\uf900-\ufaff\uff01-\uff9f\U00020000-\U0003ffff"
+_JOINED = re.compile(f"(?<=[{_NO_SPACE}])\n(?=[{_NO_SPACE}])")
+
+
 def _parse_srt(text: str) -> list[dict]:
     rows = []
     for block in re.split(r"\n\s*\n", text):
@@ -386,7 +418,8 @@ def _parse_srt(text: str) -> list[dict]:
         i = 1 if lines and re.fullmatch(r"\d+", lines[0].strip()) else 0     # optional cue number
         tc = re.search(r"(.+?)\s*-->\s*(.+)", lines[i]) if i < len(lines) else None
         if tc:
-            rows.append((_srt_time(tc[1]), _srt_time(tc[2]), " ".join(lines[i + 1:]).strip(), ()))
+            body = _JOINED.sub("", "\n".join(lines[i + 1:])).replace("\n", " ").strip()
+            rows.append((_srt_time(tc[1]), _srt_time(tc[2]), body, ()))
     return _speaker_lines(rows, on_change=True)
 
 
@@ -399,9 +432,35 @@ def _parse_txt(text: str) -> list[dict]:
     return _speaker_lines(rows)
 
 
+_CSV_QUOTED = re.compile(r'"([^"]*(?:""[^"]*)*)"(?!")')
+_CSV_PLAIN = re.compile(r"[^,\n]*")
+
+
+def _csv_rows(text: str) -> list[list[str]]:
+    """The rows of a CSV, read as csv.reader does, but a stray quote is text, so it can't take the rows after
+    it into its field: one that opens a field and isn't closed on its line, nor at the end of a field on a
+    later one. Mirrors parseCsvRows in frontend/app.js."""
+    s = re.sub(r"\r\n?", "\n", text)
+    rows, row, i = [], [], 0
+    while i < len(s):                              # one field a time; i ends after the "," or line break behind it
+        field, q = "", _CSV_QUOTED.match(s, i)
+        if q and ("\n" not in q[1] or s[q.end():q.end() + 1] in ("", ",", "\n")):
+            field, i = q[1].replace('""', '"'), q.end()
+        rest = _CSV_PLAIN.match(s, i)
+        row.append(field + rest[0])
+        i = rest.end() + 1
+        if s[i - 1:i] == ",":
+            if i == len(s):
+                row.append("")
+        else:
+            rows.append(row)
+            row = []
+    return rows + [row] if row else rows
+
+
 def _parse_csv(text: str) -> list[dict]:
     """Columns start, end, speaker, text, flags: by name when the first row names them, else in that order."""
-    rows = [r for r in csv.reader(io.StringIO(text)) if any(r)]
+    rows = [r for r in _csv_rows(text) if any(r)]
     cols = ["start", "end", "speaker", "text", "flags"]
     head = [h.strip().lower() for h in rows[0]] if rows else []
     if head[:2] == cols[:2]:
@@ -738,7 +797,7 @@ def transcribe(paths: list[str], names: Optional[list[str]] = None, tracks: Opti
     language: language code such as "en", "pt-PT" or "pt-BR" (default: detect it).
     out: folder to write the transcript files to, made if it isn't there; implies waiting for the result. The files are named after the recording, and files of the same name in the folder are written over, an earlier transcript of the same recording too. A folder that can't be made or written in, or an unknown format, is refused before anything is transcribed. With "Remove filler words" on, the files leave out the filler words, as export does; export the job with raw for every word.
     formats: what to write to `out`: srt, txt, csv, json.
-    wait: wait until it's done (long files take minutes) and return {job_id, status, elapsed}.
+    wait: wait until it's done (long files take minutes) and return {job_id, status, elapsed}. Waiting never starts another server: if this one is stopped meanwhile, it ends with an error that says so.
     detect_conflicts: flag backchannels, overlaps and microphone bleed between speakers; off only orders the lines by time.
     backchannel_render: a short reaction ("mm-hm") inside someone else's line is written "parenthetical" (its own line, in brackets), "separate" (its own line, as said) or "skip" (left out).
     backchannel_max_words: a reaction counts as a backchannel when it has fewer words than this. Japanese, Chinese, Thai and other text written without spaces counts one word per character.
@@ -780,16 +839,17 @@ def transcribe(paths: list[str], names: Optional[list[str]] = None, tracks: Opti
     if unreadable:
         result["unreadable"] = unreadable
     if out or wait:
-        p = _wait_job(job_id)
-        if p.get("question"):
-            return {**result, **_asked(job_id, p["question"])}
-        result.update(status="done", elapsed=round(p["elapsed"], 1))
-        if p.get("language"):
-            result["language"] = p["language"]
-        result.update(_card(p))
-        if out:
-            merged, name = _merged(job_id)
-            result["files"] = _write(merged, out, name, formats, {})
+        with _following():
+            p = _wait_job(job_id)
+            if p.get("question"):
+                return {**result, **_asked(job_id, p["question"])}
+            result.update(status="done", elapsed=round(p["elapsed"], 1))
+            if p.get("language"):
+                result["language"] = p["language"]
+            result.update(_card(p))
+            if out:
+                merged, name = _merged(job_id)
+                result["files"] = _write(merged, out, name, formats, {})
     return result
 
 
@@ -893,8 +953,8 @@ def retry_batch(batch_id: str, projects: Optional[list[int]] = None, file: Optio
     """Run parts of a batch again, in the same batch: by default every failed or canceled project,
     and every failed or canceled file in the projects that finished (their done files are left
     alone). While the batch is still running they queue up behind it. Right after a cancel, until the
-    track in progress has stopped, it is refused ("the batch is still stopping"): try again in a
-    moment. Files transcribed before come from the cache. Returns the batch's progress, as get_batch.
+    track in progress has stopped, it is refused ("the batch is still stopping", or for one file of a canceled project
+    "the project is still stopping"): try again in a moment. Files transcribed before come from the cache. Returns the batch's progress, as get_batch.
 
     projects: project numbers from get_batch to run again, finished ones included (default: everything failed or canceled).
     file: run only this finished file again, by its number in get_batch; give its one project in projects (default 1)."""
@@ -1355,10 +1415,12 @@ def export(source: str, out: Optional[str] = None, formats: list[str] = ["srt"],
         shown = _api("POST", "/api/export-preview", {"merged": merged, "options": opts, "formats": formats,
                                                      **({"raw": True} if raw else {})})
         return {**shown, **_safe_cut_note(merged, safe_cut, raw)}
-    src, name = Path(source).expanduser(), filename or name
+    # The name and folder as the file is written: Windows drops a space or dot at the end of the folder, and
+    # the server the spaces around the name ("talk " is talk.srt).
+    src, name = Path(source).expanduser(), (filename or name).strip()
     if out is None:
         out = str(src.parent) if src.is_file() else os.getcwd()
-    for dest in (Path(out).expanduser() / f"{name}.{f}" for f in formats):
+    for dest in (Path(out).expanduser().resolve() / f"{name}.{f}" for f in formats):
         if src.is_file() and dest.exists() and dest.samefile(src):
             raise ActionError(f"that would write over {src.name}, the transcript being read; "
                               "give another out folder or filename")
@@ -1394,7 +1456,8 @@ def run_batch(paths: list[str], out: Optional[str] = None, per_file: bool = True
     Returns the batch id (and "left_out", the files left out of joined transcripts, and "unreadable",
     the files of a folder that couldn't be read and were left out, when there are any);
     use get_batch to follow it. With no language given, the batch can stop to
-    ask before a big word-timing download (see answer); waiting then ends early with the question."""
+    ask before a big word-timing download (see answer); waiting then ends early with the question.
+    Waiting never starts another server: if this one is stopped meanwhile, it ends with an error that says so."""
     given = dict(locals())                     # every setting by name; a project's own values go over these
     own = set(given) - {"out", "language", "wait", "projects"}
     batch, files, left_out, unreadable = [], 0, [], []
@@ -1423,16 +1486,17 @@ def run_batch(paths: list[str], out: Optional[str] = None, per_file: bool = True
     if not wait:
         return {"batch_id": batch_id, "files": files, **skipped}
     last, said = None, []
-    while True:
-        b = {**get_batch(batch_id), **skipped}
-        _say_warning(b, said)
-        msg = f"{b['percent']}% · {b['done']}/{b['files']} files"
-        if msg != last:
-            _say(msg)
-            last = msg
-        if b["status"] in ("done", "canceled") or b.get("question"):
-            return b
-        time.sleep(2)
+    with _following():
+        while True:
+            b = {**get_batch(batch_id), **skipped}
+            _say_warning(b, said)
+            msg = f"{b['percent']}% · {b['done']}/{b['files']} files"
+            if msg != last:
+                _say(msg)
+                last = msg
+            if b["status"] in ("done", "canceled") or b.get("question"):
+                return b
+            time.sleep(2)
 
 
 def get_batch(batch_id: str) -> dict:
@@ -1617,7 +1681,7 @@ def run_benchmark(wait: bool = False, recording: Optional[str] = None, text: Opt
     wait: wait until it's done and return the results (get_benchmark's answer: per test and model,
     device, load_s, gpu_mb, transcribe_s, speed_x, wer and heard). A run that is canceled or fails meanwhile
     is an error (exit code 1 on the command line) that gives its job id: get_benchmark then has
-    the models timed before it stopped.
+    the models timed before it stopped. Waiting never starts another server: if this one is stopped meanwhile, it ends with an error that says so.
     recording: the path of a recording of your own to test as well, this run only (set_benchmark_recording remembers one for every run). Without it, the remembered one is tested, if any; one that is no longer there is left out and the results' notes say so.
     text: exactly what is said in the recording.
     text_file: a UTF-8 text file holding exactly what is said in it, instead of text.
@@ -1630,13 +1694,14 @@ def run_benchmark(wait: bool = False, recording: Optional[str] = None, text: Opt
     job_id = _start("/api/benchmark", body)["job_id"]
     if not wait:
         return {"job_id": job_id}
-    try:
-        _wait_job(job_id)
-    except ActionError as e:
-        if not str(e).startswith(("job canceled", "job error")):
-            raise
-        raise ActionError(f"{e}; the models timed before that: get_benchmark {job_id}") from None
-    return get_benchmark(job_id)
+    with _following():
+        try:
+            _wait_job(job_id)
+        except ActionError as e:
+            if not str(e).startswith(("job canceled", "job error")):
+                raise
+            raise ActionError(f"{e}; the models timed before that: get_benchmark {job_id}") from None
+        return get_benchmark(job_id)
 
 
 def get_benchmark(job_id: str) -> dict:

@@ -148,6 +148,41 @@ def test_the_cache_keeps_camoes_and_large_v3_results_apart(rig, tmp_path):
         assert transcribe.transcribe_track(rig.files[0], cache=cache, **kw)["model"] == "whisper:large-v3"
 
 
+def test_the_compressed_camoes_text_is_not_kept_once_the_full_one_is_there(rig, tmp_path, monkeypatch):
+    """Auto-detect treating Portuguese as Portugal's saved both CAMÕES models' text under one key."""
+    from app.cache import Cache, cache_key
+    cache = Cache(tmp_path / "cache")
+    ms.set_pt_default("pt-PT")
+    ms.set_pt_model("camoes")
+    on_disk = {"camoes-int8"}
+    monkeypatch.setattr(ms, "is_installed", lambda e: e.id.partition(":")[2] in on_disk | {"large-v3"})
+    wav = rig.files[0]
+    usual = cache_key(wav, "large-v3", transcribe.ALIGN_TAG, "auto:pt-PT")
+
+    def run():
+        tally = transcribe.cache_tally()
+        return transcribe.transcribe_track(wav, cache=cache)["model"], transcribe.reused_since(tally)
+
+    assert run() == ("whisper:camoes-int8", False) and run() == ("whisper:camoes-int8", True)
+    assert cache.get(usual) is None
+    on_disk.add("camoes")                                             # the full model is downloaded
+    assert run() == ("whisper:camoes", False) and run() == ("whisper:camoes", True)
+    full = cache.get(usual)
+    assert full["model"] == "whisper:camoes"                          # under the key it always had
+    on_disk.remove("camoes")
+    assert run() == ("whisper:camoes-int8", True)                     # each has its own
+
+    # Saved by an earlier version, all under the usual key.
+    for p in cache.dir.glob("*.json"):
+        p.unlink()
+    cache.put(usual, {**full, "model": "whisper:camoes-int8"})
+    assert run() == ("whisper:camoes-int8", True)                     # the compressed one's: still good for itself
+    on_disk.add("camoes")
+    assert run() == ("whisper:camoes", False)                         # not for the full one
+    cache.put(usual, {k: v for k, v in full.items() if k != "model"})
+    assert transcribe.transcribe_track(wav, cache=cache).get("model") is None   # one that names no model: kept
+
+
 def test_other_languages_keep_their_saved_auto_detect_results(rig, tmp_path, monkeypatch):
     """With "treat as Portugal", only a track that turns out European Portuguese gets a key of its
     own for large-v3: results saved for other languages (before the Portugal model setting, when the

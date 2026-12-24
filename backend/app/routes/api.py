@@ -58,14 +58,19 @@ def shutdown(request: Request) -> dict:
     """Stop the local server from the web UI / Shutdown.bat. Hard exit on a background thread
     after the response flushes — safe here because temp working files are wiped on next startup.
     An audio extraction still running is ended first, with what it had written: its ffmpeg would
-    otherwise run on after the server, to the end of the file."""
+    otherwise run on after the server, to the end of the file. The server exits whatever comes of that: a
+    part another program holds open can't be deleted (the next start does), and an ffmpeg may not end."""
     request.app.state.stopping = True
     serverlog.log("server", "shutting down: asked to stop")
     def _die() -> None:
         time.sleep(0.3)
-        stop_extractions()
-        serverlog.ended()
-        os._exit(0)
+        try:
+            ending = threading.Thread(target=stop_extractions, daemon=True)   # an error in it goes to the server log
+            ending.start()
+            ending.join(5)
+            serverlog.ended()
+        finally:
+            os._exit(0)
     threading.Thread(target=_die, daemon=True).start()
     return {"stopping": True}
 
@@ -1377,10 +1382,12 @@ def save_batch_result(request: Request, batch_id: str, pidx: int, body: MergedOu
 def restart_batch_file(request: Request, batch_id: str, pidx: int, fidx: int) -> dict:
     """Re-run one finished file. Queues it to run when the GPU frees up (or starts a worker if
     the batch is idle); only files that already finished can be restarted, and not while a
-    canceled batch is still stopping."""
+    canceled batch or project is still stopping."""
     batch = request.app.state.batches.get(batch_id)
     if batch is not None and stopping(batch):
         raise HTTPException(409, STOPPING)
+    if batch is not None and 0 <= pidx < len(batch.projects) and canceling(batch, batch.projects[pidx]):
+        raise HTTPException(409, "the project is still stopping; try again in a moment")
     if not request.app.state.batches.restart_file(batch_id, pidx, fidx):
         raise HTTPException(409, STOPPING if batch is not None and stopping(batch) else "cannot restart that file")
     return {"restarting": True}
