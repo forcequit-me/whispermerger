@@ -408,37 +408,50 @@ while two runs at batch 15 matched exactly. A track transcribed at a small batch
 program held the card, comes back as that text from the cache until **Clear cache**.
 
 **Another program holding the card.** When other programs hold so much of the graphics card that a
-run gets half its batch size or less, the run warns: "another program is using so much of the
-graphics card that this run and that program can both be much slower while that program is working
-(other programs hold 7.7 of 12.9 GB)". Measured with LM Studio holding a model on a 12 GB card, the
-run then dropped to batch 1 and both programs were several times slower while it ran. With the model
-loaded but idle, two short English clips ran no slower than on a free card. Other programs' memory is the card's used
-memory less WhisperMerger's own. The first 1 GB of it counts as the desktop's and never warns. The
-warning shows under the progress of **Transcribe & Merge**, **Batch** and **Label Track**, in the
-warning colour, and in `get-progress`, `get-batch`, `transcribe --wait`, `run-batch --wait` and `status` (see the CLI
-section). When such a run ends (done, canceled or failed), WhisperMerger unloads its models as
-`release-gpu` does, so the other program gets the card back: with LM Studio's default context, LM
-Studio otherwise stayed at about a third of its speed until the card was freed. A batch does this
-once at its end, never between its files. It doesn't happen when another run is in progress, after a
-Benchmark (which doesn't warn, and unloads its models anyway), or on a card with room, where the models stay loaded
-for the next run as before. The page then adds "WhisperMerger unloaded its models when the run
-ended, to give the card back." The next run loads the models again by itself. A model that stays loaded
-between runs checks the card again the first time each run uses it. It takes the free memory its batch
-was fitted to, adjusts it by what other programs have taken or let go of since (WhisperMerger's own
-memory doesn't count), and fits the batch again on the result. A Whisper model loads again when its
-batch would come out two or more smaller, or when the busy-card warning would appear or clear. A batch
-one smaller keeps the model, because the fit already counts more memory per batch item than a run
-takes. A model beside Whisper loads again when its batch would come out smaller at all, because its
-next size down is half. A batch that would only come out larger keeps the model, unless the warning
-would clear: then the model loads again at the larger batch that now fits. A model beside Whisper that
-no longer fits at all stops the run with "needs about X GB free", as a fresh load would. When the card
-or WhisperMerger's own memory on it can't be read, the model stays loaded.
-A batch that would only grow doesn't load the model again, and neither does WhisperMerger's own
-memory growing between runs. The check runs once per run, so a program that starts using the card
-during a run isn't seen until the next run (a batch is one run, and so is each retry of it). The warning shows when a track's model is fitted,
-not when you press Start. A track from the cache loads nothing, so a run that comes all from the
-cache neither warns nor frees the card. A run keeps its latest track's answer: a later track whose
-model found room clears the warning, and the models then stay loaded when the run ends.
+run gets half its batch size or less, or would get that if its model were loaded now, the run warns:
+"another program is using so much of the graphics card that this run and that program can both be
+much slower while that program is working (other programs hold 7.7 of 12.9 GB)". Measured with LM
+Studio holding a model on a 12 GB card, the run then dropped to batch 1 and both programs were several
+times slower while it ran. With the model loaded but idle, two short English clips ran no slower than
+on a free card. The warning shows under the progress of **Transcribe & Merge**, **Batch** and **Label
+Track**, in the warning colour, and in `get-progress`, `get-batch`, `transcribe --wait`,
+`run-batch --wait` and `status` (see the CLI section). It comes when a track's model is fitted (not
+when you press Start) or later in the track: while a track uses the card, WhisperMerger looks at it
+every 5 seconds, and two looks in a row must find it busy, so the warning comes 5 to 10 seconds after
+another program filled the card, and memory held for a moment gives none. The warning changes nothing
+else: the batch size stays as it is, and nothing is unloaded for it before the run ends. It stays
+when the other program closes, until a later track uses a model on the card: that track reads the card
+again and keeps the warning or clears it. When only saved results or tracks written by Phonon-2.5
+follow, the warning stays to the end of the run. A track from the cache loads nothing, so a run that comes all from the cache neither warns
+nor frees the card.
+
+Other programs' memory is the card's used memory less WhisperMerger's own. The first 1 GB of it
+counts as the desktop's and never warns. A program that uses the card's computing power but little
+of its memory isn't noticed. The warning covers the Whisper models, the models beside Whisper and the
+word timing after either. A model beside Whisper that is refused when it loads, with "needs about X GB
+free", because other programs hold the memory it lacks, gives the warning before the run fails. Phonon-2.5 runs on
+the processor and isn't watched, and Whisper doesn't warn when it only checks the language for a
+model beside it. When a run that still has the warning ends (done, canceled or failed), WhisperMerger
+unloads its models as `release-gpu` does, so the other program gets the card back: with LM Studio's
+default context, LM Studio otherwise stayed at about a third of its speed until the card was freed.
+The page then adds "WhisperMerger unloaded its models when the run ended, to give the card back." The
+next run loads the models again by itself. A batch hands the card back once at its end, never
+between its files. It doesn't happen when another run is in progress, after a Benchmark (which doesn't warn, and
+unloads its models anyway), or when the run ends without the warning, where the models stay loaded
+for the next run as before.
+
+A model that stays loaded between runs checks the card again the first time each run uses it (a batch
+is one run, and so is each retry of it). It takes the free memory its batch was fitted to, adjusts it
+by what other programs have taken or let go of since (WhisperMerger's own memory doesn't count), and
+fits the batch again on the result. A Whisper model loads again when its batch would come out two or
+more smaller, or when the busy-card warning would appear or clear. A batch one smaller keeps the
+model, because the fit already counts more memory per batch item than a run takes. A model beside
+Whisper loads again when its batch would come out smaller at all, because its next size down is half.
+A batch that would only come out larger keeps the model, unless the warning would clear: then the
+model loads again at the larger batch that now fits. A model beside Whisper that no longer fits at all
+stops the run with "needs about X GB free", as a fresh load would. When the card or
+WhisperMerger's own memory on it can't be read, the model stays loaded, and that look
+neither gives the warning nor clears it.
 
 **Where the time actually goes:** prefetch only hides extraction when reading the source is *faster*
 than transcribing it. Pulling audio out of an 80–100 GB video means ffmpeg streams ~the whole file,
@@ -663,7 +676,7 @@ line that says it is from an earlier run.
   of memory) isn't timed: the run says so in a note above the table, `get-benchmark` lists it under
   `skipped` with the message, and the run goes on with the next model. Any other error stops the
   run. A canceled (or failed) Benchmark still shows,
-  and keeps, the models it timed before it stopped. **Pause**, beside Cancel, stops a Benchmark once the model being timed is done
+  and keeps, each model's result on every test it finished before it stopped. **Pause**, beside Cancel, stops a Benchmark once the model being timed is done
   ("Pausing…" until then) and frees the GPU; **Resume** goes on with the next model. A pause or
   resume from the command line shows on the tab too, and the tab picks up a Benchmark that is
   already running when the page opens. The column the table is sorted by is remembered.

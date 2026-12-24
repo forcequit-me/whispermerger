@@ -57,6 +57,7 @@ class EngineError(RuntimeError):
 
 class EngineMemoryError(EngineError):
     """Not enough free graphics memory for the model."""
+    card_warning: Optional[str] = None   # from load_model: the busy-card warning, when other programs hold the memory it lacks
 
 
 class EngineCanceled(EngineError):
@@ -174,12 +175,11 @@ class EngineModel:
         file = self.file or model_file(self.key)
         if self.on_gpu:
             self.free_gb = _card_free_gb()
-            self.batch = fit_batch(self.key, self.free_gb, reserve_gb)
-            from .transcribe import busy_card_warning, card_others_gb
+            from .transcribe import card_others_gb, fit_warning
             self.others_gb = card_others_gb(self.free_gb)
-            self.card_warning = busy_card_warning(self.free_gb, self.batch,
-                                                  lambda free: fit_batch(self.key, free, reserve_gb),
-                                                  others_gb=self.others_gb)
+            self.card_warning = fit_warning(self.free_gb, self.others_gb,
+                                            lambda free: fit_batch(self.key, free, reserve_gb))
+            self.batch = fit_batch(self.key, self.free_gb, reserve_gb)
             if self.card_warning:
                 serverlog.log("engine", f"{self.key}: batch size {self.batch}: {self.card_warning}", "warning",
                               console="out")
@@ -228,6 +228,13 @@ class EngineModel:
         from .transcribe import card_moved
         return card_moved(self.key, self.free_gb, self.others_gb, self.batch, self.card_warning,
                           lambda free: fit_batch(self.key, free, self._reserve_gb), free_now=_card_free_gb())
+
+    def busy_now(self) -> Optional[str]:
+        """Whether other programs squeeze this model now (transcribe.busy_now), with the word-timing
+        room its fit kept."""
+        from .transcribe import busy_now
+        return busy_now(self.free_gb, self.others_gb, lambda free: fit_batch(self.key, free, self._reserve_gb),
+                        free_now=_card_free_gb())
 
     def _spill_need_gb(self) -> float:
         """What a worker the spill watch ended needs, without the word-timing room: what it reached on
@@ -427,8 +434,10 @@ def load_model(key: str, file: Optional[str] = None, engine: Optional[str] = Non
             model.load(reserve_gb, started)
             serverlog.log("engine", f"loaded {key} in {time.perf_counter() - began:.1f} s (batch size {model.batch})")
             return model
-        except BaseException:
+        except BaseException as exc:
             _current = None
+            if isinstance(exc, EngineMemoryError):
+                exc.card_warning = model.card_warning
             raise
 
 

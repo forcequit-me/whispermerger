@@ -873,7 +873,10 @@ def get_progress(job_id: str) -> dict:
     A canceled job that had finished some of its tracks says how many, e.g. "canceled · 1 of 2
     tracks transcribed, kept for a retry": nothing is written, but running it again reuses them.
     When another program holds so much of the graphics card that the run gets half its batch size or
-    less, "gpu_warning" says so: both can be much slower while the other program is working. A run that had it and ended (done, canceled
+    less, or would get it if its model were fitted now, "gpu_warning" says so: both can be much slower while the other program is working. It is
+    there from the model's loading on, or some 5 to 10 seconds after another program filled the card during a track (the batch size
+    stays as it is), and it stays when the other program closes, until a later track uses a model on the card: that one takes
+    the card as it is then (with only saved results or tracks written by Phonon-2.5 left, the warning stays to the end of the run). A run that still had it when it ended (done, canceled
     or failed) with no other run in progress unloads its models, as release_gpu does, and then has
     "gpu_released_at_end": true (not when a pause had unloaded them already). Neither appears on a
     card with room. While it runs, "step_end_percent" is where the step under way ends (a track's
@@ -1916,7 +1919,7 @@ def status() -> dict:
     gpu_memory_mb is the GPU memory the server holds (its models, working memory and CUDA context,
     plus that worker's while it is loaded; not the whole card), or null when it can't be read.
     gpu_warning is the warning of a run in progress that found another program holding so much of the
-    card that the run is squeezed (see get_progress), else null. A server that doesn't answer that
+    card that the run is squeezed, when its model loaded or since (see get_progress), else null. A server that doesn't answer that
     within 2 seconds gives running and url alone."""
     out = {"running": _up(), "url": BASE}
     if out["running"]:
