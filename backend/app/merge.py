@@ -27,6 +27,7 @@ from __future__ import annotations
 import difflib
 import re
 import time
+import unicodedata
 from bisect import bisect_left
 from dataclasses import dataclass
 from enum import Enum
@@ -60,8 +61,9 @@ UNSAFE_CUT = {"start": "unsafe_cut_start", "end": "unsafe_cut_end"}
 SoundEndFn = Callable[[int, float, str], Optional[float]]
 
 # Said but not spelled with letters at a word's edge are digits and symbols ("$4,000", "10%"); these
-# around a word are punctuation, not said.
-_UNSAID = ".,!?;:\"'()[]{}…¿¡«»“”‘’-–—"
+# around a word are punctuation (the last two: the full stops of Hindi and its neighbours) or the
+# note Whisper writes for music, not said.
+_UNSAID = ".,!?;:\"'()[]{}…¿¡«»“”‘’-–—♪।॥"
 
 
 # The letters of scripts written without spaces between words: Thai, Lao, Burmese, Khmer, Japanese and
@@ -202,9 +204,11 @@ def _apply_backchannel_render(segments: list[Segment], render: BackchannelRender
 
 
 def number_edge(word: str, side: str) -> bool:
-    """Whether `word` starts ("start") or ends ("end") on a digit or a symbol, punctuation aside."""
+    """Whether `word` starts ("start") or ends ("end") on a digit or a symbol, punctuation aside. A
+    combining mark (a vowel sign of Hindi, Thai or Arabic) is part of a letter."""
     w = word.strip().strip(_UNSAID)
-    return bool(w) and not (w[0] if side == "start" else w[-1]).isalpha()
+    c = w[:1] if side == "start" else w[-1:]
+    return bool(c) and not c.isalpha() and not unicodedata.category(c).startswith("M")
 
 
 def extend_number_edges(segments: Sequence[Segment], sound_end: Callable[[Segment, str], Optional[float]]) -> None:
