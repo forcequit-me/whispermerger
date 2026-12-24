@@ -201,6 +201,25 @@ def transcript_basename(base: str, when: Optional[float] = None) -> str:
     return f"{_safe_name(base)} Transcript ({t.tm_mon}-{t.tm_mday}-{t.tm_year} {h}-{t.tm_min:02d} {ap})"
 
 
+_naming = threading.Lock()     # a transcript's name is chosen and its files written in one step (_write_new)
+
+
+def _write_new(merged: MergedOutput, folder: Path, base: str, opts: ExportOptions,
+               formats: Optional[list[str]], n: int = 1) -> int:
+    """Write a transcript under a name no other transcript has, in any format: `base`, or `base`_2, _3, ...
+    where that is taken this minute (by a file or project of the same name, of any batch). `n`: the
+    number to start from. Returns the number used."""
+    with _naming:
+        when = time.time()
+        while True:
+            name = transcript_basename(base if n == 1 else f"{base}_{n}", when)
+            if not any((folder / f"{name}.{ext}").exists() for ext in ("srt", "txt", "csv", "json")):
+                break
+            n += 1
+        export_all(merged, folder, name, opts, formats=formats)
+    return n
+
+
 def _selected_count(prep: PreparedSource) -> int:
     return sum(1 for t in prep.input.tracks if t.selected)
 
@@ -390,9 +409,9 @@ def _process_project(
     ex = project.export or ExportOptions()
     tally = cache_tally()                        # to tell a reused result from a fresh run
 
-    def write(merged, dest, name) -> None:
+    def write(merged, dest, base, n=1) -> int:
         # Same as the editor's Export: padding applies to every format's timecodes.
-        export_all(export_times(without_fillers(merged), ex), dest, name, ex, formats=project.formats)
+        return _write_new(export_times(without_fillers(merged), ex), dest, base, ex, project.formats, n)
 
     try:
         parent = _project_output_parent(project, output_mode, output_folder)
@@ -507,10 +526,7 @@ def _process_project(
                     return on_skip(i, src)
                 dest = Path(src.path).parent if output_mode == "source" else out_dir
                 stem = _safe_name(Path(src.input.filename).stem)
-                seen[(str(dest), stem)] = seen.get((str(dest), stem), 0) + 1
-                if seen[(str(dest), stem)] > 1:
-                    stem = f"{stem}_{seen[(str(dest), stem)]}"
-                write(merged, dest, transcript_basename(stem))
+                seen[(str(dest), stem)] = write(merged, dest, stem, seen.get((str(dest), stem), 0) + 1)
                 fs.result, fs.source_path = merged, src.path
                 fs.status = Status.DONE
                 fs.progress = fs.step_end = 1.0
@@ -560,13 +576,7 @@ def _process_project(
                 project.prepared, transcribe_fn, options=options,
                 progress_cb=_guard(lambda frac, msg, end=None: _set(ps, frac, msg, end), is_cancelled),
                 is_cancelled=is_cancelled, cancel_pending=cancel_pending)
-            # Same-name project already exported here this minute? Suffix _2, _3 like per-file does.
-            when, stem, n = time.time(), base, 1
-            while any((out_dir / f"{transcript_basename(stem, when)}.{ext}").exists()
-                      for ext in ("srt", "txt", "csv", "json")):
-                n += 1
-                stem = f"{base}_{n}"
-            write(merged, out_dir, transcript_basename(stem, when))
+            write(merged, out_dir, base)
             ps.output_dir = str(out_dir)
             ps.result = merged
             # One source: the merged timeline is that file's, so playback lines up.

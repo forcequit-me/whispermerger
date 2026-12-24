@@ -16,7 +16,11 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
 - **Reads files in place** — a native file picker selects recordings; nothing is uploaded or
   copied, so 100–200 GB OBS files work (ffmpeg pulls only the audio streams it needs).
 - **Any file type / any track count** — `.mkv/.mov/.mp4/.wav/.mp3/.flac`, with 1, 2, or N
-  audio streams per file, mixable in one project. Tracks default to Speaker 1, 2, … (editable).
+  audio streams per file, mixable in one project. Tracks default to Speaker 1, 2, … (editable). A track that
+  starts later than its file, or has a gap in its recording, keeps its times, except in some files: any gap or late
+  start in an `.avi`, a gap over 10 seconds in a `.ts`, `.m2ts`, `.mpg`, `.ogg` or `.opus`, and a late start in a `.ts`, `.m2ts` or `.mpg`
+  (`.ogg`: from about 10 seconds) when no track that starts on time is read with it. Lines there come out too early.
+  A file that doesn't store its length is read to its end when you add it, so a big one takes longer to add.
 - **One person on two microphones** — to compare two recordings of the same voice, such as a raw and a
   processed one, give both tracks the same name. Where two or more ticked tracks of one file have the
   same name (spaces around it and upper or lower case don't count), each gets its track number on it in
@@ -157,7 +161,8 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   views. **Horizontal zoom** (out = whole track in view) + **vertical/amplitude zoom** (for quiet
   audio) + optional **region padding** (widen detected speech a touch so words aren't clipped;
   applies straight away until you start labeling). Speech is detected when a recording loads;
-  **Detect again** starts over (it asks first once regions are labeled). On a multi-track file,
+  **Detect again** starts over (it asks first once regions are labeled). When regions or labels changed while
+  a detection ran, the page asks before it puts the detected regions in their place. On a multi-track file,
   **All tracks** shows the other tracks under the waveform, zoomed and scrolled with it, to see
   who's talking when. Overlapping speech is supported and flagged. A speaker's line is split where
   their regions have unlabelled time between them, except, with **Keep a sentence together across a
@@ -205,7 +210,7 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   for TXT without them; with *Show speakers* off too, it's the text alone). **Folder** says where the
   files go: the server writes them straight into it, one file per ticked format, and the page then
   says *Saved to <folder> as <name>.srt and .json* with an **Open folder** button. It starts as the
-  recording's folder on Transcribe & Merge and Label Track (the first file's, with several), as the
+  recording's folder on Transcribe & Merge and Label Track (that of the transcript's first file, with several), as the
   batch's output folder for a transcript opened from Batch, and as the attached recording's folder
   in Edit Transcript; otherwise as the folder last exported into (remembered with the page's settings,
   after a reload or restart too), or empty. A folder typed, chosen or cleared for a transcript stays
@@ -313,7 +318,8 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   stays in `backend/tmp/cache`, and model files stay where they download to. Nothing piles up.
 - **One-click start/stop** — `Startup.bat` starts the server in the background (no window stays
   open; its output goes to `backend\tmp\server.log`) and opens the UI once it answers; `Shutdown.bat`
-  (or the **Shutdown** button at the top-right of the header) stops it.
+  (or the **Shutdown** button at the top-right of the header) stops it. The button asks first, and names what would
+  be stopped or lost: runs, downloads in progress, and the tabs whose transcript has changes you haven't exported.
 - **DAW-style UI** — dark "workbench" theme, full-width waveforms, monospace timecodes, inline-SVG
   icons (no emoji), big drop/choose entry zones per tab, and a keyboard-accessible (WCAG AA focus
   rings, reduced-motion, colourblind-safe lanes) layout. Design system captured in
@@ -424,13 +430,20 @@ files you only added or named on Transcribe & Merge. During a run it is refused:
 (on Batch the button is folded away meanwhile). In Edit Transcript the button is **Load another…**, and
 it asks first when the transcript has changes you haven't exported.
 
+Two other buttons ask first when they would replace a transcript that has changes you haven't exported: the run button on Transcribe &
+Merge and Label Track, and **Open in editor** on a Batch row. A new run takes the last
+transcript off the page once the server has accepted it. When that run is canceled or fails, the old transcript comes back with its changes, under a
+line that says it is from an earlier run.
+
 - **Batch** (default tab) — *New project* → name it → *Add files / folder* (native picker — pick
-  files, or a whole folder scanned recursively for audio/video) → order
+  files, or a whole folder scanned recursively for audio/video; the files in it that can't be read are named and
+  left out, and videos with no sound are left out without being named) → order
   with ↑/↓ → optionally name speakers → repeat for more projects → choose a single output
   folder or "next to source files" → set the **output defaults** (merge vs one-transcript-per-file,
   and which formats; override per project as needed) → **Run batch**. Each project writes to
   `<output>/<project>/` — either `<project>.{formats}` (merge) or one `<recording>.{formats}` per
-  file. A failed project is skipped, not fatal. **Open folder** on a project that wrote transcripts
+  file. When a transcript of the same name was already written there in the same minute, or by another file of the
+  same project and run, the new one gets `_2`, `_3` and so on. A failed project is skipped, not fatal. **Open folder** on a project that wrote transcripts
   shows that folder in the file explorer.
 - **Transcribe & Merge** — one-off: pick files, label tracks, run, edit, export. The five conflict
   thresholds (backchannel max words, overlap minimum, bleed window, similarity and loudness ratio)
@@ -618,7 +631,7 @@ it asks first when the transcript has changes you haven't exported.
   that wrote it and, when it belongs to a run, the run's id. The log holds errors with their full
   traceback, each run's steps and timings (audio extraction, each track's transcription and word
   timing, the merge, model loads and reloads, busy-card warnings, a speech model ended for spilling
-  into system memory, saved results reused), model downloads that failed, with the reason the Models page shows, the
+  into system memory, saved results reused), model downloads that failed, with the reason the Models page shows, the files in an added folder that couldn't be read, the
   commands that came in from the command line and MCP (the command, its arguments and its result),
   warnings and errors of the libraries the app runs, and crashes outside Python.
   It never holds transcript text (no words, lines or speaker text from a transcript) or speaker
@@ -975,6 +988,9 @@ TXT or CSV. No `--out`, `--out` set to the file itself, or an `--out` that isn't
 says so and writes nothing; an existing file at `--out` is overwritten, as `export` does. A
 `.json` that `edit-lines` wrote carries `"edit_lines_copy": true`, and that one is edited in
 place, so edits in a row go `--out talk-edited.json` once, then `edit-lines talk-edited.json ...`.
+A save that fails leaves that file as it was. Edits an MCP client sends at the same time are made one after the other, in any
+order, so send those that add or delete lines one at a time: the lines after them get new numbers. Two programs
+editing one transcript at the same moment can still lose an edit.
 
 `--rename-from` and `--rename-to` rename a speaker on every line. When another speaker already has the
 new name (spaces around it and upper or lower case don't count), the rename is refused and nothing
@@ -1041,6 +1057,8 @@ length still counts in the joined timeline. When no track is chosen in any file,
 with "no track is chosen in any of the 3 files" (one file: "no track is chosen in" and its name); all its
 files then count as failed, and there is no `left_out`. With one transcript per file (the default of
 `run-batch`), each file with no chosen track fails with that message.
+Files under a given folder that can't be read are left out of the run and listed under `unreadable`; `add-files` lists
+them with no tracks and a `warning`. When nothing under the folder can be read, `transcribe` and `run-batch` refuse instead.
 `failed` plus `canceled` is what a plain `retry-batch` runs again, and what the app's Retry button
 counts ("Retry 2 files"). A file that is canceled while it is
 being transcribed is not written, whichever track it was on: that track stops at its next stretch of
@@ -1155,7 +1173,9 @@ Tools: `get_log`, `add_files`, `transcribe`, `get_progress`, `answer`, `cancel`,
       "args": ["C:\\path\\to\\whispermerger\\backend\\mcp_server.py"] } } }
   ```
 
-The server only listens on this machine (127.0.0.1). A transcription returns a job id at once;
+The server only listens on this machine (127.0.0.1), and answers only as `localhost` or `127.0.0.1`, not under another
+host name (through a proxy, for example). Other web pages open in the browser, including one from another port of this machine,
+can't read its answers or start anything. A transcription returns a job id at once;
 `get_progress` follows it (or pass `wait`).
 
 ## Architecture
@@ -1163,8 +1183,8 @@ The server only listens on this machine (127.0.0.1). A transcription returns a j
 ```
 backend/app/
   models.py     # pydantic contract: Word/Segment/Track/InputSource/MergedOutput
-  probe.py      # ffprobe: enumerate audio streams + duration
-  extract.py    # ffmpeg: stream -> mono/16k/pcm_s16le (+ audition samples)
+  probe.py      # ffprobe: enumerate audio streams + duration (measured when the file stores none)
+  extract.py    # ffmpeg: stream -> mono/16k/pcm_s16le on the file's clock, silence in the gaps (+ audition samples)
   transcribe.py # WhisperX (chosen model) + wav2vec2 align (GPU), cache-aware
   modelstore.py # model catalog, downloads (resumable, cancelable), chosen speech model
   benchmark.py  # times and scores (word error rate) each downloaded speech model; its history

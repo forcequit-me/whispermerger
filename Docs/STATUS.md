@@ -9330,6 +9330,69 @@ Full suite: 1307 passed, exit code 0, run in six parts at once, each with a scra
   playback and export folder from the files on the page now, not from the run's: on Transcribe & Merge (`pollJob`, its track count too) and Label Track (`poll`).
 - **Open in editor** on a Batch row replaces the transcript in Edit Transcript without asking, also when it has changes.
 
+## Code review, first round: lost work, wrong times, overwritten transcripts (2026-12-24)
+
+A review of the whole app found 60 faults. The 15 most serious are fixed here.
+
+**Recordings and transcripts**
+- **A track that starts late, or has a hole in its timestamps**, had its lines placed too early. Every extraction (clips, samples and
+  the all-tracks mix too) now fills the gap with silence (`_ON_CLOCK` in `extract.py`). A difference under 0.1 s is left
+  alone: ordinary `.webm` and `.wma` files start a few ms late, and filling that would change their audio and lose their saved results.
+  A file with such a gap is transcribed again, because its audio changed.
+- **Names, folders and tags with letters such as Á, Í, Cyrillic or Japanese** made a file impossible to add, because `ffprobe`'s
+  output and the file pickers were read in the Windows code page. They are read as UTF-8 now. **Folder** left such files out without saying so:
+  files it can't read are now named on the page and in the server log (`/api/add-folder` with `"unreadable": true`).
+- **A file that stores no length** counted as 0 s, so the next file of a joined transcript started on top of it. Its length is now
+  measured, by reading the file to its end without decoding it. Such a file takes longer to add.
+- **Batch** wrote one transcript over another when two of the same name finished in the same minute (two projects of one name that
+  each have an `a.wav`, two batches at once, names that differ only in upper and lower case), and both rows said done. Choosing the name and writing the files is now one
+  locked step (`_write_new`), and the second gets `_2`. Restarting a file within the same minute also gives a `_2`.
+- **A batch canceled** just before the next file's audio was read could read Failed, with a meaningless error (`extract_ahead`). It now
+  reads canceled. Found while testing this round, not by the review.
+- **Label Track** could join a recording that was still being read, and kept the short result. An extracted file now gets its
+  name only when it is finished, with one lock per file; a second request waits. Removing a file ends its extraction.
+
+**The page**
+- The run buttons and **Open in editor** ask before they replace a transcript with changes that aren't exported. The old transcript is
+  hidden once the server accepts the run, and comes back when that run is canceled or fails, under the line "This transcript is from
+  an earlier run. The last run ended without one." This changes the rule of 2026-11-27, which kept it hidden for good.
+- A transcript keeps the recording, folder and track count of the run that made it, whatever happens to the files on the page during or after the run.
+- A digit typed in a text box, number box or list on Label Track no longer gives the selected regions to a speaker.
+- Regions or labels changed while speech detection runs are no longer replaced without a question.
+- **Shutdown** names the tabs whose transcripts have changes that aren't exported. A transcript hidden by a new run isn't named: its
+  changes were already given up in the question before that run.
+- **Long transcripts open fast.** Each text box was measured and sized on its own, so the time grew with the square of the lines. All
+  are measured first and then sized. Opening 1,000 lines went from 5.0-12.8 s to 0.2-0.3 s, removing a line from 3.9-11.3 s to
+  0.3-0.4 s; 3,000 lines open in 0.9 s.
+
+**CLI and MCP**
+- `edit_lines` calls sent at the same time all answered ok and kept one edit. They now run one after the other within one program.
+- A failed save of an edited copy left it empty. It is now written beside the old one and swapped in.
+- `add_files` on a folder lists the files that can't be read, with no tracks and a `warning`; `transcribe` and `run_batch` leave them out and list them
+  under `unreadable`.
+
+**The server** refuses, with a 403, requests that name another website as their origin (another port of this machine counts as one) and
+requests under any host name but `localhost` and `127.0.0.1` (`OwnPageOnly` in `main.py`). It allowed any website before.
+
+**Known gaps:**
+- In `.ts`, `.m2ts`, `.mpg`, `.ogg` and `.opus` files, a hole longer than 10 s still gives times that are too early: ffmpeg takes the jump for a clock
+  that started again. In `.ts`, `.m2ts` and `.mpg`, so does a late start of about any length when no track that starts on time is read with it
+  (Label Track, samples, one-track clips, a run with only that track ticked, a video's only audio track); `.ogg` does this from about 10 s.
+  AVI files are wrong for any hole or late start. MKV, MP4, MOV, FLV and WMA are right.
+- Two separate programs editing one transcript at the same moment can still lose an edit.
+- Narrowing the window after a transcript is drawn can cut off text that then needs another line, as before.
+
+**Checked:** each fix has tests that fail on the old code. Ordinary recordings give byte-identical audio (40 compared), so their saved results stay
+valid. The page faults were reproduced and rechecked in Opera, muted, with stand-ins for the runs and the pickers. On a server of its own (port 8811), a request
+from another website and one under another host name were refused, and the page's own worked. Full suite: 1408 passed, all parts exit code 0.
+`app.js?v=123`, `labeltrack.js?v=35`, `styles.css?v=64`.
+
+**Real run on the graphics card** (large-v3 with word timing, short English clips, not timed): a track starting 8 s late in an `.mkv` gave the same lines at the same
+times as the same track with 8 s of silence in front; two Batch projects of one name kept both transcripts; two recordings joined on
+Label Track were transcribed at full length; no errors in the log.
+
+**Not checked:** the real file and folder windows.
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.

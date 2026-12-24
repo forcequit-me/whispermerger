@@ -111,14 +111,23 @@ def _ffmpeg(args: list[str], src: str | Path, outputs: list[Path],
         raise RuntimeError(unreadable(Path(src).name))
 
 
-def extract_track(src: str | Path, track_index: int, dest: str | Path) -> Path:
+# Keeps the audio on the file's own clock: silence where a track starts later than the file or has a hole in
+# its timestamps, so a time in the wav is the time in the file. A difference under 0.1 s is left as it is (at
+# the start by asetpts, later by aresample itself): encoders leave a few ms, and filling them would change
+# the audio of ordinary files, and so the hash their saved results are kept under.
+_ON_CLOCK = "asetpts='if(lt(STARTPTS*TB,0.1),PTS-STARTPTS,PTS)',aresample=async=1:first_pts=0"
+
+
+def extract_track(src: str | Path, track_index: int, dest: str | Path,
+                  stop: Optional[Callable[[], bool]] = None) -> Path:
     """Extract audio stream `track_index` (0-based among audio streams) to `dest` as
-    mono/16k/pcm_s16le. Mirrors Appendix A: `-map 0:a:N -ac 1 -ar 16000 -c:a pcm_s16le`."""
+    mono/16k/pcm_s16le. Mirrors Appendix A: `-map 0:a:N -ac 1 -ar 16000 -c:a pcm_s16le`, on the
+    file's clock (_ON_CLOCK). `stop()` true ends it at once: ExtractionStopped (see _ffmpeg)."""
     dest = Path(dest)
     _ffmpeg(["ffmpeg", "-y", "-i", str(src),
-             "-map", f"0:a:{track_index}",
-             "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le",
-             str(dest)], src, [dest])
+             "-map", f"0:a:{track_index}", "-af", _ON_CLOCK,
+             "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", "-f", "wav",
+             str(dest)], src, [dest], stop)
     return dest
 
 
@@ -129,8 +138,8 @@ def extract_sample(src: str | Path, track_index: int, dest: str | Path,
     dest = Path(dest)
     subprocess.run(
         ["ffmpeg", "-y", "-ss", str(start), "-t", str(duration), "-i", str(src),
-         "-map", f"0:a:{track_index}",
-         "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le",
+         "-map", f"0:a:{track_index}", "-af", _ON_CLOCK,
+         "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", "-f", "wav",
          str(dest)],
         check=True, capture_output=True, creationflags=NO_WINDOW,
     )
@@ -150,7 +159,7 @@ def extract_tracks(src: str | Path, track_indices: list[int], dest_dir: str | Pa
     outs: dict[int, Path] = {}
     for ti in track_indices:
         dest = dest_dir / f"track_{ti}.wav"
-        args += ["-map", f"0:a:{ti}", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(dest)]
+        args += ["-map", f"0:a:{ti}", "-af", _ON_CLOCK, "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", "-f", "wav", str(dest)]
         outs[ti] = dest
     _ffmpeg(args, src, list(outs.values()), stop)
     serverlog.log("extract", f"{src}: {len(outs)} track(s) extracted in {time.perf_counter() - started:.2f} s")
@@ -174,13 +183,15 @@ def extract_ahead(items: list, extract_one: Callable, *,
         return
     is_cancelled = is_cancelled or (lambda: False)
     with ThreadPoolExecutor(max_workers=1) as pool:
-        fut = pool.submit(contextvars.copy_context().run, extract_one, items[0])
+        start = lambda item: pool.submit(contextvars.copy_context().run, extract_one, item)
+        fut = start(items[0])
         for i, item in enumerate(items):
             if on_wait:
                 on_wait(item)
-            result = fut.result()                       # block until this item is extracted
-            fut = (pool.submit(contextvars.copy_context().run, extract_one, items[i + 1])
-                   if i + 1 < len(items) and not is_cancelled() else None)
+            # Not started ahead because of a cancel, and asked for before the consumer noticed the cancel: the
+            # extraction's own stop check, or the consumer's next one, ends the run.
+            result = (fut or start(item)).result()      # block until this item is extracted
+            fut = start(items[i + 1]) if i + 1 < len(items) and not is_cancelled() else None
             yield item, result
 
 
@@ -199,7 +210,7 @@ def concat_wavs(wav_paths: list[str | Path], dest: str | Path) -> tuple[float, l
         total += len(data) / sr
         parts.append(data)
     combined = np.concatenate(parts) if parts else np.zeros(0, dtype="float32")
-    sf.write(str(dest), combined, sr, subtype="PCM_16")
+    sf.write(str(dest), combined, sr, subtype="PCM_16", format="WAV")
     return total, boundaries
 
 
@@ -211,16 +222,17 @@ def extract_clip(src: str | Path, dest: str | Path, start: float, duration: floa
     instant even on a 50+ GB / multi-hour file — it never reads the whole container."""
     dest = Path(dest)
     if track is not None:
-        amap = ["-map", f"0:a:{track}"]
+        amap = ["-map", f"0:a:{track}", "-af", _ON_CLOCK]
     elif num_streams <= 1:
-        amap = ["-map", "0:a:0"]
-    else:
-        inputs = "".join(f"[0:a:{i}]" for i in range(num_streams))
-        amap = ["-filter_complex", f"{inputs}amix=inputs={num_streams}:duration=longest[a]",
+        amap = ["-map", "0:a:0", "-af", _ON_CLOCK]
+    else:                                # each stream on the clock first: amix mixes from their first samples
+        timed = "".join(f"[0:a:{i}]{_ON_CLOCK}[a{i}];" for i in range(num_streams))
+        inputs = "".join(f"[a{i}]" for i in range(num_streams))
+        amap = ["-filter_complex", f"{timed}{inputs}amix=inputs={num_streams}:duration=longest[a]",
                 "-map", "[a]"]
     subprocess.run(
         ["ffmpeg", "-y", "-ss", str(start), "-t", str(duration), "-i", str(src),
-         *amap, "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(dest)],
+         *amap, "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", "-f", "wav", str(dest)],
         check=True, capture_output=True, creationflags=NO_WINDOW,
     )
     return dest

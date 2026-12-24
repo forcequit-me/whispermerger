@@ -1,17 +1,22 @@
 """Shared test fixtures. Lives at backend/ so `app` imports resolve when running pytest
 from the backend directory."""
 
+import functools
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
+from starlette.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).parent))  # ensure `app` is importable
 
 # Every file a test run writes goes in .test-tmp in the checkout, never in the system temp folder: see
 # wm_test_scratch, which pytest.ini loads before this file (pytest's capture files open before it).
 import wm_test_scratch  # noqa: E402,F401
+
+# The server answers only under this machine's own names (main.OwnPageOnly), not TestClient's "testserver".
+TestClient.__init__ = functools.partialmethod(TestClient.__init__, base_url="http://localhost")
 
 
 @pytest.fixture(autouse=True)

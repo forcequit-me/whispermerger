@@ -6,7 +6,6 @@ modules and the job registry held on app.state.
 from __future__ import annotations
 
 import contextlib
-import hashlib
 import io
 import itertools
 import os
@@ -30,7 +29,7 @@ from ..batch import STOPPING, ProjectInput, Status, _RunSpec, canceling, run_bat
 from ..diarize import detect_speech, transcribe_regions
 from ..export import (ExportOptions, excerpt, export_times, preview_stretch, srt_excerpt, to_csv, to_json, to_srt,
                       to_txt, without_fillers)
-from ..extract import (compute_peaks, concat_wavs, extract_clip, extract_sample, extract_track,
+from ..extract import (ExtractionStopped, compute_peaks, concat_wavs, extract_clip, extract_sample, extract_track,
                        fine_peaks, peaks_window, stop_all as stop_extractions)
 from ..jobs import WAITING_ANSWER, JobCancelled, JobStatus, canceled_message
 from ..merge import BackchannelRender, MergeOptions
@@ -176,6 +175,7 @@ class UploadItem(BaseModel):
     source: InputSource
     folder: str = ""          # the folder the file is in: where the editor's Export starts
     path: str = ""            # the file itself: the page registers it again by this after a server restart
+    unreadable: bool = False  # ffprobe couldn't read it (a file that merely has no audio isn't)
 
 
 class TrackSelection(BaseModel):
@@ -399,7 +399,8 @@ class AddPathRequest(BaseModel):
 
 
 class AddFolderRequest(BaseModel):
-    path: str                                # a folder to scan, instead of the native picker
+    path: str | None = None                  # a folder to scan, instead of the native picker
+    unreadable: bool = False                 # answer with the files that couldn't be read too (no tracks)
 
 
 # Audio/video extensions the batch "Folder" picker ingests (recursively).
@@ -413,14 +414,16 @@ def _register(app_state, file_path: Path, display_name: str) -> UploadItem:
     """Probe a file already on disk and register it in place (no copy). A file ffprobe can't read
     at all comes back as one with no audio tracks, as a file without audio does."""
     file_id = uuid.uuid4().hex
+    unreadable = False
     try:
         source = probe(file_path)
     except (subprocess.CalledProcessError, ValueError):
+        unreadable = True
         source = InputSource(filename=display_name, duration=0.0, tracks=[])
     source.filename = display_name
     app_state.uploads[file_id] = {"path": str(file_path), "source": source}
     full = Path(os.path.abspath(file_path))
-    return UploadItem(file_id=file_id, source=source, folder=str(full.parent), path=str(full))
+    return UploadItem(file_id=file_id, source=source, folder=str(full.parent), path=str(full), unreadable=unreadable)
 
 
 # The header that names the file a refusal is about, so the page can register it again by its path.
@@ -478,8 +481,9 @@ _PICKER = (
 
 
 def _native_pick() -> list[str]:
-    out = subprocess.run([sys.executable, "-c", _PICKER],
-                         capture_output=True, text=True, timeout=600, creationflags=NO_WINDOW)
+    out = subprocess.run([sys.executable, "-X", "utf8", "-c", _PICKER],    # utf8: a name can hold any letter
+                         capture_output=True, encoding="utf-8", errors="replace", timeout=600,
+                         creationflags=NO_WINDOW)
     return [p for p in out.stdout.splitlines() if p.strip()]
 
 
@@ -512,8 +516,9 @@ _DIR_PICKER = (
 
 
 def _native_pick_dir() -> str:
-    out = subprocess.run([sys.executable, "-c", _DIR_PICKER],
-                         capture_output=True, text=True, timeout=600, creationflags=NO_WINDOW)
+    out = subprocess.run([sys.executable, "-X", "utf8", "-c", _DIR_PICKER],
+                         capture_output=True, encoding="utf-8", errors="replace", timeout=600,
+                         creationflags=NO_WINDOW)
     path = out.stdout.strip()
     # Tk writes "C:/…" on Windows; hand on the system's own form. "" (none chosen) stays "", not ".".
     return os.path.normpath(path) if path else ""
@@ -530,14 +535,18 @@ def add_folder(request: Request, body: AddFolderRequest | None = None) -> list[U
     """Native folder picker (or `path`, for the CLI / MCP) → register every audio/video file under
     it (recursively), in place. The 'Folder' counterpart to /browse for a batch project's add
     button. Display name is the path relative to the chosen folder so nested files stay
-    distinguishable; unreadable / audio-less files are skipped rather than failing the whole scan."""
-    folder = body.path if body else _native_pick_dir()
+    distinguishable; unreadable / audio-less files are skipped rather than failing the whole scan.
+    The unreadable ones are named in the server log, and with `unreadable` they are in the answer
+    too, marked so and with no tracks."""
+    body = body or AddFolderRequest()
+    folder = body.path if body.path is not None else _native_pick_dir()
     if not folder:
         return []
     root = Path(folder)
     if not root.is_dir():
         raise HTTPException(404, f"not a folder: {folder}")
     items: list[UploadItem] = []
+    unreadable: list[str] = []
     for p in sorted(root.rglob("*")):
         if not (p.is_file() and p.suffix.lower() in _MEDIA_EXTS):
             continue
@@ -545,13 +554,43 @@ def add_folder(request: Request, body: AddFolderRequest | None = None) -> list[U
             item = _register(request.app.state, p, str(p.relative_to(root)))
         except Exception:
             continue
-        if not item.source.tracks:
+        if item.unreadable:
+            unreadable.append(item.source.filename)
+        if not (item.source.tracks or item.unreadable and body.unreadable):
             continue
         items.append(item)
+    if unreadable:
+        serverlog.log("add folder", f"{root}: couldn't read {len(unreadable)} file(s): {', '.join(unreadable)}", "warning")
     return items
 
 
 # --- audition (FR-TK-3) ----------------------------------------------------------------
+
+@contextlib.contextmanager
+def _whole_file(dest: Path):
+    """A path to write `dest` under until it is finished: it gets its own name when the block ends, so
+    a file that is there is always a whole one. An error leaves nothing."""
+    part = dest.with_name(f"{uuid.uuid4().hex}.part")
+    try:
+        yield part
+        os.replace(part, dest)
+    finally:
+        part.unlink(missing_ok=True)
+
+
+def _made_once(entry: dict, dest: Path, make, released=lambda: False) -> Path:
+    """`dest`, a file kept for the registered file `entry`; `make(path)` writes it when it isn't there.
+    A request for one being made waits for it. `released()`: the file was let go of meanwhile, so what
+    was made is deleted again (ExtractionStopped)."""
+    with entry.setdefault("making", {}).setdefault(str(dest), threading.Lock()):
+        if not dest.exists():
+            with _whole_file(dest) as part:
+                make(part)
+            if released():
+                dest.unlink(missing_ok=True)
+                raise ExtractionStopped()
+    return dest
+
 
 @router.get("/audition/{file_id}/{track_index}")
 def audition(request: Request, file_id: str, track_index: int) -> FileResponse:
@@ -559,8 +598,7 @@ def audition(request: Request, file_id: str, track_index: int) -> FileResponse:
     entry = _upload(request.app.state, file_id)
     samples = _uploads(request.app.state, "samples")
     dest = samples / f"{file_id}_t{track_index}.wav"
-    if not dest.exists():
-        extract_sample(entry["path"], track_index, dest)
+    _made_once(entry, dest, lambda part: extract_sample(entry["path"], track_index, part))
     return FileResponse(dest, media_type="audio/wav")
 
 
@@ -574,9 +612,11 @@ def clip(request: Request, file_id: str, start: float = 0.0, dur: float = 5.0,
     dur = max(0.5, min(dur, 120.0))  # cap clip length
     clips = _uploads(request.app.state, "clips")
     dest = clips / f"{file_id}_{start:.2f}_{dur:.2f}_{track}.wav"
-    if not dest.exists():
-        extract_clip(entry["path"], dest, start, dur, len(entry["source"].tracks), track=track)
-        _prune_oldest(clips, _CLIP_KEEP)
+
+    def make(part: Path) -> None:
+        extract_clip(entry["path"], part, start, dur, len(entry["source"].tracks), track=track)
+        _prune_oldest(clips, _CLIP_KEEP - 1)     # this one makes it _CLIP_KEEP
+    _made_once(entry, dest, make)
     return FileResponse(dest, media_type="audio/wav")
 
 
@@ -669,14 +709,19 @@ def peaks(request: Request, file_id: str, buckets: int = 2000, track: int | None
 def _track_wav(app_state, file_id: str, track_index: int) -> Path:
     """Extract one track to a cached mono/16k wav (the whole track — VAD/diarize need it).
     Kept until Label Track releases the file (/release) or the server restarts. A combined
-    recording is already mono/16k, so it's used as-is rather than copied again."""
+    recording is already mono/16k, so it's used as-is rather than copied again. A release while it is
+    being extracted ends the extraction, and nothing of it is kept."""
     entry = _upload(app_state, file_id)
     if "boundaries" in entry:                # combined recording (see /combine)
         return Path(entry["path"])
     out_dir = _uploads(app_state, "diar")
     dest = out_dir / f"{file_id}_t{track_index}.wav"
-    if not dest.exists():
-        extract_track(entry["path"], track_index, dest)
+    before = entry.get("releases", 0)
+    released = lambda: entry.get("releases", 0) != before
+    try:
+        _made_once(entry, dest, lambda part: extract_track(entry["path"], track_index, part, released), released)
+    except ExtractionStopped:
+        raise HTTPException(409, "the file was removed from Label Track while its audio was being read")
     return dest
 
 
@@ -686,8 +731,10 @@ def release(request: Request, file_id: str) -> dict:
     recording, the combined wav and its registration). Unknown ids are a no-op. Cleanup follows
     what the user removes, so nothing still in use is ever deleted."""
     state = request.app.state
-    paths = list((_uploads(state) / "diar").glob(f"{file_id}_t*.wav"))
     entry = state.uploads.get(file_id)
+    if entry:
+        entry["releases"] = entry.get("releases", 0) + 1     # first: ends an extraction still running (_track_wav)
+    paths = list((_uploads(state) / "diar").glob(f"{file_id}_t*.wav"))
     if entry and "boundaries" in entry:
         paths.append(Path(entry["path"]))
         del state.uploads[file_id]
@@ -731,10 +778,11 @@ def combine(request: Request, body: CombineRequest) -> CombineResult:
 
     wavs = [_track_wav(state, f.file_id, f.track_index) for f in body.files]
     out_dir = _uploads(state, "combined")
-    dest = out_dir / f"{hashlib.sha256(combo_key.encode()).hexdigest()[:16]}.wav"
-    total, boundaries = concat_wavs(wavs, dest)
+    file_id = uuid.uuid4().hex               # its own file too, so two requests at once can't write into one
+    dest = out_dir / f"{file_id}.wav"
+    with _whole_file(dest) as part:
+        total, boundaries = concat_wavs(wavs, part)
 
-    file_id = uuid.uuid4().hex
     source = InputSource(filename=f"Combined ({len(body.files)} files)", duration=total,
                          tracks=[Track(track_index=0, speaker="Speaker 1")])
     state.uploads[file_id] = {"path": str(dest), "source": source, "boundaries": boundaries}

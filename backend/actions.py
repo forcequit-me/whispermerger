@@ -10,6 +10,7 @@ so the speech model stays loaded between calls. Files are read in place; nothing
 from __future__ import annotations
 
 import csv
+import functools
 import inspect
 import io
 import json
@@ -19,6 +20,7 @@ import re
 import socket
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -183,25 +185,33 @@ def _no_audio(name: str) -> str:
 
 
 def _register(paths: list[str]) -> list[dict]:
-    """Register files (and every media file under folders) with the server, in place."""
+    """Register files (and every media file under folders) with the server, in place. A folder's
+    files that couldn't be read come with no tracks, and are marked "in_folder"."""
     items = []
     for p in paths:
         p = str(Path(p).expanduser().resolve())
         if Path(p).is_dir():
-            items += _api("POST", "/api/add-folder", {"path": p}, timeout=600)
-        else:
-            items += _api("POST", "/api/add-path", {"paths": [p]}, timeout=120)
+            found = _api("POST", "/api/add-folder", {"path": p, "unreadable": True}, timeout=600)
+            items += [it if it["source"]["tracks"] else {**it, "in_folder": True} for it in found]
+        else:                          # a file that stores no length is read to its end to measure it
+            items += _api("POST", "/api/add-path", {"paths": [p]}, timeout=600)
     if not items:
         raise ActionError("no audio or video files found in those paths")
     return items
 
 
-def _with_audio(items: list[dict]) -> list[dict]:
+def _with_audio(items: list[dict], unreadable: list[str]) -> list[dict]:
     """The registered files, refused when one has no audio in it (a folder scan already leaves
-    such files out): what transcribe and run_batch run on."""
+    such files out): what transcribe and run_batch run on. A folder's files that couldn't be read
+    are left out, and their names added to `unreadable`."""
+    left = [it["source"]["filename"] for it in items if it.get("in_folder")]
+    items = [it for it in items if not it.get("in_folder")]
     for it in items:
         if not it["source"]["tracks"]:
             raise ActionError(_no_audio(it["source"]["filename"]))
+    if not items:
+        raise ActionError(_no_audio(", ".join(left)))
+    unreadable += left
     return items
 
 
@@ -637,7 +647,8 @@ def add_files(paths: list[str]) -> list[dict]:
     """Look at audio/video files (or every one under a folder) without transcribing: each file's
     id, duration and audio tracks (one per microphone in a multi-track recording). A file with no
     audio in it (a silent video, or a file that can't be read) has no tracks and a "warning" saying
-    so; transcribe and run_batch refuse it."""
+    so; transcribe and run_batch refuse it. Under a folder, silent videos are left out, and a file
+    that can't be read is listed the same way; transcribe and run_batch leave it out of the run."""
     return [{"file_id": it["file_id"], "filename": it["source"]["filename"],
              "duration": it["source"]["duration"],
              "tracks": [{"track": t["track_index"] + 1, "speaker": t["speaker"]} for t in it["source"]["tracks"]],
@@ -672,7 +683,8 @@ def transcribe(paths: list[str], names: Optional[list[str]] = None, tracks: Opti
     bleed_prefer_ratio: the louder microphone's line is marked preferred only when it is at least this many times louder.
     word_timing: time every word (the default). Off takes roughly half the time per file and needs no per-language word-timing model, so none is downloaded or asked about. The words are the same, but there are no word-level times and the lines are longer: one per stretch of speech (up to about 30 seconds) instead of one per sentence, so line start and end times are coarser and SRT splits inside a line are estimated. The result's "language" then says "(no word timing)".
     Returns {job_id} at once otherwise (plus "files" when `out` is given); follow it with
-    get_progress, then read it with get_transcript. A file transcribed before with the same model
+    get_progress, then read it with get_transcript. "unreadable" lists the files of a folder that
+    couldn't be read and were left out, when there are any. A file transcribed before with the same model
     and language comes from the cache and is done immediately.
     With no language given, a run can stop to ask before a big word-timing download for a language
     it detected: waiting then ends early with the question (see answer), and nothing is written
@@ -685,7 +697,8 @@ def transcribe(paths: list[str], names: Optional[list[str]] = None, tracks: Opti
     written by the Portugal model (set_pt_model: large-v3 by default, or CAMÕES) and cached under it, whatever model is in use.
     Waiting also returns "gpu_warning" and "gpu_released_at_end" when there are, as get_progress does."""
     options = _merge_options(locals())
-    items = _with_audio(_register(paths))
+    unreadable: list[str] = []
+    items = _with_audio(_register(paths), unreadable)
     bleed = _bleed_pairs(bleed_from)
     sources = [_selection(it, names, tracks, k, bleed) for k, it in enumerate(items)]
     job_id = _start("/api/transcribe",
@@ -694,6 +707,8 @@ def transcribe(paths: list[str], names: Optional[list[str]] = None, tracks: Opti
     result = {"job_id": job_id}
     if left_out := _left_out(items, sources):
         result["left_out"] = left_out
+    if unreadable:
+        result["unreadable"] = unreadable
     if out or wait:
         p = _wait_job(job_id)
         if p.get("question"):
@@ -1002,6 +1017,18 @@ def _joined_name(segs: list[dict], old: str, new: str, join: bool) -> str:
     return other
 
 
+_editing = threading.Lock()   # an edit reads the whole transcript and writes it back: one at a time
+
+
+def _one_at_a_time(fn):
+    @functools.wraps(fn)
+    def run(*a, **k):
+        with _editing:
+            return fn(*a, **k)
+    return run
+
+
+@_one_at_a_time
 def edit_lines(source: str, rename_from: Optional[str] = None, rename_to: Optional[str] = None,
                join_speakers: bool = False, remove_speaker: Optional[str] = None,
                line: Optional[int] = None, text: Optional[str] = None, speaker: Optional[str] = None,
@@ -1017,6 +1044,10 @@ def edit_lines(source: str, rename_from: Optional[str] = None, rename_to: Option
     WhisperMerger .json (export turns it into SRT, TXT or CSV). A .json that edit_lines wrote can
     be edited again in place, with out left out. Give a rename, or a line with at least one
     change, or add_after, or a rename with one of the last two, or remove_speaker alone.
+    Edits one MCP client sends at the same time are made one after the other, in any order: send those that
+    add or delete lines (add_after, delete, remove_speaker) one at a time, since the lines after them get
+    new numbers. Two programs (two commands, for example) editing one transcript at the same moment can
+    still lose an edit.
 
     source: the job id, a batch id, or a transcript file.
     out: with a transcript file: the .json file to write the edited copy to (an existing file there is overwritten, as export does).
@@ -1177,8 +1208,14 @@ def edit_lines(source: str, rename_from: Optional[str] = None, rename_to: Option
         return result
     merged[_EDITED_COPY] = True
     dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_text(json.dumps(merged, ensure_ascii=False, indent=2), "utf-8")
-    return {**result, "file": str(dest.resolve())}
+    dest = dest.resolve()
+    part = dest.with_name(f"{dest.name}.{os.getpid()}.part")     # a save that fails leaves dest as it was
+    try:
+        part.write_text(json.dumps(merged, ensure_ascii=False, indent=2), "utf-8")
+        os.replace(part, dest)
+    finally:
+        part.unlink(missing_ok=True)
+    return {**result, "file": str(dest)}
 
 
 def _safe_cut_note(merged: dict, safe_cut: bool, raw: bool) -> dict:
@@ -1267,17 +1304,18 @@ def run_batch(paths: list[str], out: Optional[str] = None, per_file: bool = True
     detect_conflicts, backchannel_render, backchannel_max_words, overlap_min_seconds,
     bleed_window_seconds, bleed_similarity, bleed_prefer_ratio: how the tracks are merged, as in transcribe.
     word_timing: time every word (the default). Off takes roughly half the time per file and needs no per-language word-timing model; the words are the same, but there are no word-level times and the lines are longer, so line times are coarser and SRT splits inside a line are estimated (see transcribe). A file's message then ends with "(no word timing)".
-    Returns the batch id (and "left_out", the files left out of joined transcripts, when there are any);
+    Returns the batch id (and "left_out", the files left out of joined transcripts, and "unreadable",
+    the files of a folder that couldn't be read and were left out, when there are any);
     use get_batch to follow it. With no language given, the batch can stop to
     ask before a big word-timing download (see answer); waiting then ends early with the question."""
     given = dict(locals())                     # every setting by name; a project's own values go over these
     own = set(given) - {"out", "language", "wait", "projects"}
-    batch, files, left_out = [], 0, []
+    batch, files, left_out, unreadable = [], 0, [], []
     for n, spec in enumerate(([{"paths": paths, "name": name}] if paths else []) + (projects or []), 1):
         if not isinstance(spec, dict) or not spec.get("paths") or set(spec) - own:
             raise ActionError(f'project {n}: give an object with "paths" and any of {", ".join(sorted(own - {"paths"}))}')
         p = {**given, "name": f"Project {n}", **spec}
-        items = _with_audio(_register(p["paths"]))
+        items = _with_audio(_register(p["paths"]), unreadable)
         sources = [_selection(it, p["names"], p["tracks"], k, _bleed_pairs(p["bleed_from"])) for k, it in enumerate(items)]
         skipped = [] if p["per_file"] else _left_out(items, sources)
         left_out += skipped
@@ -1292,7 +1330,7 @@ def run_batch(paths: list[str], out: Optional[str] = None, per_file: bool = True
             "output_mode": "folder" if out else "source",
             "output_folder": str(Path(out).expanduser().resolve()) if out else None}
     batch_id = _start("/api/batch", body, timeout=120)["batch_id"]
-    skipped = {"left_out": left_out} if left_out else {}
+    skipped = {**({"left_out": left_out} if left_out else {}), **({"unreadable": unreadable} if unreadable else {})}
     if not wait:
         return {"batch_id": batch_id, "files": files, **skipped}
     last, said = None, []

@@ -418,11 +418,11 @@ def test_get_transcript_lists_each_tracks_model(tmp_path):
 
 def test_a_lazy_module_that_cant_import_doesnt_break_a_model_load(monkeypatch):
     """inspect reads __file__ on every module in sys.modules when Lightning loads a checkpoint; a
-    speechbrain lazy module whose package is missing (k2) failed that read on Windows."""
+    speechbrain lazy module whose package is missing (k2) failed that read on Windows. The guard stays on
+    after the test, as in the app: importing speechbrain here leaves its lazy modules for the tests that follow."""
     import inspect
     import sys
     from speechbrain.utils.importutils import LazyModule
-    monkeypatch.setattr(LazyModule, "__getattr__", LazyModule.__getattr__)        # restored afterwards
     monkeypatch.setitem(sys.modules, "wm_test_lazy", LazyModule("wm_test_lazy", "wm_no_such_package", None))
     transcribe._guard_lazy_modules()
     assert not hasattr(sys.modules["wm_test_lazy"], "__file__")

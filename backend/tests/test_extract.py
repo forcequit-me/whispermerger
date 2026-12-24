@@ -154,6 +154,19 @@ def test_extract_ahead_stops_prefetch_when_cancelled():
     assert 3 not in extracted and 4 not in extracted
 
 
+def test_extract_ahead_cancelled_as_the_next_item_was_due():
+    """A cancel just before the next item was started ahead, which the consumer hasn't noticed yet when it
+    asks for that item: the item comes as usual, and the consumer's own check ends the run. It was an
+    AttributeError, so a canceled batch read as failed."""
+    cancelled = {"v": False}
+
+    def extract_one(x):
+        cancelled["v"] = True
+        return x
+
+    assert [item for item, _ in extract_ahead([1, 2, 3], extract_one, is_cancelled=lambda: cancelled["v"])] == [1, 2, 3]
+
+
 def test_loudness_profile_and_span_rms(tmp_path):
     import numpy as np
     import soundfile as sf
