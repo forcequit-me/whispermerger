@@ -1382,10 +1382,12 @@ def save_batch_result(request: Request, batch_id: str, pidx: int, body: MergedOu
 def restart_batch_file(request: Request, batch_id: str, pidx: int, fidx: int) -> dict:
     """Re-run one finished file. Queues it to run when the GPU frees up (or starts a worker if
     the batch is idle); only files that already finished can be restarted, and not while a
-    canceled batch is still stopping."""
+    canceled batch or project is still stopping."""
     batch = request.app.state.batches.get(batch_id)
     if batch is not None and stopping(batch):
         raise HTTPException(409, STOPPING)
+    if batch is not None and 0 <= pidx < len(batch.projects) and canceling(batch, batch.projects[pidx]):
+        raise HTTPException(409, "the project is still stopping; try again in a moment")
     if not request.app.state.batches.restart_file(batch_id, pidx, fidx):
         raise HTTPException(409, STOPPING if batch is not None and stopping(batch) else "cannot restart that file")
     return {"restarting": True}

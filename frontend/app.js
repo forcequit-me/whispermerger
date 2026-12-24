@@ -3055,6 +3055,10 @@ function speakerLines(rows, srt = false) {
   });
 }
 
+// A subtitle's line break between two characters of scripts written without spaces (Thai to Khmer, Chinese and
+// Japanese with their punctuation) stands for no space: export splits such text there. Any other is a space.
+// Mirrored by _JOINED in backend/actions.py.
+const JOINED = /(?<=[\u0e01-\u0eff\u1000-\u109f\u1780-\u17ff\u3001-\u30ff\u3400-\u9fff\uf900-\ufaff\uff01-\uff9f\u{20000}-\u{3ffff}])\n(?=[\u0e01-\u0eff\u1000-\u109f\u1780-\u17ff\u3001-\u30ff\u3400-\u9fff\uf900-\ufaff\uff01-\uff9f\u{20000}-\u{3ffff}])/gu;
 function parseSrt(text) {
   const rows = [];
   for (const block of text.replace(/\r/g, "").split(/\n\s*\n/)) {
@@ -3063,7 +3067,8 @@ function parseSrt(text) {
     let i = /^\d+$/.test(lines[0].trim()) ? 1 : 0;   // optional cue-index line
     const tc = lines[i] && lines[i].match(/(.+?)\s*-->\s*(.+)/);
     if (!tc) continue;
-    rows.push([parseSrtTime(tc[1]), parseSrtTime(tc[2]), lines.slice(i + 1).join(" ").trim()]);
+    const body = lines.slice(i + 1).join("\n").replace(JOINED, "").replace(/\n/g, " ").trim();
+    rows.push([parseSrtTime(tc[1]), parseSrtTime(tc[2]), body]);
   }
   return speakerLines(rows, true);
 }

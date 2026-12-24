@@ -9472,9 +9472,14 @@ Sixteen smaller faults from the same review.
   saved earlier is no longer taken for one with word timing.
 - With Auto-detect treating Portuguese as Portugal's, the compressed CAMÕES saved its text under the same key as the full one, which
   then reused it. The compressed one's text now has a saved result of its own.
+- A different language chosen at that question was saved as Auto-detect's own result, so every later Auto-detect run of the file got it
+  without asking. It is now run and saved as if chosen in the Language dropdown. A result saved the old way is still reused until
+  Clear cache: nothing in it tells it apart.
 - A restarted file or a retried Batch project reused the answer given in the run before. It asks again.
 - A restarted file's project took the earlier run's pause off its time again, and a cancel sent once the project had finished canceled
   the file restarted after it. The project's clock starts fresh, and a cancel left over from a project that has ended is dropped.
+- A file restarted while its canceled project was still stopping was accepted and then canceled without running. It is refused until
+  the project has stopped.
 
 **The page**
 - With the app open in two browser tabs, each tab's save of its settings wrote over the other's. Each tab now writes only what changed
@@ -9493,7 +9498,8 @@ Sixteen smaller faults from the same review.
   word-timed line was taken for an edited one. It is now split between characters on its real word times, never before closing
   punctuation such as 。, and a Thai vowel stays with its letter (`_pieces`, `_timed_pieces` in `export.py`). Text with spaces is
   written as before.
-- A line that ended on a Hindi vowel sign, on । or ॥, or on Whisper's ♪ counted as ending on a number, so that edge reached out to
+- Opening such an SRT again (page and CLI) joins a line break between two such characters without a space; elsewhere it is a space.
+- A line that ended on a Hindi vowel sign, on Hindi, Arabic, Urdu, Chinese or Japanese punctuation, or on Whisper's ♪ counted as ending on a number, so that edge reached out to
   the silence. These now count as part of a letter or as punctuation.
 - A stray quote mark in a CSV took the rows after it into its field (page and CLI). It is read as text; a proper CSV reads as before.
 - `export` wrote over the transcript it was reading when `--filename` ended in a space, or the folder in a space or a dot. The name
@@ -9510,7 +9516,8 @@ Sixteen smaller faults from the same review.
   was counted. It is now counted where it went.
 
 **Known, not fixed:** canceling an extraction, or stopping the server with Ctrl+C, can still hit the error of a file another program
-holds open. Canceling a project and restarting one of its files before the project has stopped loses the restart.
+holds open. In a CSV, a stray quote that opens a text and meets a closing quote at the end of a later field still takes the rows
+between them: that is how a proper CSV writes a text of several lines.
 
 **Checked:** the new tests fail on the old code. The page faults were checked in Opera, muted, with stand-ins for the
 runs, and a real server was shut down under `transcribe --wait` and `run-batch --wait`. Full suite: SUITE-RESULT. `app.js?v=125`,

@@ -117,7 +117,8 @@ box = nameBox(merged); type(box, "  "); out.push(box.value === was, nameBox(merg
 
 # --- an SRT with names only on a speaker change -----------------------------------------------------------
 
-READ = [_fn(n) for n in ("parseSrtTime", "speakerLines", "parseSrt", "parseTxt")]
+READ = [next(ln for ln in APP_JS.read_text("utf-8").splitlines() if ln.startswith("const JOINED = ")),
+        *(_fn(n) for n in ("parseSrtTime", "speakerLines", "parseSrt", "parseTxt"))]
 
 
 def _read(*bodies, fmt="Srt"):

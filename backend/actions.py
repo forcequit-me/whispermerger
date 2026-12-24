@@ -405,6 +405,12 @@ def _speaker_lines(rows: list[tuple], on_change: bool = False) -> list[dict]:
     return lines
 
 
+# A subtitle's line break between two characters of scripts written without spaces (Thai to Khmer, Chinese and
+# Japanese with their punctuation) stands for no space: export splits such text there. Any other is a space.
+_NO_SPACE = "\u0e01-\u0eff\u1000-\u109f\u1780-\u17ff\u3001-\u30ff\u3400-\u9fff\uf900-\ufaff\uff01-\uff9f\U00020000-\U0003ffff"
+_JOINED = re.compile(f"(?<=[{_NO_SPACE}])\n(?=[{_NO_SPACE}])")
+
+
 def _parse_srt(text: str) -> list[dict]:
     rows = []
     for block in re.split(r"\n\s*\n", text):
@@ -412,7 +418,8 @@ def _parse_srt(text: str) -> list[dict]:
         i = 1 if lines and re.fullmatch(r"\d+", lines[0].strip()) else 0     # optional cue number
         tc = re.search(r"(.+?)\s*-->\s*(.+)", lines[i]) if i < len(lines) else None
         if tc:
-            rows.append((_srt_time(tc[1]), _srt_time(tc[2]), " ".join(lines[i + 1:]).strip(), ()))
+            body = _JOINED.sub("", "\n".join(lines[i + 1:])).replace("\n", " ").strip()
+            rows.append((_srt_time(tc[1]), _srt_time(tc[2]), body, ()))
     return _speaker_lines(rows, on_change=True)
 
 

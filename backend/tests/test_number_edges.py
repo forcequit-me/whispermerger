@@ -51,11 +51,13 @@ def test_which_words_count_as_a_number_at_an_edge():
 def test_a_vowel_sign_a_full_stop_and_a_music_note_are_no_number():
     """The last sign of many Hindi words is a mark on a letter, which isalpha() doesn't take for a letter:
     lines ending on one ran on to the next silence, up to 1.5 s."""
-    for word in ("नमस्ते", "की", "में", "है।", "॥है॥", "ที่", "ভালো", "مرحبًا", "♪", "♪la", "la♪"):
+    for word in ("नमस्ते", "की", "में", "है।", "॥है॥", "ที่", "ভালো", "مرحبًا", "♪", "♪la", "la♪",
+                 "حالك؟", "ہیں۔", "。", "す。", "吗？", "「はい」", "（笑）"):
         assert not number_edge(word, "start") and not number_edge(word, "end"), word
     assert number_edge("♪10♪", "end") and number_edge("१०।", "end")       # numbers stay numbers, Hindi digits too
     sil = _sil("." * 50 + "#" * 150 + "." * 100)                    # sound 0.50 to 2.00 s
-    for word in ("की", "है।", "♪"):
+    assert number_edge("100。", "end") and number_edge("٪", "end")
+    for word in ("की", "है।", "♪", "حالك؟", "す。", "。"):
         assert _times(_merge([[_line(("यह", 0.6, 1.0), (word, 1.0, 1.2))]], sil)) == [("S0", 0.6, 1.2, 0.6, 1.2)], word
 
 

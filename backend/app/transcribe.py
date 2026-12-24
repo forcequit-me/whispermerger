@@ -1315,8 +1315,12 @@ def transcribe_track(
                         _chunk.hits, _chunk.fresh = cache_tally()[0] + 1, cache_tally()[1] - 1
                         serverlog.log("cache", f"{audio_path}: saved result reused, not transcribed again")
                         return hit
-            elif choice == "language":           # the user's pick, as if chosen in a Language dropdown
-                language, confidence = other, None
+            elif choice == "language":           # the user's pick: as if chosen in a Language dropdown, saved so too
+                audio = None
+                _chunk.fresh = cache_tally()[1] - 1          # counted again below
+                return transcribe_track(audio_path, model_name=in_use.partition(":")[2] if kind == "whisper" else None,
+                                        compute_type=compute_type, device=device, batch_size=batch_size, cache=cache,
+                                        language=other, word_timing=word_timing)
             elif language == "pt" and pt_default:
                 language = pt_default
 

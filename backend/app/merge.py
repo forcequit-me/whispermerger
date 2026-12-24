@@ -61,9 +61,10 @@ UNSAFE_CUT = {"start": "unsafe_cut_start", "end": "unsafe_cut_end"}
 SoundEndFn = Callable[[int, float, str], Optional[float]]
 
 # Said but not spelled with letters at a word's edge are digits and symbols ("$4,000", "10%"); these
-# around a word are punctuation (the last two: the full stops of Hindi and its neighbours) or the
-# note Whisper writes for music, not said.
-_UNSAID = ".,!?;:\"'()[]{}…¿¡«»“”‘’-–—♪।॥"
+# around a word are punctuation (the last line's: Hindi and its neighbours, Arabic and Urdu, Chinese
+# and Japanese) or the note Whisper writes for music, not said.
+_UNSAID = (".,!?;:\"'()[]{}…¿¡«»“”‘’-–—♪"
+           "।॥،؛؟۔。、，．！？：；・（）「」『』【】《》〈〉")
 
 
 # The letters of scripts written without spaces between words: Thai, Lao, Burmese, Khmer, Japanese and

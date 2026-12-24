@@ -94,7 +94,8 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   the run **stops and asks** — download it and continue, continue without word timing for that
   file, or use a different language instead. The answer holds for that run or Batch row only:
   restarting or retrying it asks again, and so does a later run, which reuses the result saved
-  without word timing if you continue without it again. The clock stops while it waits, as with
+  without word timing if you continue without it again. A different language you choose there works as
+  if chosen in the **Language** dropdown. The clock stops while it waits, as with
   Pause, and Cancel still works. A language picked in a dropdown, or one in your list, downloads its model as
   a visible step without asking. Swedish uses KBLab's wav2vec2
   model. A language with no alignment model still transcribes, keeping Whisper's line timings
@@ -270,7 +271,8 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   even after *Don't show again*. SRT splits lines on real
   word timestamps (toggleable subtitle limits; a limit of 0 counts as 1). Text written without
   spaces (Japanese, Chinese, Thai and others) is split between characters, never before closing
-  punctuation such as 。; Thai can be split inside a word. With the limits off, each line
+  punctuation such as 。; Thai can be split inside a word. Opening such an SRT again joins those line breaks
+  without a space. With the limits off, each line
   is one subtitle, and a blank line inside its text is left out, since it would end the subtitle there.
   **Pad (s)** extends each segment's start/end by N
   seconds (render-time only — source stays clean) so cut points aren't abrupt in a video editor.
@@ -1097,7 +1099,8 @@ stay as they are. `cancel`, `pause` and `resume` take a job id or a batch id. A 
 the projects that finished, leaving their done files alone (the app's Retry button does the same).
 A project that is still running or queued can't be retried (in the app too): wait for it, or
 cancel it first. Right after a batch is canceled, until the track in progress has stopped, a retry
-or a restart of a file is refused with "the batch is still stopping; try again in a moment". A finished batch reads "canceled" when it was canceled or every project in it
+or a restart of a file is refused with "the batch is still stopping; try again in a moment"; right after a project is
+canceled, a restart of one of its files is refused in the same way. A finished batch reads "canceled" when it was canceled or every project in it
 was, and a one-transcript-per-file project when all its files were. Such a project reads "error"
 when none of its files is done and at least one failed (nothing of it was written; the app shows
 it as Failed, with "No file was transcribed: 3 failed"), and a mix with a done file reads "done"

@@ -451,6 +451,26 @@ def test_going_without_word_timing_once_is_saved_as_a_run_without_it(monkeypatch
     assert run() == (out, False) and seen["aligned"] == ["nn", "nn"]
 
 
+def test_a_language_picked_at_the_question_is_saved_as_that_language_not_as_auto_detects(monkeypatch, tmp_path):
+    """It was saved as Auto-detect's own result, so every later Auto-detect run of the file got the picked
+    language without a question."""
+    from app.cache import Cache
+    seen = _auto_detect(monkeypatch, tmp_path, {"nn": 0.36, "en": 0.30})
+    wav, cache = tmp_path / "x.wav", Cache(tmp_path / "cache")
+    wav.write_bytes(b"audio")
+    asked, reply = [], [("language", "en")]
+    with transcribe.asking(lambda q: asked.append(q) or reply[0]):
+        transcribe._chunk.hits = transcribe._chunk.fresh = 0
+        picked = transcribe.transcribe_track(wav, cache=cache)
+        assert picked["language"] == "en" and transcribe.cache_tally() == (0, 1)
+        assert transcribe.transcribe_track(wav, cache=cache) == picked      # asks again; the same pick is reused
+        assert len(asked) == 2 and transcribe.cache_tally() == (1, 1)
+        reply[0] = ("skip", None)
+        assert transcribe.transcribe_track(wav, cache=cache)["language"] == "nn" and len(asked) == 3
+    ran = len(seen["aligned"])
+    assert transcribe.transcribe_track(wav, cache=cache, language="en") == picked and len(seen["aligned"]) == ran
+
+
 def test_word_timing_off_skips_alignment_and_has_its_own_cache_entry(monkeypatch, tmp_path):
     """#39: without word timing nothing is aligned, downloaded or asked; the words are the same;
     and neither kind of run is handed the other's saved result."""

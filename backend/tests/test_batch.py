@@ -992,6 +992,35 @@ def test_a_restart_while_a_canceled_batch_is_stopping_is_refused_not_lost(two_st
         assert [f.status for f in files] == [Status.DONE, Status.DONE] and files[0].message != ""
 
 
+def test_a_restart_while_its_canceled_project_is_stopping_is_refused_not_lost(two_stream_file, tmp_path):
+    """The project's second file is mid-track when the project is canceled. A restart of its done file
+    meanwhile used to be accepted, and the file then ended canceled without running."""
+    import threading
+    reg, proj = BatchRegistry(), _perfile_project(two_stream_file)
+    batch, calls = reg.create([proj]), []
+    inside, release = threading.Event(), threading.Event()
+
+    def stub(wav):
+        calls.append(wav)
+        if len(calls) == 2:
+            inside.set()
+            release.wait(5)
+        return _stub(wav)
+
+    reg.set_spec(batch.id, _RunSpec([proj], stub, "folder", str(tmp_path), None))
+    reg.run(batch, lambda: run_batch(batch, [proj], stub, output_mode="folder", output_folder=str(tmp_path)))
+    assert inside.wait(5)
+    files = batch.projects[0].files
+    assert reg.cancel_project(batch.id, 0)
+    assert not reg.restart_file(batch.id, 0, 0) and files[0].status is Status.DONE
+    release.set()
+    _wait_status(batch)
+    assert [f.status for f in files] == [Status.DONE, Status.CANCELED]
+    assert reg.restart_file(batch.id, 0, 0)                # once it has stopped: runs
+    _wait_status(batch)
+    assert len(calls) == 3 and files[0].status is Status.DONE
+
+
 def test_a_restart_queued_before_a_batch_cancel_ends_canceled_not_queued(two_stream_file, tmp_path):
     """A restart sent while the batch runs queues behind it; a batch cancel after it cancels it too.
     The restarted file of a finished project used to stay "queued" for good."""

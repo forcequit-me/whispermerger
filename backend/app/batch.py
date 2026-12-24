@@ -983,7 +983,7 @@ class BatchRegistry:
         """Re-run ONE finished file. The file goes back to QUEUED and its project is queued for a
         re-run that processes only the still-QUEUED files; if the batch is idle a worker starts.
         Only a finished file (done/failed/canceled) can be restarted — that avoids racing the
-        in-flight pass and double-exporting — and not while a canceled batch is still stopping."""
+        in-flight pass and double-exporting — and not while a canceled batch or project is still stopping."""
         batch = self.get(batch_id)
         spec = self._specs.get(batch_id)
         if batch is None or spec is None or not (0 <= pindex < len(batch.projects)):
@@ -991,7 +991,8 @@ class BatchRegistry:
         ps = batch.projects[pindex]
         if not (0 <= findex < len(ps.files)):
             return False
-        if ps.files[findex].status not in (Status.DONE, Status.ERROR, Status.CANCELED) or stopping(batch):
+        if (ps.files[findex].status not in (Status.DONE, Status.ERROR, Status.CANCELED)
+                or stopping(batch) or canceling(batch, ps)):
             return False
         self._reset_fs(ps.files[findex])
         _forget_answers(batch, [ps.files[findex]])
