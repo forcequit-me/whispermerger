@@ -6,6 +6,7 @@ import re
 
 import pytest
 
+import actions
 from app.export import ExportOptions, _pieces, to_srt
 from app.models import MergedOutput
 
@@ -56,6 +57,15 @@ def test_word_timed_japanese_is_split_on_its_real_times():
         assert (start, end) == (round(words[at]["start"] * 1000), round(words[at + len(line) - 1]["end"] * 1000))
         at += len(line)
     assert at == len(words)
+
+
+@pytest.mark.parametrize("text", [JA, ZH, TH.split()[0]], ids=["ja", "zh", "th"])
+def test_a_split_line_reads_back_without_added_spaces(text):
+    """The page reads it the same way (test_empty_line_in_files)."""
+    merged = MergedOutput.model_validate({"segments": [_seg(text, _chars(text))]})
+    read = lambda srt: "".join(ln["text"] for ln in actions._parse_srt(srt))
+    assert read(to_srt(merged, ExportOptions(chars_per_line=8, max_lines=3))) == text
+    assert actions._parse_srt("1\n00:00:01,000 --> 00:00:02,000\n你好\nHello\nthere\n")[0]["text"] == "你好 Hello there"
 
 
 def test_an_edited_japanese_line_keeps_the_real_times_of_what_was_not_changed():
