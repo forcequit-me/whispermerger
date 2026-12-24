@@ -9554,13 +9554,30 @@ later in the same track was never reported: a 14:37 video took 675 s because a 3
 
 A program that uses the card's computing power but little of its memory is still not noticed.
 
-**Checked without the card:** 33 new tests (`test_busy_card_mid_track.py`), 28 of which fail on the old code. Full suite: 1,691 GPU-free tests
+**Checked without the card:** 33 new tests (`test_busy_card_mid_track.py`), 28 of which fail on the old code. Full suite: 1,698 GPU-free tests
 pass. In Opera, muted, with a stand-in model and card, the warning came up in the middle of a run on Transcribe & Merge and on Batch and stayed to the end
 though the other program had gone; `get_progress` over MCP gave the same text.
 
 **Live check, a fresh Phonon-2.5 download:** through a real server into a folder of its own it took 39 s, with its progress shown, and ended as
 installed. It then transcribed a 44 s English clip in 14 s with a few misheard words ("Cintra" for "Sintra"). The card was hidden from that server, so
 speech detection and word timing ran on the processor too.
+
+**Checked on a 12.88 GB card**, with public speech recordings and a small program of its own that only holds memory, started during a track:
+- Whisper small, 60 minutes, `transcribe --wait`: the warning came about 10 s after the program took its memory (other programs then held 8.5 GB).
+  `status` showed it during the run; the answer and `get-progress` had it with `gpu_released_at_end: true`. The card was at 12.06 GB at its fullest.
+- Whisper tiny with word timing: the warning came about 10 s after, and stayed to the end of the run, 54 s after the program had ended.
+- A batch of two files with Canary-Qwen 2.5B: it came about 7 s after, at 3.4 GB held by others, stayed to the end of the first file though the
+  program had ended, and cleared when the second began. The models stayed loaded. The same batch without the program gave no warning.
+- One log line per warning, and no watching thread left after a run. A look took 44 to 78 ms.
+- WhisperMerger's own memory doesn't pass for another program's. With nothing else on the card, the others' figure was 637 MiB before each load. With
+  Canary-Qwen 2.5B and Parakeet Ultra at batch 8 and Whisper large-v3 at batch 16, a 25-minute recording with word timing raised it by 12 MiB at most.
+- Canceling a Benchmark on a 60-minute recording took 2.6 s during the text and 3.0 s during speech detection. The card was freed, and the next
+  run worked. A canceled Benchmark keeps the rows it finished; the test it was in has none.
+- The logs of a Portuguese run with Whisper large-v3 and an English one with Parakeet Ultra, both with word timing, held no speaker name and no
+  three words in a row of a transcript. No library message pointed to a fault.
+
+**Not checked:** Label Track with a real model on the card, the page during a real run, and a program that uses the card's computing power but
+little of its memory.
 
 ## Not started / deferred
 
