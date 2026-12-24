@@ -3369,15 +3369,20 @@ async function addFolder(proj, btn) {
   btn.disabled = true; btn.textContent = "Scanning folder for audio/video…";
   let res;
   try {
-    res = await fetchTO("/api/add-folder", { method: "POST" }, 600000);
+    res = await fetchTO("/api/add-folder", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ unreadable: true }) }, 600000);   // the files it couldn't read too, to name them
   } catch (e) { res = null; }
   btn.disabled = false; btn.textContent = label;
   if (!res) { showError(btn, failText("add the folder", "the scan didn't finish within 10 minutes")); return; }
   if (!res.ok) { showError(btn, failText("add the folder", await errorText(res))); return; }
   const found = await res.json();
   if (!found.length) { showError(btn, failText("add the folder", "it has no audio or video files")); return; }
-  proj.files.push(...found);
-  renderProjects();
+  const { items, refused } = withAudio(found);
+  if (items.length) {
+    proj.files.push(...items);
+    renderProjects();
+  }
+  showError(proj._addBtn || btn, refused);
 }
 
 async function chooseFolder() {

@@ -425,12 +425,14 @@ files you only added or named on Transcribe & Merge. During a run it is refused:
 it asks first when the transcript has changes you haven't exported.
 
 - **Batch** (default tab) — *New project* → name it → *Add files / folder* (native picker — pick
-  files, or a whole folder scanned recursively for audio/video) → order
+  files, or a whole folder scanned recursively for audio/video; the files in it that can't be read are named and
+  left out) → order
   with ↑/↓ → optionally name speakers → repeat for more projects → choose a single output
   folder or "next to source files" → set the **output defaults** (merge vs one-transcript-per-file,
   and which formats; override per project as needed) → **Run batch**. Each project writes to
   `<output>/<project>/` — either `<project>.{formats}` (merge) or one `<recording>.{formats}` per
-  file. A failed project is skipped, not fatal. **Open folder** on a project that wrote transcripts
+  file. When a transcript of the same name was already written there in the same minute, the new one gets `_2`,
+  `_3` and so on. A failed project is skipped, not fatal. **Open folder** on a project that wrote transcripts
   shows that folder in the file explorer.
 - **Transcribe & Merge** — one-off: pick files, label tracks, run, edit, export. The five conflict
   thresholds (backchannel max words, overlap minimum, bleed window, similarity and loudness ratio)
@@ -975,6 +977,9 @@ TXT or CSV. No `--out`, `--out` set to the file itself, or an `--out` that isn't
 says so and writes nothing; an existing file at `--out` is overwritten, as `export` does. A
 `.json` that `edit-lines` wrote carries `"edit_lines_copy": true`, and that one is edited in
 place, so edits in a row go `--out talk-edited.json` once, then `edit-lines talk-edited.json ...`.
+A save that fails leaves that file as it was. Edits an MCP client sends at the same time are made one after the other, in any
+order, so send those that add or delete lines one at a time: the lines after them get new numbers. Two programs
+editing one transcript at the same moment can still lose an edit.
 
 `--rename-from` and `--rename-to` rename a speaker on every line. When another speaker already has the
 new name (spaces around it and upper or lower case don't count), the rename is refused and nothing
@@ -1041,6 +1046,8 @@ length still counts in the joined timeline. When no track is chosen in any file,
 with "no track is chosen in any of the 3 files" (one file: "no track is chosen in" and its name); all its
 files then count as failed, and there is no `left_out`. With one transcript per file (the default of
 `run-batch`), each file with no chosen track fails with that message.
+Files under a given folder that can't be read are left out of the run and listed under `unreadable`; `add-files` lists
+them with no tracks and a `warning`.
 `failed` plus `canceled` is what a plain `retry-batch` runs again, and what the app's Retry button
 counts ("Retry 2 files"). A file that is canceled while it is
 being transcribed is not written, whichever track it was on: that track stops at its next stretch of
@@ -1155,7 +1162,8 @@ Tools: `get_log`, `add_files`, `transcribe`, `get_progress`, `answer`, `cancel`,
       "args": ["C:\\path\\to\\whispermerger\\backend\\mcp_server.py"] } } }
   ```
 
-The server only listens on this machine (127.0.0.1). A transcription returns a job id at once;
+The server only listens on this machine (127.0.0.1), and refuses requests from other websites open in the browser
+and requests made under another host name (through a proxy, for example). A transcription returns a job id at once;
 `get_progress` follows it (or pass `wait`).
 
 ## Architecture
@@ -1163,8 +1171,8 @@ The server only listens on this machine (127.0.0.1). A transcription returns a j
 ```
 backend/app/
   models.py     # pydantic contract: Word/Segment/Track/InputSource/MergedOutput
-  probe.py      # ffprobe: enumerate audio streams + duration
-  extract.py    # ffmpeg: stream -> mono/16k/pcm_s16le (+ audition samples)
+  probe.py      # ffprobe: enumerate audio streams + duration (measured when the file stores none)
+  extract.py    # ffmpeg: stream -> mono/16k/pcm_s16le on the file's clock, silence in the gaps (+ audition samples)
   transcribe.py # WhisperX (chosen model) + wav2vec2 align (GPU), cache-aware
   modelstore.py # model catalog, downloads (resumable, cancelable), chosen speech model
   benchmark.py  # times and scores (word error rate) each downloaded speech model; its history
