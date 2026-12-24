@@ -9462,6 +9462,63 @@ English file got the warning. Full suite: 1573 passed, all parts exit code 0. `a
 
 **Not checked:** the warning on a recording of an hour or more, and on the page during a real run.
 
+## Code review, third round (2026-12-24)
+
+Sixteen smaller faults from the same review.
+
+**Saved results and questions**
+- Continuing without word timing at a run's question was saved as a result with word timing, so every later run got that text, with
+  no word times and without asking. It is now saved as a run without word timing (Label Track keeps that mark too), and such a result
+  saved earlier is no longer taken for one with word timing.
+- With Auto-detect treating Portuguese as Portugal's, the compressed CAMÕES saved its text under the same key as the full one, which
+  then reused it. The compressed one's text now has a saved result of its own.
+- A restarted file or a retried Batch project reused the answer given in the run before. It asks again.
+- A restarted file's project took the earlier run's pause off its time again, and a cancel sent once the project had finished canceled
+  the file restarted after it. The project's clock starts fresh, and a cancel left over from a project that has ended is dropped.
+
+**The page**
+- With the app open in two browser tabs, each tab's save of its settings wrote over the other's. Each tab now writes only what changed
+  in it, and the other tab shows those changes after a reload (`saveSettings`).
+- Space on a folding heading played or paused the audio. It now opens or closes the heading.
+- In Label Track, Detect speech, Transcribe and the speaker buttons ended in an error inside the page while the first files were still
+  being joined (no waveform yet). Detect speech and Transcribe now say "the files are still being joined", and a speaker button does
+  nothing. A run whose files changed while it asked "Transcribe again?" isn't started.
+- In Edit Transcript, a recording chosen with Attach audio went on the transcript loaded meanwhile. It is no longer attached.
+- Transcripts opened from Batch one after another: a slow one could replace the one opened after it, or its recording went on the
+  next one, and a transcript that couldn't be read had the new recording put on the old one. Only the last one asked for opens, with
+  its own recording.
+
+**Export and subtitles**
+- Japanese, Chinese, Thai and other text written without spaces had nowhere to split, so a whole line ran past Chars/line, and a
+  word-timed line was taken for an edited one. It is now split between characters on its real word times, never before closing
+  punctuation such as 。, and a Thai vowel stays with its letter (`_pieces`, `_timed_pieces` in `export.py`). Text with spaces is
+  written as before.
+- A line that ended on a Hindi vowel sign, on । or ॥, or on Whisper's ♪ counted as ending on a number, so that edge reached out to
+  the silence. These now count as part of a letter or as punctuation.
+- A stray quote mark in a CSV took the rows after it into its field (page and CLI). It is read as text; a proper CSV reads as before.
+- `export` wrote over the transcript it was reading when `--filename` ended in a space, or the folder in a space or a dot. The name
+  and folder are now compared as they are written.
+
+**CLI and server**
+- A command that waits (`transcribe --wait` or `--out`, `run-batch --wait`, `run-benchmark --wait`) started a new server when the
+  one running its job was stopped, and then failed on a run that server didn't know. It now never starts one: it ends with "the
+  WhisperMerger server was stopped before this command had its result" and exit code 1. `run-batch --wait` also exited with 0 when
+  every file failed; it now exits with 1 when the batch ends with no file done and at least one failed.
+- Shutdown stopped on an error while ending an audio extraction (a part another program held open), and the server stayed up refusing
+  everything. The server now exits whatever comes of that, waiting at most 5 s for the extraction.
+- Where Windows allows no links, a model download's progress fell to 0% near the end, because a finished file left the folder that
+  was counted. It is now counted where it went.
+
+**Known, not fixed:** canceling an extraction, or stopping the server with Ctrl+C, can still hit the error of a file another program
+holds open. Canceling a project and restarting one of its files before the project has stopped loses the restart.
+
+**Checked:** the new tests fail on the old code. The page faults were checked in Opera, muted, with stand-ins for the
+runs, and a real server was shut down under `transcribe --wait` and `run-batch --wait`. Full suite: SUITE-RESULT. `app.js?v=125`,
+`labeltrack.js?v=36`, `styles.css?v=65`.
+
+**Not checked:** real Japanese, Chinese or Thai speech (the word times in the tests are made up), and `run-benchmark --wait` against
+a real server that stops.
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.

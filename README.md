@@ -92,8 +92,10 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   it lands on a language outside that list whose word-timing model is over 1.5 GB and not on disk
   (most are about 1.3 GB and download without asking; the Norwegian ones are 3.9 GB),
   the run **stops and asks** — download it and continue, continue without word timing for that
-  file, or use a different language instead. The clock stops while it waits, as with Pause, and
-  Cancel still works. A language picked in a dropdown, or one in your list, downloads its model as
+  file, or use a different language instead. The answer holds for that run or Batch row only:
+  restarting or retrying it asks again, and so does a later run, which reuses the result saved
+  without word timing if you continue without it again. The clock stops while it waits, as with
+  Pause, and Cancel still works. A language picked in a dropdown, or one in your list, downloads its model as
   a visible step without asking. Swedish uses KBLab's wav2vec2
   model. A language with no alignment model still transcribes, keeping Whisper's line timings
   without word-level timing (SRT splits inside a long line are then estimated).
@@ -198,7 +200,8 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   you touch or add stay in view, and Export always writes every line), per-line audio
   preview with a **▶/⏸ toggle** (play a line, click again to pause/resume — one clip at a time)
   or drag a jump bar; instant input-seek clips, works on huge files.
-  **Spacebar** toggles play/pause on whatever you last played (unless you're typing in a field).
+  **Spacebar** toggles play/pause on whatever you last played (unless you're typing in a field; on
+  a button or a folding heading, Space keeps its normal meaning).
   A line's Start and End take hours:minutes:seconds, minutes:seconds or plain seconds (`1:05:30`,
   `5:30.5`, `65,5`), with a point or a comma before the decimals. Anything else is refused in red
   under the row, and the box gets its old time back.
@@ -213,7 +216,8 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   verification.
 - **Edit Transcript loads any of our formats** — drop/choose/paste a WhisperMerger **JSON, SRT,
   TXT, or CSV** (format auto-detected); JSON round-trips word-level timing, the others import as
-  plain segments. Standard SRT from other tools loads too (the parser is generic). An SRT exported
+  plain segments. In a CSV, a quote mark that doesn't close is read as text, so the rows after it
+  still load. Standard SRT from other tools loads too (the parser is generic). An SRT exported
   with **Name only on speaker change** gets every line's speaker back: when its first subtitle has a
   name, a subtitle without one belongs to the speaker of the subtitle before it. A TXT without
   timestamps (or any plain text, one line per row) loads too: each line starts at 0 and is marked
@@ -264,7 +268,9 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   saved and opened again, only changed text still marked *edited* is counted. The pop-up warns when
   lines marked *no timing* are about to be written into a format that carries times, and then shows
   even after *Don't show again*. SRT splits lines on real
-  word timestamps (toggleable subtitle limits; a limit of 0 counts as 1). With the limits off, each line
+  word timestamps (toggleable subtitle limits; a limit of 0 counts as 1). Text written without
+  spaces (Japanese, Chinese, Thai and others) is split between characters, never before closing
+  punctuation such as 。; Thai can be split inside a word. With the limits off, each line
   is one subtitle, and a blank line inside its text is left out, since it would end the subtitle there.
   **Pad (s)** extends each segment's start/end by N
   seconds (render-time only — source stays clean) so cut points aren't abrupt in a video editor.
@@ -292,8 +298,8 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   the editor puts a small grey dot in the corner of that Start or End box, with a hover text that
   says a cut there lands inside sound. A line changed by hand loses these flags with its safe cut times.
   With *Show speakers* on, the `Name: ` label counts toward *Chars/line* on each subtitle's first
-  line. Known limit: a label (or a single word) longer than *Chars/line* still runs past it,
-  since every subtitle line holds at least one word. Export and Batch warn before writing when a
+  line. Known limit: a label (or a single word, in text written with spaces) longer than
+  *Chars/line* still runs past it, since every subtitle line holds at least one word. Export and Batch warn before writing when a
   name takes more than half a line (Batch asks for a second click, *Run anyway*); shorten it with
   *Rename globally* or the track's speaker name, as subtitlers do. **Name only on speaker change**
   puts the name on the first subtitle after a speaker change instead of every subtitle. The comparison
@@ -483,7 +489,8 @@ line that says it is from an earlier run.
   word per character. Both
   places, and each tab's Export panel, remember only values you changed, so the rest follow the
   app's defaults (for bleed: window 2 s, similarity 0.7, loudness ratio 1.5, in the CLI and MCP
-  too).
+  too). With the app open in two browser tabs, neither undoes the settings changed in the other:
+  each shows them after a reload, and when both change the same setting, the last change counts.
   On a file with two or more tracks, each track row ends in a folded **Picks up bleed from**
   (*none* by default): tick the other tracks, by the names you gave them, whose voices this track's
   microphone also hears (a person near it, or speakers playing the desktop or call audio); several
@@ -862,9 +869,10 @@ follows.
   canceled while it waits for its turn or between tracks leaves it loaded.
 - **Cache:** a result is cached under the model in use and its pinned revision. A track set to
   European Portuguese is cached under the Portugal model (Whisper large-v3 or CAMÕES), not the model
-  in use. When Auto-detect treats Portuguese as Portugal's and large-v3 is the Portugal model, a track
-  that turns out European Portuguese is saved under a key of its own: a CAMÕES result saved earlier is
-  never reused for it, and is still there when CAMÕES is chosen again. A reused result still records
+  in use. When Auto-detect treats Portuguese as Portugal's and the Portugal model is large-v3 or the
+  compressed CAMÕES, a track that turns out European Portuguese is saved under a key of its own: a
+  result of the full CAMÕES saved earlier is never reused for it, and is still there when the full
+  CAMÕES writes again. The full CAMÕES never reuses the compressed one's text. A reused result still records
   the model that wrote its text, so a track written by large-v3 still says so.
 
 ### Benchmark
@@ -976,6 +984,10 @@ Ctrl+C while a command waits (`transcribe --wait` or `--out`, `run-batch --wait`
 the run's id and the commands to follow it (`get-progress` / `get-batch`), cancel it (`cancel`) and
 read or write its result once it is done (`get-transcript`; after `--out`, whose files are then not
 written, the `export` command that writes them). Stdout stays empty and the exit code is 130.
+A command that waits never starts the server again: when the server is stopped before the run
+ends, the command ends with `the WhisperMerger server was stopped before this command had its
+result` and exit code 1. `run-batch --wait` also exits with 1 when the batch ended with no file
+done and at least one failed.
 
 `transcribe --out` makes the folder if it isn't there. Its files are named
 `<recording> Transcript` (after the first recording, when several are joined) and write over files of
