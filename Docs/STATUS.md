@@ -9520,7 +9520,7 @@ holds open. In a CSV, a stray quote that opens a text and meets a closing quote 
 between them: that is how a proper CSV writes a text of several lines.
 
 **Checked:** the new tests fail on the old code. The page faults were checked in Opera, muted, with stand-ins for the
-runs, and a real server was shut down under `transcribe --wait` and `run-batch --wait`. Full suite: SUITE-RESULT. `app.js?v=125`,
+runs, and a real server was shut down under `transcribe --wait` and `run-batch --wait`. Full suite: 1,665 GPU-free tests pass. `app.js?v=125`,
 `labeltrack.js?v=36`, `styles.css?v=65`.
 
 **Not checked:** real Japanese, Chinese or Thai speech (the word times in the tests are made up), and `run-benchmark --wait` against
