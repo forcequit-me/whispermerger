@@ -420,9 +420,9 @@ when you press Start) or later in the track: while a track uses the card, Whispe
 every 5 seconds, and two looks in a row must find it busy, so the warning comes 5 to 10 seconds after
 another program filled the card, and memory held for a moment gives none. The warning changes nothing
 else: the batch size stays as it is, and nothing is unloaded for it before the run ends. It stays
-when the other program closes, until a later track uses a model: that track reads the card again
-and keeps the warning or clears it. When only saved results follow, the warning stays to the end of
-the run. A track from the cache loads nothing, so a run that comes all from the cache neither warns
+when the other program closes, until a later track uses a model on the card: that track reads the card
+again and keeps the warning or clears it. When only saved results or tracks written by Phonon-2.5
+follow, the warning stays to the end of the run. A track from the cache loads nothing, so a run that comes all from the cache neither warns
 nor frees the card.
 
 Other programs' memory is the card's used memory less WhisperMerger's own. The first 1 GB of it
@@ -675,7 +675,7 @@ line that says it is from an earlier run.
   of memory) isn't timed: the run says so in a note above the table, `get-benchmark` lists it under
   `skipped` with the message, and the run goes on with the next model. Any other error stops the
   run. A canceled (or failed) Benchmark still shows,
-  and keeps, the models it timed before it stopped. **Pause**, beside Cancel, stops a Benchmark once the model being timed is done
+  and keeps, the tests it finished before it stopped. **Pause**, beside Cancel, stops a Benchmark once the model being timed is done
   ("Pausing…" until then) and frees the GPU; **Resume** goes on with the next model. A pause or
   resume from the command line shows on the tab too, and the tab picks up a Benchmark that is
   already running when the page opens. The column the table is sorted by is remembered.

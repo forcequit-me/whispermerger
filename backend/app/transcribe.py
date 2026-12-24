@@ -264,23 +264,23 @@ class _RunCard:
             if self.fn:
                 self.fn(self.shown)
 
-    def use(self, model, name: str, warning: Optional[str], now: Optional[Callable[[], Optional[str]]]) -> None:
-        """A track uses `model`, whose fit gave `warning`. `now()` is its busy_now; None for a model
-        that isn't on the card. The fit's warning holds in the track it was fitted in. In a later one
-        the card is read again when the run warns, so a program that has gone clears it and one that is
-        still there doesn't, and when no track has reported for the model yet."""
+    def use(self, model, name: str, warning: Optional[str], now: Callable[[], Optional[str]]) -> None:
+        """A track uses `model` on the card, whose fit gave `warning`; `now()` is its busy_now. The
+        fit's warning holds in the track it was fitted in. In a later one the card is read again when
+        the run warns, so a program that has gone clears it and one that is still there doesn't, and
+        when no track has reported for the model yet."""
         first = model not in self.told
         self.told.add(model)
         if first or self.shown:                    # fitted, or read just below: the count starts again
             self.hits, self.looked = 0, time.monotonic()
         if model not in self.fresh:
             warning = None
-            if now and not self.kept and (first or self.shown):
+            if not self.kept and (first or self.shown):
                 found = now()
                 warning = self.shown if found is None else found or None
         self.tell(warning)
         self.end_watch()                           # of the model used before in this turn, if any
-        if now and not self.kept:
+        if not self.kept:
             self.stop = threading.Event()
             threading.Thread(target=self._watch, args=(self.stop, name, now), name="card-watch", daemon=True).start()
 
@@ -1083,8 +1083,8 @@ def _engine_text(key: str, audio, language: str, device: str, word_timing: bool 
         raise
     if model is not kept:
         _mark_used(model)
-    if run is not None:
-        run.use(model, key, model.card_warning, model.busy_now if model.on_gpu else None)
+    if run is not None and model.on_gpu:            # one on the processor says nothing about the card
+        run.use(model, key, model.card_warning, model.busy_now)
     result = model.transcribe(pieces, language, progress=getattr(_chunk, "fn", None))
     if result.get("engine_errors"):
         serverlog.log("engine", f"{key}: {len(result['engine_errors'])} piece(s) cut short, their text kept as far "

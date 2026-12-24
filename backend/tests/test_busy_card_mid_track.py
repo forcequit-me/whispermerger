@@ -336,13 +336,15 @@ def test_a_program_that_starts_beside_an_engine_model_warns(rig, card, tmp_path,
     assert rig.events.count("start worker parakeet-ultra") == 1
 
 
-def test_a_model_on_the_processor_is_not_watched(rig, card, tmp_path, monkeypatch):
+def test_a_model_on_the_processor_is_not_watched_and_leaves_the_runs_answer(rig, card, tmp_path, monkeypatch):
     ms.set_active_speech("speech:phonon-2.5")
     during, seen = [], []
     _during_the_text(monkeypatch, lambda: during.append(_watchers()))
     with t.card_warnings(seen.append):
+        t._run_card().tell(WARNED_7_7)              # an earlier track's: this one doesn't look at the card
         _track(tmp_path, language="en")
-    assert during == [0] and seen == [None]
+        assert t._run_card().shown == WARNED_7_7
+    assert during == [0] and seen == [WARNED_7_7]
 
 
 def test_the_language_checker_says_nothing_for_the_model_that_writes(rig, card, tmp_path, monkeypatch):

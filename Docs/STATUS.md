@@ -9539,9 +9539,10 @@ later in the same track was never reported: a 14:37 video took 675 s because a 3
 - It covers a Whisper model, a model beside Whisper and the word timing after either, in Transcribe & Merge, Batch and Label Track. Not the
   Benchmark. Not Phonon-2.5 either: it runs on the processor, and only the speech detection before it and the word timing after it use the card.
   The rule compares the batch size a model got with the one it would get without other programs, and Phonon has only one.
-- The warning stays when the other program closes, until a later track uses a model. That track reads the card again first: it keeps the warning
-  without a gap, or clears it. When only saved results follow, the warning stays to the end of the run. That also goes for a warning from the model's loading. Before, that one stayed for the whole run, because the
-  model keeps the batch it was fitted to.
+- The warning stays when the other program closes, until a later track uses a model on the card. That track reads the card again first: it keeps the warning
+  without a gap, or clears it. When only saved results or tracks written by Phonon-2.5 follow, the warning stays to the end of the run (a Phonon
+  track used to clear it without looking at the card). That also goes for a warning from the model's loading. Before, that one stayed for the
+  whole run, because the model keeps the batch it was fitted to.
 - Nothing else changes during a track: no unloading, the same batch. A run that still has the warning at its end hands the card back, as before.
 - With a model beside Whisper and Auto-detect, Whisper large-v3 only checks the language and no longer reports for itself. Its warning used to show for the
   seconds until the other model loaded, and would now have stayed for the whole track, also when that model has room. When the other model
@@ -9554,7 +9555,7 @@ later in the same track was never reported: a 14:37 video took 675 s because a 3
 
 A program that uses the card's computing power but little of its memory is still not noticed.
 
-**Checked without the card:** 33 new tests (`test_busy_card_mid_track.py`), 28 of which fail on the old code. Full suite: 1,698 GPU-free tests
+**Checked without the card:** 33 new tests (`test_busy_card_mid_track.py`), 29 of which fail on the old code. Full suite: 1,698 GPU-free tests
 pass. In Opera, muted, with a stand-in model and card, the warning came up in the middle of a run on Transcribe & Merge and on Batch and stayed to the end
 though the other program had gone; `get_progress` over MCP gave the same text.
 
