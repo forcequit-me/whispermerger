@@ -676,7 +676,7 @@ def transcribe(paths: list[str], names: Optional[list[str]] = None, tracks: Opti
     wait: wait until it's done (long files take minutes) and return {job_id, status, elapsed}.
     detect_conflicts: flag backchannels, overlaps and microphone bleed between speakers; off only orders the lines by time.
     backchannel_render: a short reaction ("mm-hm") inside someone else's line is written "parenthetical" (its own line, in brackets), "separate" (its own line, as said) or "skip" (left out).
-    backchannel_max_words: a reaction counts as a backchannel when it has fewer words than this.
+    backchannel_max_words: a reaction counts as a backchannel when it has fewer words than this. Japanese, Chinese, Thai and other text written without spaces counts one word per character.
     overlap_min_seconds: two speakers talking at once for at least this long are flagged as an overlap.
     bleed_window_seconds: bleed is one voice picked up by two microphones; lines that start within this many seconds of each other are compared for it.
     bleed_similarity: how alike two such lines must read to count as bleed, from 0 to 1.
@@ -1482,7 +1482,8 @@ def cancel_download(model_id: str) -> dict:
 def remove_model(model_id: str) -> dict:
     """DESTRUCTIVE: delete a model's files from disk, a partial download included (e.g.
     "whisper:medium" or "speech:qwen3-asr-0.6b"). Refused for the speech model in use (choose
-    another with use_model first) and for a model that is downloading (cancel_download first)."""
+    another with use_model first), for a model that is downloading (cancel_download first) and for
+    any speech model while a Benchmark waits, runs or is paused (cancel it or let it finish)."""
     return _api("DELETE", f"/api/models/{urllib.parse.quote(model_id, safe='')}")
 
 
@@ -1528,7 +1529,7 @@ def run_benchmark(wait: bool = False, recording: Optional[str] = None, text: Opt
     recording: the path of a recording of your own to test as well, this run only (set_benchmark_recording remembers one for every run). Without it, the remembered one is tested, if any; one that is no longer there is left out and the results' notes say so.
     text: exactly what is said in the recording.
     text_file: a UTF-8 text file holding exactly what is said in it, instead of text.
-    language: the recording's language code, such as en or pt-PT (default: detect it, once per run, with a Whisper model that is neither English-only nor made for one language, such as CAMÕES; without one, it counts as English). English-only models, and models beside Whisper that don't list the language, are left out for another language.
+    language: the recording's language code, such as en or pt-PT (default: detect it, once per run, with a Whisper model that is neither English-only nor made for one language, such as CAMÕES; when that model doesn't fit on the graphics card, the next such model does it, and when none fits, the recording is left out and `notes` says so; without such a model downloaded, it counts as English). English-only models, and models beside Whisper that don't list the language, are left out for another language.
     track: which of the recording's audio tracks to use, numbered from 1.
     Returns {job_id} at once otherwise; follow it with get_progress, then read get_benchmark."""
     if recording is None and (text is not None or text_file is not None or language is not None or track != 1):

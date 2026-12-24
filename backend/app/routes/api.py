@@ -1561,13 +1561,16 @@ def cancel_model_download(model_id: str) -> dict:
 
 
 @router.delete("/models/{model_id}")
-def remove_model(model_id: str) -> dict:
+def remove_model(request: Request, model_id: str) -> dict:
     e = _model_or_404(model_id)
     if model_id in (modelstore.active_speech(), f"whisper:{modelstore.active_whisper()}"):
         raise HTTPException(409, "that's the speech model in use; choose another one first")
     d = modelstore.downloads.downloads.get(model_id)
     if d and d.active:
         raise HTTPException(409, "cancel the download first")
+    if e.kind in ("whisper", "speech") and any(r["kind"] == "benchmark" for r in _gpu_runs(request.app.state)):
+        raise HTTPException(409, "a Benchmark is in progress and tests every downloaded speech model: "
+                                 "cancel it or let it finish first")
     modelstore.remove(e)
     modelstore.downloads.downloads.pop(model_id, None)   # its "canceled" / "done" note went with the files
     return {"removed": True}

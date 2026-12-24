@@ -412,7 +412,8 @@ def run(progress: Callable[[float, str], None], names: Optional[list[str]] = Non
                     tests.append(own)
     info["tests"] = [t["about"] for t in tests]
     # Auto-detect listens once per run, with the first model that can tell languages apart, which
-    # then goes first. With none downloaded (only English-only models), the recording counts as English.
+    # then goes first; when the card has no room for that one, the next that can takes over. With none
+    # downloaded (only English-only models), the recording counts as English.
     detector = None
     if own and own["models"] is None:
         detector = next((n for n in names if _can_detect(n)), None)
@@ -496,6 +497,17 @@ def run(progress: Callable[[float, str], None], names: Optional[list[str]] = Non
                 if "out of memory" not in str(e).lower():
                     raise
                 _not_timed(info, name, e)
+                if name == detector and own["models"] is None:
+                    # It never got to listen: the next model that can tell a language goes next and does.
+                    detector = next((n for n in names[i + 1:] if _can_detect(n)), None)
+                    if detector:
+                        names.remove(detector)
+                        names.insert(i + 1, detector)
+                    else:
+                        tests = [t for t in tests if t is not own]
+                        info["tests"] = [t["about"] for t in tests]
+                        notes.append(f"{own['about']['test']} wasn't tested: no model that can detect a language fitted "
+                                     "on the graphics card. Choose the recording's language to test it.")
             finally:
                 if memory:
                     memory.stop()

@@ -332,6 +332,40 @@ def test_auto_detect_listens_once_with_a_model_that_can_and_says_what_it_chose(f
     assert {r["model"]: r["wer"] for r in out if r["test"] == two_stream_file.name} == {"medium": 0.0, "small": round(2 / 3, 4)}
 
 
+def _no_room_for(monkeypatch, *full):
+    real = benchmark._load_model
+
+    def load(name, *a):
+        if name in full:
+            raise RuntimeError("CUDA failed with error out of memory")
+        return real(name, *a)
+    monkeypatch.setattr(benchmark, "_load_model", load)
+
+
+def test_a_detecting_model_the_card_has_no_room_for_leaves_it_to_the_next_that_can(fake, two_stream_file, monkeypatch):
+    calls = []
+    monkeypatch.setattr(benchmark, "language_probs", lambda model, audio: calls.append(model.name) or {"es": 0.9})
+    _no_room_for(monkeypatch, "large-v3")
+    rec = {"path": str(two_stream_file), "track": 0, "language": None, "text": "Hola a todos"}
+    info, asked = {}, ["large-v3", "small.en", "medium", "small"]
+    out = benchmark.run(lambda f, m, *_: None, names=asked, recording=rec, info=info)
+    assert calls == ["medium"] and asked == ["large-v3", "small.en", "medium", "small"]
+    assert [s["model"] for s in info["skipped"]] == ["large-v3"] and info["tests"][1]["language"] == "es"
+    assert [(r["test"], r["model"]) for r in out] == [
+        ("English", "medium"), (two_stream_file.name, "medium"), ("English", "small.en"),
+        ("English", "small"), (two_stream_file.name, "small")]
+
+
+def test_with_no_room_for_any_detecting_model_the_others_still_run_the_built_in_test(fake, two_stream_file, monkeypatch):
+    _no_room_for(monkeypatch, "large-v3", "medium")
+    rec = {"path": str(two_stream_file), "track": 0, "language": None, "text": "Hola a todos"}
+    info = {}
+    out = benchmark.run(lambda f, m, *_: None, names=["large-v3", "small.en", "medium"], recording=rec, info=info)
+    assert [(r["test"], r["model"]) for r in out] == [("English", "small.en")]
+    assert [t["test"] for t in info["tests"]] == ["English"]
+    assert info["notes"][-1].startswith(f"{two_stream_file.name} wasn't tested: no model that can detect a language")
+
+
 def test_detected_portuguese_follows_the_auto_portuguese_setting(fake, two_stream_file, monkeypatch):
     monkeypatch.setattr(benchmark, "language_probs", lambda model, audio: {"pt": 0.8})
     modelstore.set_pt_default("pt-PT")
