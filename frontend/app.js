@@ -315,13 +315,16 @@ function emptyEditor(box) {
 window.emptyEditor = emptyEditor;
 // The server has accepted a run: the transcript of the one before goes out of sight, as it isn't this run's
 // result. Returns what to call when the run ends: with no new transcript (canceled, failed, lost), the old
-// one is back as it was, changes and all.
+// one is back as it was, changes and all, under a line saying that it isn't this run's.
 function setAside(box) {
   const panel = box.closest(".panel"), old = panel.style.display === "none" ? null : box._merged;
+  const note = panel.querySelector(".earlier-run");
   panel.style.display = "none";
+  note.hidden = true;
   return () => {
     if (!old || box._merged !== old) return;
     panel.style.display = "";
+    note.hidden = false;
     growWaiting(panel);
   };
 }

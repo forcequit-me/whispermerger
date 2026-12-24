@@ -29,7 +29,7 @@ const fetchTO = async (url, o) => { sent.push([url, o && o.body && JSON.parse(o.
   const a = answers[url] ?? answers[url.split("?")[0]]; return { ok: a !== undefined, status: a === undefined ? 503 : 200, json: async () => a }; };
 const fetch = fetchTO, withFiles = async (_holders, send) => send();
 // an editor and its panel: `was` as it arrived, `now` as it is
-const editor = (id, was, now, saved = null) => { const panel = { style: { display: "" }, querySelectorAll: () => [] };
+const editor = (id, was, now, saved = null) => { const note = { hidden: true }, panel = { note, style: { display: "" }, querySelectorAll: () => [], querySelector: () => note };
   return nodes[id] = { _merged: now, _arrived: JSON.stringify(was), _saved: saved, panel, closest: () => panel }; };
 const A = { segments: [{ text: "as it arrived" }] }, B = { segments: [{ text: "changed" }] };
 const setProgress = (frac, msg) => { $("#progress-msg").textContent = msg; };
@@ -98,11 +98,18 @@ def test_a_run_that_brings_no_transcript_gives_the_old_one_back():
 for (const status of ["canceled", "error", "done"]) {       // "done" with a result the server no longer has
   const box = editor("#editor-transcribe", A, B); nodes["#result-panel"] = box.panel;
   answers["/api/progress/j"] = { status: "running" };
-  pollJob("j", $("#run-btn"), []); out.push(box.panel.style.display); await settle(); out.push(box.panel.style.display);
+  pollJob("j", $("#run-btn"), []); out.push(box.panel.style.display); await settle(); out.push(box.panel.style.display, box.panel.note.hidden);
   answers["/api/progress/j"] = { status }; later.pop()(); await settle();
-  out.push(box.panel.style.display, box._merged === B);
+  out.push(box.panel.style.display, box._merged === B, box.panel.note.hidden);
 }""", POLL, _fn("setAside"), _fn("growWaiting"), _fn("pollJob"))
-    assert out == ["none", "none", "", True] * 3
+    assert out == ["none", "none", True, "", True, False] * 3
+
+
+def test_a_transcript_from_an_earlier_run_can_say_so():
+    html = (APP_JS.parent / "index.html").read_text("utf-8")
+    for editor in ("editor-transcribe", "editor-label"):
+        panel = html[:html.index(f'<div id="{editor}">')].rsplit('<div class="panel"', 1)[1]
+        assert "hidden>This transcript is from an earlier run. The last run ended without one.</div>" in panel
 
 
 @needs_node
