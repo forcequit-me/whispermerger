@@ -25,6 +25,7 @@ not compared with each other, only with the other tracks'.
 from __future__ import annotations
 
 import difflib
+import re
 import time
 from bisect import bisect_left
 from dataclasses import dataclass
@@ -61,6 +62,13 @@ SoundEndFn = Callable[[int, float, str], Optional[float]]
 # Said but not spelled with letters at a word's edge are digits and symbols ("$4,000", "10%"); these
 # around a word are punctuation, not said.
 _UNSAID = ".,!?;:\"'()[]{}…¿¡«»“”‘’-–—"
+
+
+# The letters of scripts written without spaces between words: Thai, Lao, Burmese, Khmer, Japanese and
+# Chinese. Their vowel and tone marks are left out: these are part of the letter they stand on.
+_UNSPACED = re.compile("[\u0e01-\u0e30\u0e32\u0e33\u0e40-\u0e46\u0e81-\u0eb0\u0eb2\u0eb3\u0ec0-\u0ec6\u0edc-\u0edf"
+                       "\u1000-\u102a\u103f\u1780-\u17b3\u3005-\u3007\u3041-\u3096\u30a1-\u30fa\u30fc"
+                       "\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff66-\uff9d\U00020000-\U0003ffff]")
 
 
 class BackchannelRender(str, Enum):
@@ -110,7 +118,14 @@ def _to_segments(output: dict, speaker: str, offset: float) -> list[Segment]:
 
 
 def _word_count(seg: Segment) -> int:
-    return len(seg.words) if seg.words else len(seg.text.split())
+    """The words of a line, from its text where they weren't timed. A script written without spaces
+    counts one word per character, as word timing counts Japanese and Chinese."""
+    if seg.words:
+        return len(seg.words)
+    rest, characters = _UNSPACED.subn(" ", seg.text)
+    if not characters:
+        return len(seg.text.split())
+    return characters + sum(any(c.isalnum() for c in w) for w in rest.split())
 
 
 def _overlap_seconds(a: Segment, b: Segment) -> float:
@@ -122,7 +137,9 @@ def _contains(outer: Segment, inner: Segment) -> bool:
 
 
 def _similar(a: Segment, b: Segment, threshold: float) -> bool:
-    ratio = difflib.SequenceMatcher(None, a.text.lower(), b.text.lower()).ratio()
+    # autojunk off: from 200 characters on, difflib otherwise skips every common letter, and finds little
+    # in common between two long lines that say the same.
+    ratio = difflib.SequenceMatcher(None, a.text.lower(), b.text.lower(), autojunk=False).ratio()
     return ratio >= threshold
 
 
