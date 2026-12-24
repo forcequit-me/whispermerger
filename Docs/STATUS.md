@@ -9458,7 +9458,7 @@ clips warned with large-v3 (sure 0.94 to 1.00) and 1 of 2 with small; on the cli
 English, below the 0.8 the warning needs. English clips with Language English and European Portuguese clips with Language Portuguese
 gave no warning. The text was the same with and without the check on all 7 clips compared, and the check took 0.6 to 0.9 s per clip once
 the voice detection was loaded. It also ran through a server of its own with `transcribe --wait` and a two-file `run-batch`: only the
-English file got the warning. Full suite: SUITE-RESULT. `app.js?v=124`, `labeltrack.js?v=35`, `styles.css?v=65`.
+English file got the warning. Full suite: 1573 passed, all parts exit code 0. `app.js?v=124`, `labeltrack.js?v=35`, `styles.css?v=65`.
 
 **Not checked:** the warning on a recording of an hour or more, and on the page during a real run.
 

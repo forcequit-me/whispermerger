@@ -1417,7 +1417,7 @@ function buildRow(container, merged, seg, i, preview) {
   const retimed = (side, input) => {
     const t = parseTime(input.value);
     refuseAdd(container, tr, t == null ? failText(`change the ${side} time`,
-      "it must be a time such as 00:01:05.50 (hours:minutes:seconds)") : "");
+      "it must be a time such as 1:05.5 or 00:01:05.50 (minutes:seconds or hours:minutes:seconds)") : "");
     if (t == null) { input.value = fmtTimeShort(seg[side]); return; }   // the time it had
     if (t !== seg[side]) changedByHand.add(seg);
     seg[side] = t; timed(); handEdited(); container._drawEdges?.();

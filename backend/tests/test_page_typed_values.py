@@ -70,7 +70,7 @@ type(start, "x"); out.push(refused());                 // one reason at a time
 let at = null; next._textInput.focus = () => { at = "next"; }; next._textInput.setSelectionRange = () => {};
 focusSibling(tr, 1); out.push(at);                      // the reason's own row is no line
 type(start, "2"); out.push(seg.start, refused());""", *ROW_CODE, ROW)
-    why = "it must be a time such as 00:01:05.50 (hours:minutes:seconds)."
+    why = "it must be a time such as 1:05.5 or 00:01:05.50 (minutes:seconds or hours:minutes:seconds)."
     assert out[:9] == [5.5, 5.5, 65, 3605.5, 7, 7.25, 0, 1, []]
     assert out[9] is True
     assert out[10:19] == [[4, "4.00"]] * 9
