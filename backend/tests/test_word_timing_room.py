@@ -193,7 +193,7 @@ def test_track_word_timing_reaches_every_whisper_load(rig, tmp_path, monkeypatch
     large-v3's punctuation for a Portugal track: each load is fitted for the run's word timing."""
     seen = []
     real = t._load_whisper
-    monkeypatch.setattr(t, "_load_whisper", lambda name, ct, dev, word_timing: seen.append((name, word_timing))
+    monkeypatch.setattr(t, "_load_whisper", lambda name, ct, dev, word_timing, report=True: seen.append((name, word_timing))
                         or real(name, ct, dev, word_timing))
     ms.set_active_speech("speech:granite-4.1-2b")
     rig.probs.clear()
