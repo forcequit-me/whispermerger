@@ -927,7 +927,8 @@ Parakeet Unified English 0.6B: Licensed by NVIDIA Corporation under the NVIDIA O
 
 ## From a terminal or an AI (CLI + MCP)
 
-Everything the app does is also a command (`whispermerger.bat`) and an MCP tool, built from one
+Everything the app does except Label Track and listening (playing audio, the waveforms) is also a
+command (`whispermerger.bat`) and an MCP tool, built from one
 list of actions (`backend/actions.py`) so the two always match. Both start the server if it
 isn't running and leave it running, so the speech model stays loaded. Files are read in place.
 
