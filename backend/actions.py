@@ -31,7 +31,7 @@ BACKEND = Path(__file__).resolve().parent
 sys.path.insert(0, str(BACKEND))
 from app import fillers, language_check, modelstore, serverlog  # noqa: E402  (settings, the filler word rules, the log; stdlib only)
 from app.outfolder import check_folder  # noqa: E402  (stdlib only)
-from app.speaker_names import dropped_label, other_speaker  # noqa: E402  (stdlib only)
+from app.speaker_names import dropped_label, only_speaking, other_speaker  # noqa: E402  (stdlib only)
 
 PORT = int(os.environ.get("WHISPERMERGER_PORT", "8756"))
 BASE = f"http://127.0.0.1:{PORT}"
@@ -1195,6 +1195,7 @@ def edit_lines(source: str, rename_from: Optional[str] = None, rename_to: Option
 
     source: the job id, a batch id, or a transcript file.
     out: with a transcript file: the .json file to write the edited copy to (an existing file there is overwritten, as export does).
+    Like every WhisperMerger .json, the copy names only speakers who have a line in it (see export).
     project: with a batch id: the project's number in get_batch.
     file: with a batch id: the file's number in get_batch (project defaults to 1).
     rename_from: a speaker name to rename on every line, to rename_to (also in the transcript's tracks
@@ -1362,7 +1363,7 @@ def edit_lines(source: str, rename_from: Optional[str] = None, rename_to: Option
     dest = dest.resolve()
     part = dest.with_name(f"{dest.name}.{os.getpid()}.part")     # a save that fails leaves dest as it was
     try:
-        part.write_text(json.dumps(merged, ensure_ascii=False, indent=2), "utf-8")
+        part.write_text(json.dumps(only_speaking(merged), ensure_ascii=False, indent=2), "utf-8")
         os.replace(part, dest)
     finally:
         part.unlink(missing_ok=True)
@@ -1411,7 +1412,9 @@ def export(source: str, out: Optional[str] = None, formats: list[str] = ["srt"],
     shows the lines), JSON's word timings included, and a line that held only filler words is left out.
     raw: write the stored text, filler words included, whatever the setting.
     preview: write nothing; return, for each format, a few lines of the file as it would be written with these settings ("sample") and where they are from ("from": time and line numbers in the file; for SRT subtitle numbers, and the sample has every subtitle from the first to the last of those lines). With two or more speakers, the lines are the first stretch where the speaker changes, twice if any stretch has that. A JSON sample stops after 60 lines of text. With safe_cut, the same "note" as when writing.
-    leave_out_speakers: names of speakers whose lines are left out of this export, in every format and in preview; the transcript keeps them (edit_lines remove_speaker removes them for good). Write each name as get_transcript shows it. A name no line has is refused, and so is leaving out every speaker. A JSON still names them in its list of tracks ("sources") and recorded languages."""
+    leave_out_speakers: names of speakers whose lines are left out of this export, in every format and in preview; the transcript keeps them (edit_lines remove_speaker removes them for good). Write each name as get_transcript shows it. A name no line has is refused, and so is leaving out every speaker.
+    A JSON names only speakers who have a line in it: the track of any other (left out here, removed, or
+    silent) stays in "sources" with an empty name, and its entry in "languages" goes."""
     merged, name = _merged(source, project, file, frame_rate, timeline_start)
     if leave_out_speakers:      # only their lines go, as in the page (exportState)
         for who in leave_out_speakers:

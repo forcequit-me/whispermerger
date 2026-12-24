@@ -272,7 +272,8 @@ def _tracks(merged: dict) -> list[tuple]:
     """The transcript's tracks in the order they were transcribed, as (speaker, the time its file
     starts at in the transcript, language code): the files' selected tracks (`sources`, whose speaker
     names follow a rename), each file starting where the one before it ends, paired in order with
-    `languages` (one per track). [] when the two don't pair up one to one."""
+    `languages` (one per track). In a JSON file the track of a speaker without lines has no name and no
+    language (speaker_names.only_speaking): then the others pair up. [] when the two don't pair up one to one."""
     out, base = [], 0.0
     for src in merged.get("sources") or []:
         if not isinstance(src, dict):
@@ -281,6 +282,8 @@ def _tracks(merged: dict) -> list[tuple]:
                 if isinstance(t, dict) and t.get("selected") is not False]
         base += src.get("duration") or 0.0
     langs = merged.get("languages") or []
+    if len(langs) != len(out):
+        out = [x for x in out if x[0]]
     if not out or len(langs) != len(out):
         return []
     return [(spk, at, _base(x.get("language")) if isinstance(x, dict) else None)
@@ -309,19 +312,28 @@ def _own_language(merged: dict, seg: dict) -> Optional[str]:
     return found.pop() if len(found) == 1 else None
 
 
+def _nameless_track(merged: dict) -> bool:
+    return any(isinstance(t, dict) and t.get("selected") is not False and not t.get("speaker")
+               for src in merged.get("sources") or [] if isinstance(src, dict) for t in src.get("tracks") or [])
+
+
 def line_words(merged: dict, seg: dict, all_lists: dict[str, list[str]], my_languages: list[str]) -> set[str]:
     """The filler words for one line: the list of the language its own track was transcribed in (as
     the transcript records it; Auto-detect's choice for that track), see _own_language. Where that
     can't be told (a speaker the transcript's tracks don't name, two tracks of one name in one file
     with different languages, or a transcript file from elsewhere), the candidates are the languages
     the transcript records, or "Languages I use" when it records none, and only words on every
-    candidate's list are removed. No candidates: nothing is removed."""
+    candidate's list are removed. No candidates: nothing is removed. Where a ticked track has no name, its
+    language isn't recorded any more and may be this line's: "Languages I use" then stand in for it, too."""
     own = _own_language(merged, seg)
     if own:
         cands = {own}
     else:
         cands = {c for c in (_base(x.get("language")) for x in merged.get("languages") or []
-                             if isinstance(x, dict)) if c} or {c for c in map(_base, my_languages or []) if c}
+                             if isinstance(x, dict)) if c}
+        if not cands or _nameless_track(merged):
+            mine = {c for c in map(_base, my_languages or []) if c}
+            cands = cands | mine if mine else set()
     if not cands:
         return set()
     sets = [set(all_lists.get(c, [])) for c in cands]

@@ -1252,14 +1252,14 @@ function restoreText(stored, shown, words) {
 // line_words in fillers.py.
 const fillerBase = (c) => (typeof c === "string" && c ? c.split("-")[0].toLowerCase() : null);
 function fillerTracks(merged) {
-  const out = [];
-  let base = 0;
+  let out = [], base = 0;
   for (const src of merged.sources || []) {
     if (!src || typeof src !== "object") return [];
     for (const t of src.tracks || []) if (t && typeof t === "object" && t.selected !== false) out.push([t.speaker, base]);
     base += src.duration || 0;
   }
   const langs = merged.languages || [];
+  if (langs.length !== out.length) out = out.filter(([s]) => s);   // a JSON file: a speaker without lines has no name or language
   if (!out.length || langs.length !== out.length) return [];
   return out.map(([s, at], k) => [s, at, langs[k] && typeof langs[k] === "object" ? fillerBase(langs[k].language) : null]);
 }
@@ -1277,11 +1277,16 @@ function fillerOwnLanguage(merged, seg) {
   }
   return found.size === 1 ? [...found][0] : null;
 }
+const namelessTrack = (merged) => (merged.sources || []).some((src) => (src?.tracks || [])
+  .some((t) => t && typeof t === "object" && t.selected !== false && !t.speaker));
 function lineFillerWords(merged, seg, lists, mine) {
   const own = fillerOwnLanguage(merged, seg);
   let cands = own ? [own] : [...new Set((merged.languages || []).filter((x) => x && typeof x === "object")
     .map((x) => fillerBase(x.language)).filter(Boolean))];
-  if (!cands.length) cands = [...new Set((mine || []).map(fillerBase).filter(Boolean))];
+  if (!own && (!cands.length || namelessTrack(merged))) {   // that track's language isn't recorded any more
+    const use = (mine || []).map(fillerBase).filter(Boolean);
+    cands = use.length ? [...new Set([...cands, ...use])] : [];
+  }
   if (!cands.length) return new Set();
   const sets = cands.map((c) => new Set(lists[c] || []));
   return new Set([...sets[0]].filter((w) => sets.every((s) => s.has(w))));

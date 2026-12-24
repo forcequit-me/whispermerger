@@ -83,3 +83,27 @@ def dropped_label(merged: dict, removed: str) -> Optional[tuple[str, str]]:
     others = ([t.get("speaker") or "" for src in sources if any(t.get("speaker") == label for t in _ticked(src))
                for t in _ticked(src)] if sources else names)
     return None if name_key(plain) in map(name_key, others) else (label, plain)
+
+
+def only_speaking(merged: dict) -> dict:
+    """`merged` as a JSON file has it: a name is in it only when a line has it, exactly as written there. The
+    track of any other speaker (left out of the export, removed, or silent) stays in its file's list with an
+    empty name, so the other tracks keep their numbers; its recorded language goes. `merged` itself stays complete."""
+    speaking = {s["speaker"] for s in merged["segments"]}
+    sources, langs = merged.get("sources") or [], merged.get("languages") or []
+    # The recorded languages go by the ticked tracks, one each (as fillers._tracks pairs them): in older
+    # transcripts a renamed speaker's still has the old name, and gets its track's.
+    names = [t.get("speaker") for src in sources for t in _ticked(src)]
+    if len(names) != len(langs):
+        names = [n for n in names if n]
+    if len(names) != len(langs):
+        names = [None] * len(langs)
+    out = {**merged}
+    out.pop("language_warning", None)    # in a saved get_transcript answer: a sentence with names, worked out again when read
+    if sources:
+        out["sources"] = [{**src, "tracks": [{**t, "speaker": t.get("speaker") if t.get("speaker") in speaking else ""}
+                                             for t in src.get("tracks") or []]} for src in sources]
+    if langs:
+        named = [{**x, "speaker": x.get("speaker") if x.get("speaker") in speaking else n} for x, n in zip(langs, names)]
+        out["languages"] = [x for x in named if x["speaker"] in speaking]
+    return out
