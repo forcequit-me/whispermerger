@@ -19,6 +19,7 @@ import zipfile
 from functools import partial
 from pathlib import Path
 from typing import Literal
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, Response, StreamingResponse
@@ -1031,6 +1032,14 @@ def _export(merged: MergedOutput, formats: str, filename: str, opts: ExportOptio
     """`formats` is one format or several, comma-separated. One downloads as that file; several as
     `<filename>.zip` holding `<filename>.<ext>` for each."""
     fmts = list(dict.fromkeys(f.strip() for f in formats.split(",") if f.strip())) or ["srt"]
+def _attachment(name: str) -> dict:
+    """The header that downloads an answer as the file `name`. A header takes plain letters only: any
+    other name is also sent encoded (filename*), which browsers then use."""
+    plain = re.sub(r'[^ -~]|["\\]', "_", name)
+    encoded = "" if plain == name else f"; filename*=UTF-8''{quote(name, safe='')}"
+    return {"Content-Disposition": f'attachment; filename="{plain}"{encoded}'}
+
+
     files = [_render(merged, f, opts) for f in fmts]
     if len(files) == 1:
         body, media_type, ext = files[0]
@@ -1041,8 +1050,7 @@ def _export(merged: MergedOutput, formats: str, filename: str, opts: ExportOptio
             for body, _, ext in files:
                 z.writestr(f"{filename}.{ext}", body)
         media_type, name, content = "application/zip", f"{filename}.zip", buf.getvalue()
-    return Response(content=content, media_type=media_type,
-                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
+    return Response(content=content, media_type=media_type, headers=_attachment(name))
 
 
 @router.post("/export/{job_id}")
@@ -1817,4 +1825,4 @@ def download_log() -> StreamingResponse:
     """Every log file, oldest entry first, as one text file (the Log view's Download all)."""
     name = f"whispermerger-log-{time.strftime('%Y-%m-%d_%H-%M')}.txt"
     return StreamingResponse(serverlog.all_as_text(), media_type="text/plain; charset=utf-8",
-                             headers={"Content-Disposition": f'attachment; filename="{name}"'})
+                             headers=_attachment(name))
