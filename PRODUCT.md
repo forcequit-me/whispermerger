@@ -59,8 +59,7 @@ finishes in minutes (see Evidence).
 
 Everything the app does except Label Track and listening (playing audio, the waveforms) is also a
 command (`whispermerger.bat`) and an MCP tool. Both are built from one list of actions, so the two
-always match. For the primary user they are a main part of the
-workflow: make a recording, then ask an AI assistant to find it, run it through
+always match. For the primary user they are a main part of the workflow: make a recording, then ask an AI assistant to find it, run it through
 WhisperMerger and read the transcript. The assistant does the steps in between: choosing the
 file, naming the tracks, waiting for the run, exporting, reading the result.
 
@@ -94,8 +93,7 @@ the command line.
 
 ## Evidence
 
-Measured figures. Every figure was measured on an NVIDIA
-RTX 3080 Ti with 12 GB, with Whisper large-v3 and word timing, unless it says otherwise.
+Measured figures. Every figure was measured on an NVIDIA RTX 3080 Ti with 12 GB, with Whisper large-v3 and word timing, unless it says otherwise.
 
 Speed:
 - A 1 h 51 min OBS recording of 56 GB with 4 audio tracks (about 7.4 hours of track audio, 11,860
@@ -135,8 +133,8 @@ opens in Edit Transcript), an AI assistant through MCP, and the older Transcript
 - Surfaces: **Batch** (queue projects, auto-export), **Transcribe & Merge** (one-off pipeline),
   **Label Track** (single-track manual diarization on a waveform), **Edit Transcript** (tweak any
   WhisperMerger transcript), **Models** (speech and word-timing models, settings, the Benchmark)
-  and **Log** (the server log). The same actions are reachable from a command line and from MCP
-  (see Command Line and MCP).
+  and **Log** (the server log). All but Label Track and listening is also reachable from a command
+  line and from MCP (see Command Line and MCP).
 - Input: any audio or video file that ffmpeg can read, with any number of audio tracks, chosen in
   a Windows file dialog that the server opens, or given as a path from the command line or MCP. A
   browser can't give the app a file's real location, so recordings can't be dragged into the page;
