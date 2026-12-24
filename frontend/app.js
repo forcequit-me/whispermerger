@@ -277,6 +277,40 @@ function confirmBox(text, ok, danger = false) {
 }
 window.confirmBox = confirmBox;
 
+// --- start over ------------------------------------------------------------------------
+// "Start over" on Batch, Transcribe & Merge and Label Track empties that tab back to its start screen, and
+// so does taking its last project or file off. Nothing on disk is touched, and the settings stay. Edit
+// Transcript has "Load another…" for it.
+// While the tab's run is going it is refused, on a line under `head`: the run's Cancel is on the page.
+function refusedByRun(head, runBtn, cancelBtn) {
+  const going = $(runBtn).disabled || $(cancelBtn).style.display !== "none";
+  showError(head, going ? failText("start over", "a run is in progress; cancel it or let it finish first") : "", "div");
+  return going;
+}
+window.refusedByRun = refusedByRun;
+// Asks first when that would lose work. lost: what would go, each "" when there is nothing to lose.
+async function mayDrop(what, ok, ...lost) {
+  lost = lost.filter(Boolean);
+  return !lost.length || confirmBox(`${what} This removes ${lost.join(" and ")}.`, ok, true);
+}
+window.mayDrop = mayDrop;
+// What an editor on the page holds that no file has, "" when nothing. box._saved: the transcript as it was
+// when it was last exported, or opened from a file.
+function unexported(box) {
+  if (!box._merged || box.closest(".panel").style.display === "none" || JSON.stringify(box._merged) === box._saved) return "";
+  return box._saved ? "changes to the transcript that aren't exported yet" : "a transcript that isn't exported yet";
+}
+window.unexported = unexported;
+// Takes an editor's transcript off the page, and stops what is playing.
+function emptyEditor(box) {
+  [previewAudio, currentAudio].forEach((a) => a?.pause());
+  wmTransport.active = null;
+  box.innerHTML = "";
+  box._merged = box._preview = box._exported = box._exportCtl = box._saved = box._ran = box._drawEdges = null;
+  box.closest(".panel").style.display = "none";
+}
+window.emptyEditor = emptyEditor;
+
 // A run stopped to ask before a big word-timing download (Auto-detect chose a language outside
 // "Languages I use"): show the question after `anchor`, with its three answers posted to `url`.
 // `q` null takes it away. Built once per question, so a poll never swaps a button out mid-click.
@@ -487,7 +521,7 @@ function renderEditor(container, merged, preview) {
   });
   // Per-speaker export toggles, keyed to the loaded transcript: a new `merged` resets them,
   // in-place re-renders (same object) keep them.
-  if (container._merged !== merged) { container._merged = merged; container._disabled = new Set(); setShow(container, ""); }
+  if (container._merged !== merged) { container._merged = merged; container._saved = null; container._disabled = new Set(); setShow(container, ""); }
   container.innerHTML = "";
   container.append(buildToolbar(container, merged), buildSpeakerBar(container, merged),
     buildExportPanel(container, merged));
@@ -1651,9 +1685,11 @@ function buildExportPanel(container, merged) {
     container._exported = null;
     const dir = folder.value.trim();
     const out = { ...merged, segments: segs }, base = filename.value || "transcript";
+    const state = JSON.stringify(merged);
     try {
-      if (!dir) { await downloadExport(out, fmts.join(","), base, options); showDone({}); return; }
+      if (!dir) { await downloadExport(out, fmts.join(","), base, options); container._saved = state; showDone({}); return; }
       const r = await saveExport(out, fmts, base, options, dir);
+      container._saved = state;
       SAVED.export_folder = r.folder; saveSettings();
       showDone(r);
     } catch (e) { fail.textContent = failText("export", e.message); }
@@ -1977,6 +2013,7 @@ const MERGE_THRESHOLD_IDS = ["opt-backchannel", "opt-bc-words", "opt-overlap", "
 (function initTranscribeTab() {
   $("#choose-btn").onclick = () => browseFiles($("#choose-btn"));
   $("#choose-more").onclick = () => browseFiles($("#choose-more"));
+  $("#transcribe-over").onclick = startOver;
   $("#run-btn").onclick = runPipeline;
   const detect = $("#opt-detect");
   const syncDetect = () => MERGE_THRESHOLD_IDS.forEach((id) => { $(`#${id}`).disabled = !detect.checked; });
@@ -1987,6 +2024,20 @@ const MERGE_THRESHOLD_IDS = ["opt-backchannel", "opt-bc-words", "opt-overlap", "
 // A failed run's red line is about the files as they were: once the list changes, it goes.
 function dropRunError() {
   if (!$("#run-btn").disabled && $("#progress-msg").classList.contains("err")) $("#progress-wrap").classList.remove("show");
+}
+
+async function startOver() {
+  const box = $("#editor-transcribe");
+  if (refusedByRun($("#input-panel .panel-head"), "#run-btn", "#cancel-job")) return;
+  if (!(await mayDrop("Start over?", "Start over", unexported(box)))) return;
+  uploaded.length = 0;
+  renderSources();
+  emptyEditor(box);
+  $("#progress-wrap").classList.remove("show", "finished");
+  $("#path-err").textContent = $("#input-err").textContent = "";
+  $("#input-panel").style.display = $("#options-panel").style.display = "none";
+  $("#transcribe-entry").style.display = "";
+  $("#choose-btn").focus();
 }
 
 function registerItems(items) {
@@ -2250,13 +2301,9 @@ function renderSources() {
     const box = el("div", { className: "source" });
     const rm = el("button", { className: "ghost icon-only danger", title: "Remove file", style: "margin-left:auto" }, icon("close"));
     rm.onclick = () => {
+      if (uploaded.length === 1) { startOver(); return; }   // the last one: back to the empty start screen
       uploaded.splice(idx, 1);
       dropRunError();
-      if (!uploaded.length) {                          // back to the empty start screen
-        $("#transcribe-entry").style.display = "";
-        $("#input-panel").style.display = "none";
-        $("#options-panel").style.display = "none";
-      }
       renderSources();
     };
     box.append(el("div", { className: "name" },
@@ -2387,6 +2434,7 @@ function pollJob(jobId, runBtn, ran) {
   };
   const finish = () => {
     runBtn.disabled = false;
+    showError($("#input-panel .panel-head"), "", "div");   // Start over was refused for this run
     cancelBtn.style.display = "none"; cancelBtn.textContent = "Cancel";
     pauseBtn.style.display = "none"; pauseBtn.textContent = "Pause"; pauseBtn.disabled = false;
   };
@@ -2724,11 +2772,12 @@ const FRAME_RATES = [23.976, 24, 25, 29.97, 30, 50, 59.94, 60];
 })();
 
 // Collapse the editor back to the loader so another transcript can be dropped in.
-function resetEdit() {
+async function resetEdit() {
+  const box = $("#editor-edit");
+  if (!(await mayDrop("Load another transcript?", "Load another", unexported(box)))) return;
   editMerged = null; editPreview = null;
-  $("#editor-edit").innerHTML = "";
+  emptyEditor(box);
   $("#json-err").textContent = $("#edit-file-err").textContent = "";
-  $("#edit-panel").style.display = "none";
   $("#dropzone-edit").style.display = "";
   $("#paste-details").style.display = "";
 }
@@ -2792,6 +2841,7 @@ function loadEdit(text, name, folder) {
   $("#paste-details").style.display = "none";
   $("#edit-panel").style.display = "";
   renderEditor($("#editor-edit"), merged, null);  // no source yet — Attach audio to enable preview
+  $("#editor-edit")._saved = JSON.stringify(merged);   // as in its file: nothing to lose until it is changed
 }
 
 // --- transcript import: parse any format we export back into a {segments:[...]} object ---
@@ -3036,6 +3086,10 @@ function setEditTimelineStart(value) {
 const projects = [];           // [{ name, files: [{file_id, source, folder, path}], settings?: custom merge/subtitle settings }]
 let outputFolder = null;
 let projectCounter = 0;
+// The projects as they were when the last batch was started, and when one was last finished with no file
+// failed or canceled: while they are still the same, Start over has nothing to ask about.
+let batchStarted = "", batchFinished = "";
+const batchSetup = () => JSON.stringify(projects, (k, v) => (k === "_addBtn" ? undefined : v));
 
 // Merge + subtitle settings, same fields and defaults as Transcribe & Merge and its Export panel.
 // Batch-wide in batchSettings; a project can carry its own copy (proj.settings) that overrides it.
@@ -3126,12 +3180,26 @@ function addProject() {
   renderProjects();
 }
 
+async function startOverBatch() {
+  if (refusedByRun($("#batch-projects-panel .panel-head"), "#run-batch", "#cancel-batch")) return;
+  const undone = projects.some((p) => p.files.length) && batchSetup() !== batchFinished;
+  if (!(await mayDrop("Start over?", "Start over", undone && "projects that aren't fully transcribed yet"))) return;
+  projects.length = projectCounter = 0;
+  $("#batch-status-panel").style.display = "none";
+  $("#batch-err").textContent = $("#batch-warn").textContent = "";
+  $("#run-batch").textContent = "Run batch";
+  runBatch.acknowledged = null;
+  renderProjects();
+  $("#add-project-entry").focus();
+}
+
 (function initBatchTab() {
   $("#batch-settings").append(el("details", {},
     el("summary", { className: "muted", textContent: "Merge & subtitle settings — apply to every project unless a project uses its own" }),
     buildSettingsBlock(batchSettings)));
   $("#add-project").onclick = addProject;
   $("#add-project-entry").onclick = addProject;
+  $("#batch-over").onclick = startOverBatch;
   $("#choose-folder").onclick = chooseFolder;
   $("#run-batch").onclick = runBatch;
   $("#batch-unfold").onclick = () => foldBatchSetup(false);
@@ -3214,7 +3282,10 @@ function buildProjectCard(proj, pi) {
   proj._addBtn = addFiles;                             // where pickFiles says a file was refused
   const removeProj = el("button", { className: "ghost icon-btn danger", title: "Remove project" },
     icon("close"), "Remove project");
-  removeProj.onclick = () => { projects.splice(pi, 1); renderProjects(); };
+  removeProj.onclick = () => {
+    if (projects.length === 1) { startOverBatch(); return; }   // the last one: back to the empty start screen
+    projects.splice(pi, 1); renderProjects();
+  };
   box.append(el("div", { className: "name" },
     name, el("div", { className: "spacer" }), addFiles, removeProj));
   box.append(buildProjectOutput(proj), buildProjectSettings(proj));
@@ -3377,6 +3448,7 @@ function runBatch() {
   });
   batchFoldText = `${usable.length} project${usable.length === 1 ? "" : "s"} · `
     + (mode === "folder" ? outputFolder : "next to each project's source files");
+  batchStarted = batchSetup();
   startBatch(body, resolved.flatMap(({ p }) => p.files));
 }
 
@@ -3433,6 +3505,7 @@ function pollBatch(id, btn, reveal = false) {
   };
   const finish = () => {
     btn.disabled = false;
+    showError($("#batch-projects-panel .panel-head"), "", "div");   // Start over was refused for this batch
     cancelBtn.style.display = "none";
     pauseBtn.style.display = "none"; pauseBtn.textContent = "Pause"; pauseBtn.disabled = false;
     foldBatchSetup(false);
@@ -3464,6 +3537,7 @@ function pollBatch(id, btn, reveal = false) {
       const bad = (s) => s === "error" || s === "canceled";
       const failed = b.projects.filter((p) => bad(p.status) || (p.files || []).some((f) => bad(f.status)))
         .reduce((n, p) => n + ((p.files_failed + p.files_canceled) || p.sources), 0);
+      batchFinished = failed ? "" : batchStarted;
       if (failed) {
         retryBtn.style.display = "";
         retryBtn.disabled = false;

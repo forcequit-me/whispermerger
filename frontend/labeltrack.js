@@ -54,6 +54,7 @@ const stackPeaks = new Map(); // "file_id:track" -> peaks
 
 $("#label-choose").onclick = addFiles;
 $("#label-choose-more").onclick = addFiles;
+$("#label-over").onclick = startOver;
 // Detection runs by itself when a recording loads; the button is the fallback to start over.
 $("#label-vad").onclick = async () => {
   if (assign.size && !(await window.confirmBox("Detect speech again? This replaces the current regions and their speaker labels.", "Detect again", true))) return;
@@ -124,6 +125,33 @@ async function mayRebuild(action) {
   return !assign.size || window.confirmBox(`${action} rebuilds the waveform, which replaces the current regions and their speaker labels.`, "Rebuild", true);
 }
 
+// The labeled regions as the last finished run had them: while they are still the same, Start over
+// doesn't ask about them.
+let transcribed = "";
+const untranscribed = () => assign.size && JSON.stringify(collectSpeakerRegions()) !== transcribed;
+
+// Back to the empty start screen (see "start over" in app.js).
+async function startOver() {
+  const box = $("#editor-label");
+  if (window.refusedByRun($("#label-input-panel .panel-head"), "#label-run", "#label-cancel")) return;
+  if (!(await window.mayDrop("Start over?", "Start over",
+    untranscribed() && "speaker labels that aren't transcribed yet", window.unexported(box)))) return;
+  files.forEach((f) => release(f.file_id));
+  files.length = speakers.length = 0;
+  onWave = [];
+  assign.clear(); boundaryIds.clear(); selection.clear();
+  lastSpans = anchorId = decoded = null;
+  transcribed = "";
+  rebuild();                                           // no files: takes the waveform away
+  regions = null;
+  renderFiles(); renderSpeakers(); renderLanes();
+  window.emptyEditor(box);
+  setStatus("");
+  $("#label-progress").classList.remove("show", "finished");
+  $("#label-err").textContent = $("#label-files-err").textContent = "";
+  $("#label-choose").focus();
+}
+
 async function addFiles() {
   // The start screen is hidden once a file is in, so a later picker's message goes in the Files panel.
   const err = files.length ? $("#label-files-err") : $("#label-err");
@@ -161,6 +189,7 @@ function renderFiles() {
     down.onclick = () => { if (i < files.length - 1) swap(i, i + 1); };
     const rm = el("button", { className: "ghost icon-only danger", title: "Remove" }, window.uiIcon("close"));
     rm.onclick = async () => {
+      if (files.length === 1) { startOver(); return; }
       if (!(await mayRebuild("Removing a file"))) return;
       release(f.file_id); files.splice(i, 1); renderFiles(); rebuild();
     };
@@ -733,11 +762,11 @@ async function runTranscribe() {
   } catch (e) { setLabelBar(0, window.failText("start the run", window.failReason(e)), true); btn.disabled = false; return; }
   if (!res.ok) { setLabelBar(0, window.failText("start the run", await window.errorText(res)), true); btn.disabled = false; return; }
   const { job_id } = await res.json();
-  poll(job_id, btn, Object.keys(map).length);
+  poll(job_id, btn, Object.keys(map).length, JSON.stringify(map));
 }
 
-// speakerCount: how many speakers the run transcribes, for the finished line.
-function poll(jobId, btn, speakerCount) {
+// speakerCount: how many speakers the run transcribes, for the finished line. ran: its regions (see `transcribed`).
+function poll(jobId, btn, speakerCount, ran) {
   let fails = 0;
   window.showGpuNote($("#label-gpu"), {});            // a new run: nothing found on the card yet
   // Pause/Cancel mirror the Transcribe tab (app.js pollJob); both act at the next speaker boundary.
@@ -768,6 +797,7 @@ function poll(jobId, btn, speakerCount) {
   };
   const finish = () => {
     btn.disabled = false;
+    window.showError($("#label-input-panel .panel-head"), "", "div");   // Start over was refused for this run
     cancelBtn.style.display = pauseBtn.style.display = "none";
   };
   const tick = async () => {
@@ -812,6 +842,7 @@ function poll(jobId, btn, speakerCount) {
         const preview = { file_id: activeFileId, duration: activeDuration, trackOf: new Proxy({}, { get: () => t }),
                           renew: async () => { await window.renewFile(active); preview.file_id = activeFileId; } };
         window.renderEditor($("#editor-label"), merged, preview);
+        transcribed = ran;
         // One line, as on Transcribe & Merge: "Done in 8s · 2 speakers · English 97% sure" (what Auto-detect chose).
         setLabelBar(1, `${p.reused ? "Reused saved result" : `Done in ${window.fmtElapsed(p.elapsed)}`} · ${speakerCount} speaker${speakerCount === 1 ? "" : "s"}${p.language ? " · " + window.sayCertainty(p.language) : ""}`);
         $("#label-progress").classList.add("finished");

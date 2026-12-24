@@ -9301,6 +9301,33 @@ holds at about 0.5). Full suite: 1302 passed, exit code 0, run on its own. `app.
 **Not checked:** a real slow download in the browser, and a real Parakeet run with word timing on a squeezed card (the
 restart itself is unchanged; only the log line is new).
 
+## Start over on Batch, Transcribe & Merge and Label Track (2026-12-24)
+
+There was no way to begin with something new except removing every file and reloading the page: on Transcribe & Merge and Label
+Track the old transcript stayed after the last file was removed, on Batch the old Progress panel, and on Label
+Track the speakers too, which can't be removed one by one.
+
+- **Start over**, at the right of the first panel's heading, empties the tab back to its start screen. Removing the last file, or Batch's last
+  project, does the same. Files on disk and the settings stay (language, merge options, Batch's output folder).
+- It asks first only when something would be lost (`mayDrop`, `unexported` in app.js): a transcript not exported, or changed since;
+  Label Track regions with a speaker that differ from those of the last finished run; Batch projects with files, unless they are
+  as they were when a batch finished with no file failed or canceled.
+- During a run it is refused, with the reason under the heading.
+- **Load another…** in Edit Transcript dropped changes without asking. It now asks when there are any that aren't exported.
+- Page only: the CLI and MCP keep nothing between commands that would need it.
+
+**Checked:** in Opera, muted, on a server of its own (port 8811), 32 checks over the four tabs, with stand-ins for the runs, the
+speech detection and the file picker; the page at 1440 and 800 px wide. New tests in `test_start_over.py`.
+Full suite: 1306 passed, run in three parts at once, one test of them again on its own (it needs the usual test folder's name). `app.js?v=122`, `labeltrack.js?v=34`, `styles.css?v=64`.
+
+**Not checked:** after a real run on the graphics card (nothing in a run changed).
+
+**Found, not changed:**
+- On Transcribe & Merge, when the files are changed during a run (one added, then the first removed), the finished
+  transcript takes its playback, its export folder and its track count from the files on the page now, not from the run's (`pollJob`).
+- On Batch, **Retry** and **Restart** leave **Run batch** enabled under *Edit*, so a second batch can be started that shares the Progress panel.
+- **Open in editor** on a Batch row replaces the transcript in Edit Transcript without asking, also when it has changes.
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.
