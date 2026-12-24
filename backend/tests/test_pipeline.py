@@ -260,6 +260,39 @@ def test_a_model_loaded_again_reuses_its_object(monkeypatch):
         t._load_model.cache_clear()
 
 
+def test_a_model_that_fails_to_load_is_not_followed_by_the_unloaded_one_before(monkeypatch):
+    """Loading a model unloads the one before. When the new one failed (no memory left, damaged files),
+    the one before was still handed out, unloaded, and every run on it failed until the app restarted."""
+    import pytest
+    from app import transcribe as t
+
+    class CT2:
+        loaded = True
+        def unload_model(self): self.loaded = False
+
+    def build(name, compute_type, device):
+        t._release_loaded()                            # as _build_model starts
+        if name == "large-v2":
+            raise RuntimeError("CUDA out of memory")
+        pipe = type("Pipe", (), {})()
+        pipe.model = type("FW", (), {"model": CT2()})()
+        t._loaded.append(pipe)
+        return pipe
+
+    monkeypatch.setattr(t, "_build_model", build)
+    monkeypatch.setattr(t, "_loaded", [])
+    monkeypatch.setattr(t, "_whisper_name", None)
+    t._load_model.cache_clear()
+    try:
+        assert t._load_model("tiny", "float16", "cuda").model.model.loaded
+        with pytest.raises(RuntimeError):
+            t._load_model("large-v2", "float16", "cuda")
+        assert t._whisper_name is None and not t.models_on_gpu()["speech"]
+        assert t._load_model("tiny", "float16", "cuda").model.model.loaded
+    finally:
+        t._load_model.cache_clear()
+
+
 def test_batch_size_fits_free_vram(monkeypatch):
     """#37: the batch shrinks to what fits the whole card's free VRAM after the model loads, never
     above the cap. Figures measured with large-v3 loaded on a 12 GB card, 2026-12-05."""

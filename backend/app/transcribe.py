@@ -370,7 +370,12 @@ _whisper_name: Optional[str] = None   # the Whisper model _load_model holds now,
 def _load_model(model_name: str, compute_type: str, device: str):
     global _whisper_name
     with MODEL_LOAD_LOCK:
-        pipe = _build_model(model_name, compute_type, device)
+        try:
+            pipe = _build_model(model_name, compute_type, device)
+        except BaseException:              # the model held until now is unloaded already: don't hand it out again
+            _load_model.cache_clear()
+            _whisper_name = None
+            raise
         _whisper_name = model_name
         return pipe
 
