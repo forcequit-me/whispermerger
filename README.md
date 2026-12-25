@@ -6,6 +6,7 @@ Local desktop app that turns raw recordings into accurate, speaker-labeled trans
 frontend handles input, labeling, editing, and export. Runs fully offline.
 
 - **Setup:** [`Docs/SETUP.md`](Docs/SETUP.md)
+- **Graphics card:** an NVIDIA card; see [Which model for which card](#which-model-for-which-card)
 - **Product spec:** [`Docs/whispermerger-prd.md`](Docs/whispermerger-prd.md)
 - **Build plan:** [`Docs/whispermerger-build-plan.md`](Docs/whispermerger-build-plan.md)
 
@@ -151,13 +152,22 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   [Speech models beside Whisper](#speech-models-beside-whisper).
 - **Cancel & restart, per item** — cancel the **whole batch**, a **single project** (the queue
   continues to the next), or a **single file** inside a one-transcript-per-file project (the other
-  files keep going). A file's audio extraction stops at once, also one running ahead of time
-  for the next file, and the part already extracted is deleted. The track being transcribed stops
-  within a few seconds (during its word timing, when that ends); nothing of the canceled item is
-  written, and its finished tracks stay cached.
+  files keep going). Single Transcribe/Label jobs are cancelable too. How soon a cancel takes
+  effect depends on the step under way:
+  - **At once:** a file's audio extraction, also one running ahead of time for the next file (the
+    part already extracted is deleted); speech detection, which looks for a cancel after every 16
+    seconds or so of the recording; and a model beside Whisper, while it loads or writes, whose
+    worker process is ended (the next run starts a new one).
+  - **When the step ends:** loading a Whisper model, Auto-detect's language check, the stretch of
+    speech Whisper is writing (a few seconds on a free card; Label Track also stops there, no longer
+    at the end of the speaker), and word timing.
+
+  Every step takes longer while another program keeps the card busy (see **Another program holding
+  the card** under Quickstart). Nothing of the canceled item
+  is written, and its finished tracks stay cached.
   **Restart** any finished project or file: while the batch is still running it re-queues to run when
   the GPU frees up; once the batch is done it starts immediately. Caching makes unchanged files
-  instant. Single Transcribe/Label jobs are cancelable too.
+  instant.
 - **Pause & resume** — pause the **whole batch**, a **single Transcribe & Merge job** or a
   **Benchmark** (Pause beside Cancel on its tab) mid-run. The
   track currently transcribing finishes (its transcription and word timing; a Benchmark: the model being timed), then the model is
@@ -367,9 +377,86 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
 
 ## Requirements
 
-Native Windows + an NVIDIA GPU (built/tested on an RTX 3080 Ti, 12 GB), Python 3.12, and
-ffmpeg/ffprobe on PATH. See [`Docs/SETUP.md`](Docs/SETUP.md) for the exact venv + pinned
-dependencies (torch 2.6.0+cu124, whisperx 3.4.2, and the torch-2.6 compatibility pins).
+Native Windows + an NVIDIA GPU (see [Which model for which card](#which-model-for-which-card)),
+Python 3.12, and ffmpeg/ffprobe on PATH. See [`Docs/SETUP.md`](Docs/SETUP.md) for the exact venv +
+pinned dependencies (torch 2.6.0+cu124, whisperx 3.4.2, and the torch-2.6 compatibility pins).
+
+## Which model for which card
+
+WhisperMerger needs an NVIDIA graphics card: Whisper, speech detection and word timing run on it
+through CUDA. It was built and tested on an RTX 3080 Ti with 12 GB of graphics memory; no other card
+was tested. The table shows how each speech model does on a card with less memory. *Runs well* means
+at most 1.5 times as long as on the 12 GB card.
+
+**Bold** cells were measured; *italic* cells are calculated and were never run.
+
+| Model | 4 GB | 6 GB | 8 GB | 12 GB |
+|---|---|---|---|---|
+| Whisper tiny, base, small | *fits* | *runs well* | *runs well* | **runs well** (base: *calculated*) |
+| Whisper medium, large-v3-turbo | *slow: just too big* | **runs well** | **runs well** | **runs well** |
+| Whisper large-v3 | *doesn't fit* | **slow: 3 to 4 times as long** | **runs well** | **runs well** |
+| Parakeet Ultra | *only without word timing* | *runs well* | **runs well** | **runs well** |
+| Parakeet Unified English 0.6B, Canary 180M Flash | *only without word timing* | *runs well* | *runs well* | *runs well* |
+| Canary 1B v2 | *only without word timing* | *runs well* | **runs well** | **runs well** |
+| Qwen3-ASR 0.6B, Granite Speech 4.1 2B | *refused* | *only without word timing* | *runs well* | *runs well* |
+| Cohere Transcribe | *refused* | *refused* | **runs well** | **runs well** |
+| Qwen3-ASR 1.7B | *refused* | *refused* | *runs well* | *runs well* |
+| Voxtral Mini 3B, Canary-Qwen 2.5B | *refused* | *refused* | *only without word timing* | *runs well* |
+| Voxtral Realtime 4B | *refused* | *refused* | *refused* | *runs well* |
+
+- **Measured and calculated:** 8 and 6 GB were imitated on the 12 GB card, with another program
+  holding the rest of its memory. The test was stopped before every model had run, so the 4 GB column
+  and the other cells in italics are calculated from the memory each model needs. A real small card
+  also computes more slowly than the 12 GB one, so it can be slower than the table says, also where
+  the table says *runs well*. The measured cells come from one run each of a 2:45 clip, which fills a
+  batch of 8 at most.
+- **Refused:** the app says how much graphics memory the model needs and doesn't start ("needs about
+  X GB free on the graphics card, Y GB is free"). *Only without word timing*: with **Word timing**
+  ticked, the model is refused, since word timing needs about 1.3 GB of its own.
+  Label Track always times words, so there these models are refused.
+- **Doesn't fit** and **just too big** are about Whisper models, which are never refused: they start
+  anyway and are slow or stop with an out-of-memory error. With word timing, medium and
+  large-v3-turbo need about 4.5 GB at one piece at a time, where a 4 GB card has about 3.2 left; without
+  it they only just fit, or just don't. With word timing on 4 GB, the small Whisper models work one
+  piece at a time, so they are slower too; how much wasn't measured.
+- **Models not in the table:** large-v2 and CAMÕES are about as big as large-v3, and CAMÕES
+  compressed, medium.en and the two distil-large models about as big as medium. tiny.en, base.en, small.en and
+  distil-small.en are as big as their multilingual twins, and distil-medium.en (0.8 GB) lies between
+  small and medium. None of them were measured.
+
+**On a small card**, by the word errors measured in English (average of three public sets; lower is
+better): Whisper large-v3 9.6%, Parakeet Ultra 6.3%. Whisper medium and small weren't measured on
+these sets.
+
+- **6 GB:** Parakeet Ultra for its 25 languages, else Whisper medium.
+- **4 GB:** Whisper small. Parakeet Ultra works when you don't need word timing and choose the
+  language: with a model beside Whisper, Auto-detect loads Whisper large-v3 to check the language,
+  and large-v3 doesn't fit on 4 GB.
+- **Little graphics memory to spare:** Phonon-2.5 writes the text on the processor, so its model
+  takes no graphics memory. The speech detection before it and the word timing after it still run
+  on the card.
+
+**The app's hint.** When a Whisper model is too big for the card itself, the app says so and names
+one that fits: under the model on the **Models** page, and under a run's progress while the run goes
+on (Transcribe & Merge, Batch, Label Track), in the muted colour. On a 6 GB card, for example:
+"Whisper large-v3 is too big for this 6 GB graphics card and runs slowly on it: in a test with 6 GB,
+large-v3 took 3 to 4 times as long. Parakeet Ultra fits, or Whisper medium for a language it doesn't
+cover." Below 5 GB it says the model "is likely to run slowly" and names Whisper small. It goes by the
+card's whole memory and the model's file size alone, so other programs on the card never bring it
+up:
+
+- under 7 GB for large-v3, large-v2 and CAMÕES;
+- under 5 GB for medium, medium.en, large-v3-turbo, the two distil-large models and CAMÕES
+  compressed.
+
+The hint refuses nothing: the run goes on. A run's hint is about the model that writes its text, as
+far as that is known when the run starts. With Auto-detect that is the model in use, so with a model
+beside Whisper there is no hint, although large-v3 still loads to check the language. For European Portuguese, which always
+runs on the Portugal model, the hint adds "with Language on Auto-detect", or, when Auto-detect treats
+Portuguese as Portugal's too, says only that it always runs on that model. With CAMÕES compressed and
+Portugal punctuation, the hint is large-v3's, which loads as well. On a PC with several NVIDIA cards there is
+no hint until the server has loaded its libraries. The CLI and MCP give the hint
+as `card_note` (see the CLI section).
 
 ## Quickstart
 
@@ -414,51 +501,63 @@ always: on a 9-minute test piece, batch 1 left out 2 of 1,593 words and split on
 while two runs at batch 15 matched exactly. A track transcribed at a small batch, because another
 program held the card, comes back as that text from the cache until **Clear cache**.
 
-**Another program holding the card.** When other programs hold so much of the graphics card that a
-run gets half its batch size or less, or would get that if its model were loaded now, the run warns:
-"another program is using so much of the graphics card that this run and that program can both be
-much slower while that program is working (other programs hold 7.7 of 12.9 GB)". Measured with LM
-Studio holding a model on a 12 GB card, the run then dropped to batch 1 and both programs were several
-times slower while it ran. With the model loaded but idle, two short English clips ran no slower than
-on a free card. The warning shows under the progress of **Transcribe & Merge**, **Batch** and **Label
-Track**, in the warning colour, and in `get-progress`, `get-batch`, `transcribe --wait`,
-`run-batch --wait` and `status` (see the CLI section). It comes when a track's model is fitted (not
-when you press Start) or later in the track: while a track uses the card, WhisperMerger looks at it
-every 5 seconds, and two looks in a row must find it busy, so the warning comes 5 to 10 seconds after
-another program filled the card, and memory held for a moment gives none. The warning changes nothing
-else: the batch size stays as it is, and nothing is unloaded for it before the run ends. It stays
-when the other program closes, until a later track uses a model on the card: that track reads the card
-again and keeps the warning or clears it. When only saved results or tracks written by Phonon-2.5
-follow, the warning stays to the end of the run. A track from the cache loads nothing, so a run that comes all from the cache neither warns
-nor frees the card.
+**Another program holding the card.** A run warns when another program slows it down a lot, in
+one of two ways: it holds the card's memory, or it takes nearly all of the card's computing time.
+The warning shows under the progress of **Transcribe & Merge**, **Batch** and **Label Track**, in
+the warning colour, and in `get-progress`, `get-batch`, `transcribe --wait`, `run-batch --wait` and
+`status` (see the CLI section). With both, the memory warning comes first, then "; also, " and the
+computing warning. Neither changes how the run works: the batch size stays as it is.
 
-Other programs' memory is the card's used memory less WhisperMerger's own. The first 1 GB of it
-counts as the desktop's and never warns. A program that uses the card's computing power but little
-of its memory isn't noticed. The warning covers the Whisper models, the models beside Whisper and the
-word timing after either. A model beside Whisper that is refused when it loads, with "needs about X GB
-free", because other programs hold the memory it lacks, gives the warning before the run fails. Phonon-2.5 runs on
-the processor and isn't watched, and Whisper doesn't warn when it only checks the language for a
-model beside it. When a run that still has the warning ends (done, canceled or failed), WhisperMerger
-unloads its models as `release-gpu` does, so the other program gets the card back: with LM Studio's
-default context, LM Studio otherwise stayed at about a third of its speed until the card was freed.
-The page then adds "WhisperMerger unloaded its models when the run ended, to give the card back." The
-next run loads the models again by itself. A batch hands the card back once at its end, never
-between its files. It doesn't happen when another run is in progress, after a Benchmark (which doesn't warn, and
-unloads its models anyway), or when the run ends without the warning, where the models stay loaded
-for the next run as before.
+| | Memory warning | Computing warning |
+|---|---|---|
+| Comes when | other programs hold so much of the card's memory that the run gets half its batch size or less, or would get that if its model were loaded now | other programs take 90% or more of the card's computing time |
+| Says | "another program is using so much of the graphics card that this run and that program can both be much slower while that program is working (other programs hold 7.7 of 12.9 GB)" | "another program keeps the graphics card so busy that this run hardly moves until that program stops" |
+| Appears | when a track's model is fitted (not when you press Start), or 5 to 10 seconds after another program filled the card | about 10 seconds after the other program began |
+| Goes | not before the track ends, even when the other program closes: the next track that uses a model on the card reads the card again and keeps or clears the warning; with only saved results or tracks written by Phonon-2.5 after it, it stays to the end of the run | about 10 seconds after the other program stops, and when the track is done with the card |
+| Once the run has ended | stays, and WhisperMerger hands the card back (below) | if it came up at all: "another program kept the graphics card so busy that this run hardly moved for part of the time" |
+| Watches | the Whisper models, the models beside Whisper and the word timing after either; not a Whisper model that only checks the language, and not a track written by Phonon-2.5 | from the moment a Whisper model starts loading (also one that only checks the language), or from the speech detection before a model beside Whisper, to the end of word timing; not while a model downloads, or while Phonon-2.5 writes its text on the processor |
+
+Both are read every 5 seconds while a track uses the card, and two looks in a row must agree, so
+something that lasts only a moment gives no warning. A figure that can't be read gives none either.
+
+*Memory:* other programs' memory is the card's used memory less WhisperMerger's own, and the first
+1 GB of it counts as the desktop's and never warns. A model beside Whisper that is refused when it
+loads, with "needs about X GB free", because other programs hold the memory it lacks, gives the
+warning before the run fails. A track from the cache loads nothing, so a run that comes all from the
+cache neither warns nor frees the card. Measured with LM Studio holding a model on a 12 GB card, the
+run dropped to batch 1 and both programs were several times slower while it ran. With the model
+loaded but idle, two short English clips ran no slower than on a free card.
+
+*Computing time:* the other programs' share comes from the counters Task Manager shows for the card
+WhisperMerger runs on, without WhisperMerger itself and without the parts of the card that play
+or record video, or only copy data. NVIDIA's own figure for the whole card is the second opinion, and the lower of
+the two counts. Two looks below 90% clear the warning. Beside a 3D scene that took 25 ms of the card
+for each frame, a run wrote no text in 48 seconds. A program that makes a run 1.2 to 1.65 times
+slower gives no warning: the same load cost Whisper large-v3 1.65 times and Parakeet Ultra 1.22
+times, and no limit was found that warns at 1.5 times slower and stays quiet below that.
+
+Only the memory warning hands the card back. When a run that still has it ends (done, canceled or
+failed), WhisperMerger unloads its models as `release-gpu` does, so the other program gets the card
+back: with LM Studio's default context, LM Studio otherwise stayed at about a third of its speed
+until the card was freed. The page then adds "WhisperMerger unloaded its models when the run ended,
+to give the card back." The next run loads the models again by itself. A batch hands the card back
+once at its end, never between its files. It doesn't happen when another run is in progress, after a
+Benchmark (which doesn't warn, and unloads its models anyway), or when the run ends without the
+memory warning, where the models stay loaded for the next run as before. A program that only
+computes lacks time on the card, not memory, so the computing warning unloads nothing.
 
 A model that stays loaded between runs checks the card again the first time each run uses it (a batch
 is one run, and so is each retry of it). It takes the free memory its batch was fitted to, adjusts it
 by what other programs have taken or let go of since (WhisperMerger's own memory doesn't count), and
 fits the batch again on the result. A Whisper model loads again when its batch would come out two or
-more smaller, or when the busy-card warning would appear or clear. A batch one smaller keeps the
+more smaller, or when the memory warning would appear or clear. A batch one smaller keeps the
 model, because the fit already counts more memory per batch item than a run takes. A model beside
 Whisper loads again when its batch would come out smaller at all, because its next size down is half.
-A batch that would only come out larger keeps the model, unless the warning would clear: then the
+A batch that would only come out larger keeps the model, unless the memory warning would clear: then the
 model loads again at the larger batch that now fits. A model beside Whisper that no longer fits at all
 stops the run with "needs about X GB free", as a fresh load would. When the card or
 WhisperMerger's own memory on it can't be read, the model stays loaded, and that look
-neither gives the warning nor clears it.
+neither gives the memory warning nor clears it.
 
 **Where the time actually goes:** prefetch only hides extraction when reading the source is *faster*
 than transcribing it. Pulling audio out of an 80–100 GB video means ffmpeg streams ~the whole file,
@@ -989,7 +1088,7 @@ whispermerger transcript <job id> --raw                 :: the stored text, fill
 whispermerger status                                    :: is the server up, and is its GPU in use (never starts it)
 whispermerger get-log --level warning --since 2026-12-14   :: the server log as text (--json: its entries); works while the server is down
 whispermerger get-log --job <job or batch id> --search "word timing" --limit 50
-whispermerger release-gpu                               :: an idle server unloads its models for another program; they load again at the next run (a run that found the card busy does this itself when it ends)
+whispermerger release-gpu                               :: an idle server unloads its models for another program; they load again at the next run (a run that found the card's memory taken does this itself when it ends)
 whispermerger --help                                    :: every command; --json (before or after it) for machine-readable output
 ```
 
@@ -1154,11 +1253,9 @@ Files under a given folder that can't be read are left out of the run and listed
 them with no tracks and a `warning`. When none of the files given can be read (for `run-batch`, none in a project), `transcribe` and `run-batch` refuse instead.
 `failed` plus `canceled` is what a plain `retry-batch` runs again, and what the app's Retry button
 counts ("Retry 2 files"). A file that is canceled while it is
-being transcribed is not written, whichever track it was on: that track stops at its next stretch of
-audio (during word timing, when the track ends) and is not cached, while its finished tracks are,
-so `retry-batch` reuses them. A cancel while a file's audio is being extracted (also ahead of time,
-while another file transcribes) stops the extraction at once and deletes the part already
-extracted. Its message says how far it got, e.g.
+being transcribed is not written, whichever track it was on: that track stops as **Cancel &
+restart** under Features describes and is not cached, while its finished tracks are, so
+`retry-batch` reuses them. Its message says how far it got, e.g.
 `canceled · 1 of 2 tracks transcribed, kept for a retry` (a job canceled part-way says the same;
 a Label Track run counts speakers: `canceled · 1 of 3 speakers transcribed, kept for a retry`).
 A run that is waiting for another run to finish with the GPU pauses or cancels at once. Otherwise a pause waits for the end of the track
@@ -1179,8 +1276,8 @@ waiting for an answer; `busy_with` lists each one's kind, id and state, the kind
 `models_on_gpu` (`speech`, `word_timing`: loaded or not; `speech` is also true while a model run by
 another engine is loaded) and `gpu_memory_mb`, the GPU memory the server process itself holds
 (models, working memory and its CUDA context), plus what that engine's worker process holds while it
-runs (not the whole card; `null` when Windows can't tell). `gpu_warning` is the busy-card warning of
-a run in progress (see **Another program holding the card**), else `null`. A server that doesn't answer that within 2 seconds gives
+runs (not the whole card; `null` when Windows can't tell). `gpu_warning` is the warning of a run in
+progress, memory, computing or both (see **Another program holding the card**), else `null`. A server that doesn't answer that within 2 seconds gives
 `running` and `url` alone. `release-gpu` unloads the models of an idle server and hands their
 memory back (and ends the worker process of a model run by another engine); the server stays up and the next run loads them again by itself, about 4 seconds
 more on a 12 GB card with large-v3 and English word timing. About 0.3 GB stays with the server
@@ -1189,12 +1286,21 @@ what is in the way (`a batch is paused; nothing was released: cancel it or let i
 says so when no model was loaded, and with the server down says there is nothing to release.
 A model download doesn't stand in its way and carries on.
 `get-progress` and `get-batch` add three fields only when they have something to say, so a run
-without them answers as before: `gpu_warning` (the warning text), `gpu_released_at_end: true`
-(the run unloaded its models when it ended, as `release-gpu` does) and `language_warning` (the
+without them answers as before: `gpu_warning` (the text of the memory warning, the computing
+warning, or both joined by "; also, "; once the run has ended, the computing warning reads "another
+program kept the graphics card so busy that this run hardly moved for part of the time"),
+`gpu_released_at_end: true` (the run unloaded its models when it ended, as `release-gpu` does; only
+after the memory warning) and `language_warning` (the
 wrong-language warning, see Language above; in `get-batch` on each item). `transcribe --wait` (or `--out`)
 returns them too when the run is done, as `run-batch --wait` does, and `transcribe --wait` and `run-batch --wait` print each
-warning once on the terminal as `warning: …`. `get-transcript` gives `language_warning` too, with
+warning text once on the terminal as `warning: …`, so a text that changes (the second warning joins,
+or the run ends) prints again. `get-transcript` gives `language_warning` too, with
 the speakers' names as they are now, and prints it on the terminal the same way. None of the other fields changes.
+`card_note` is the hint that a Whisper model is too big for this graphics card (see [Which model for
+which card](#which-model-for-which-card)). `list-models` gives it on each such Whisper model.
+`transcribe` and `run-batch` return it when the model that writes the run's text is one (with
+Auto-detect, the model in use), and with `--wait` (`transcribe --out` too) print it first as
+`note: …`. It refuses nothing, and it is left out when there is no hint.
 While a run is in progress, `get-progress` also gives `step_end_percent`: where the step under way
 ends (a track's first pass or transcription, its word timing, or the merge; for Label Track a
 speaker, for Benchmark a model). It equals `percent` while the run waits

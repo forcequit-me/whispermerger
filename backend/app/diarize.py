@@ -230,7 +230,7 @@ def transcribe_regions(
     without a speaker) lies in it; off, a line is split at every gap.
     `progress(frac, msg, step_end)` fires before each speaker, weighted by labeled seconds, with
     step_end where that speaker's share ends (a wait for another run: frac, the bar holds); it is also the
-    job's pause/cancel checkpoint, so those take effect between speakers, and at once while a
+    job's pause/cancel checkpoint, so a pause takes effect between speakers, and both at once while a
     speaker waits for another run to finish with the GPU."""
     import soundfile as sf
 
@@ -252,7 +252,8 @@ def transcribe_regions(
 
             # The wait for the GPU says so, and is a checkpoint (pause and cancel at once); Auto-detect's
             # choice and the model writing the text (a model beside Whisper, or the one used in its
-            # place) join the line and stay. The speaker's own chunks aren't reported: it runs to the end.
+            # place) join the line and stay. The speaker's own chunks aren't reported; a
+            # cancel is looked for at each all the same (transcribe._stop_if_canceled).
             def on_chunk(f, waiting=False, detected=None, aligning=False, frac=done / total, line=[line],
                          end=end) -> None:
                 if detected:

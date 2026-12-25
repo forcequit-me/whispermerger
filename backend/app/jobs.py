@@ -15,7 +15,7 @@ from typing import Callable, Optional
 
 from . import modelstore, serverlog
 from .language_check import sentence
-from .transcribe import asking, cache_tally, card_warnings, hearing, holding_gpu_turn, reused_since
+from .transcribe import asking, cache_tally, cancel_asked, card_warnings, hearing, holding_gpu_turn, reused_since
 from .models import MergedOutput
 
 
@@ -71,6 +71,7 @@ class Job:
     language: str = ""                            # what Auto-detect chose, e.g. "English 97%"
     question: Optional[dict] = None               # what the job is waiting for the user to answer
     gpu_warning: Optional[str] = None             # other programs hold so much of the card that this run is squeezed
+    gpu_blocked: Optional[bool] = None            # another program's computing nearly stops it: now, before (False), never (None); see transcribe.run_warning
     gpu_released_at_end: bool = False             # the run unloaded its models when it ended, for those programs
     started_at: float = 0.0
     finished_at: float = 0.0
@@ -86,14 +87,16 @@ class Job:
     _answers: dict = field(default_factory=dict, repr=False)   # detected language -> (choice, language)
 
     def cancel(self) -> None:
-        """Request cancellation; takes effect at the next progress checkpoint (stage boundary), and
-        an audio extraction in progress stops at once (see cancel_requested)."""
+        """Request cancellation; takes effect at the next progress checkpoint (stage boundary), or
+        between the small groups of audio speech detection works in. An audio extraction in progress and
+        a model beside Whisper stop at once (see cancel_requested)."""
         self._cancel.set()
         self._wake.set()                          # wake a paused job so it can unwind
 
     def cancel_requested(self) -> bool:
         """Whether a cancel was asked, without stopping for a pause as the progress checkpoint does:
-        what a running audio extraction asks, so a cancel ends it at once and a pause waits for it."""
+        what a running audio extraction, speech detection and a model beside Whisper ask, so a cancel ends
+        them and a pause waits for them."""
         return self._cancel.is_set()
 
     def pause(self) -> None:
@@ -210,12 +213,16 @@ class JobRegistry:
         entry written while it runs carries its id."""
         job._on_pause = on_pause
 
-        def end(status: JobStatus) -> None:
+        def end(status: JobStatus, message: Optional[str] = None) -> None:
+            """`message` comes with the status, after on_end: "done in 1m 04s" on a run that still reads
+            running got the page's own time after it for as long as the models took to unload."""
             if on_end:
                 try:
                     on_end(job)
                 except Exception as exc:
                     serverlog.log("run", f"freeing the card after the run failed: {serverlog.error_text(exc)}", "error", exc=exc, console="err")
+            if message is not None:
+                job.message = message
             job.status = status
 
         def _target() -> None:
@@ -232,23 +239,22 @@ class JobRegistry:
                 # call is the pause/cancel checkpoint, so Cancel also stops the download.
                 # A download is a step of its own with no share of the bar: the bar holds while it runs.
                 with modelstore.reporting(lambda msg: job._set_progress(job.progress, msg, job.progress)), \
-                        asking(job.ask), hearing(job.heard.append), \
-                        card_warnings(lambda w: setattr(job, "gpu_warning", w)):
+                        asking(job.ask), hearing(job.heard.append), cancel_asked(job.cancel_requested), \
+                        card_warnings(lambda w: setattr(job, "gpu_warning", w), lambda on: setattr(job, "gpu_blocked", on)):
                     job.result = work(job._set_progress)
                 job.finished_at = time.time()
                 job.progress = job.step_end = 1.0
                 job.reused = reused_since(tally)
                 job.language = job.result.language_note() if isinstance(job.result, MergedOutput) else ""
-                job.message = ("reused saved result" if job.reused else f"done in {fmt_duration(job.elapsed)}") \
+                message = ("reused saved result" if job.reused else f"done in {fmt_duration(job.elapsed)}") \
                     + (f" · {job.language}" if job.language else "")
                 if isinstance(job.result, MergedOutput) and (left_out := job.result.left_out_note()):
-                    job.message += f" · {left_out}"
-                end(JobStatus.DONE)
+                    message += f" · {left_out}"
+                end(JobStatus.DONE, message)
                 serverlog.log("run", f"{what}: {job.message}")
             except JobCancelled as exc:  # cooperative cancel at a stage boundary
                 job.finished_at = time.time()
-                job.message = str(exc) or canceled_message()
-                end(JobStatus.CANCELED)
+                end(JobStatus.CANCELED, str(exc) or canceled_message())
                 serverlog.log("run", f"{what}: {job.message} after {fmt_duration(job.elapsed)}")
             except Exception as exc:  # surface failure via the job, not a crashed thread
                 # the job keeps the message; the log the whole story

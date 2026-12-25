@@ -25,7 +25,7 @@ from .outfolder import check_folder
 from .pipeline import FIRST_PASS, WAITING, WORD_TIMING, PreparedSource, run_merge_pipeline, run_per_file_pipeline
 from .jobs import WAITING_ANSWER, canceled_message, fmt_duration
 from .language_check import sentence
-from .transcribe import asking, cache_tally, card_warnings, hearing, holding_gpu_turn, reused_since
+from .transcribe import asking, cache_tally, cancel_asked, card_warnings, hearing, holding_gpu_turn, reused_since
 
 TranscribeFn = Callable[[str], dict]
 
@@ -151,6 +151,7 @@ class BatchStatus:
     # card for another program (routes.api.release_after_run). An error in it never fails the batch.
     on_end: Optional[Callable[["BatchStatus"], None]] = field(default=None, repr=False)
     gpu_warning: Optional[str] = None             # other programs hold so much of the card that this run is squeezed
+    gpu_blocked: Optional[bool] = None            # as jobs.Job.gpu_blocked
     gpu_released_at_end: bool = False             # the run unloaded its models when it ended, for those programs
     # Project indices requested for re-run while the worker is busy — the worker drains these
     # when it frees up (one GPU, so re-runs queue instead of starting a competing thread).
@@ -744,6 +745,7 @@ def _run_projects(
         try:
             with modelstore.reporting(_download_reporter(ps, proj_cancelled)), \
                     asking(_asker(batch, ps) if batch else None), \
+                    cancel_asked(lambda ps=ps: cancel_pending(ps) or _running_row(ps).cancel_requested), \
                     hearing(lambda track, ps=ps: _running_row(ps).heard.append(track)):
                 _process_project(project, ps, transcribe_fn, output_mode=output_mode,
                                  output_folder=output_folder, options=options,
@@ -788,7 +790,7 @@ def canceling(batch: BatchStatus, ps: ProjectStatus, fs: Optional[FileStatus] = 
 
 def stopping(batch: BatchStatus) -> bool:
     """Canceled, and the run hasn't stopped yet (the track in progress stops at its next chunk, or
-    at the end of its word timing; an audio extraction stops at once). A retry or restart now is refused: the canceled run would
+    at the end of its word timing; an audio extraction and a model beside Whisper stop at once). A retry or restart now is refused: the canceled run would
     sweep it up or drop it."""
     return batch.status is Status.RUNNING and batch.cancelled
 
@@ -1077,10 +1079,10 @@ class BatchRegistry:
             # run's end, nor its paused time. So is what it found on the card.
             batch.started_at = time.time()
             batch.finished_at = batch.paused_total = batch.pause_started = 0.0
-            batch.gpu_warning, batch.gpu_released_at_end = None, False
+            batch.gpu_warning, batch.gpu_blocked, batch.gpu_released_at_end = None, None, False
             batch.status = Status.RUNNING
             try:
-                with card_warnings(lambda w: setattr(batch, "gpu_warning", w)):
+                with card_warnings(lambda w: setattr(batch, "gpu_warning", w), lambda on: setattr(batch, "gpu_blocked", on)):
                     self._drain(batch, work, end)
             finally:
                 if batch.status is Status.RUNNING:   # safety net if work() raised unexpectedly

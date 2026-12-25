@@ -43,6 +43,13 @@ def _no_card_size(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_card_load(monkeypatch):
+    """No test reads what other programs really do on this machine's card (app.card_load)."""
+    from app import card_load
+    monkeypatch.setattr(card_load, "_read", lambda: [])
+
+
+@pytest.fixture(autouse=True)
 def _no_real_speech_model(monkeypatch):
     """No test loads a real speech model: not Whisper's or a word-timing model (whisperx.load_model,
     load_align_model; a test that needs one puts its own stand-in over this) and not one beside Whisper in a real engine (transcribe.cpp

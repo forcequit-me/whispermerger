@@ -2528,26 +2528,29 @@ async function runPipeline() {
     runBtn.disabled = false; return;
   }
   if (!res.ok) { setProgress(0, failText("start the run", await errorText(res)), true, "ended"); runBtn.disabled = false; return; }
-  const { job_id } = await res.json();
+  const { job_id, card_note } = await res.json();
   $("#editor-transcribe")._sent = sent;
-  pollJob(job_id, runBtn, ran);
+  pollJob(job_id, runBtn, ran, card_note);
 }
 
 // The run's gpu_warning (another program holds so much of the graphics card that the run is squeezed)
 // and gpu_released_at_end (the run unloaded its models when it ended), under the run's progress, with its
 // language_warning (the language chosen in the Language menu isn't the one spoken) on a line of its own.
+// cardNote: the hint a run starts with when its model is too big for the card, shown while it runs.
 const CARD_FREED = "WhisperMerger unloaded its models when the run ended, to give the card back.";
-function showGpuNote(box, p) {
+function showGpuNote(box, p, cardNote) {
   box.replaceChildren();
   if (p.gpu_warning) box.append(el("span", { textContent: `${capFirst(p.gpu_warning)}.` }));
   if (p.gpu_released_at_end) box.append(el("span", { className: "freed", textContent: (p.gpu_warning ? " " : "") + CARD_FREED }));
   if (p.language_warning) box.append(el("div", { textContent: p.language_warning }));
+  if (cardNote && (p.status === "pending" || p.status === "queued" || p.status === "running"))
+    box.append(el("div", { className: "hint", textContent: cardNote }));
   box.hidden = !box.childNodes.length;
 }
 window.showGpuNote = showGpuNote;
 
 // ran: the run's files, in the transcript's order. The page's list may be another one by the time it ends.
-function pollJob(jobId, runBtn, ran) {
+function pollJob(jobId, runBtn, ran, cardNote) {
   let fails = 0;
   const box = $("#editor-transcribe"), putBack = setAside(box);
   const logBtn = $("#job-log");                        // this run's entries in the server log
@@ -2613,11 +2616,11 @@ function pollJob(jobId, runBtn, ran) {
     const msg = (p.paused && !p.gpu_freed) ? "Pausing… (finishing the current track)"
       : labelPercents(capFirst(p.message || p.status));
     const ended = p.status === "done" || p.status === "canceled" || p.status === "error";
-    // A run waiting for the user's answer holds its bar.
-    setProgress(p.progress, `${msg}${p.elapsed ? " · " + fmtElapsed(p.elapsed) : ""}`, false,
+    // A run waiting for the user's answer holds its bar. "Done in 1m 04s" has its time in it already.
+    setProgress(p.progress, `${msg}${p.elapsed && !ended ? " · " + fmtElapsed(p.elapsed) : ""}`, false,
       ended ? "ended" : p.paused && p.gpu_freed ? "paused" : "run", p.question ? p.progress : p.step_end);
     showQuestion($("#progress-msg"), p.question, `/api/answer/${jobId}`);
-    showGpuNote($("#progress-gpu"), p);
+    showGpuNote($("#progress-gpu"), p, cardNote);
     if (p.status === "done") {
       refreshCacheStats();
       try {
@@ -3630,6 +3633,7 @@ function runBatch() {
   startBatch(body, resolved.flatMap(({ p }) => p.files));
 }
 
+let batchCardNote = null;   // the hint the batch started with (see showGpuNote)
 // body(): the request, from the files' current ids. files: every file in it.
 async function startBatch(body, files) {
   const btn = $("#run-batch");
@@ -3644,7 +3648,8 @@ async function startBatch(body, files) {
     $("#batch-err").textContent = failText("start the batch", failReason(e)); btn.disabled = false; return;
   }
   if (!res.ok) { $("#batch-err").textContent = failText("start the batch", await errorText(res)); btn.disabled = false; return; }
-  const { batch_id } = await res.json();
+  const { batch_id, card_note } = await res.json();
+  batchCardNote = card_note;
   batchStarted = batchSetup();
   $("#batch-status-panel").style.display = "";
   pollBatch(batch_id, btn, true);
@@ -3778,7 +3783,7 @@ const projectMeta = (p) => p.canceling ? CANCELING : partlyDone(p)
 const fileMeta = (f) => f.canceling ? CANCELING : batchMeta(f.status);
 
 function renderBatchStatus(b, id, btn) {
-  showGpuNote($("#batch-gpu"), b);
+  showGpuNote($("#batch-gpu"), b, batchCardNote);
 
   const ended = b.status === "done" || b.status === "canceled";
   batchParked = !!(b.paused && b.gpu_freed && !ended);
@@ -4544,7 +4549,7 @@ function renderModels(data) {
       w.append(el("tr", { className: under.length ? "has-line" : "" }, el("td", {}, el("span", { className: "mname" + (m.installed ? " got" : ""), textContent: m.name,
         title: m.installed ? "Downloaded" : "" }, m.installed ? downloadedText() : ""),
         el("span", { className: "meta", textContent: meta, title: langs.map(langName).sort().join(", ") }), st || "",
-        other ? credit(m.info) : ""),
+        other ? credit(m.info) : "", m.card_note ? el("div", { className: "meta", textContent: m.card_note }) : ""),
         el("td", { className: "size", textContent: fmtSize(m.size_mb) }),
         el("td", { className: "act" }, act)));
       if (under.length) w.append(el("tr", { className: "dl-line" }, el("td", { colSpan: 3 }, el("div", { className: "dl-under" }, ...under))));
