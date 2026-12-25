@@ -83,3 +83,38 @@ def dropped_label(merged: dict, removed: str) -> Optional[tuple[str, str]]:
     others = ([t.get("speaker") or "" for src in sources if any(t.get("speaker") == label for t in _ticked(src))
                for t in _ticked(src)] if sources else names)
     return None if name_key(plain) in map(name_key, others) else (label, plain)
+
+
+def only_speaking(merged: dict) -> dict:
+    """`merged` as a JSON file has it: a name is in it only when a line has it, exactly as written there. The
+    track and the recorded language of any other speaker (left out of the export, removed, or silent) stay in
+    their lists with an empty name, so tracks keep their numbers and the two lists still pair up. Entries that
+    aren't objects (another program's JSON) stay as they are. `merged` itself stays complete."""
+    speaking = {s["speaker"] for s in merged["segments"]}
+    blank = ""
+    while blank in speaking:      # a speaker whose name box was left empty talks: spaces tell the others apart
+        blank += " "
+    ticked = []                   # the ticked tracks' names
+
+    def named(entry, name):
+        return {**entry, "speaker": name if name in speaking else blank}
+
+    def track(t):
+        if not isinstance(t, dict):
+            return t
+        if t.get("selected") is not False:
+            ticked.append(t.get("speaker"))
+        return named(t, t.get("speaker"))
+
+    out = {**merged}
+    out.pop("language_warning", None)    # in a saved get_transcript answer: a sentence with names, worked out again when read
+    if isinstance(merged.get("sources"), list):
+        out["sources"] = [{**src, "tracks": [track(t) for t in src["tracks"]]}
+                          if isinstance(src, dict) and isinstance(src.get("tracks"), list) else src for src in merged["sources"]]
+    if isinstance(langs := merged.get("languages"), list):
+        # One per ticked track, in order (as fillers._tracks pairs them), so an entry goes by its track's name: its
+        # own may be from before a rename, in older transcripts. By its own where the two don't pair up.
+        pair = len(ticked) == len(langs)
+        out["languages"] = [named(x, ticked[k] if pair else x.get("speaker")) if isinstance(x, dict) else x
+                            for k, x in enumerate(langs)]
+    return out

@@ -9581,6 +9581,50 @@ speech detection and word timing ran on the processor too.
 **Not checked:** Label Track with a real model on the card, the page during a real run, and a program that uses the card's computing power but
 little of its memory.
 
+## Leaving a speaker out of an export, over the CLI and MCP (2026-12-24)
+
+On the page a speaker can be switched off for an export without changing the transcript. The `export` action couldn't do that: the only way
+was `edit_lines remove_speaker`, which deletes the lines for good.
+
+- New in `export`: `leave_out_speakers`, a list of speaker names (`--leave-out-speakers "Host,Guest"` on the command line). It works for a job, a
+  batch's project or file and a transcript file, in every format and in `preview`. The transcript and the saved results stay as they are.
+- It does what the page does (`exportState` in `app.js`): it takes out the lines of those speakers and sends the rest to the same server
+  routes. Lines and subtitles are numbered without them. The other lines keep their flags, also "overlap" with a line that is left out. A
+  JSON doesn't name the speaker anywhere (see the next section).
+- Names are matched as in `remove_speaker`: exactly, upper and lower case included. A name no line has is refused with the names there are, and
+  leaving out every speaker is refused, as on the page. Both come before anything is written.
+- The server log shows the names as "(left out)".
+- As with every list on the command line, a comma separates two names, and spaces at the ends of a name are trimmed. A speaker with a
+  comma in the name, or a space at either end of it, can only be left out over MCP, which takes names as they are. The command line drops an empty
+  name, so `--leave-out-speakers ""` leaves nobody out.
+
+**Checked:** 17 new tests (`test_export_leave_out.py`), and the log test extended; they fail on the old code. They run the page's own `exportState`
+in Node and compare each written file, byte for byte, and each preview with what the server gives for it.
+
+**Not checked:** the page's Export in a browser beside the command.
+
+## A JSON file names only speakers who have lines in it (2026-12-24)
+
+A speaker left out of an export, or removed for good, was still named in the JSON's list of tracks (`sources`) and recorded languages
+(`languages`). So was someone who was recorded but has no line.
+
+- The speaker's track and their entry in `languages` now stay in their lists with an empty name, so the other tracks keep their numbers and the two
+  lists still pair up. The rule is `only_speaking` in `speaker_names.py`. Names count exactly as the lines have them. File names stay as they are.
+- `export_times` applies it, which every file and preview goes through: the page's Export, `export`, `transcribe --out` and Batch's own files. It
+  can't be in `to_json`: a preview writes the file from only its first lines, and speakers who come later would have lost their names there.
+- The copy `edit_lines` writes goes the same way, so a speaker who loses their last line isn't named in it any more, and giving them a line again
+  later doesn't bring back their track and language. The original file still has them. A `language_warning` in the copy (from a saved
+  `get-transcript --full --json`) is dropped, since that sentence has names; it is worked out again when the copy is read.
+- The transcript on the page and in the saved results stays complete, and so does what `get_transcript` returns with `full`. Its `tracks` list
+  skips an entry without a name.
+- When a speaker whose name box was left empty talks, the others get a name of one space, so they aren't taken for that speaker.
+- In a transcript from an older version, `languages` can still have names from before a rename. Each entry gets its track's name when there
+  is one entry per ticked track; otherwise it keeps its own, and loses it when no line has that name.
+- The page needed no change: filler words, the language warning, Rename and Remove speaker work on such a file as on the complete transcript.
+
+**Checked:** 16 tests (`test_json_names.py`), and the page's own code for filler words, the language warning, renames and removals run in Node. Full suite: 1,731
+GPU-free tests pass.
+
 ## The busy-card warning on the page, how busy other programs keep the card, and small cards (2026-12-24, in progress)
 
 A measurement; no app code changes. Three questions:
@@ -9588,7 +9632,6 @@ A measurement; no app code changes. Three questions:
 1. Does the busy-card warning show, stay and end as described on Transcribe & Merge and Label Track with a real model on the card?
 2. Can the app tell how busy other programs keep the card, not only how much memory they hold?
 3. Which models work on cards of 4, 6 and 8 GB, imitated by a program that holds the rest of a 12 GB card?
-
 
 ## Not started / deferred
 

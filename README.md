@@ -313,7 +313,14 @@ frontend handles input, labeling, editing, and export. Runs fully offline.
   words keep their exact times, changed ones are estimated from their neighbours; a heavy rewrite
   falls back to even spacing), *spread evenly*, or *one subtitle per line* (exact start/end, may
   exceed Max lines). Backchannels keep their parentheses in SRT.
-  Speakers toggled off in the editor are dropped from whichever format you export. Every format
+  Speakers toggled off in the editor are dropped from whichever format you export. A JSON names
+  only speakers who have a line in it, so one you toggled off or removed with **Remove speaker** isn't
+  named there, however the file is written (the page's Export, Batch, `transcribe --out`, `export`,
+  the copy `edit-lines` writes). The track of anyone without a line there, also one who never had a
+  line, stays in its file's list (`sources`) without a name, so the other tracks keep their numbers;
+  its entry in `languages` stays too, without the name. File names stay as they are, also one with a
+  person's name in it (`Guest.wav`). The transcript keeps every name, and so
+  does what `get-transcript` returns, also a file saved from `get-transcript --full --json`. Every format
   writes the lines in start order (ties by end), whatever their order in the editor. SRT puts every
   subtitle in the order of its own start time: when someone talks during another speaker's long line,
   their subtitle comes between that line's subtitles. On equal starts the line that comes first goes first.
@@ -693,8 +700,8 @@ line that says it is from an earlier run.
   commands that came in from the command line and MCP (the command, its arguments and its result),
   warnings and errors of the libraries the app runs, and crashes outside Python.
   It never holds transcript text (no words, lines or speaker text from a transcript) or speaker
-  names: a command's `--text`, `--names`, `--rename-from`, `--rename-to`, `--remove-speaker` and
-  `--speaker` show as "(left out)", and so do the names inside `--projects`. A refusal that would name a speaker
+  names: a command's `--text`, `--names`, `--rename-from`, `--rename-to`, `--remove-speaker`,
+  `--speaker` and `--leave-out-speakers` show as "(left out)", and so do the names inside `--projects`. A refusal that would name a speaker
   leaves the name out too. File paths are in it. The tab says this above the entries. An error
   goes in without the values its message quotes (file paths stay), so an error about a damaged
   transcript says which line and what is wrong, never its words.
@@ -927,7 +934,8 @@ Parakeet Unified English 0.6B: Licensed by NVIDIA Corporation under the NVIDIA O
 
 ## From a terminal or an AI (CLI + MCP)
 
-Everything the app does is also a command (`whispermerger.bat`) and an MCP tool, built from one
+Everything the app does except Label Track and listening (playing audio, the waveforms) is also a
+command (`whispermerger.bat`) and an MCP tool, built from one
 list of actions (`backend/actions.py`) so the two always match. Both start the server if it
 isn't running and leave it running, so the speech model stays loaded. Files are read in place.
 
@@ -944,6 +952,7 @@ whispermerger export <job id or transcript.json> --format txt --no-txt-timestamp
 whispermerger export <job id or transcript.json> --min-duration 1.5 --edited-timing whole   :: edited lines: align | even | whole
 whispermerger export <job id or transcript.json> --formats srt,csv --safe-cut   :: cut points in silence, for video editing
 whispermerger export <job id or transcript.json> --formats srt,txt --preview   :: writes nothing: a few lines of each, as written
+whispermerger export <job id or transcript.json> --formats srt,json --leave-out-speakers "Host,Guest"   :: the transcript keeps them
 whispermerger transcript talk.srt                       :: an .srt, .txt or .csv opens too; so does export talk.srt --formats csv
 whispermerger transcript cut.txt --frame-rate 23.976 --timeline-start 00:58:30:00   :: a DaVinci Resolve .txt
 whispermerger transcribe ep1.mov --no-word-timing       :: about twice as fast, same words, no word-level times; run-batch takes it too
@@ -1034,8 +1043,7 @@ a file that isn't a transcript is refused with a sentence that says which. For a
 `.json` made since 2026-12-06, `get-transcript` also lists `tracks`: each track's `speaker`,
 `language` and `model`, the speech model that wrote its text (`speech:parakeet-ultra`, or
 `whisper:large-v3` for a language the model in use doesn't cover). A track reused from a result
-cached before that version has `model` null; when no track has one, `tracks` is left out. A track
-whose result has no language is not listed. `export` never writes over the file it is reading;
+cached before that version has `model` null; when no track has one, `tracks` is left out. A track whose result has no language is not listed, and neither is one that a JSON file keeps without a name (see Export). `export` never writes over the file it is reading;
 give another `--out` folder or `--filename`. Its files are written by the server, as the page's
 Export into a folder is, so they are the same bytes; unlike the page, `export` makes a missing
 `--out` folder and writes over a file of the same name. With no `--out` it writes beside the
@@ -1051,6 +1059,14 @@ empty when there are no lines) and
 With `--safe-cut`, when some lines have no safe cut times, the answer also has the `note` that writing the files
 gives: how many lines of how many, written at their own times.
 
+`export --leave-out-speakers "Host,Guest"` (`leave_out_speakers`, a list, for MCP) writes the same
+files as the page's Export with those speakers switched off, in every format and in `--preview`. The
+transcript keeps them; `edit-lines --remove-speaker` removes a speaker for good. Write each name as
+`get-transcript` shows it. A name no line has is refused with the names there are, and so is leaving
+out every speaker, before anything is written. A comma separates two names and spaces at a name's
+ends are trimmed, so a name with a comma in it, or with spaces at its ends, can only be left out
+over MCP.
+
 `edit-lines` edits a job's or a batch's transcript in place. Given a transcript file, it never
 writes over it: the edited copy goes to the `.json` file you name with `--out` (`out` for MCP),
 always a WhisperMerger `.json`, so flags and word timings are kept; `export` turns it into SRT,
@@ -1058,8 +1074,10 @@ TXT or CSV. No `--out`, `--out` set to the file itself, or an `--out` that isn't
 says so and writes nothing; an existing file at `--out` is overwritten, as `export` does. A
 `.json` that `edit-lines` wrote carries `"edit_lines_copy": true`, and that one is edited in
 place, so edits in a row go `--out talk-edited.json` once, then `edit-lines talk-edited.json ...`.
-A save that fails leaves that file as it was. A `--start` or `--end` that would make a line end
-before it starts is refused; a line marked `no_timing` loses the flag once it ends after it starts. Edits an MCP client sends at the same time are made one after the other, in any
+As in every JSON (see Export), a speaker who loses their last line isn't named in the copy, so
+giving them a line back later doesn't put their name back on their track and language; the
+original file still has them. A save that fails leaves that file as it was. A `--start` or `--end`
+that would make a line end before it starts is refused; a line marked `no_timing` loses the flag once it ends after it starts. Edits an MCP client sends at the same time are made one after the other, in any
 order, so send those that add or delete lines one at a time: the lines after them get new numbers. Two programs
 editing one transcript at the same moment can still lose an edit.
 

@@ -308,10 +308,16 @@ def test_speaker_names_never_go_in_the_log(run_app, folder, two_stream_file, cap
     assert cli.main(["edit-lines", job, "--rename-from", od, "--rename-to", yo]) == 1      # would join two speakers
     assert br in capsys.readouterr().err                       # the person running the command is told the name...
     assert cli.main(["edit-lines", job, "--remove-speaker", yo]) == 0
-    assert cli.main(["transcribe", str(two_stream_file), "--names", f"{br},{br.lower()}", "--wait",
+    capsys.readouterr()
+    assert cli.main(["--json", "transcribe", str(two_stream_file), "--names", f"{br},{br.lower()}", "--wait",
                      "--language", "en"]) == 0   # two tracks, one name
+    two = json.loads(capsys.readouterr().out)["job_id"]
     assert cli.main(["run-batch", "--wait", "--language", "en", "--out", str(folder.parent / "out"), "--projects",
                      json.dumps([{"paths": [str(two_stream_file)], "names": [th, th]}])]) == 0
+    assert cli.main(["export", job, "--preview", "--leave-out-speakers", br]) == 1         # no such speaker
+    assert cli.main(["export", job, "--preview", "--leave-out-speakers", od]) == 1         # the only one left
+    import mcp_server
+    asyncio.run(mcp_server.server.call_tool("export", {"source": two, "preview": True, "leave_out_speakers": [f"{br} (track 1)"]}))
 
     raw = b"".join(f.read_bytes() for f in serverlog.files(folder)).decode("utf-8").lower()
     for name in NAMES:
@@ -324,6 +330,11 @@ def test_speaker_names_never_go_in_the_log(run_app, folder, two_stream_file, cap
     assert "would join two speakers (1 line and 1 line; names left out)" in calls[5]["message"]
     assert calls[6]["details"]["args"] == {"source": job, "remove_speaker": "(left out)"}
     assert calls[8]["details"]["args"]["projects"] == [{"paths": [str(two_stream_file)], "names": "(left out)"}]
+    assert "no speaker by that name (names left out)" in calls[9]["message"]
+    assert "every speaker is left out" in calls[10]["message"]
+    assert calls[10]["details"]["args"] == {"source": job, "preview": True, "leave_out_speakers": "(left out)"}
+    mcp = [e for e in _all(folder) if e["source"] == "mcp"]
+    assert mcp[-1]["details"]["args"] == {"source": two, "preview": True, "leave_out_speakers": "(left out)"}
 
 
 def test_a_failed_run_has_its_traceback_and_a_refused_command_is_a_warning(run_app, folder, two_stream_file, monkeypatch):
