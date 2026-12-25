@@ -9775,6 +9775,52 @@ What it could name instead, by the word errors measured on public recordings (En
 
 **Not checked:** real small cards; AMD, Intel and other drivers; hardware-accelerated GPU scheduling off; a real game or 3D program; "4 GB", and "6 GB" for the models beside Whisper.
 
+## A blocked card, a model too big for the card, and Cancel (2026-12-25)
+
+Four things that follow from the measurements above. Built and tested without the card.
+
+**1. A run says when another program nearly stops it.** The look a run takes every 5 s also asks how much of the card's computing time other programs take
+(`transcribe.others_busy`). 90% or more in two looks in a row, and the run says "another program keeps the graphics card so busy that this run hardly moves until that program stops".
+
+- **The figure** is the lower of Windows' "GPU Engine" counters (`app/card_load.py`, the average since the look before) and NVIDIA's whole-card figure, asked only when Windows' reaches 90%. The
+  measurement didn't write down how it added the engines up. Here it is Task Manager's way: the programs' use of each engine added up, and the busiest engine counts. The engines
+  that play, record or copy are left out, and so is every other card: the one that counts is the one the server itself is on.
+- **The looks start** when a Whisper model loads (also one that only checks the language), and before the speech detection of a model beside Whisper. They end with the track's turn on the card, so they cover word timing. While a
+  word-timing model downloads, or Phonon-2.5 writes on the processor, a busy card isn't what holds the run up, and nothing is said. Not in the Benchmark.
+- **Beside the memory warning:** both use the field `gpu_warning`, so nothing that reads it had to change. The memory warning stays to a later track, as before. This one is about now: two looks below 90% clear it, and so does the end of the track's turn.
+  Once a run has ended, the same field says "another program kept the graphics card so busy that this run hardly moved for part of the time" if it ever had it. With both, the memory warning comes first, then "; also, " (`transcribe.run_warning`).
+- Only the memory warning unloads the models at the end.
+- The counters open on the watching thread: 0.57 s once here, 2.4 ms a reading. What can't be read gives no warning.
+
+**2. A hint when a Whisper model is too big for the card itself** (`transcribe.card_note`, field `card_note`): the whole card under 7 GB for a model file of 2.5 GB or more (large-v3, large-v2, CAMÕES), under 5 GB for one of 1.2 GB or more (medium, medium.en,
+large-v3-turbo, both distil-large models, and **CAMÕES compressed**: 1,564 MB, so no hint on 6 GB).
+
+- It names what fits: on 5 to 7 GB Parakeet Ultra, or Whisper medium for a language it doesn't cover; below 5 GB Whisper small. European Portuguese always runs on the Portugal model, so there it adds "with Language on Auto-detect". That doesn't help
+  while "When Auto-detect hears Portuguese" is set to treat it as Portugal.
+- It shows under the model on Models and under a run's progress while it runs (Transcribe & Merge, Batch, Label Track), in the muted colour. `list-models`, `transcribe` and `run-batch` return it; with `--wait` the last two also print it at the start as `note: …`.
+- A run's hint is about the model that writes the text, as far as that is known at the start. With Auto-detect and a model beside Whisper there is none, though large-v3 then loads to check the language.
+
+**3. Cancel works while the card is blocked.**
+
+- Speech detection asks for a cancel before its first group and after each (32 stretches, some 16 s of the recording), for Whisper and for a model beside it. The hook goes in at the library's detector for the length of the call, since WhisperX drops it on the way.
+- A cancel ends the worker of a model beside Whisper within a quarter of a second, also while it loads, and the run ends canceled, not failed. The next run starts a new worker.
+- Label Track with Whisper stops at the next stretch of text too; it used to finish the speaker. Finished tracks and speakers are kept, and a pause works as before.
+- **Not covered:** loading a Whisper model, the language check, one group of Whisper's text, and word timing. They run in the server itself; ending those at once needs a process of their own.
+
+**4. "Done in 1m 04s · 1m 04s"**: the last message is now set together with the last status, after the models are unloaded (`end()` in `jobs.py`). The page had a part in it too: it added the time to the finished line while it fetched the transcript.
+
+**Checked, all without the card:**
+
+- New tests: `test_card_blocked.py`, `test_card_note.py`, `test_cancel_busy_card.py` and one in `test_jobs.py`. 83 in all; those that check behaviour fail on the old code. With them, the 41 test files
+  around these parts pass: 848 tests. The full suite was not run here.
+- The 90% rule on made-up readings like the measured ones, from 10 starting moments each: a video, the desktop, our own load, and loads of 25, 50 and 100% never warn; the heavy 3D scene always does.
+- **The pieces are the same:** three public recordings (English, German, Portuguese, 456 s) on the processor gave the same 19 pieces, sample for sample, as WhisperX's own call.
+- In Opera, muted, with stand-ins for the model, the card's size and the readings: the warning during and after a run, both warnings together, the hint on 4, 6, 8 and 12 GB, and a cancel during speech detection (0.3 to 0.8 s on the three pages).
+- `app.js?v=127`, `labeltrack.js?v=37`, `styles.css?v=66`.
+
+**Not checked, needs the card:** the warning beside a real program that blocks it, with this way of adding up the engines; that a real run's own load stays out of it; a cancel under a real load; whether opening Models, which now reads the card's size,
+takes any graphics memory.
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.
