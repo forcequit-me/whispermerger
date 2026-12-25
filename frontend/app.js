@@ -2616,8 +2616,8 @@ function pollJob(jobId, runBtn, ran, cardNote) {
     const msg = (p.paused && !p.gpu_freed) ? "Pausing… (finishing the current track)"
       : labelPercents(capFirst(p.message || p.status));
     const ended = p.status === "done" || p.status === "canceled" || p.status === "error";
-    // A run waiting for the user's answer holds its bar.
-    setProgress(p.progress, `${msg}${p.elapsed ? " · " + fmtElapsed(p.elapsed) : ""}`, false,
+    // A run waiting for the user's answer holds its bar. "Done in 1m 04s" has its time in it already.
+    setProgress(p.progress, `${msg}${p.elapsed && !ended ? " · " + fmtElapsed(p.elapsed) : ""}`, false,
       ended ? "ended" : p.paused && p.gpu_freed ? "paused" : "run", p.question ? p.progress : p.step_end);
     showQuestion($("#progress-msg"), p.question, `/api/answer/${jobId}`);
     showGpuNote($("#progress-gpu"), p, cardNote);

@@ -2,7 +2,9 @@
 
 import time
 
-from app.jobs import JobRegistry, JobStatus
+import pytest
+
+from app.jobs import JobCancelled, JobRegistry, JobStatus
 from app.models import MergedOutput, Segment
 
 
@@ -163,3 +165,23 @@ def test_cancel_while_waiting_for_an_answer():
     job.cancel()
     _wait(job)
     assert job.status is JobStatus.CANCELED and job.question is None
+
+
+@pytest.mark.parametrize("ends, status, message", [
+    (None, JobStatus.DONE, "done in 0s"), (JobCancelled("canceled · 1 of 2"), JobStatus.CANCELED, "canceled · 1 of 2")])
+def test_the_last_message_comes_with_the_last_status(ends, status, message):
+    """A run that ends on a busy card unloads its models first, while it still reads running. The page
+    adds the time to a running run's message: "Done in 1m 04s · 1m 04s" (2026-12-25)."""
+    reg, seen = JobRegistry(), []
+    job = reg.create()
+
+    def work(progress):
+        progress(0.9, "merging tracks…")
+        if ends:
+            raise ends
+        return {"ok": True}
+
+    reg.run(job, work, on_end=lambda j: seen.append((j.status, j.message)))
+    job._thread.join(5)
+    assert seen == [(JobStatus.RUNNING, "merging tracks…")]
+    assert (job.status, job.message) == (status, message)

@@ -864,7 +864,7 @@ function poll(jobId, btn, speakerCount, ran, rec, cardNote) {
     pauseBtn.disabled = canceling;
     pauseBtn.textContent = paused ? "Resume" : "Pause";
     const msg = (p.paused && !p.gpu_freed) ? "Pausing… (finishing the current speaker)" : window.labelPercents(window.capFirst(p.message || p.status));
-    setLabelBar(p.progress, msg + (p.elapsed ? " · " + window.fmtElapsed(p.elapsed) : ""), false,
+    setLabelBar(p.progress, msg + (p.elapsed && p.status !== "done" ? " · " + window.fmtElapsed(p.elapsed) : ""), false,
       p.status === "running" && !(p.paused && p.gpu_freed) && !p.question ? p.step_end : null);
     window.showQuestion($("#label-progress-msg"), p.question, `/api/answer/${jobId}`);
     window.showGpuNote($("#label-gpu"), p, cardNote);

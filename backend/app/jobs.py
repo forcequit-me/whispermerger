@@ -213,12 +213,16 @@ class JobRegistry:
         entry written while it runs carries its id."""
         job._on_pause = on_pause
 
-        def end(status: JobStatus) -> None:
+        def end(status: JobStatus, message: Optional[str] = None) -> None:
+            """`message` comes with the status, after on_end: "done in 1m 04s" on a run that still reads
+            running got the page's own time after it for as long as the models took to unload."""
             if on_end:
                 try:
                     on_end(job)
                 except Exception as exc:
                     serverlog.log("run", f"freeing the card after the run failed: {serverlog.error_text(exc)}", "error", exc=exc, console="err")
+            if message is not None:
+                job.message = message
             job.status = status
 
         def _target() -> None:
@@ -242,16 +246,15 @@ class JobRegistry:
                 job.progress = job.step_end = 1.0
                 job.reused = reused_since(tally)
                 job.language = job.result.language_note() if isinstance(job.result, MergedOutput) else ""
-                job.message = ("reused saved result" if job.reused else f"done in {fmt_duration(job.elapsed)}") \
+                message = ("reused saved result" if job.reused else f"done in {fmt_duration(job.elapsed)}") \
                     + (f" · {job.language}" if job.language else "")
                 if isinstance(job.result, MergedOutput) and (left_out := job.result.left_out_note()):
-                    job.message += f" · {left_out}"
-                end(JobStatus.DONE)
+                    message += f" · {left_out}"
+                end(JobStatus.DONE, message)
                 serverlog.log("run", f"{what}: {job.message}")
             except JobCancelled as exc:  # cooperative cancel at a stage boundary
                 job.finished_at = time.time()
-                job.message = str(exc) or canceled_message()
-                end(JobStatus.CANCELED)
+                end(JobStatus.CANCELED, str(exc) or canceled_message())
                 serverlog.log("run", f"{what}: {job.message} after {fmt_duration(job.elapsed)}")
             except Exception as exc:  # surface failure via the job, not a crashed thread
                 # the job keeps the message; the log the whole story
