@@ -60,6 +60,26 @@ def test_only_the_card_the_server_works_on_counts():
     assert card_load.share_of_others([("_Total", 99.0)], OWN) is None
 
 
+def test_a_second_graphics_chip_the_server_is_listed_on_doesnt_count(monkeypatch):
+    chip = "0x000241A0"
+    readings = [*_readings(5.0, desktop=0.0), (_name(OWN, card=chip), 0.0), (_name(OTHER, card=chip), 99.0)]
+    assert card_load.share_of_others(readings, OWN, card="0x00000000_0x000151c5") == 5.0
+    assert card_load.share_of_others(readings, OWN) == 99.0                      # not told which: NVIDIA's figure decides
+    assert card_load.share_of_others(readings, OWN, card="0x00000000_0x00000001") == 99.0       # an unknown answer: the same
+
+    class Cuda:                                                                  # nvcuda.dll
+        started = True
+        def cuDeviceGet(self, device, n): return 0 if self.started else 3
+        def cuDeviceGetLuid(self, luid, mask, device):
+            luid[0], luid[1] = 0x000151C5, 0
+            return 0
+
+    monkeypatch.setattr(card_load.ctypes, "WinDLL", lambda name: Cuda(), raising=False)
+    assert card_load._cuda_card() == "0x00000000_0x000151c5"
+    monkeypatch.setattr(Cuda, "started", False)
+    assert card_load._cuda_card() is None
+
+
 def test_the_lower_of_the_two_figures_and_nvidias_only_when_windows_is_over(monkeypatch):
     asked, whole = [], [26.0]
     monkeypatch.setattr(t, "_nvidia_smi", lambda fields: asked.append(fields) or (whole and list(whole)))
@@ -217,6 +237,40 @@ def test_word_timing_is_watched_and_its_download_is_not(track, load, monkeypatch
     with t.card_warnings(None, told.append):
         track.run()
     assert seen == [[]] and told == [True, False]                          # the turn's end clears it
+
+
+def test_the_log_doesnt_say_the_card_is_free_when_only_the_run_left_it(track, load, monkeypatch, log):
+    told = []
+
+    def timing():
+        _blocks(load, lambda: told == [True])()
+        with t._off_card():
+            _until(lambda: told == [True, False])                          # nothing holds the run up now
+        _until(lambda: told == [True, False, True])
+        load["share"] = None                                               # unreadable: not known to be free either
+        _until(lambda: told == [True, False, True, False])
+
+    track.timing = [timing]
+    with t.card_warnings(None, told.append):
+        track.run()
+    assert not [m for m, *_ in log if "any more" in m]
+
+
+def test_the_first_look_at_the_memory_comes_a_full_wait_after_the_fit(track, monkeypatch):
+    """The watching starts before the model loads, so its wait is under way when the batch is fitted."""
+    monkeypatch.setattr(t, "CARD_LOOK_S", 0.5)
+    fitted, looks, build, use = [], [], t._build_model, t._RunCard.use
+    monkeypatch.setattr(t, "_build_model", lambda *a: time.sleep(0.3) or build(*a))
+
+    def using(self, model, name, warning, now):
+        fitted.append(time.monotonic())
+        use(self, model, name, warning, lambda: looks.append(time.monotonic()))
+
+    monkeypatch.setattr(t._RunCard, "use", using)
+    track.writing = [lambda: _until(lambda: len(looks) >= 2)]
+    with t.card_warnings(lambda w: None):
+        track.run()
+    assert looks[0] - fitted[0] >= 0.48
 
 
 def test_a_model_on_the_processor_isnt_held_up_by_the_card(rig, card, load, tmp_path, monkeypatch):

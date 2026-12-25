@@ -61,22 +61,39 @@ def _read() -> list[tuple[str, float]]:
                 if items[i].value.status in (0, 1)]               # valid, new: not a process that just started
 
 
-def share_of_others(readings: Iterable[tuple[str, float]], own: int, worker: Optional[int] = None) -> Optional[float]:
+def _cuda_card() -> Optional[str]:
+    """The card CUDA works on, as the counters name it (its LUID), or None: this only asks, and before
+    PyTorch has started CUDA in this process there is no answer. Device 0 is the one every model here loads on."""
+    try:
+        cuda = ctypes.WinDLL("nvcuda")
+        device, luid, mask = ctypes.c_int(), (ctypes.c_uint32 * 2)(), ctypes.c_uint()
+        if cuda.cuDeviceGet(ctypes.byref(device), 0) or cuda.cuDeviceGetLuid(luid, ctypes.byref(mask), device):
+            return None
+    except (AttributeError, OSError):              # not Windows, no NVIDIA driver
+        return None
+    return f"0x{luid[1]:08x}_0x{luid[0]:08x}"      # Windows keeps the low half first
+
+
+def share_of_others(readings: Iterable[tuple[str, float]], own: int, worker: Optional[int] = None,
+                    card: Optional[str] = None) -> Optional[float]:
     """The other programs' share of the card this server (process `own`) works on, in percent: their use
     of each computing engine added up, and the busiest engine counts, as in Task Manager. None when
-    `own` uses no card: which one it will work on isn't known then."""
+    `own` uses no card: which one it will work on isn't known then. A PC with a second graphics chip can
+    list `own` on both: `card` (_cuda_card) says which one counts. Without it both do; NVIDIA's figure, for the
+    right card, must agree before a run warns (transcribe.others_busy)."""
     found = [(int(m[1]), (m[2].lower(), m[3]), m[4], m[5].lower(), v) for name, v in readings if (m := _NAME.match(name))]
-    cards = {card for pid, card, *_ in found if pid == own}
+    cards = {c for pid, c, *_ in found if pid == own}
     if not cards:
         return None
+    cards = {c for c in cards if c[0] == card} or cards
     engines: dict = defaultdict(float)
-    for pid, card, engine, kind, v in found:
-        if card in cards and pid not in (own, worker) and not kind.startswith(_NOT_COMPUTING):
-            engines[card, engine] += v
+    for pid, c, engine, kind, v in found:
+        if c in cards and pid not in (own, worker) and not kind.startswith(_NOT_COMPUTING):
+            engines[c, engine] += v
     return min(100.0, max(engines.values(), default=0.0))
 
 
 def others(worker: Optional[int] = None) -> Optional[float]:
     """share_of_others for this process and its engine `worker` (a process id), since the reading before;
     None when it can't be read."""
-    return share_of_others(_read(), os.getpid(), worker)
+    return share_of_others(_read(), os.getpid(), worker, _cuda_card())

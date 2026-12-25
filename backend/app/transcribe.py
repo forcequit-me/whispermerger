@@ -14,6 +14,7 @@ import ctypes
 import importlib.util
 import os
 import subprocess
+import sys
 import threading
 import time
 import weakref
@@ -78,16 +79,21 @@ TORCH_READING_EXTRA_GB = 0.3
 ALIGN_MODEL_GB = 1.3
 
 
+def _ask_nvidia_smi(fields: str, *card: str) -> list[list[str]]:
+    """nvidia-smi's answer for `fields` (its --query-gpu names): one row per card, or of `card` alone
+    (its --id). Raises when it can't be asked."""
+    out = subprocess.run(["nvidia-smi", *card, f"--query-gpu={fields}", "--format=csv,noheader,nounits"],
+                         capture_output=True, text=True, timeout=10, creationflags=NO_WINDOW, check=True).stdout
+    return [[v.strip() for v in line.split(",")] for line in out.strip().splitlines()]
+
+
 def _nvidia_smi(fields: str) -> Optional[list[float]]:
     """What nvidia-smi says of this server's card for `fields` (its --query-gpu names, numbers only);
     None where it can't be read."""
     try:
         import torch
         uuid = torch.cuda.get_device_properties(torch.cuda.current_device()).uuid
-        out = subprocess.run(["nvidia-smi", f"--id=GPU-{uuid}", f"--query-gpu={fields}",
-                              "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=10,
-                             creationflags=NO_WINDOW, check=True).stdout
-        return [float(v) for v in out.split(",")]
+        return [float(v) for v in _ask_nvidia_smi(fields, f"--id=GPU-{uuid}")[0]]
     except Exception:
         return None
 
@@ -102,12 +108,29 @@ def _card_free_gb() -> Optional[float]:
     return (mib[1] - mib[0]) * 2**20 / 1e9 if mib else None
 
 
-@lru_cache(maxsize=1)
+_total_gb: Optional[float] = None
+
+
 def _card_total_gb() -> Optional[float]:
-    """The graphics card's whole memory in GB, from nvidia-smi (as _card_free_gb); None where it
-    can't be read. Read once: it never changes."""
-    mib = _nvidia_smi("memory.total")
-    return mib[0] * 2**20 / 1e9 if mib else None
+    """The graphics card's whole memory in GB, from nvidia-smi; None where it can't be read. Read
+    once: it never changes (a None is read again the next time). It never imports PyTorch: a request asks
+    for it too (card_note), and two threads importing PyTorch at the same time broke the first run of a
+    new server (2026-12-25). With one card in the PC that is the one; with several, PyTorch says which one it works
+    on, once it is loaded, as it always is by the time a model is."""
+    global _total_gb
+    if _total_gb is None:
+        try:
+            cards = _ask_nvidia_smi("uuid,memory.total")
+            if len(cards) > 1:
+                torch = sys.modules.get("torch")
+                if torch is None or getattr(torch.__spec__, "_initializing", False):
+                    return None
+                uuid = torch.cuda.get_device_properties(torch.cuda.current_device()).uuid
+                cards = [c for c in cards if c[0] == f"GPU-{uuid}"]
+            _total_gb = float(cards[0][1]) * 2**20 / 1e9
+        except Exception:
+            return None
+    return _total_gb
 
 
 # Another program holding much of the card (LM Studio with a model loaded, a game) gets the run a
@@ -357,14 +380,16 @@ class _RunCard:
             self._others_busy()                    # what it averages counts from here; the first one opens the counters
         # Short tracks share the looks: the wait counts from the last one, whichever track it was in.
         while not stop.wait(max(0.0, self.looked + CARD_LOOK_S - time.monotonic())):
-            self._look_at_memory(stop)
+            using = self.using
+            if time.monotonic() < self.looked + CARD_LOOK_S:   # a model was fitted during the wait: it counts from there
+                continue
+            self._look_at_memory(stop, using)
             self._look_at_load(stop)
             if stop.is_set():
                 return
             self.looked = time.monotonic()
 
-    def _look_at_memory(self, stop: threading.Event) -> None:
-        using = self.using
+    def _look_at_memory(self, stop: threading.Event, using: Optional[tuple]) -> None:
         if using is None or self.kept:
             return
         name, now = using
@@ -399,8 +424,10 @@ class _RunCard:
             if stop.is_set():
                 return
             self._tell_blocked(busy)
-        self._log(f"{{}} into the run, {CARD_BLOCKED} (its share of the card: {share:.0f}%)" if busy else
-                  "{} into the run, no other program keeps the graphics card that busy any more", "warning" if busy else "info")
+        if busy:
+            self._log(f"{{}} into the run, {CARD_BLOCKED} (its share of the card: {share:.0f}%)", "warning")
+        elif share is not None and share < CARD_BLOCKED_PCT:   # else it may still be busy: a step off the card, or unreadable
+            self._log("{} into the run, no other program keeps the graphics card that busy any more", "info")
 
     def _others_busy(self) -> Optional[float]:
         try:
@@ -1243,17 +1270,18 @@ def card_note(name: str, language: Optional[str] = None) -> Optional[str]:
     """The hint for Whisper model `name` when it is too big for this graphics card (CARD_LIMITS), with what
     fits it instead; None when it isn't, or the card's size can't be read. `language`: a run's, else for
     any the model writes. Nothing is refused, and other programs on the card don't count."""
-    entry = modelstore.whisper_entry(name)
-    limit = next((gb for mb, gb in CARD_LIMITS if entry.size_mb >= mb), 0)
+    model = modelstore.WHISPER_MODELS.get(name, {})    # not modelstore.whisper_entry: that imports PyTorch (_card_total_gb)
+    label = model.get("label", f"Whisper {name}")
+    limit = next((gb for mb, gb in CARD_LIMITS if model.get("size_mb", 0) >= mb), 0)
     total = _card_total_gb() if limit else None
     if total is None or total >= limit:
         return None
     card = f"this {round(total * 1e9 / 2**30)} GB graphics card"
-    language = language or entry.info.get("for_language")
+    language = language or model.get("for_language")
     if total < SMALL_CARD_GB:
-        slow, fits = f"{entry.name} is too big for {card} and is likely to run slowly on it.", "Whisper small fits"
+        slow, fits = f"{label} is too big for {card} and is likely to run slowly on it.", "Whisper small fits"
     else:
-        slow = (f"{entry.name} is too big for {card} and runs slowly on it: in a test with 6 GB, large-v3 took "
+        slow = (f"{label} is too big for {card} and runs slowly on it: in a test with 6 GB, large-v3 took "
                 "3 to 4 times as long.")
         ultra = modelstore.ENGINE_MODELS["parakeet-ultra"]
         covered = language and modelstore.LANGUAGE_VARIANTS.get(language, language) in ultra["languages"]
@@ -1261,16 +1289,29 @@ def card_note(name: str, language: Optional[str] = None) -> Optional[str]:
         if not language:
             fits += ", or Whisper medium for a language it doesn't cover"
     if language == "pt-PT":                      # chosen, it always runs on the Portugal model (speech_plan)
-        fits += ", with Language on Auto-detect"
+        if modelstore.pt_default() == "pt-PT":   # and so does Auto-detect's
+            fits = "European Portuguese always runs on the Portugal model, whatever model is in use"
+        else:
+            fits += ", with Language on Auto-detect"
     return f"{slow} {fits}."
+
+
+def card_notes() -> dict[str, str]:
+    """card_note of every Whisper model that has one. A card that can't be read is asked only once."""
+    if _card_total_gb() is None:
+        return {}
+    return {name: note for name in modelstore.WHISPER_MODELS if (note := card_note(name))}
 
 
 def run_card_note(language: Optional[str] = None) -> Optional[str]:
     """card_note for a run in `language` (None: Auto-detect) with the model in use now: for the Whisper
-    model that writes its text, as far as that is known before the run starts."""
+    model that writes its text, as far as that is known before the run starts, or for large-v3 where it
+    adds the punctuation to CAMOES compressed: the bigger of the two."""
     in_use = modelstore.active_speech()
     model = speech_plan(in_use, language, modelstore.portugal_model())["model"] if language else in_use
     kind, _, name = model.partition(":")
+    if name == "camoes-int8" and modelstore.punctuation_pass():
+        name = "large-v3"
     return card_note(name, language) if kind == "whisper" else None
 
 
