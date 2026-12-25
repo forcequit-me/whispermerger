@@ -15,7 +15,7 @@ from typing import Callable, Optional
 
 from . import modelstore, serverlog
 from .language_check import sentence
-from .transcribe import asking, cache_tally, card_warnings, hearing, holding_gpu_turn, reused_since
+from .transcribe import asking, cache_tally, cancel_asked, card_warnings, hearing, holding_gpu_turn, reused_since
 from .models import MergedOutput
 
 
@@ -87,14 +87,16 @@ class Job:
     _answers: dict = field(default_factory=dict, repr=False)   # detected language -> (choice, language)
 
     def cancel(self) -> None:
-        """Request cancellation; takes effect at the next progress checkpoint (stage boundary), and
-        an audio extraction in progress stops at once (see cancel_requested)."""
+        """Request cancellation; takes effect at the next progress checkpoint (stage boundary), or
+        between the small groups of audio speech detection works in. An audio extraction in progress and
+        a model beside Whisper stop at once (see cancel_requested)."""
         self._cancel.set()
         self._wake.set()                          # wake a paused job so it can unwind
 
     def cancel_requested(self) -> bool:
         """Whether a cancel was asked, without stopping for a pause as the progress checkpoint does:
-        what a running audio extraction asks, so a cancel ends it at once and a pause waits for it."""
+        what a running audio extraction, speech detection and a model beside Whisper ask, so a cancel ends
+        them and a pause waits for them."""
         return self._cancel.is_set()
 
     def pause(self) -> None:
@@ -233,7 +235,7 @@ class JobRegistry:
                 # call is the pause/cancel checkpoint, so Cancel also stops the download.
                 # A download is a step of its own with no share of the bar: the bar holds while it runs.
                 with modelstore.reporting(lambda msg: job._set_progress(job.progress, msg, job.progress)), \
-                        asking(job.ask), hearing(job.heard.append), \
+                        asking(job.ask), hearing(job.heard.append), cancel_asked(job.cancel_requested), \
                         card_warnings(lambda w: setattr(job, "gpu_warning", w), lambda on: setattr(job, "gpu_blocked", on)):
                     job.result = work(job._set_progress)
                 job.finished_at = time.time()

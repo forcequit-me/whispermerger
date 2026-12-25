@@ -25,7 +25,7 @@ from .outfolder import check_folder
 from .pipeline import FIRST_PASS, WAITING, WORD_TIMING, PreparedSource, run_merge_pipeline, run_per_file_pipeline
 from .jobs import WAITING_ANSWER, canceled_message, fmt_duration
 from .language_check import sentence
-from .transcribe import asking, cache_tally, card_warnings, hearing, holding_gpu_turn, reused_since
+from .transcribe import asking, cache_tally, cancel_asked, card_warnings, hearing, holding_gpu_turn, reused_since
 
 TranscribeFn = Callable[[str], dict]
 
@@ -745,6 +745,7 @@ def _run_projects(
         try:
             with modelstore.reporting(_download_reporter(ps, proj_cancelled)), \
                     asking(_asker(batch, ps) if batch else None), \
+                    cancel_asked(lambda ps=ps: cancel_pending(ps) or _running_row(ps).cancel_requested), \
                     hearing(lambda track, ps=ps: _running_row(ps).heard.append(track)):
                 _process_project(project, ps, transcribe_fn, output_mode=output_mode,
                                  output_folder=output_folder, options=options,
@@ -789,7 +790,7 @@ def canceling(batch: BatchStatus, ps: ProjectStatus, fs: Optional[FileStatus] = 
 
 def stopping(batch: BatchStatus) -> bool:
     """Canceled, and the run hasn't stopped yet (the track in progress stops at its next chunk, or
-    at the end of its word timing; an audio extraction stops at once). A retry or restart now is refused: the canceled run would
+    at the end of its word timing; an audio extraction and a model beside Whisper stop at once). A retry or restart now is refused: the canceled run would
     sweep it up or drop it."""
     return batch.status is Status.RUNNING and batch.cancelled
 

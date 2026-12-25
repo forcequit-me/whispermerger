@@ -811,7 +811,7 @@ function poll(jobId, btn, speakerCount, ran, rec, cardNote) {
   let fails = 0;
   const putBack = window.setAside($("#editor-label"));
   window.showGpuNote($("#label-gpu"), {});            // a new run: nothing found on the card yet
-  // Pause/Cancel mirror the Transcribe tab (app.js pollJob); both act at the next speaker boundary.
+  // Pause/Cancel mirror the Transcribe tab (app.js pollJob); a pause acts at the next speaker boundary.
   const cancelBtn = $("#label-cancel"), pauseBtn = $("#label-pause");
   let paused = false;                                  // last-known server pause state
   cancelBtn.style.display = pauseBtn.style.display = "";

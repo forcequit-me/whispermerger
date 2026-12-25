@@ -931,9 +931,11 @@ def answer(run_id: str, choice: str, language: Optional[str] = None) -> dict:
 def cancel(run_id: str, project: Optional[int] = None, file: Optional[int] = None) -> dict:
     """Cancel a job or a whole batch, or only one project or one file of a batch (the rest of the
     batch carries on). A file's audio extraction (before its tracks are transcribed) stops at once.
-    A track being transcribed stops at its next stretch of audio, within a few
-    seconds; word timing (at the end of each track) has no such steps, so a cancel during it lands
-    when the track ends, and Label Track finishes the speaker, the Benchmark the model. Nothing of a
+    A track being transcribed (Label Track: a speaker) stops at its next stretch of audio, within a few
+    seconds, also during the speech detection before its text; a model beside Whisper stops at once, since
+    its worker process is ended (the next run starts it again). Loading a Whisper model and word timing (at the end
+    of each track) have no such steps, so a cancel during one lands when it ends. Every step takes longer
+    while another program keeps the card busy. Nothing of a
     canceled job or file is written; its finished tracks stay cached, the interrupted one is not.
     While a batch is paused (or pausing), a project or file that is in progress is canceled at once,
     and the rest of the batch stays paused until resume.

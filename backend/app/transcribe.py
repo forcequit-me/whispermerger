@@ -17,7 +17,7 @@ import subprocess
 import threading
 import time
 import weakref
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager, nullcontext, suppress
 from functools import lru_cache, partial
 from pathlib import Path
 from typing import Callable, Iterator, Optional
@@ -811,7 +811,8 @@ def _cut_pieces(audio, device: str) -> list[dict]:
     from whisperx.audio import SAMPLE_RATE
     from whisperx.vads import Pyannote
     vad = _load_vad(device)
-    spans = vad({"waveform": Pyannote.preprocess_audio(audio), "sample_rate": SAMPLE_RATE})
+    with _cancel_during_speech_detection(vad):
+        spans = vad({"waveform": Pyannote.preprocess_audio(audio), "sample_rate": SAMPLE_RATE})
     spans = Pyannote.merge_chunks(spans, VAD_OPTIONS["chunk_size"], onset=VAD_OPTIONS["vad_onset"],
                                   offset=VAD_OPTIONS["vad_offset"])
     return [{"start": s["start"], "end": s["end"],
@@ -850,6 +851,71 @@ def chunk_progress(fn: Optional[Callable[..., None]], speaker: Optional[str] = N
         _chunk.fn, _chunk.speaker = prev
 
 
+# A run's progress reports are where a cancel stops it, but steps that report nothing can last long,
+# above all while another program blocks the card. Those ask here whether a cancel is waiting.
+_cancel = threading.local()
+
+
+@contextmanager
+def cancel_asked(fn: Callable[[], bool]):
+    """`fn()`: whether a cancel was asked for what this thread runs, without stopping for a pause. It is
+    also called from another thread (_cancel_ends_worker)."""
+    prev = getattr(_cancel, "fn", None)
+    _cancel.fn = fn
+    try:
+        yield
+    finally:
+        _cancel.fn = prev
+
+
+def _stop_if_canceled(*args, **kw) -> None:
+    """Stop the run here if a cancel was asked: its progress report raises the cancel, as at any other
+    one. Takes and ignores what the speech detection tells its hook."""
+    asked, fn = getattr(_cancel, "fn", None), getattr(_chunk, "fn", None)
+    if asked and fn and asked():
+        fn(0.0)
+
+
+@contextmanager
+def _cancel_during_speech_detection(vad):
+    """While inside, `vad` (WhisperX's voice detection) asks for a cancel before its first group of audio and
+    after each (32 stretches of 5 s, half a second apart: some 16 s of the recording). WhisperX passes no hook on to
+    the library's detector, so this one goes in at the detector itself; it only looks, the pieces stay the same."""
+    detector = vad.vad_pipeline._segmentation
+    slide = detector.slide
+    detector.slide = lambda waveform, sample_rate, hook=None: slide(waveform, sample_rate, hook=_stop_if_canceled)
+    try:
+        yield
+    finally:
+        del detector.slide
+
+
+@contextmanager
+def _cancel_ends_worker():
+    """While inside, a cancel ends the engine worker at once, whether it loads or writes, and the run ends
+    canceled, not failed: any error after the cancel is its doing. The next run starts a new worker."""
+    from . import engines
+    asked, done = getattr(_cancel, "fn", None), threading.Event()
+
+    def watch() -> None:
+        while not done.wait(engines.WATCH_EVERY_S):
+            if asked() and engines.loaded():
+                engines.cancel()
+
+    watcher = threading.Thread(target=watch, name="cancel-watch", daemon=True) if asked else None
+    if watcher:
+        watcher.start()
+    try:
+        yield
+    except Exception:
+        _stop_if_canceled()
+        raise
+    finally:
+        done.set()
+        if watcher:
+            watcher.join()                       # the next worker, maybe another run's, is never ended by it
+
+
 def cache_tally() -> tuple[int, int]:
     """(saved results reused, tracks transcribed fresh) by transcribe_track on this thread so far."""
     return getattr(_chunk, "hits", 0), getattr(_chunk, "fresh", 0)
@@ -880,11 +946,14 @@ def _transcribe_counted(pipe, audio, lo: float = 0.0, hi: float = 1.0, **kw) -> 
         # chunk before returning anything, and the progress would all land at the end.
         for i, out in enumerate(orig((x for x in items), *a, **k), 1):
             fn(lo + (hi - lo) * i / n)
+            _stop_if_canceled()                    # Label Track doesn't report a speaker's chunks
             yield out
 
     pipe.__call__ = counted
+    vad = getattr(pipe, "vad_model", None)         # none in a stand-in in tests
     try:
-        return pipe.transcribe(audio, **kw)
+        with _cancel_during_speech_detection(vad) if vad else nullcontext():
+            return pipe.transcribe(audio, **kw)
     finally:
         del pipe.__call__
 
@@ -1235,18 +1304,19 @@ def _engine_text(key: str, audio, language: str, device: str, word_timing: bool 
     kept = engines.loaded()                         # loaded before this run: checked against the card now
     if kept is not None and kept.key == key and _first_use_this_run(kept) and kept.card_moved():
         engines.unload()
-    try:
-        model = engines.load_model(key, reserve_gb=_align_reserve_gb(word_timing))
-    except engines.EngineMemoryError as exc:
-        if run is not None:
-            run.tell(exc.card_warning)              # no room: the run says when that is other programs' doing
-        raise
-    if model is not kept:
-        _mark_used(model)
-    if run is not None and model.on_gpu:            # one on the processor says nothing about the card
-        run.use(model, key, model.card_warning, model.busy_now)
-    with _off_card(not model.on_gpu):
-        result = model.transcribe(pieces, language, progress=getattr(_chunk, "fn", None))
+    with _cancel_ends_worker():
+        try:
+            model = engines.load_model(key, reserve_gb=_align_reserve_gb(word_timing))
+        except engines.EngineMemoryError as exc:
+            if run is not None:
+                run.tell(exc.card_warning)          # no room: the run says when that is other programs' doing
+            raise
+        if model is not kept:
+            _mark_used(model)
+        if run is not None and model.on_gpu:        # one on the processor says nothing about the card
+            run.use(model, key, model.card_warning, model.busy_now)
+        with _off_card(not model.on_gpu):
+            result = model.transcribe(pieces, language, progress=getattr(_chunk, "fn", None))
     if result.get("engine_errors"):
         serverlog.log("engine", f"{key}: {len(result['engine_errors'])} piece(s) cut short, their text kept as far "
                                 "as it got", "warning", console="out")

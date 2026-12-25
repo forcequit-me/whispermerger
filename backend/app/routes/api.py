@@ -947,8 +947,8 @@ def save_result(request: Request, job_id: str, body: MergedOutput) -> MergedOutp
 @router.post("/cancel/{job_id}")
 def cancel_job(request: Request, job_id: str) -> dict:
     """Request job cancellation — takes effect at the next checkpoint: the next chunk of a track
-    being transcribed, or the end of its word timing (Label Track: the speaker, Benchmark: the model).
-    An audio extraction in progress (its own or the next file's, extracted ahead) stops at once."""
+    being transcribed, the next small group of audio in its speech detection, or the end of its word timing.
+    A model beside Whisper stops at once (its worker is ended), except in the Benchmark. An audio extraction in progress (its own or the next file's, extracted ahead) stops at once."""
     job = request.app.state.jobs.get(job_id)
     if job is None:
         raise HTTPException(404, "unknown job")
