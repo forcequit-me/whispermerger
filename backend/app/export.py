@@ -18,7 +18,8 @@ from pathlib import Path
 
 from . import fillers, modelstore
 from .merge import _UNSPACED
-from .models import MergedOutput, Segment, Word
+from .models import InputSource, MergedOutput, Segment, TrackLanguage, Word
+from .speaker_names import only_speaking
 
 
 @dataclass
@@ -68,9 +69,19 @@ def safe_cut_times(merged: MergedOutput) -> MergedOutput:
 def export_times(merged: MergedOutput, opts: "ExportOptions") -> MergedOutput:
     """The line times every format writes: each retimed line's words fitted to its own times, the safe
     cut times when chosen, then the padding, with the lines in the order of those times (start, then
-    end), as the merge sorts them."""
+    end), as the merge sorts them. Every file and preview is made from this, once it has all its lines and
+    before a preview takes some of them, so the names a JSON must not have go here too (names_with_lines)."""
     timed = words_in_line_times(merged)
-    return in_start_order(pad_segments(safe_cut_times(timed) if opts.safe_cut else timed, opts.pad_seconds))
+    return names_with_lines(in_start_order(pad_segments(safe_cut_times(timed) if opts.safe_cut else timed,
+                                                        opts.pad_seconds)))
+
+
+def names_with_lines(merged: MergedOutput) -> MergedOutput:
+    """Return a copy of `merged` whose tracks and recorded languages name only speakers who have lines
+    (speaker_names.only_speaking)."""
+    d = only_speaking(merged.model_dump(include={"sources": True, "languages": True, "segments": {"__all__": {"speaker"}}}))
+    return merged.model_copy(update={"sources": [InputSource(**x) for x in d["sources"]],
+                                     "languages": [TrackLanguage(**x) for x in d["languages"]]})
 
 
 def words_in_line_times(merged: MergedOutput) -> MergedOutput:
