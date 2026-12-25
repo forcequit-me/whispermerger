@@ -14,6 +14,9 @@ fallback only (bottom of this doc).
 | torch | 2.6.0+cu124 (`torch.cuda.is_available() == True`) |
 | ffmpeg / ffprobe | 5.1, on PATH |
 
+For a card with less graphics memory, the README's
+[Which model for which card](../README.md#which-model-for-which-card) says which models run well on 4, 6 and 8 GB.
+
 ## Why these pins
 
 - **whisperx==3.4.2** — requires `torch>=2.5.1` (no upper cap), so it keeps the working
