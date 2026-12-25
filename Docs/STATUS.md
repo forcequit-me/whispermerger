@@ -9622,7 +9622,8 @@ A speaker left out of an export, or removed for good, was still named in the JSO
   is one entry per ticked track; otherwise it keeps its own, and loses it when no line has that name.
 - The page needed no change: filler words, the language warning, Rename and Remove speaker work on such a file as on the complete transcript.
 
-**Checked:** 16 tests (`test_json_names.py`), and the page's own code for filler words, the language warning, renames and removals run in Node.
+**Checked:** 16 tests (`test_json_names.py`), and the page's own code for filler words, the language warning, renames and removals run in Node. Full suite: 1,731
+GPU-free tests pass.
 
 ## Not started / deferred
 
