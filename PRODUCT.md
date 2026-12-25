@@ -29,8 +29,8 @@ sequence that tool was one step of.
 ## Product Purpose
 
 WhisperMerger transcribes audio and video files on the user's own NVIDIA graphics card, with
-word-level timestamps. It uses Whisper large-v3 (through WhisperX) by default, or another of the
-29 speech models on the Models page; one of them, Phonon-2.5, runs on the processor. It has three
+word-level timestamps. It uses Whisper large-v3 (through WhisperX) by default, or one of the 28 other
+speech models on the Models page; one of them, Phonon-2.5, runs on the processor. It has three
 main uses:
 
 1. **Multi-track recordings**, the most important use. Each audio track of an OBS recording is
@@ -149,7 +149,7 @@ opens in Edit Transcript), an AI assistant through MCP, and the older Transcript
   from other tools, and DaVinci Resolve's transcript `.txt`.
 - Needs: native Windows, an NVIDIA graphics card, Python 3.12 and ffmpeg/ffprobe, installed by
   hand (`Docs/SETUP.md`). The app runs as a server on the same PC and is used in the browser. The
-  first transcription downloads about 3.4 GB of models for English. Most other languages add a
+  first transcription downloads about 3.5 GB of models for English. Most other languages add a
   word-timing model of about 1.3 GB the first time they are used.
 - Stack: a FastAPI backend driving WhisperX and a pure-Python merge engine; a lean vanilla
   HTML/JS frontend served locally.

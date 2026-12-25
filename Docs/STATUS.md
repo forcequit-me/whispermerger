@@ -9634,9 +9634,10 @@ Changes to a transcript that weren't exported were lost without a word when the 
 - It doesn't ask about a transcript that is as it arrived, even one never exported.
 - A Start or End time reaches the transcript only when its box is left. One still being typed when the page is left is put in first, so it counts too.
 - After the page's Shutdown button it doesn't ask: that box has already named the changes.
+- Not counted: a track name, a frame rate or a timeline start still being typed in its box, and a changed transcript hidden by a run in progress.
 
 **Checked:** three tests in `test_page_keeps_work.py`, and in Opera, muted, on a server of its own (port 8814): reload, stay, leave, export, closing the
-tab and Shutdown. The transcripts on Transcribe & Merge, Label Track and from Batch were made up, without a run. `app.js?v=126`.
+tab and Shutdown. The transcripts on Transcribe & Merge, Label Track and from Batch were made up, without a run. `app.js?v=126`. Full suite: 1,734 GPU-free tests pass.
 
 ## The busy-card warning on the page, how busy other programs keep the card, and small cards (2026-12-25)
 

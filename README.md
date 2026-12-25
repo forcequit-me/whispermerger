@@ -489,7 +489,7 @@ Merge and Label Track, and **Open in editor** on a Batch row. Once a new run has
 transcript of the run before is hidden. When that run is canceled or fails, the old transcript comes back with its changes, under a
 line that says it is from an earlier run.
 
-Closing or reloading the page also asks first, with the browser's own question, when a transcript on any tab has changes you haven't exported.
+Closing or reloading the page also asks first, with the browser's own question, when a transcript on any tab has changes you haven't exported (not one hidden by a run in progress).
 
 - **Batch** (default tab) — *New project* → name it → *Add files / folder* (native picker — pick
   files, or a whole folder scanned recursively for audio/video; the files in it that can't be read are named and
