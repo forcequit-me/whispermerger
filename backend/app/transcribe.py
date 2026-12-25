@@ -1161,6 +1161,50 @@ def speech_plan(in_use: str, language: Optional[str], portugal: str = "large-v3"
                     f"using Whisper {FALLBACK_MODEL}"}
 
 
+# A Whisper model too big for the card itself, however free it is. The limits, by the model's file size: a
+# card under 7 GB for the models of about 3 GB (large-v3 took 2.9 and 3.8 times as long on 6 GB, without and
+# with word timing, and 1.3 to 1.45 times on 8 GB, 2026-12-25), under 5 GB for those of about 1.5 GB
+# (calculated: they need about 3.2 GiB where a 4 GB card has 3.0 left). CAMOES compressed (1.6 GB) is one
+# of the second group. A model beside Whisper that doesn't fit is refused when it loads.
+CARD_LIMITS = ((2500, 7), (1200, 5))             # (file size in MB from, card size in GB under)
+SMALL_CARD_GB = 5
+
+
+def card_note(name: str, language: Optional[str] = None) -> Optional[str]:
+    """The hint for Whisper model `name` when it is too big for this graphics card (CARD_LIMITS), with what
+    fits it instead; None when it isn't, or the card's size can't be read. `language`: a run's, else for
+    any the model writes. Nothing is refused, and other programs on the card don't count."""
+    entry = modelstore.whisper_entry(name)
+    limit = next((gb for mb, gb in CARD_LIMITS if entry.size_mb >= mb), 0)
+    total = _card_total_gb() if limit else None
+    if total is None or total >= limit:
+        return None
+    card = f"this {round(total * 1e9 / 2**30)} GB graphics card"
+    language = language or entry.info.get("for_language")
+    if total < SMALL_CARD_GB:
+        slow, fits = f"{entry.name} is too big for {card} and is likely to run slowly on it.", "Whisper small fits"
+    else:
+        slow = (f"{entry.name} is too big for {card} and runs slowly on it: in a test with 6 GB, large-v3 took "
+                "3 to 4 times as long.")
+        ultra = modelstore.ENGINE_MODELS["parakeet-ultra"]
+        covered = language and modelstore.LANGUAGE_VARIANTS.get(language, language) in ultra["languages"]
+        fits = "Whisper medium fits" if language and not covered else f"{ultra['label']} fits"
+        if not language:
+            fits += ", or Whisper medium for a language it doesn't cover"
+    if language == "pt-PT":                      # chosen, it always runs on the Portugal model (speech_plan)
+        fits += ", with Language on Auto-detect"
+    return f"{slow} {fits}."
+
+
+def run_card_note(language: Optional[str] = None) -> Optional[str]:
+    """card_note for a run in `language` (None: Auto-detect) with the model in use now: for the Whisper
+    model that writes its text, as far as that is known before the run starts."""
+    in_use = modelstore.active_speech()
+    model = speech_plan(in_use, language, modelstore.portugal_model())["model"] if language else in_use
+    kind, _, name = model.partition(":")
+    return card_note(name, language) if kind == "whisper" else None
+
+
 def _align_reserve_gb(word_timing: bool = True) -> float:
     """Room to keep for one word-timing model, less one already on the card (as _fit_batch); none
     for a run without word timing."""

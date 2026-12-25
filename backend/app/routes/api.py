@@ -39,7 +39,7 @@ from ..models import InputSource, MergedOutput, Track
 from ..pipeline import PreparedSource, run_merge_pipeline
 from ..probe import probe
 from ..speaker_names import name_key, track_names
-from ..transcribe import gpu_memory_mb, models_on_gpu, release_models, run_warning, transcribe_track, unload_models
+from ..transcribe import card_note, gpu_memory_mb, models_on_gpu, release_models, run_card_note, run_warning, transcribe_track, unload_models
 
 def _not_stopping(request: Request) -> None:
     """Once Shutdown is accepted, every request is refused in the moment before the server exits,
@@ -221,6 +221,7 @@ class TranscribeRequest(BaseModel):
 
 class JobCreated(BaseModel):
     job_id: str
+    card_note: str | None = None             # its Whisper model is too big for this card (transcribe.card_note)
 
 
 class ProgressResponse(BaseModel):
@@ -320,6 +321,7 @@ class BatchRequest(BaseModel):
 
 class BatchCreated(BaseModel):
     batch_id: str
+    card_note: str | None = None             # as JobCreated's
 
 
 class RetryRequest(BaseModel):
@@ -835,7 +837,7 @@ def diarize(request: Request, body: DiarizeRequest) -> JobCreated:
     state = request.app.state
     state.jobs.run(job, work, on_pause=unload_models, on_end=partial(release_after_run, state),
                    what=f"Label Track run on {wav}: {len(speaker_regions)} speaker(s)")
-    return JobCreated(job_id=job.id)
+    return JobCreated(job_id=job.id, card_note=run_card_note(body.language))
 
 
 # --- transcribe + merge (FR-TR-*, FR-MD-1) ---------------------------------------------
@@ -899,7 +901,7 @@ def transcribe(request: Request, body: TranscribeRequest) -> JobCreated:
     state.jobs.run(job, work, on_pause=unload_models, on_end=partial(release_after_run, state),
                    what=f"transcription of {len(prepared)} file(s), {tracks} track(s) "
                         f"({', '.join(str(p.path) for p in prepared)})")
-    return JobCreated(job_id=job.id)
+    return JobCreated(job_id=job.id, card_note=run_card_note(body.language))
 
 
 # --- progress + result (FR-TR-4) -------------------------------------------------------
@@ -1205,7 +1207,7 @@ def start_batch(request: Request, body: BatchRequest) -> BatchCreated:
         output_mode=body.output_mode, output_folder=body.output_folder, options=options),
         what=f"batch of {len(projects)} project(s): "
              + "; ".join(f"{p.name!r}: {', '.join(str(s.path) for s in p.prepared)}" for p in projects))
-    return BatchCreated(batch_id=batch.id)
+    return BatchCreated(batch_id=batch.id, card_note=run_card_note(body.language))
 
 
 def _batch_out(batch) -> BatchStatusOut:
@@ -1435,13 +1437,15 @@ def _model_or_404(model_id: str) -> modelstore.ModelEntry:
 
 @router.get("/models")
 def list_models() -> dict:
-    """Every model the app can use, whether it's on disk, and any download in progress."""
+    """Every model the app can use, whether it's on disk, any download in progress, and the hint for a
+    Whisper model too big for this graphics card (transcribe.card_note)."""
     out = []
     for e in modelstore.entries():
         d = modelstore.downloads.downloads.get(e.id)
         installed = modelstore.is_installed(e)
         out.append({"id": e.id, "kind": e.kind, "name": e.name, "size_mb": e.size_mb, "info": e.info,
                     "installed": installed,
+                    "card_note": card_note(e.id.partition(":")[2]) if e.kind == "whisper" else None,
                     "partial": not installed and modelstore.has_partial(e),   # Resume / Remove
                     "download": d.to_dict() if d else None})
     return {"active": modelstore.active_speech(), "models": out,

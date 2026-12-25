@@ -326,6 +326,11 @@ def _card(p: dict) -> dict:
     return out
 
 
+def _card_note(d: dict) -> dict:
+    """The "card_note" of a started run or a listed model, only when there is one."""
+    return {"card_note": d["card_note"]} if d.get("card_note") else {}
+
+
 def _say_warning(p: dict, said: list) -> None:
     """Say the run's warnings (busy card, wrong language) on the terminal once, when they first appear."""
     for text in (p.get("gpu_warning"), p.get("language_warning"),
@@ -819,6 +824,9 @@ def transcribe(paths: list[str], names: Optional[list[str]] = None, tracks: Opti
     (with an English-only model, any language but English) is written by large-v3. A missing
     large-v3 is downloaded first (about 3 GB): the run waits for the download, shown in get_progress. A European Portuguese (pt-PT) track is
     written by the Portugal model (set_pt_model: large-v3 by default, or CAMÕES) and cached under it, whatever model is in use.
+    "card_note" is a hint, when the Whisper model that writes the text is too big for this graphics card (see
+    list_models): the run is slower than it need be, and goes on all the same. With Auto-detect it is about
+    the model in use.
     Waiting also returns "gpu_warning", "gpu_released_at_end" and "language_warning" when there are, as
     get_progress does."""
     options = _merge_options(locals())
@@ -830,15 +838,18 @@ def transcribe(paths: list[str], names: Optional[list[str]] = None, tracks: Opti
     sources = [_selection(it, names, tracks, k, bleed) for k, it in enumerate(items)]
     if out:
         _out_folder(out)
-    job_id = _start("/api/transcribe",
-                    {"sources": sources, "language": language, "options": options,
-                     "word_timing": word_timing})["job_id"]
-    result = {"job_id": job_id}
+    started = _start("/api/transcribe",
+                     {"sources": sources, "language": language, "options": options,
+                      "word_timing": word_timing})
+    job_id = started["job_id"]
+    result = {"job_id": job_id, **_card_note(started)}
     if left_out := _left_out(items, sources):
         result["left_out"] = left_out
     if unreadable:
         result["unreadable"] = unreadable
     if out or wait:
+        if result.get("card_note"):
+            _say(f"note: {result['card_note']}")
         with _following():
             p = _wait_job(job_id)
             if p.get("question"):
@@ -1478,7 +1489,7 @@ def run_batch(paths: list[str], out: Optional[str] = None, per_file: bool = True
     detect_conflicts, backchannel_render, backchannel_max_words, overlap_min_seconds,
     bleed_window_seconds, bleed_similarity, bleed_prefer_ratio: how the tracks are merged, as in transcribe.
     word_timing: time every word (the default). Off takes roughly half the time per file and needs no per-language word-timing model; the words are the same, but there are no word-level times and the lines are longer, so line times are coarser and SRT splits inside a line are estimated (see transcribe). A file's message then ends with "(no word timing)".
-    Returns the batch id (and "left_out", the files left out of joined transcripts, and "unreadable",
+    Returns the batch id (and "card_note", as in transcribe, "left_out", the files left out of joined transcripts, and "unreadable",
     the files of a folder that couldn't be read and were left out, when there are any);
     use get_batch to follow it. With no language given, the batch can stop to
     ask before a big word-timing download (see answer); waiting then ends early with the question.
@@ -1506,10 +1517,13 @@ def run_batch(paths: list[str], out: Optional[str] = None, per_file: bool = True
     body = {"projects": batch, "language": language,
             "output_mode": "folder" if out else "source",
             "output_folder": str(Path(out).expanduser().resolve()) if out else None}
-    batch_id = _start("/api/batch", body, timeout=120)["batch_id"]
-    skipped = {**({"left_out": left_out} if left_out else {}), **({"unreadable": unreadable} if unreadable else {})}
+    started = _start("/api/batch", body, timeout=120)
+    batch_id = started["batch_id"]
+    skipped = {**_card_note(started), **({"left_out": left_out} if left_out else {}), **({"unreadable": unreadable} if unreadable else {})}
     if not wait:
         return {"batch_id": batch_id, "files": files, **skipped}
+    if skipped.get("card_note"):
+        _say(f"note: {skipped['card_note']}")
     last, said = None, []
     with _following():
         while True:
@@ -1584,6 +1598,10 @@ def list_models(kind: str = "speech", installed_only: bool = False) -> dict:
     A model's "download" is the progress of a download queued or running, else null. "download_error" is
     why its last download failed, else null; it goes when a new download of the model starts or the
     model is installed or removed, and when the server restarts.
+    A Whisper model too big for this graphics card has a "card_note", a hint that names what fits instead; the
+    model still runs, but slowly. It goes by the card's whole memory and the model's file size: under 7 GB for
+    the models of about 3 GB, under 5 GB for those of about 1.5 GB. No model has one on a bigger card, or
+    when the card's size can't be read.
     Speech models are the Whisper models ("whisper:large-v3") and the models beside Whisper, run
     by another engine ("speech:parakeet-ultra"). Each speech model also has "engine"
     ("faster-whisper", "transcribe.cpp" or "phonon"), "languages" (the language codes it is offered
@@ -1607,7 +1625,7 @@ def list_models(kind: str = "speech", installed_only: bool = False) -> dict:
             "disk_free_mb": round(d["disk_free"] / 1e6),
             "downloaded": f"{sum(m['installed'] for m in group)} of {len(group)}",
             "models": [{"id": m["id"], "name": m["name"], "size_mb": m["size_mb"], "installed": m["installed"],
-                        "partial": m["partial"],
+                        "partial": m["partial"], **_card_note(m),
                         "download": (m["download"] or {}).get("text") if (m["download"] or {}).get("active") else None,
                         "download_error": _download_error(m),
                         **_speech_fields(m)}

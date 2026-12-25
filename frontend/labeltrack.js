@@ -801,13 +801,13 @@ async function runTranscribe() {
     }, 30000));
   } catch (e) { setLabelBar(0, window.failText("start the run", window.failReason(e)), true); btn.disabled = false; return; }
   if (!res.ok) { setLabelBar(0, window.failText("start the run", await window.errorText(res)), true); btn.disabled = false; return; }
-  const { job_id } = await res.json();
-  poll(job_id, btn, Object.keys(map).length, JSON.stringify(map), rec);
+  const { job_id, card_note } = await res.json();
+  poll(job_id, btn, Object.keys(map).length, JSON.stringify(map), rec, card_note);
 }
 
 // speakerCount: how many speakers the run transcribes, for the finished line. ran: its regions (see
-// `transcribed`). rec: its recording, which plays the transcript's lines.
-function poll(jobId, btn, speakerCount, ran, rec) {
+// `transcribed`). rec: its recording, which plays the transcript's lines. cardNote: see app.js showGpuNote.
+function poll(jobId, btn, speakerCount, ran, rec, cardNote) {
   let fails = 0;
   const putBack = window.setAside($("#editor-label"));
   window.showGpuNote($("#label-gpu"), {});            // a new run: nothing found on the card yet
@@ -867,7 +867,7 @@ function poll(jobId, btn, speakerCount, ran, rec) {
     setLabelBar(p.progress, msg + (p.elapsed ? " · " + window.fmtElapsed(p.elapsed) : ""), false,
       p.status === "running" && !(p.paused && p.gpu_freed) && !p.question ? p.step_end : null);
     window.showQuestion($("#label-progress-msg"), p.question, `/api/answer/${jobId}`);
-    window.showGpuNote($("#label-gpu"), p);
+    window.showGpuNote($("#label-gpu"), p, cardNote);
     if (p.status === "done") {
       try {
         const rr = await window.fetchTO(`/api/result/${jobId}`);
