@@ -5,7 +5,9 @@ real transcribe_track runs with stand-in models, and the counters are set by eac
 import os
 import random
 import re
+import sys
 import time
+import types
 
 import pytest
 import faster_whisper  # noqa: F401  (these two are slow the first time: not inside a test that waits for a run)
@@ -102,6 +104,21 @@ QUIET = {
     "a light 3D scene": (50, 15, 100), "50% while the run is between steps": (92, 7, 48),
 }
 STOPPED = {"a heavy 3D scene, large-v3": (92, 1.5, 98), "a heavy 3D scene, Parakeet Ultra": (97, 2, 98)}
+
+
+def test_the_watching_thread_never_imports_pytorch(monkeypatch):
+    """At a new server's first run the look can come while the run still imports it."""
+    asked = []
+    monkeypatch.setattr(t, "_nvidia_smi", lambda fields: asked.append(fields) or [99.0])
+    monkeypatch.setattr(card_load, "_read", lambda: _readings(99.0))
+    monkeypatch.delitem(sys.modules, "torch", raising=False)
+    assert t.others_busy() is None and asked == []
+    half = types.ModuleType("torch")
+    half.__spec__ = types.SimpleNamespace(_initializing=True)
+    monkeypatch.setitem(sys.modules, "torch", half)
+    assert t.others_busy() is None and asked == []
+    half.__spec__._initializing = False
+    assert t.others_busy() == 99.0
 
 
 def _replay(monkeypatch, average, strays, whole, start):

@@ -408,17 +408,21 @@ at most 1.5 times as long as on the 12 GB card.
   holding the rest of its memory. The test was stopped before every model had run, so the 4 GB column
   and the other cells in italics are calculated from the memory each model needs. A real small card
   also computes more slowly than the 12 GB one, so it can be slower than the table says, also where
-  the table says *runs well*.
+  the table says *runs well*. The measured cells come from one run each of a 2:45 clip, which fills a
+  batch of 8 at most.
 - **Refused:** the app says how much graphics memory the model needs and doesn't start ("needs about
   X GB free on the graphics card, Y GB is free"). *Only without word timing*: with **Word timing**
   ticked, the model is refused, since word timing needs about 1.3 GB of its own.
+  Label Track always times words, so there these models are refused.
 - **Doesn't fit** and **just too big** are about Whisper models, which are never refused: they start
-  anyway and are slow or stop with an out-of-memory error. Medium and large-v3-turbo need about
-  3.2 GB, where a 4 GB card has 3.0 left. With word timing on 4 GB, the small Whisper models work one
+  anyway and are slow or stop with an out-of-memory error. With word timing, medium and
+  large-v3-turbo need about 4.5 GB at one piece at a time, where a 4 GB card has about 3.2 left; without
+  it they only just fit, or just don't. With word timing on 4 GB, the small Whisper models work one
   piece at a time, so they are slower too; how much wasn't measured.
 - **Models not in the table:** large-v2 and CAMÕES are about as big as large-v3, and CAMÕES
-  compressed, medium.en and the two distil-large models about as big as medium. None of them were
-  measured.
+  compressed, medium.en and the two distil-large models about as big as medium. tiny.en, base.en, small.en and
+  distil-small.en are as big as their multilingual twins, and distil-medium.en (0.8 GB) lies between
+  small and medium. None of them were measured.
 
 **On a small card**, by the word errors measured in English (average of three public sets; lower is
 better): Whisper large-v3 9.6%, Parakeet Ultra 6.3%. Whisper medium and small weren't measured on
@@ -525,8 +529,8 @@ run dropped to batch 1 and both programs were several times slower while it ran.
 loaded but idle, two short English clips ran no slower than on a free card.
 
 *Computing time:* the other programs' share comes from the counters Task Manager shows for the card
-WhisperMerger runs on, without WhisperMerger itself and without the parts of the card that play,
-record or copy video. NVIDIA's own figure for the whole card is the second opinion, and the lower of
+WhisperMerger runs on, without WhisperMerger itself and without the parts of the card that play
+or record video, or only copy data. NVIDIA's own figure for the whole card is the second opinion, and the lower of
 the two counts. Two looks below 90% clear the warning. Beside a 3D scene that took 25 ms of the card
 for each frame, a run wrote no text in 48 seconds. A program that makes a run 1.2 to 1.65 times
 slower gives no warning: the same load cost Whisper large-v3 1.65 times and Parakeet Ultra 1.22

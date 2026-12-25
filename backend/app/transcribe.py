@@ -87,6 +87,13 @@ def _ask_nvidia_smi(fields: str, *card: str) -> list[list[str]]:
     return [[v.strip() for v in line.split(",")] for line in out.strip().splitlines()]
 
 
+def _loaded_torch():
+    """PyTorch when this process has loaded it, else None. For a thread beside a run, which must not import it:
+    two threads importing it at the same time broke the first run of a new server (2026-12-25)."""
+    torch = sys.modules.get("torch")
+    return None if torch is None or getattr(torch.__spec__, "_initializing", False) else torch
+
+
 def _nvidia_smi(fields: str) -> Optional[list[float]]:
     """What nvidia-smi says of this server's card for `fields` (its --query-gpu names, numbers only);
     None where it can't be read."""
@@ -114,16 +121,14 @@ _total_gb: Optional[float] = None
 def _card_total_gb() -> Optional[float]:
     """The graphics card's whole memory in GB, from nvidia-smi; None where it can't be read. Read
     once: it never changes (a None is read again the next time). It never imports PyTorch: a request asks
-    for it too (card_note), and two threads importing PyTorch at the same time broke the first run of a
-    new server (2026-12-25). With one card in the PC that is the one; with several, PyTorch says which one it works
+    for it too (card_note), beside a run (see _loaded_torch). With one card in the PC that is the one; with several, PyTorch says which one it works
     on, once it is loaded, as it always is by the time a model is."""
     global _total_gb
     if _total_gb is None:
         try:
             cards = _ask_nvidia_smi("uuid,memory.total")
             if len(cards) > 1:
-                torch = sys.modules.get("torch")
-                if torch is None or getattr(torch.__spec__, "_initializing", False):
+                if (torch := _loaded_torch()) is None:
                     return None
                 uuid = torch.cuda.get_device_properties(torch.cuda.current_device()).uuid
                 cards = [c for c in cards if c[0] == f"GPU-{uuid}"]
@@ -261,6 +266,8 @@ def others_busy() -> Optional[float]:
     share = card_load.others(worker.pid if worker else None)
     if share is None or share < CARD_BLOCKED_PCT:
         return share
+    if _loaded_torch() is None:                  # the run is still importing it, and _nvidia_smi would, too
+        return None
     card = _nvidia_smi("utilization.gpu")
     return min(share, card[0]) if card else None
 
@@ -1260,8 +1267,8 @@ def speech_plan(in_use: str, language: Optional[str], portugal: str = "large-v3"
 # A Whisper model too big for the card itself, however free it is. The limits, by the model's file size: a
 # card under 7 GB for the models of about 3 GB (large-v3 took 2.9 and 3.8 times as long on 6 GB, without and
 # with word timing, and 1.3 to 1.45 times on 8 GB, 2026-12-25), under 5 GB for those of about 1.5 GB
-# (calculated: they need about 3.2 GiB where a 4 GB card has 3.0 left). CAMOES compressed (1.6 GB) is one
-# of the second group. A model beside Whisper that doesn't fit is refused when it loads.
+# (calculated: with word timing they need about 4.5 GB where a 4 GB card has 3.2 left; without it they only just fit,
+# or just don't). CAMOES compressed (1.6 GB) is one of the second group. A model beside Whisper that doesn't fit is refused when it loads.
 CARD_LIMITS = ((2500, 7), (1200, 5))             # (file size in MB from, card size in GB under)
 SMALL_CARD_GB = 5
 

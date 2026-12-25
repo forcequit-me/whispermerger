@@ -9750,7 +9750,7 @@ still before their first text, and there `_cut_pieces` (speech detection, in the
 | Voxtral Realtime 4B | refused (c) | refused (c) | refused (c) | runs well (c) |
 
 - **How it was calculated:** the card less 1.07 GB for the desktop and what the server holds at the fit. Beside Whisper that is 0.74 GB, and `engines.fit_batch` decides on the rest from the table in `modelstore.py`. For Whisper it
-  is the loaded model, worked back from the fitted batches: about 2.15 GB for medium, 2.3 for turbo, 4.1 for large-v3; tiny and small are the file plus 0.6 GB. On 4 GB, medium and turbo at batch 1 need about 3.2 GiB where 3.0 is left. It gives the batches that were
+  is the loaded model, worked back from the fitted batches: about 2.15 GB for medium, 2.3 for turbo, 4.1 for large-v3; tiny and small are the file plus 0.6 GB. On 4 GB about 3.2 GB is left: medium and turbo at batch 1 need about 3.1 and 3.3 GB, with word timing about 4.5. It gives the batches that were
   measured, but for one (large-v3 with word timing on 8 GB: 4 calculated, 3 measured). On 4 GB with word timing, tiny and small get batch 1, so they are slower; how much wasn't measured.
 - **Auto-detect with a model beside Whisper** loads Whisper large-v3 for the check, which doesn't fit on 4 GB (c): choose the language there. At "8 GB" it worked (9.2 s against 10.2 s on the free card).
 - **What the imitation can't show:** a real small card also computes more slowly; it may refuse memory that a 12 GB card still gives out; its driver may behave differently when full; and the busy-card warning, which came
@@ -9817,7 +9817,8 @@ large-v3-turbo, both distil-large models, and **CAMÕES compressed**: 1,564 MB, 
 **Checked, without the card but for the slip named below:**
 
 - New tests: `test_card_blocked.py`, `test_card_note.py`, `test_cancel_busy_card.py` and one in `test_jobs.py`. 91 in all; those that check behaviour fail on the old code. One starts the first run of a fresh process, with nothing imported beforehand.
-  Full suite: 1,825 GPU-free tests pass.
+  Full suite: 1,825 GPU-free tests pass; after it, one more test and a guard: the watching thread never imports PyTorch
+  either (`_loaded_torch`).
 - A freshly started real server, card hidden: `transcribe --language en` twice, a Batch and a Label Track run, each on a new server. The request is answered in 0.05 to 0.1 s (the command is back after 0.5 s, 4.6 s before), and the runs get past the imports
   and stop at "no CUDA-capable device". On 750a61b `transcribe` and Batch failed on the import.
 - **`CUDA_VISIBLE_DEVICES=""` hides the card from PyTorch only.** CTranslate2, which runs Whisper, still sees it; `-1` hides it from both. An earlier round of this check therefore loaded large-v3 on the card three times, a few seconds each, on a tone; the runs ended done.
