@@ -9817,7 +9817,7 @@ large-v3-turbo, both distil-large models, and **CAMÕES compressed**: 1,564 MB, 
 **Checked, without the card but for the slip named below:**
 
 - New tests: `test_card_blocked.py`, `test_card_note.py`, `test_cancel_busy_card.py` and one in `test_jobs.py`. 91 in all; those that check behaviour fail on the old code. One starts the first run of a fresh process, with nothing imported beforehand.
-  The full suite was not run here.
+  Full suite: 1,825 GPU-free tests pass.
 - A freshly started real server, card hidden: `transcribe --language en` twice, a Batch and a Label Track run, each on a new server. The request is answered in 0.05 to 0.1 s (the command is back after 0.5 s, 4.6 s before), and the runs get past the imports
   and stop at "no CUDA-capable device". On 750a61b `transcribe` and Batch failed on the import.
 - **`CUDA_VISIBLE_DEVICES=""` hides the card from PyTorch only.** CTranslate2, which runs Whisper, still sees it; `-1` hides it from both. An earlier round of this check therefore loaded large-v3 on the card three times, a few seconds each, on a tone; the runs ended done.
