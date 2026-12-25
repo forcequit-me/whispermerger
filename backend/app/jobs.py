@@ -71,6 +71,7 @@ class Job:
     language: str = ""                            # what Auto-detect chose, e.g. "English 97%"
     question: Optional[dict] = None               # what the job is waiting for the user to answer
     gpu_warning: Optional[str] = None             # other programs hold so much of the card that this run is squeezed
+    gpu_blocked: Optional[bool] = None            # another program's computing nearly stops it: now, before (False), never (None); see transcribe.run_warning
     gpu_released_at_end: bool = False             # the run unloaded its models when it ended, for those programs
     started_at: float = 0.0
     finished_at: float = 0.0
@@ -233,7 +234,7 @@ class JobRegistry:
                 # A download is a step of its own with no share of the bar: the bar holds while it runs.
                 with modelstore.reporting(lambda msg: job._set_progress(job.progress, msg, job.progress)), \
                         asking(job.ask), hearing(job.heard.append), \
-                        card_warnings(lambda w: setattr(job, "gpu_warning", w)):
+                        card_warnings(lambda w: setattr(job, "gpu_warning", w), lambda on: setattr(job, "gpu_blocked", on)):
                     job.result = work(job._set_progress)
                 job.finished_at = time.time()
                 job.progress = job.step_end = 1.0

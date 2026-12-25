@@ -879,7 +879,11 @@ def get_progress(job_id: str) -> dict:
     the card as it is then (with only saved results or tracks written by Phonon-2.5 left, the warning stays to the end of the run). A run that still had it when it ended (done, canceled
     or failed) with no other run in progress unloads its models, as release_gpu does, and then has
     "gpu_released_at_end": true (not when a pause had unloaded them already). Neither appears on a
-    card with room. While it runs, "step_end_percent" is where the step under way ends (a track's
+    card with room. "gpu_warning" also says when another program's computing nearly stops the run, however little memory that program
+    holds: "another program keeps the graphics card so busy that this run hardly moves until that program
+    stops". That comes some 10 seconds after it began and goes some 10 seconds after it ended; once the run
+    has ended, the warning says that it was so for part of the time. It unloads no models. With both, the
+    memory warning comes first and "; also, " joins them. While it runs, "step_end_percent" is where the step under way ends (a track's
     first pass or transcription, its word timing, or the merge; for Label Track a speaker, for
     Benchmark a model; the same as "percent" while it waits for another run or a download): the
     percent can reach it before the next step starts, never pass it.
@@ -1937,7 +1941,8 @@ def status() -> dict:
     gpu_memory_mb is the GPU memory the server holds (its models, working memory and CUDA context,
     plus that worker's while it is loaded; not the whole card), or null when it can't be read.
     gpu_warning is the warning of a run in progress that found another program holding so much of the
-    card that the run is squeezed, when its model loaded or since (see get_progress), else null. A server that doesn't answer that
+    card that the run is squeezed, when its model loaded or since, or keeping it so busy that the run hardly
+    moves now (see get_progress), else null. A server that doesn't answer that
     within 2 seconds gives running and url alone."""
     out = {"running": _up(), "url": BASE}
     if out["running"]:

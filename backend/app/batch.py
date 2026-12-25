@@ -151,6 +151,7 @@ class BatchStatus:
     # card for another program (routes.api.release_after_run). An error in it never fails the batch.
     on_end: Optional[Callable[["BatchStatus"], None]] = field(default=None, repr=False)
     gpu_warning: Optional[str] = None             # other programs hold so much of the card that this run is squeezed
+    gpu_blocked: Optional[bool] = None            # as jobs.Job.gpu_blocked
     gpu_released_at_end: bool = False             # the run unloaded its models when it ended, for those programs
     # Project indices requested for re-run while the worker is busy — the worker drains these
     # when it frees up (one GPU, so re-runs queue instead of starting a competing thread).
@@ -1077,10 +1078,10 @@ class BatchRegistry:
             # run's end, nor its paused time. So is what it found on the card.
             batch.started_at = time.time()
             batch.finished_at = batch.paused_total = batch.pause_started = 0.0
-            batch.gpu_warning, batch.gpu_released_at_end = None, False
+            batch.gpu_warning, batch.gpu_blocked, batch.gpu_released_at_end = None, None, False
             batch.status = Status.RUNNING
             try:
-                with card_warnings(lambda w: setattr(batch, "gpu_warning", w)):
+                with card_warnings(lambda w: setattr(batch, "gpu_warning", w), lambda on: setattr(batch, "gpu_blocked", on)):
                     self._drain(batch, work, end)
             finally:
                 if batch.status is Status.RUNNING:   # safety net if work() raised unexpectedly

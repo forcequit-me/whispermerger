@@ -339,12 +339,12 @@ def test_a_program_that_starts_beside_an_engine_model_warns(rig, card, tmp_path,
 def test_a_model_on_the_processor_is_not_watched_and_leaves_the_runs_answer(rig, card, tmp_path, monkeypatch):
     ms.set_active_speech("speech:phonon-2.5")
     during, seen = [], []
-    _during_the_text(monkeypatch, lambda: during.append(_watchers()))
+    _during_the_text(monkeypatch, lambda: during.append((t._run_card().using, t._run_card().off_card)))
     with t.card_warnings(seen.append):
         t._run_card().tell(WARNED_7_7)              # an earlier track's: this one doesn't look at the card
         _track(tmp_path, language="en")
         assert t._run_card().shown == WARNED_7_7
-    assert during == [0] and seen == [WARNED_7_7]
+    assert during == [(None, True)] and seen == [WARNED_7_7]
 
 
 def test_the_language_checker_says_nothing_for_the_model_that_writes(rig, card, tmp_path, monkeypatch):
@@ -357,18 +357,18 @@ def test_the_language_checker_says_nothing_for_the_model_that_writes(rig, card, 
     assert said == [False] and seen == [None]
 
 
-def test_the_checkers_own_load_on_a_busy_card_says_nothing_and_is_not_watched(whisper, monkeypatch):
+def test_the_checkers_own_load_on_a_busy_card_says_nothing_and_its_memory_is_not_watched(whisper, monkeypatch):
     _card(monkeypatch, 4000)
     whisper.card["free"] = BUSY
     monkeypatch.setattr(ms, "ensure", lambda entry: None)
     during, seen = [], []
-    monkeypatch.setattr(t, "language_probs", lambda pipe, audio: during.append((pipe.card_warning, _watchers())) or {"en": 1})
+    monkeypatch.setattr(t, "language_probs", lambda pipe, audio: during.append((pipe.card_warning, t._run_card().using)) or {"en": 1})
     with t.card_warnings(seen.append):
         t._run_card().next_track()
         t._detect("tiny", None, "float16", "cuda", None, report=False)
-        assert during == [(WARNED_7_7, 0)] and seen == []
+        assert during == [(WARNED_7_7, None)] and seen == []
         t._detect("tiny", None, "float16", "cuda", None)       # the same model writing the track after all
-    assert during[1] == (WARNED_7_7, 0) and seen == [WARNED_7_7]
+    assert during[1][0] == WARNED_7_7 and seen == [WARNED_7_7]
 
 
 def test_a_model_that_checked_earlier_tracks_reports_the_card_as_it_is_when_it_writes(whisper, monkeypatch):

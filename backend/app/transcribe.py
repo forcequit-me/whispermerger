@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Callable, Iterator, Optional
 
 from .cache import Cache, cache_key, file_sha256
-from . import NO_WINDOW, language_check, modelstore, serverlog
+from . import NO_WINDOW, card_load, language_check, modelstore, serverlog
 from .modelstore import EXTRA_ALIGN_MODELS   # extra word-timing models (e.g. Swedish)
 from .punctmerge import merge_punctuation
 
@@ -78,37 +78,36 @@ TORCH_READING_EXTRA_GB = 0.3
 ALIGN_MODEL_GB = 1.3
 
 
+def _nvidia_smi(fields: str) -> Optional[list[float]]:
+    """What nvidia-smi says of this server's card for `fields` (its --query-gpu names, numbers only);
+    None where it can't be read."""
+    try:
+        import torch
+        uuid = torch.cuda.get_device_properties(torch.cuda.current_device()).uuid
+        out = subprocess.run(["nvidia-smi", f"--id=GPU-{uuid}", f"--query-gpu={fields}",
+                              "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=10,
+                             creationflags=NO_WINDOW, check=True).stdout
+        return [float(v) for v in out.split(",")]
+    except Exception:
+        return None
+
+
 def _card_free_gb() -> Optional[float]:
     """Free memory on the whole graphics card in GB, other programs' memory included, from one
     nvidia-smi call (about 45 ms); None where it can't be read. PyTorch's own reading
     (torch.cuda.mem_get_info) doesn't do: on a Windows display card it counts only this process until
     the card is nearly full. With another program holding 3 GB it still read 7.6 GB free, the batch
     stayed at 14 and spilled 0.9 GB into system memory, and runs took 2 to 3 times longer (2026-12-05)."""
-    try:
-        import torch
-        uuid = torch.cuda.get_device_properties(torch.cuda.current_device()).uuid
-        out = subprocess.run(["nvidia-smi", f"--id=GPU-{uuid}", "--query-gpu=memory.used,memory.total",
-                              "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=10,
-                             creationflags=NO_WINDOW, check=True).stdout
-        used, total = (float(v) for v in out.split(","))   # MiB
-    except Exception:
-        return None
-    return (total - used) * 2**20 / 1e9
+    mib = _nvidia_smi("memory.used,memory.total")
+    return (mib[1] - mib[0]) * 2**20 / 1e9 if mib else None
 
 
 @lru_cache(maxsize=1)
 def _card_total_gb() -> Optional[float]:
     """The graphics card's whole memory in GB, from nvidia-smi (as _card_free_gb); None where it
     can't be read. Read once: it never changes."""
-    try:
-        import torch
-        uuid = torch.cuda.get_device_properties(torch.cuda.current_device()).uuid
-        out = subprocess.run(["nvidia-smi", f"--id=GPU-{uuid}", "--query-gpu=memory.total",
-                              "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=10,
-                             creationflags=NO_WINDOW, check=True).stdout
-        return float(out.strip()) * 2**20 / 1e9
-    except Exception:
-        return None
+    mib = _nvidia_smi("memory.total")
+    return mib[0] * 2**20 / 1e9 if mib else None
 
 
 # Another program holding much of the card (LM Studio with a model loaded, a game) gets the run a
@@ -218,7 +217,43 @@ def card_moved(name: str, fit_free: Optional[float], fit_others: Optional[float]
     return True
 
 
-# How often a run looks at the card while it uses a model there. Two looks in a row must agree, so the
+# Another program that needs nearly all of the card's computing time stops a run, however little memory it
+# holds: beside a 3D scene of 25 ms a frame, a run wrote no text in 48 s (2026-12-25). Its share is the lower
+# of two figures, since each alone can mislead: Windows' (card_load) reads far too high while the card
+# isn't contested, NVIDIA's whole-card one includes this server's own load. At this limit in two looks in a
+# row, the recorded runs that nearly stopped warn, and none of the others: the desktop, a video, and loads
+# that cost a run up to 1.65 times the time. No limit tells those apart from each other.
+CARD_BLOCKED_PCT = 90
+CARD_BLOCKED = ("another program keeps the graphics card so busy that this run hardly moves until that "
+                "program stops")
+CARD_WAS_BLOCKED = ("another program kept the graphics card so busy that this run hardly moved for part of "
+                    "the time")
+
+
+def others_busy() -> Optional[float]:
+    """Other programs' share of the card's computing time, in percent (see CARD_BLOCKED_PCT), since the
+    call before; None when it can't be read. NVIDIA's figure is asked only when Windows' reaches the limit."""
+    from . import engines
+    worker = engines.loaded()
+    share = card_load.others(worker.pid if worker else None)
+    if share is None or share < CARD_BLOCKED_PCT:
+        return share
+    card = _nvidia_smi("utilization.gpu")
+    return min(share, card[0]) if card else None
+
+
+def run_warning(run) -> Optional[str]:
+    """A job's or a batch's `gpu_warning` as everyone reads it: other programs' memory (run.gpu_warning),
+    and their computing (run.gpu_blocked): while it lasts, and once the run has ended, that there was some."""
+    blocked = None
+    if run.status.value not in ("pending", "queued", "running"):
+        blocked = CARD_WAS_BLOCKED if run.gpu_blocked is not None else None
+    elif run.gpu_blocked:
+        blocked = CARD_BLOCKED
+    return "; also, ".join(w for w in (run.gpu_warning, blocked) if w) or None
+
+
+# How often a run looks at the card while it uses it. Two looks in a row must agree, so a
 # warning comes 5 to 10 s after another program filled the card (the slow runs this is for last
 # minutes), and memory held for a moment (a program starting, this server's own models moving between
 # the two figures one look reads) doesn't warn. A look costs one nvidia-smi call, about 50 ms, on a
@@ -227,21 +262,28 @@ CARD_LOOK_S = 5.0
 
 
 class _RunCard:
-    """What one run (a job, a batch) knows of the card, and what it tells the run through `fn`: a
-    busy-card warning, or None.
+    """What one run (a job, a batch) knows of the card, and what it tells the run: through `fn` a busy-card
+    warning (other programs' memory), or None, and through `blocked_fn` whether another program's
+    computing nearly stops it now (CARD_BLOCKED_PCT).
 
-    Each track that uses a model reports that model's warning (use). From then until the thread's GPU
-    turn ends (_gpu_turn), a thread looks at the card every CARD_LOOK_S and warns when another program
-    came to hold so much of it that the same rule (busy_card_warning) would warn. It changes nothing
-    else: the model and its batch stay as they are. It ends at the first warning, which stays for the
+    From the first model a track loads, or the speech detection before a model beside Whisper, until the
+    thread's GPU turn ends (_gpu_turn), a thread looks at the card every CARD_LOOK_S (watch).
+
+    Memory: each track that uses a model reports that model's warning (use). From then on the thread warns
+    when another program came to hold so much of the card that the same rule (busy_card_warning) would
+    warn. It changes nothing else: the model and its batch stay as they are. The warning stays for the
     rest of the track, also when the other program lets go: it says why the track was slow. The next
     track that uses a model takes the card as it is then.
 
-    `lock` is held only to change these fields and call `fn`, never while the card is read, so the
-    run never waits for a look."""
+    Computing: two looks in a row set it, two clear it, and so does the end of the turn. It is about now.
 
-    def __init__(self, fn: Optional[Callable[[Optional[str]], None]]):
+    `lock` is held only to change these fields and call `fn` or `blocked_fn`, never while the card is read,
+    so the run never waits for a look."""
+
+    def __init__(self, fn: Optional[Callable[[Optional[str]], None]],
+                 blocked_fn: Optional[Callable[[bool], None]] = None):
         self.fn = fn
+        self.blocked_fn = blocked_fn
         self.run_id = serverlog.current_run()      # the watching thread runs for no run
         self.began = time.monotonic()
         self.seen = weakref.WeakSet()              # models used in this run, checked at their first use (card_moved)
@@ -251,8 +293,13 @@ class _RunCard:
         self.shown: Optional[str] = None           # what the run was told last
         self.kept: Optional[str] = None            # the warning this track keeps to its end
         self.stop: Optional[threading.Event] = None    # ends the watching thread, if there is one
-        self.hits = 0                              # looks in a row that found the card busy
+        self.using: Optional[tuple] = None         # the model whose memory the thread watches: (its name, its busy_now)
+        self.hits = 0                              # looks in a row that found the card full
         self.looked = 0.0                          # when the last look was, or the last fit
+        self.off_card = False                      # a step that doesn't use the card (_off_card)
+        self.blocked = False                       # what blocked_fn was told last
+        self.changed = 0                           # looks in a row that found the opposite
+        self.read = 0.0                            # when others_busy was asked last
 
     def next_track(self) -> None:
         self.kept = None
@@ -269,6 +316,7 @@ class _RunCard:
         fit's warning holds in the track it was fitted in. In a later one the card is read again when
         the run warns, so a program that has gone clears it and one that is still there doesn't, and
         when no track has reported for the model yet."""
+        self.using = None                          # no look at the model used before in this turn, if any
         first = model not in self.told
         self.told.add(model)
         if first or self.shown:                    # fitted, or read just below: the count starts again
@@ -279,10 +327,14 @@ class _RunCard:
                 found = now()
                 warning = self.shown if found is None else found or None
         self.tell(warning)
-        self.end_watch()                           # of the model used before in this turn, if any
-        if not self.kept:
+        self.using = (name, now)
+        self.watch()
+
+    def watch(self) -> None:
+        """Look at the card from here to the end of the GPU turn (or on, when it does already)."""
+        if self.stop is None:
             self.stop = threading.Event()
-            threading.Thread(target=self._watch, args=(self.stop, name, now), name="card-watch", daemon=True).start()
+            threading.Thread(target=self._watch, args=(self.stop,), name="card-watch", daemon=True).start()
 
     def end_watch(self) -> None:
         """No warning comes from the watching thread after this. The thread itself ends at once, or
@@ -290,31 +342,77 @@ class _RunCard:
         if self.stop is not None:
             with self.lock:
                 self.stop.set()
-            self.stop = None
+                if self.blocked:
+                    self._tell_blocked(False)
+            self.stop = self.using = None
 
-    def _watch(self, stop: threading.Event, name: str, now: Callable[[], Optional[str]]) -> None:
+    def _tell_blocked(self, on: bool) -> None:
+        self.blocked, self.changed = on, 0
+        if self.blocked_fn:
+            self.blocked_fn(on)
+
+    def _watch(self, stop: threading.Event) -> None:
+        if time.monotonic() - self.read > CARD_LOOK_S:     # else short tracks share the looks, as below
+            self.changed = 0
+            self._others_busy()                    # what it averages counts from here; the first one opens the counters
         # Short tracks share the looks: the wait counts from the last one, whichever track it was in.
         while not stop.wait(max(0.0, self.looked + CARD_LOOK_S - time.monotonic())):
-            try:
-                found = now()
-            except Exception:                      # a look that fails is no warning, and never the run's fault
-                found = None
+            self._look_at_memory(stop)
+            self._look_at_load(stop)
             if stop.is_set():
                 return
             self.looked = time.monotonic()
-            self.hits = self.hits + 1 if found else 0
-            if self.hits < 2:
-                continue
-            with self.lock:
-                if stop.is_set():
-                    return
-                self.kept = self.shown = found
-                if self.fn:
-                    self.fn(found)
-            from .jobs import fmt_duration
-            serverlog.log("gpu", f"{name}: {fmt_duration(self.looked - self.began)} into the run, {found}", "warning",
-                          job=self.run_id, console="out")
+
+    def _look_at_memory(self, stop: threading.Event) -> None:
+        using = self.using
+        if using is None or self.kept:
             return
+        name, now = using
+        try:
+            found = now()
+        except Exception:                          # a look that fails is no warning, and never the run's fault
+            found = None
+        if stop.is_set() or self.using is not using:
+            return
+        self.hits = self.hits + 1 if found else 0
+        if self.hits < 2:
+            return
+        with self.lock:
+            if stop.is_set() or self.using is not using:
+                return
+            self.kept = self.shown = found
+            if self.fn:
+                self.fn(found)
+        self._log(f"{name}: {{}} into the run, {found}", "warning")
+
+    def _look_at_load(self, stop: threading.Event) -> None:
+        if time.monotonic() - self.read < CARD_LOOK_S / 2:     # counted from a moment ago: no average yet
+            return
+        share = self._others_busy()
+        if stop.is_set():                          # the turn ended meanwhile: this look counts for no later one
+            return
+        busy = share is not None and share >= CARD_BLOCKED_PCT and not self.off_card
+        self.changed = self.changed + 1 if busy != self.blocked else 0
+        if self.changed < 2:
+            return
+        with self.lock:
+            if stop.is_set():
+                return
+            self._tell_blocked(busy)
+        self._log(f"{{}} into the run, {CARD_BLOCKED} (its share of the card: {share:.0f}%)" if busy else
+                  "{} into the run, no other program keeps the graphics card that busy any more", "warning" if busy else "info")
+
+    def _others_busy(self) -> Optional[float]:
+        try:
+            return others_busy()
+        except Exception:                          # as for the memory
+            return None
+        finally:
+            self.read = time.monotonic()
+
+    def _log(self, text: str, level: str) -> None:
+        from .jobs import fmt_duration
+        serverlog.log("gpu", text.format(fmt_duration(time.monotonic() - self.began)), level, job=self.run_id, console="out")
 
 
 _card = threading.local()              # .run: the _RunCard of the run on this thread
@@ -325,18 +423,32 @@ def _run_card() -> Optional[_RunCard]:
 
 
 @contextmanager
-def card_warnings(fn: Optional[Callable[[Optional[str]], None]]):
-    """Send this thread's busy-card reports to `fn` while inside (see _RunCard; it is also called from
+def card_warnings(fn: Optional[Callable[[Optional[str]], None]], blocked: Optional[Callable[[bool], None]] = None):
+    """Send this thread's busy-card reports to `fn`, and to `blocked` whether another program's computing
+    nearly stops the run now, while inside (see _RunCard; both are also called from
     the thread that watches the card). Inside is one run (a job, a batch): the first time it uses a
     model kept loaded from before, the model's fit is checked against the card as it is now, and the
     model loads again when the answer changed (card_moved)."""
     prev = _run_card()
-    run = _card.run = _RunCard(fn)
+    run = _card.run = _RunCard(fn, blocked)
     try:
         yield
     finally:
         run.end_watch()
         _card.run = prev
+
+
+@contextmanager
+def _off_card(off: bool = True):
+    """A step of a track that doesn't use the card, when `off`: a download, or a model on the processor.
+    Another program's computing doesn't hold the run up meanwhile."""
+    if run := _run_card():
+        run.off_card = off
+    try:
+        yield
+    finally:
+        if run:
+            run.off_card = False
 
 
 def _first_use_this_run(model) -> bool:
@@ -588,10 +700,13 @@ def _load_whisper(model_name: str, compute_type: str, device: str, word_timing: 
     room kept. Not when the room changes nothing (the same batch either way). A model fitted with the
     room keeps it for a track without word timing: the word-timing model is on the card by then.
     The first track also decides whether other programs squeezed that batch (busy_card_warning). Every
-    track tells its run (_RunCard.use), which watches the card from here until the GPU turn ends; not
-    with `report` False: a model that only checks the language for another one. A run's first track on
+    track tells its run (_RunCard.use), which watches the card for other programs' memory from here until the GPU
+    turn ends; not with `report` False: a model that only checks the language for another one. A run's first track on
     a model kept loaded from before checks that answer against the card now, and loads the model again
     when it changed (card_moved)."""
+    run = _run_card()
+    if run is not None:
+        run.watch()                              # from the load on: a busy card holds that up too
     pipe = _load_model(model_name, compute_type, device)
     if not hasattr(pipe, "words_batch"):         # a stand-in in tests
         return pipe
@@ -622,7 +737,6 @@ def _load_whisper(model_name: str, compute_type: str, device: str, word_timing: 
                              f"was fitted without it)", console="out")
         _drop_whisper()
         return _load_whisper(model_name, compute_type, device, word_timing, report)
-    run = _run_card()
     if run is not None and report:
         # numbers only: a look still going when the model is dropped must not hold it
         run.use(pipe, model_name, pipe.card_warning,
@@ -1070,11 +1184,13 @@ def _engine_text(key: str, audio, language: str, device: str, word_timing: bool 
     from . import engines
     _drop_whisper()
     modelstore.ensure(modelstore.speech_entry(key))   # downloads visibly if missing
+    run = _run_card()
+    if run is not None:
+        run.watch()                                 # from the speech detection on, which runs on the card
     pieces = _cut_pieces(audio, device)
     kept = engines.loaded()                         # loaded before this run: checked against the card now
     if kept is not None and kept.key == key and _first_use_this_run(kept) and kept.card_moved():
         engines.unload()
-    run = _run_card()
     try:
         model = engines.load_model(key, reserve_gb=_align_reserve_gb(word_timing))
     except engines.EngineMemoryError as exc:
@@ -1085,7 +1201,8 @@ def _engine_text(key: str, audio, language: str, device: str, word_timing: bool 
         _mark_used(model)
     if run is not None and model.on_gpu:            # one on the processor says nothing about the card
         run.use(model, key, model.card_warning, model.busy_now)
-    result = model.transcribe(pieces, language, progress=getattr(_chunk, "fn", None))
+    with _off_card(not model.on_gpu):
+        result = model.transcribe(pieces, language, progress=getattr(_chunk, "fn", None))
     if result.get("engine_errors"):
         serverlog.log("engine", f"{key}: {len(result['engine_errors'])} piece(s) cut short, their text kept as far "
                                 "as it got", "warning", console="out")
@@ -1310,7 +1427,8 @@ def _punctuation_text(audio, compute_type: str, device: str, batch_size: int, lo
     the GPU turn."""
     if _whisper_name != "large-v3":      # the first pass's next track finds it loaded already
         unload_models()                  # one model in VRAM at a time (12 GB cards)
-    modelstore.ensure(modelstore.whisper_entry("large-v3"))
+    with _off_card():
+        modelstore.ensure(modelstore.whisper_entry("large-v3"))
     v3 = _transcribe_counted(_load_whisper("large-v3", compute_type, device, word_timing), audio, lo, hi,
                              batch_size=batch_size, language="pt")
     return " ".join(s["text"] for s in v3["segments"])
@@ -1526,7 +1644,8 @@ def transcribe_track(
                 began = time.perf_counter()
                 if fn := getattr(_chunk, "fn", None):    # word timing has no progress of its own: say it started
                     fn(1.0, aligning=True)
-                modelstore.ensure(entry)
+                with _off_card():
+                    modelstore.ensure(entry)
                 align_model, metadata = _load_align(detected, device)
                 from whisperx import alignment
                 alignment.print = _print_without_text
