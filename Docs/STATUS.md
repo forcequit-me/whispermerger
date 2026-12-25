@@ -9625,13 +9625,141 @@ A speaker left out of an export, or removed for good, was still named in the JSO
 **Checked:** 16 tests (`test_json_names.py`), and the page's own code for filler words, the language warning, renames and removals run in Node. Full suite: 1,731
 GPU-free tests pass.
 
-## The busy-card warning on the page, how busy other programs keep the card, and small cards (2026-12-24, in progress)
+## The busy-card warning on the page, how busy other programs keep the card, and small cards (2026-12-25)
 
-A measurement; no app code changes. Three questions:
+A measurement; no app code changed. The proposals at the end of each part are not decided. The card was an RTX 3080 Ti (12,288 MiB, driver 621.47,
+hardware-accelerated GPU scheduling on), with public speech recordings and a server of its own. **The second card turn was stopped early** (see part 3):
+everything marked "calculated" was never run.
 
-1. Does the busy-card warning show, stay and end as described on Transcribe & Merge and Label Track with a real model on the card?
-2. Can the app tell how busy other programs keep the card, not only how much memory they hold?
-3. Which models work on cards of 4, 6 and 8 GB, imitated by a program that holds the rest of a 12 GB card?
+### 1. The warning with a real model on the page: works
+
+Whisper small on 60 minutes of speech with word timing, in headless, muted Opera. A separate program took 6.9 to 7.0 GB of graphics memory in the middle of the track.
+
+| | Transcribe & Merge | Label Track (one speaker, 1,066 regions) |
+|---|---|---|
+| Warning after the memory was taken | 5.7 s | 9.6 s |
+| Stayed after the program was told to end | 57 s, to the end of the run | 42 s, to the end of the run |
+| "WhisperMerger unloaded its models…" at the end | yes | yes |
+| Card at its fullest | 11,369 MiB | 11,488 MiB |
+
+Seen on the way: for about half a second Label Track's line read "Done in 1m 04s · 1m 04s". `jobs.py` writes the message "done in …" first and then unloads
+the models (0.6 s here) while the run still reads "running", and the page adds the time to a running run's message. Transcribe & Merge builds its line the
+same way, so it can show the same; it wasn't seen there. **Proposal:** set the message together with the final status, inside `end()` in `jobs.py`: a few lines
+in one function, for both pages.
+
+### 2. How busy other programs keep the card
+
+Each load ran beside large-v3 (9.5 minutes, word timing, batch 14 or 15) and Parakeet Ultra (28 minutes, no word timing, batch 8). "Whole run" is against the free card (large-v3 19.5 to 20.1 s, Parakeet Ultra 11.1 to 12.4 s, model loading left out). "Text" is the text step
+alone. The two shares are the other programs' share of the card over the run by Windows' "GPU Engine" counters and by NVIDIA's per-process figure.
+
+| Other program | large-v3: whole run / text | Parakeet Ultra: whole run | Windows (large-v3 / Parakeet) | NVIDIA (large-v3 / Parakeet) |
+|---|---|---|---|---|
+| Computing 25% of the time | 1.19× / 1.4× | 1.21× | 49 / 47% | 39 / 34% |
+| Computing 50% | 1.62× / 2.1× | 1.19× | 51 / 78% | 52 / 48% |
+| Computing 100% | 1.65× / 2.2× | 1.22× | 65 / 79% | 67 / 81% |
+| 3D scene, 10 ms a frame | 1.40× / 1.7× | 1.20× | 47 / 50% | 31 / 62% |
+| 3D scene, 25 ms a frame | no text after 52 s, stopped | no text after 48 s, stopped | 92 / 97% | 90 / 98% |
+| Muted 1080p video | 1.04× / 1.0× | not comparable (first run of a new server) | 9 / 7% | 10 / 10% |
+
+- **Windows' per-process counters** tell our own load apart (our server and its worker are left out by process id). While both programs compete they are right (25 to 26% for
+  the 25% load). With the other program alone they read far too high: 78% for 25%, 72 to 99% for 50%.
+- **NVIDIA's whole-card figure** was right for the loads alone (25%, 47 to 50%, 96%), but it includes our own load, about 100% while text is written.
+- **NVIDIA's per-process figure** credits a whole time slice to one process. With the 50% load alone, two desktop programs that Windows showed at about 1% got up to
+  51% in single readings. Not usable for one reading.
+- **Cost:** Windows 0.9 ms (0.5 s once, to open the counters), NVIDIA per process 0.2 ms, whole card 0.01 ms.
+
+**Rules, replayed on the recorded readings.** The other programs' share is the lower of Windows' figure (average over 5 s) and the whole-card figure at that moment; two looks in a row, 5 s
+apart, must reach the limit. Each run was replayed from 10 starting moments; the table says in how many the rule would have warned.
+
+| Case | Slower | Limit 90% | Limit 80% | Limit 60% |
+|---|---|---|---|---|
+| Nothing else, 8 runs (highest share in any look: 1%) | 1× | 0 | 0 | 0 |
+| Muted video, both models | 1.0× | 0 | 0 | 0 |
+| 25%, both models | 1.2× | 0 | 0 | 0 |
+| 3D 10 ms, both models | 1.4 / 1.2× | 0 | 0 | 0 |
+| 50%, large-v3 | 1.62× | 0 | 0 | 0 |
+| 50%, Parakeet Ultra | 1.19× | 0 | 0 | 2 |
+| 100%, large-v3 | 1.65× | 0 | 5 | 10 |
+| 100%, Parakeet Ultra | 1.22× | 0 | 2 | 10 |
+| 3D 25 ms, both models | nearly stopped | 10 | 10 | 10 |
+| Free card, second turn, 111 overlapping looks | 1× | 0 | 0 | 0 |
+
+- **No rule warns at 1.5 times and stays quiet below it.** The same load costs large-v3 1.65 times and Parakeet Ultra 1.22 times, because Parakeet Ultra needs the card for a small part of its run, and
+  the 50% load (1.62×) and the lighter 3D scene (1.40×) read the same.
+- **One rule is good enough for a run that nearly stops:** 90% in two looks in a row. It would have warned 10 to 14 s into both such runs and in none of the others. Between about 65% and 97%
+  nothing was measured. A real game wasn't tried.
+- **Progress standing still is the weaker sign.** With the heavy 3D scene it stood still for 48 s and more, but in normal runs word timing reports nothing either: 10 s for 9.5 minutes, 57 s for 60 minutes, longer for longer
+  recordings. Label Track doesn't report during a speaker. It would need exceptions for word timing, loading and downloads, comes later, and doesn't say why. The 90% rule needs none of that.
+- **Proposal:** add the 90% rule to the look a run already takes every 5 s, with its own sentence ("another program keeps the graphics card so busy that this run hardly moves until that program stops") and without unloading the models at the end, since
+  such a program lacks computing time, not memory. The looks must start before speech detection: for a model beside Whisper they start only after its load, and the stopped Parakeet Ultra run never got that far.
+
+**Cancel under that load.** Parakeet Ultra didn't end within 10 s of a cancel, and large-v3 ended only after the 3D scene had. Cancel only sets a mark, which the run reads when it next reports progress. Both runs were
+still before their first text, and there `_cut_pieces` (speech detection, in the server itself) reports nothing until it is through; nor do a model's load, a group of pieces, or word timing. It is not the worker: that hadn't started.
+**Proposal,** in two steps: (a) check for a cancel between the small groups speech detection works in (the library calls a hook after each; WhisperX's wrapper doesn't pass one on, so `vad_pipeline` has to be called directly); (b) let a cancel end the worker at once
+(`engines.cancel()` exists, but nothing in the app calls it) and turn its "canceled" error into a canceled run. What is left are a group of Whisper pieces and word timing, which run in the server: ending those at once needs a process of their own.
+
+### 3. Cards of 4, 6 and 8 GB
+
+**Imitated:** a program held so much memory, writing all of it twice a second, that the desktop (counted as 1 GB, whatever it really held) and WhisperMerger together had 8,192 or 6,144 MiB. A
+2:45 clip (8 pieces). Times without model loading, each run once. Cells: without / with word timing.
+
+| Model | Free card | Peak, free card (MiB) | 8 GB: batch | 8 GB: slower | 6 GB: batch | 6 GB: slower |
+|---|---|---|---|---|---|---|
+| Whisper tiny | 1.3 / 4.1 s | 988 / 1,524 | not run | | not run | |
+| Whisper small | 1.5 / 4.7 s | 2,318 / 2,086 | not run | | not run | |
+| Whisper medium | 2.4 / 6.7 s | 4,002 / 4,002 | 12 / 9 | 0.9 / 1.0× | 7 / 3 | 1.3 / 1.2× |
+| large-v3-turbo | 2.0 / 6.2 s | 4,466 / 4,466 | 12 / 9 | 1.0 / 1.0× | 6 / 3 | 1.1 / 1.0× |
+| large-v3 | 2.8 / 8.4 s | 6,724 / 6,724 | 7 / 3 | 1.4 / 1.3× | 1 / 1 | 2.9 / 3.8× |
+| Parakeet Ultra | 1.3 / 4.2 s | 2,546 / 2,546 | 8 / 8 | 1.1 / 1.0× | not run | |
+| Cohere Transcribe | 3.3 / 4.8 s | 3,681 / 4,118 | 8 / 8 | 0.5 / 0.9× | not run | |
+| Canary 1B v2 | 1.7 / 4.4 s | 2,683 / 2,917 | 8 / 8 | 0.9 / 1.0× | not run | |
+
+- On 9.5 minutes, large-v3 at "8 GB" took 28.7 s (batch 2), about 1.45 times the free card. Nothing was refused, and only large-v3 with word timing at "6 GB" used more
+  system memory than usual (210 against 82 MiB). Cohere's 0.5× comes from a slow first run on the free card.
+- **Stopped:** in that run, with the card full (12,042 of 12,288 MiB) and Windows moving memory between the two programs, Windows logged eight graphics driver errors within 12 s (`nvlddmkm` 13, "Graphics FECS Exception"), the first of their kind in the 14 days before.
+  The PC already had unexplained hardware errors at the time, so the turn ended there. Whether the full card or the hardware caused them isn't known. The rest of "6 GB" and all of "4 GB" is calculated.
+
+**The table for users (proposal for the README).** Runs well: at most 1.5 times slower than on a 12 GB card. Without / with word timing where they differ. **m** = measured (8 and 6 GB imitated), c = calculated.
+
+| Model | 4 GB | 6 GB | 8 GB | 12 GB |
+|---|---|---|---|---|
+| Whisper tiny, base, small | fits (c) | runs well (c) | runs well (c) | runs well (**m**, base c) |
+| Whisper medium, large-v3-turbo | just too big, slow (c) | runs well (**m**) | runs well (**m**) | runs well (**m**) |
+| Whisper large-v3 | doesn't fit (c) | slow, 3 to 4 times (**m**) | runs well (**m**) | runs well (**m**) |
+| Parakeet Ultra | fits / refused (c) | runs well (c) | runs well (**m**) | runs well (**m**) |
+| Parakeet Unified English, Canary 180M Flash | fits / refused (c) | runs well (c) | runs well (c) | runs well (c) |
+| Canary 1B v2 | fits / refused (c) | runs well (c) | runs well (**m**) | runs well (**m**) |
+| Qwen3-ASR 0.6B, Granite Speech 4.1 2B | refused (c) | fits / refused (c) | runs well (c) | runs well (c) |
+| Cohere Transcribe | refused (c) | refused (c) | runs well (**m**) | runs well (**m**) |
+| Qwen3-ASR 1.7B | refused (c) | refused (c) | runs well (c) | runs well (c) |
+| Voxtral Mini 3B, Canary-Qwen 2.5B | refused (c) | refused (c) | fits / refused (c) | runs well (c) |
+| Voxtral Realtime 4B | refused (c) | refused (c) | refused (c) | runs well (c) |
+
+- **How it was calculated:** the card less 1.07 GB for the desktop and what the server holds at the fit. Beside Whisper that is 0.74 GB, and `engines.fit_batch` decides on the rest from the table in `modelstore.py`. For Whisper it
+  is the loaded model, worked back from the fitted batches: about 2.15 GB for medium, 2.3 for turbo, 4.1 for large-v3; tiny and small are the file plus 0.6 GB. On 4 GB, medium and turbo at batch 1 need about 3.2 GiB where 3.0 is left. It gives the batches that were
+  measured, but for one (large-v3 with word timing on 8 GB: 4 calculated, 3 measured). On 4 GB with word timing, tiny and small get batch 1, so they are slower; how much wasn't measured.
+- **Auto-detect with a model beside Whisper** loads Whisper large-v3 for the check, which doesn't fit on 4 GB (c): choose the language there. At "8 GB" it worked (9.2 s against 10.2 s on the free card).
+- **What the imitation can't show:** a real small card also computes more slowly; it may refuse memory that a 12 GB card still gives out; its driver may behave differently when full; and the busy-card warning, which came
+  up here because of the stand-in, wouldn't on a real small card. The clip fills a batch of 8 at most.
+
+**Should the app say something before a run? Proposal: yes, when a Whisper model is too big for the card itself.** Rule: the card's whole memory is under 7 GB for the models of about 3 GB (large-v3, large-v2, CAMÕES), or under 5 GB for those of about 1.5 GB (medium, large-v3-turbo, the distil-large
+models). Only the card's size and the model's file size count, so other programs never trigger it, and a run that is merely 1.3 to 1.45 times slower (large-v3 on 8 GB) doesn't either. It would show beside the model in the Models tab and at the start of a run, and refuse nothing. The 7 GB limit rests on one
+measured size, the 5 GB limit on the calculation; CAMÕES compressed needs its own figure.
+
+What it could name instead, by the word errors measured on public recordings (English, average of three sets; German, one set in short pieces / as one recording in the Benchmark):
+
+| Model | English | German, pieces | German, one recording |
+|---|---|---|---|
+| Whisper large-v3 | 9.6% | 18.9% | 10.0% |
+| large-v3-turbo | 12.1% | 25.5% | 12.9% |
+| medium | not measured | not measured | 9.2% |
+| small | not measured | not measured | 12.8% |
+| Parakeet Ultra | 6.3% | 6.4% | not measured |
+
+- **6 GB:** Parakeet Ultra for its 25 languages, else Whisper medium.
+- **4 GB:** Whisper small; Parakeet Ultra when word timing isn't needed and the language is chosen.
+
+**Not checked:** real small cards; AMD, Intel and other drivers; hardware-accelerated GPU scheduling off; a real game or 3D program; "4 GB", and "6 GB" for the models beside Whisper.
 
 ## Not started / deferred
 
