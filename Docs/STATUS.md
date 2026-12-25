@@ -9777,14 +9777,15 @@ What it could name instead, by the word errors measured on public recordings (En
 
 ## A blocked card, a model too big for the card, and Cancel (2026-12-25)
 
-Four things that follow from the measurements above. Built and tested without the card.
+Four things that follow from the measurements above.
 
 **1. A run says when another program nearly stops it.** The look a run takes every 5 s also asks how much of the card's computing time other programs take
 (`transcribe.others_busy`). 90% or more in two looks in a row, and the run says "another program keeps the graphics card so busy that this run hardly moves until that program stops".
 
 - **The figure** is the lower of Windows' "GPU Engine" counters (`app/card_load.py`, the average since the look before) and NVIDIA's whole-card figure, asked only when Windows' reaches 90%. The
   measurement didn't write down how it added the engines up. Here it is Task Manager's way: the programs' use of each engine added up, and the busiest engine counts. The engines
-  that play, record or copy are left out, and so is every other card: the one that counts is the one the server itself is on.
+  that play, record or copy are left out, and so is every other card: the one that counts is the one CUDA works on (`cuDeviceGetLuid`). Should that not be known, every card the server is listed on counts, and NVIDIA's figure,
+  which is always the right card's, still has to agree.
 - **The looks start** when a Whisper model loads (also one that only checks the language), and before the speech detection of a model beside Whisper. They end with the track's turn on the card, so they cover word timing. While a
   word-timing model downloads, or Phonon-2.5 writes on the processor, a busy card isn't what holds the run up, and nothing is said. Not in the Benchmark.
 - **Beside the memory warning:** both use the field `gpu_warning`, so nothing that reads it had to change. The memory warning stays to a later track, as before. This one is about now: two looks below 90% clear it, and so does the end of the track's turn.
@@ -9795,8 +9796,12 @@ Four things that follow from the measurements above. Built and tested without th
 **2. A hint when a Whisper model is too big for the card itself** (`transcribe.card_note`, field `card_note`): the whole card under 7 GB for a model file of 2.5 GB or more (large-v3, large-v2, CAMÕES), under 5 GB for one of 1.2 GB or more (medium, medium.en,
 large-v3-turbo, both distil-large models, and **CAMÕES compressed**: 1,564 MB, so no hint on 6 GB).
 
-- It names what fits: on 5 to 7 GB Parakeet Ultra, or Whisper medium for a language it doesn't cover; below 5 GB Whisper small. European Portuguese always runs on the Portugal model, so there it adds "with Language on Auto-detect". That doesn't help
-  while "When Auto-detect hears Portuguese" is set to treat it as Portugal.
+- It names what fits: on 5 to 7 GB Parakeet Ultra, or Whisper medium for a language it doesn't cover; below 5 GB Whisper small. European Portuguese always runs on the Portugal model, so there it adds "with Language on Auto-detect". With
+  "When Auto-detect hears Portuguese" on Portugal that would change nothing: it then says only "European Portuguese always runs on the Portugal model, whatever model is in use."
+- With CAMÕES compressed and Portugal punctuation, large-v3 loads as well, so the run gets large-v3's hint, on a card under 7 GB.
+- **It never imports PyTorch, and is worked out before the run starts** (`_card_total_gb`, `run_card_note`). As first built (750a61b), the request worked it out after starting the run, and both imported PyTorch at the same time: the first run
+  of a new server failed with "cannot import name 'Wav2Vec2ForCTC' from 'transformers'", and its start was answered after 4 to 5 s. The card's size now comes from nvidia-smi alone. With several cards, PyTorch says which one it is, once it
+  is loaded; before that there is no hint.
 - It shows under the model on Models and under a run's progress while it runs (Transcribe & Merge, Batch, Label Track), in the muted colour. `list-models`, `transcribe` and `run-batch` return it; with `--wait` the last two also print it at the start as `note: …`.
 - A run's hint is about the model that writes the text, as far as that is known at the start. With Auto-detect and a model beside Whisper there is none, though large-v3 then loads to check the language.
 
@@ -9809,10 +9814,14 @@ large-v3-turbo, both distil-large models, and **CAMÕES compressed**: 1,564 MB, 
 
 **4. "Done in 1m 04s · 1m 04s"**: the last message is now set together with the last status, after the models are unloaded (`end()` in `jobs.py`). The page had a part in it too: it added the time to the finished line while it fetched the transcript.
 
-**Checked, all without the card:**
+**Checked, without the card but for the slip named below:**
 
-- New tests: `test_card_blocked.py`, `test_card_note.py`, `test_cancel_busy_card.py` and one in `test_jobs.py`. 83 in all; those that check behaviour fail on the old code. With them, the 41 test files
-  around these parts pass: 848 tests. The full suite was not run here.
+- New tests: `test_card_blocked.py`, `test_card_note.py`, `test_cancel_busy_card.py` and one in `test_jobs.py`. 91 in all; those that check behaviour fail on the old code. One starts the first run of a fresh process, with nothing imported beforehand.
+  The full suite was not run here.
+- A freshly started real server, card hidden: `transcribe --language en` twice, a Batch and a Label Track run, each on a new server. The request is answered in 0.05 to 0.1 s (the command is back after 0.5 s, 4.6 s before), and the runs get past the imports
+  and stop at "no CUDA-capable device". On 750a61b `transcribe` and Batch failed on the import.
+- **`CUDA_VISIBLE_DEVICES=""` hides the card from PyTorch only.** CTranslate2, which runs Whisper, still sees it; `-1` hides it from both. Because of that, an earlier round of this check loaded large-v3 on the real card three times, a few
+  seconds each on 1 to 2 s of a tone, with no driver error logged. The runs ended done.
 - The 90% rule on made-up readings like the measured ones, from 10 starting moments each: a video, the desktop, our own load, and loads of 25, 50 and 100% never warn; the heavy 3D scene always does.
 - **The pieces are the same:** three public recordings (English, German, Portuguese, 456 s) on the processor gave the same 19 pieces, sample for sample, as WhisperX's own call.
 - In Opera, muted, with stand-ins for the model, the card's size and the readings: the warning during and after a run, both warnings together, the hint on 4, 6, 8 and 12 GB, and a cancel during speech detection (0.3 to 0.8 s on the three pages).
