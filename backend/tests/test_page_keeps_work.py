@@ -286,8 +286,8 @@ def test_no_second_question_after_shutdown():
 for (const id of ["#editor-transcribe", "#editor-label"]) editor(id, null, null);
 editor("#editor-edit", A, B, JSON.stringify(A));
 await $("#shutdown-btn").onclick(); out.push(asks());                      // Cancel: the page stays
-ask = true; await $("#shutdown-btn").onclick(); out.push(Object.getOwnPropertyDescriptor(window, "onbeforeunload").value);""", LEAVE, _fn("unexported"), handler)
-    assert out == [True, None]
+ask = true; await $("#shutdown-btn").onclick(); out.push(Object.getOwnPropertyDescriptor(window, "onbeforeunload").value === null);""", LEAVE, _fn("unexported"), handler)
+    assert out == [True, True]
 
 
 # --- text boxes ---------------------------------------------------------------------------------------

@@ -9625,6 +9625,19 @@ A speaker left out of an export, or removed for good, was still named in the JSO
 **Checked:** 16 tests (`test_json_names.py`), and the page's own code for filler words, the language warning, renames and removals run in Node. Full suite: 1,731
 GPU-free tests pass.
 
+## Closing or reloading the page asks first (2026-12-25)
+
+Changes to a transcript that weren't exported were lost without a word when the page was closed or reloaded.
+
+- The browser now asks first when a transcript on Transcribe & Merge, Label Track or Edit Transcript (also one opened from Batch) has changes that
+  aren't exported. The check is the one Shutdown uses (`changedTranscripts` in app.js). The wording is the browser's own.
+- It doesn't ask about a transcript that is as it arrived, even one never exported.
+- A Start or End time reaches the transcript only when its box is left. One still being typed when the page is left is put in first, so it counts too.
+- After the page's Shutdown button it doesn't ask: that box has already named the changes.
+
+**Checked:** three tests in `test_page_keeps_work.py`, and in Opera, muted, on a server of its own (port 8814): reload, stay, leave, export, closing the
+tab and Shutdown. The transcripts on Transcribe & Merge, Label Track and from Batch were made up, without a run. `app.js?v=126`.
+
 ## Not started / deferred
 
 - **Tauri packaging** (PRD §16): wrap FastAPI + browser into a `.exe`. Future.
