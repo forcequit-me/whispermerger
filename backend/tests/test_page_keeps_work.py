@@ -243,6 +243,53 @@ runs = ""; editor("#editor-label", A, B); out.push(await texts());""",
                    f"The transcripts in Transcribe & Merge, Label Track and Edit Transcript have {lost}{ask}"]
 
 
+# --- closing or reloading the page ---------------------------------------------------------------------
+
+LEAVE = ("let runs = ''; const cutOffByShutdown = async () => runs; document.body = {};\n"
+         "const asks = () => window.onbeforeunload() !== undefined;")   # the browser asks when it gets an answer
+
+
+@needs_node
+def test_leaving_the_page_asks_only_about_changes_that_are_not_exported():
+    handler = _between(APP_JS, "// The changed transcripts", "// --- clear cache")
+    out = _js("""
+const ids = ["#editor-transcribe", "#editor-label", "#editor-edit"], was = JSON.stringify(A);
+const none = () => ids.forEach((id) => editor(id, null, null));
+none(); out.push(asks());                                                  // no transcript anywhere
+for (const id of ids) {
+  none();
+  editor(id, A, A, id === "#editor-edit" ? was : null); out.push(asks());  // only looked at
+  const box = editor(id, A, B, id === "#editor-edit" ? was : null); out.push(asks());
+  box._saved = JSON.stringify(B); out.push(asks());                        // exported
+  box._merged = A; out.push(asks());                                       // back to how it arrived
+}""", LEAVE, _fn("unexported"), handler)
+    assert out == [False] + [False, True, False, False] * 3
+
+
+@needs_node
+def test_a_time_still_being_typed_counts_when_leaving():
+    """It reaches the transcript when its box is left. Another box keeps the cursor."""
+    handler = _between(APP_JS, "// The changed transcripts", "// --- clear cache")
+    out = _js("""
+const box = editor("#editor-edit", A, A, JSON.stringify(A));
+const typing = (time) => ({ matches: (sel) => time && sel === ".tc input", blur() { box._merged = B; } });
+for (const id of ["#editor-transcribe", "#editor-label"]) editor(id, null, null);
+document.activeElement = typing(false); out.push(asks());
+document.activeElement = typing(true); out.push(asks());""", LEAVE, _fn("unexported"), handler)
+    assert out == [False, True]
+
+
+@needs_node
+def test_no_second_question_after_shutdown():
+    handler = _between(APP_JS, "// The changed transcripts", "// --- clear cache")
+    out = _js("""
+for (const id of ["#editor-transcribe", "#editor-label"]) editor(id, null, null);
+editor("#editor-edit", A, B, JSON.stringify(A));
+await $("#shutdown-btn").onclick(); out.push(asks());                      // Cancel: the page stays
+ask = true; await $("#shutdown-btn").onclick(); out.push(Object.getOwnPropertyDescriptor(window, "onbeforeunload").value);""", LEAVE, _fn("unexported"), handler)
+    assert out == [True, None]
+
+
 # --- text boxes ---------------------------------------------------------------------------------------
 
 # Boxes on a page that counts its layouts: one for the first measure after a change. A box needs one more

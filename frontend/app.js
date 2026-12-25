@@ -427,6 +427,12 @@ function changedTranscripts() {
   return (tabs.length ? `The transcripts in ${tabs.join(", ")} and ${last} have` : `The transcript in ${last} has`)
     + " changes that aren't exported yet. They will be lost.\n\n";
 }
+// Closing or reloading the page asks first when that would lose changes; the question is the browser's own.
+// A Start or End time counts only once its box is left (retimed), so one still being typed is left here.
+window.onbeforeunload = () => {
+  if (document.activeElement?.matches(".tc input")) document.activeElement.blur();
+  return changedTranscripts() || undefined;
+};
 let askingBeforeShutdown = false;   // a second click while the server is asked opens no second box
 $("#shutdown-btn").onclick = async () => {
   if (askingBeforeShutdown) return;
@@ -434,6 +440,7 @@ $("#shutdown-btn").onclick = async () => {
   const cutOff = await cutOffByShutdown();
   askingBeforeShutdown = false;
   if (!(await confirmBox(`${cutOff}${changedTranscripts()}Stop the WhisperMerger server?`, "Stop the server", true))) return;
+  window.onbeforeunload = null;       // the box above has asked, and the editors go below
   try { await fetch("/api/shutdown", { method: "POST" }); } catch (_) { /* server is going down */ }
   document.body.innerHTML =
     '<div style="display:flex;height:100vh;align-items:center;justify-content:center;color:#8a93a3;font:15px sans-serif">' +
