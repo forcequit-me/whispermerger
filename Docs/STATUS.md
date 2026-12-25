@@ -9820,8 +9820,7 @@ large-v3-turbo, both distil-large models, and **CAMÕES compressed**: 1,564 MB, 
   The full suite was not run here.
 - A freshly started real server, card hidden: `transcribe --language en` twice, a Batch and a Label Track run, each on a new server. The request is answered in 0.05 to 0.1 s (the command is back after 0.5 s, 4.6 s before), and the runs get past the imports
   and stop at "no CUDA-capable device". On 750a61b `transcribe` and Batch failed on the import.
-- **`CUDA_VISIBLE_DEVICES=""` hides the card from PyTorch only.** CTranslate2, which runs Whisper, still sees it; `-1` hides it from both. Because of that, an earlier round of this check loaded large-v3 on the real card three times, a few
-  seconds each on 1 to 2 s of a tone, with no driver error logged. The runs ended done.
+- **`CUDA_VISIBLE_DEVICES=""` hides the card from PyTorch only.** CTranslate2, which runs Whisper, still sees it; `-1` hides it from both. An earlier round of this check therefore loaded large-v3 on the card three times, a few seconds each, on a tone; the runs ended done.
 - The 90% rule on made-up readings like the measured ones, from 10 starting moments each: a video, the desktop, our own load, and loads of 25, 50 and 100% never warn; the heavy 3D scene always does.
 - **The pieces are the same:** three public recordings (English, German, Portuguese, 456 s) on the processor gave the same 19 pieces, sample for sample, as WhisperX's own call.
 - In Opera, muted, with stand-ins for the model, the card's size and the readings: the warning during and after a run, both warnings together, the hint on 4, 6, 8 and 12 GB, and a cancel during speech detection (0.3 to 0.8 s on the three pages).

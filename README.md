@@ -447,9 +447,11 @@ up:
 
 The hint refuses nothing: the run goes on. A run's hint is about the model that writes its text, as
 far as that is known when the run starts. With Auto-detect that is the model in use, so with a model
-beside Whisper there is no hint, although large-v3 still loads to check the language. For European
-Portuguese, which always runs on the Portugal model, the hint adds "with Language on Auto-detect";
-that doesn't help while Auto-detect treats Portuguese as Portugal's. The CLI and MCP give the hint
+beside Whisper there is no hint, although large-v3 still loads to check the language. For European Portuguese, which always
+runs on the Portugal model, the hint adds "with Language on Auto-detect", or, when Auto-detect treats
+Portuguese as Portugal's too, says only that it always runs on that model. With CAMÕES compressed and
+Portugal punctuation, the hint is large-v3's, which loads as well. On a PC with several NVIDIA cards there is
+no hint until the server has loaded its libraries. The CLI and MCP give the hint
 as `card_note` (see the CLI section).
 
 ## Quickstart
